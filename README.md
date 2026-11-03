@@ -1,0 +1,108 @@
+# Voyager7
+
+A modern terminal emulator for Windows 7 and later, built on
+[libghostty-vt](https://github.com/ghostty-org/ghostty).
+
+> **Status:** pre-alpha. Nothing is built yet. This README records the goal and the design
+> decisions made so far.
+
+## Goal
+
+- Runs on **Windows 7 SP1** (x64 and x86) without VxKex, Cygwin, or any system-wide shim.
+- Uses **libghostty-vt** as its VT engine.
+- Is noticeably better than ConEmu on Windows 7: faster rendering, modern VT handling, and less
+  fragile console interception.
+- The same binary runs fully on **Windows 10 1809+** by using ConPTY there.
+
+## The core problem
+
+A terminal has three parts:
+
+1. a **renderer** that draws the screen,
+2. a **VT engine** that turns bytes like `ESC[31m` into screen state, and
+3. a **source of that byte stream**.
+
+On Unix the kernel pty supplies part 3 for free. On Windows, native programs such as `cmd.exe`
+and PowerShell do not write bytes. They call the Console API (`SetConsoleCursorPosition`,
+`WriteConsoleOutput`, `ReadConsoleInput`) against a cell grid inside `conhost.exe`. Something has
+to translate grid activity into bytes and keystrokes into console input events.
+
+On Windows 10 1809 and later, **ConPTY** is that translator. Windows 7 has no ConPTY and cannot
+get one: ConPTY depends on the `condrv.sys` driver and on kernelbase routing that Windows 7 lacks.
+Voyager7 therefore supplies its own translator. libghostty-vt sits downstream of the translator and
+cannot replace it.
+
+## Architecture
+
+```
+child (cmd, pwsh, tools)
+  │  Console API calls, WriteFile/WriteConsole bytes
+  ▼
+[hook DLL in child]  ── raw VT bytes ──────────────┐
+  │ unhooked / unknown calls                        │
+  ▼                                                 │
+hidden Win7 console  ── scraper agent (diff→VT) ───┤
+                                                    ▼
+                                            libghostty-vt  ──snapshot──▶  D3D11 renderer
+                                                    ▲
+keystrokes ── encoded by libghostty-vt ─────────────┘
+              → KEY_EVENT records into hidden console / hook
+```
+
+On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at runtime with
+`GetProcAddress("CreatePseudoConsole")`, or uses a bundled `conpty.dll` and `OpenConsole.exe`.
+
+| Layer | Choice |
+|---|---|
+| VT engine | libghostty-vt, built with Zig for a `win7` target floor |
+| Window and renderer | Win32, Direct3D 11, and a DirectWrite glyph atlas, all in-box on Windows 7. Each frame snapshots the VT state and draws it. |
+| Translator on Windows 7 | An in-process hook DLL that forwards VT bytes directly, with a forked winpty-style screen scraper underneath as a fallback |
+| Translator on 1809+ | ConPTY |
+
+## Design decisions
+
+| Decision | Reason |
+|---|---|
+| Do not backport ConPTY | It needs `condrv.sys` plus kernelbase routing. The driver is proprietary, and on Windows 7 the console client is hard-wired to ALPC. |
+| Do not write a kernel driver | No Windows 7 process would ever call it. Intercepting ALPC means kernel hooking, and new Windows 7 x64 kernel drivers can no longer be signed in an acceptable way. |
+| Do not depend on VxKex | VxKex lets unmodified Windows 10 binaries run on Windows 7. We control our own binary, so we target a Windows 7 floor and late-bind newer APIs. |
+| Do not build on Cygwin | Cygwin's last Windows 7 release is 3.4.10, and native programs would still need a translator. |
+| Use in-process hooks with a scraper fallback | Hooking is the only Windows 7 design whose ceiling is not Windows 7's conhost. The scraper catches anything the hooks miss. |
+
+## Roadmap
+
+1. **libghostty-vt on Windows 7.** Build it for a `win7` target, link it into a C test harness,
+   and feed it a VT corpus. Nobody has verified the engine on Windows 7 yet.
+2. **Renderer.** Build the Win32, D3D11, and DirectWrite loop and drive it from a file of VT
+   bytes, with no pty yet.
+3. **Scraper backend.** Fork the winpty agent (MIT). Add an adaptive poll interval in place of
+   the fixed 25 ms timer, unfrozen clamped reads, per-line diffing, and richer VT output.
+4. **ConPTY backend.** Load ConPTY at runtime behind the same pty interface.
+5. **Minimal hook DLL.** Detour `SetConsoleMode`, `WriteConsoleA/W`, and `WriteFile` on console
+   handles and forward raw bytes to the terminal. Propagate the DLL to child processes through
+   `CreateProcess`.
+6. **Full hook DLL.** Grow it to cover the full Console API, with our own grid semantics and the
+   scraper kept underneath.
+
+## Open questions
+
+- Does libghostty-vt, through Zig's standard library, stay within Windows 7 APIs?
+- Are unfrozen console reads safe on Windows 7 if every region is clamped to the buffer size?
+- Does the hook DLL coexist with common antivirus on a stock Windows 7 SP1 machine?
+
+## Known limits on Windows 7
+
+- Native programs that use the Console API are limited to 16 colours and the API's mouse support.
+  Only programs that emit VT get the full experience.
+- Each tab needs its own translator process or hidden console.
+- The scraper path still polls. Only the hooks turn polling into push.
+- SSH sessions and Cygwin-pty sessions get the full libghostty-vt experience regardless.
+
+## References
+
+- [microsoft/terminal](https://github.com/microsoft/terminal): `src/winconpty`, `src/host`, and
+  `dep/Console`
+- [winpty](https://github.com/rprichard/winpty): `src/agent`
+- [ConEmuHk](https://conemu.github.io/en/ConEmuHk.html)
+- [Ghostty on Windows discussion](https://github.com/ghostty-org/ghostty/discussions/2563)
+- [Paneflow's libghostty-vt integration on Windows](https://paneflow.dev/blog/libghostty-windows)
