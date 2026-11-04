@@ -4,13 +4,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 src=$root/build/ghostty-src
-rm -rf "$src"; mkdir -p "$root/build"
-git -C "$root/vendor/ghostty" worktree prune
-cp -a "$root/vendor/ghostty/." "$src"; rm -rf "$src/.git"
-for p in "$root"/patches/ghostty/*.patch; do
-  [ -e "$p" ] || continue
-  echo "applying $(basename "$p")"; patch -d "$src" -p1 --forward < "$p"
-done
+"$root/scripts/prepare-ghostty-src.sh"
 targets=${TARGETS:-"x86_64-windows.win7-gnu x86-windows.win7-gnu"}
 for t in $targets; do
   echo "=== $t"
