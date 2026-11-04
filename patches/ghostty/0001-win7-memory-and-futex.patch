@@ -1,0 +1,158 @@
+# Win7: replace discard with retained reservations and share the safe futex queue.
+# Static imports only; no runtime API probing.
+
+diff --git a/src/lib/tinyio/windows.zig b/src/lib/tinyio/windows.zig
+index 60a44f0..db13444 100644
+--- a/src/lib/tinyio/windows.zig
++++ b/src/lib/tinyio/windows.zig
+@@ -635,15 +635,11 @@ pub fn futexWaitInner(ptr: *const u32, expected: u32, timeout_ns: ?u64) void {
+     @branchHint(.cold);
+     if (builtin.single_threaded) unreachable; // nobody would ever wake us
+ 
+-    // RtlWaitOnAddress is what kernel32's WaitOnAddress forwards
+-    // to; going through ntdll keeps static consumers off
+-    // synchronization.lib. A negative timeout is relative in
+-    // 100ns units and null waits forever. It returns SUCCESS on a
+-    // wake or when the value already differs and TIMEOUT
+-    // otherwise; either way the caller re-checks its condition.
++    // Zig's patched address wait queue uses Vista-era SRW/CV primitives.
++    // A negative timeout is relative in 100ns units; null waits forever.
+     var interval: windows.LARGE_INTEGER = undefined;
+     const timeout: ?*const windows.LARGE_INTEGER = if (timeout_ns) |ns| t: {
+-        interval = -@as(i64, @intCast(@min(ns / 100, std.math.maxInt(i64))));
++        interval = -@as(i64, @intCast(@min(@max(ns / 100, 1), std.math.maxInt(i64))));
+         break :t &interval;
+     } else null;
+     _ = ntdll.RtlWaitOnAddress(ptr, &expected, @sizeOf(u32), timeout);
+@@ -653,6 +649,7 @@ pub fn futexWake(userdata: ?*anyopaque, ptr: *const u32, max_waiters: u32) void
+     @branchHint(.cold);
+     _ = userdata;
+     if (builtin.single_threaded) return; // nothing to wake up
++    if (max_waiters == 0) return;
+     if (max_waiters > 1) ntdll.RtlWakeAddressAll(ptr) else ntdll.RtlWakeAddressSingle(ptr);
+ }
+ 
+diff --git a/src/os/windows.zig b/src/os/windows.zig
+index cacac09..189290e 100644
+--- a/src/os/windows.zig
++++ b/src/os/windows.zig
+@@ -239,11 +239,6 @@ pub const exp = struct {
+             dwSize: SIZE_T,
+             dwFreeType: DWORD,
+         ) callconv(.winapi) BOOL;
+-        /// https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-discardvirtualmemory
+-        pub extern "kernel32" fn DiscardVirtualMemory(
+-            VirtualAddress: PVOID,
+-            Size: SIZE_T,
+-        ) callconv(.winapi) DWORD;
+         pub extern "kernel32" fn WaitForSingleObject(
+             hHandle: HANDLE,
+             dwMilliseconds: DWORD,
+@@ -345,17 +340,10 @@ pub const exp = struct {
+             Buffer: [*]u16,
+             ShortName: ?*[*:0]const u16,
+         ) callconv(.winapi) ULONG;
+-        /// The futex primitives that kernel32's WaitOnAddress and
+-        /// WakeByAddress* forward to. Timeout is a relative (negative)
+-        /// interval in 100ns units, null to wait forever.
+-        pub extern "ntdll" fn RtlWaitOnAddress(
+-            Address: *const anyopaque,
+-            CompareAddress: *const anyopaque,
+-            AddressSize: SIZE_T,
+-            Timeout: ?*const LARGE_INTEGER,
+-        ) callconv(.winapi) NTSTATUS;
+-        pub extern "ntdll" fn RtlWakeAddressSingle(Address: *const anyopaque) callconv(.winapi) void;
+-        pub extern "ntdll" fn RtlWakeAddressAll(Address: *const anyopaque) callconv(.winapi) void;
++        // Share Zig's Win7-safe address wait queue with std consumers.
++        pub const RtlWaitOnAddress = std.os.windows.ntdll.RtlWaitOnAddress;
++        pub const RtlWakeAddressSingle = std.os.windows.ntdll.RtlWakeAddressSingle;
++        pub const RtlWakeAddressAll = std.os.windows.ntdll.RtlWakeAddressAll;
+     };
+ };
+ 
+diff --git a/src/terminal/mem.zig b/src/terminal/mem.zig
+index 01a6d7a..0284662 100644
+--- a/src/terminal/mem.zig
++++ b/src/terminal/mem.zig
+@@ -33,8 +33,11 @@
+ //! against the process's memory limits. This is why `recommit` never has to
+ //! acquire anything and cannot fail. Most platforms get there by asking the
+ //! kernel to drop the pages in place. FreeBSD has no such request, so it maps
+-//! fresh memory over the same range instead. That reaches the same state by
+-//! the time `decommit` returns.
++//! fresh memory over the same range instead. Windows zero mode decommits
++//! and immediately recommits the retained reservation, also reaching that
++//! state before returning. Unlike a discard, this briefly releases commit
++//! charge: if recommit fails under memory pressure, the process must abort
++//! because this API cannot return an inaccessible mapping.
+ const std = @import("std");
+ const builtin = @import("builtin");
+ const assert = @import("../quirks.zig").inlineAssert;
+@@ -96,11 +99,9 @@ pub inline fn canReclaim(comptime mode: DecommitMode) bool {
+             // dependency to libghostty-vt.
+             if (builtin.target.os.tag.isDarwin()) break :supported true;
+ 
+-            // Windows provides DiscardVirtualMemory, which releases the
+-            // physical pages behind a committed range while keeping it
+-            // committed, so nothing has to be committed again before reuse.
+-            // Page memory is already a VirtualAlloc region (see page.zig)
+-            // and kernel32 is linked by every Windows build.
++            // Windows supports retained reservations through VirtualAlloc.
++            // Zero mode decommits and immediately recommits; strict mode uses
++            // MEM_RESET, retaining commitment while pages become reclaimable.
+             if (builtin.target.os.tag == .windows) break :supported true;
+ 
+             // FreeBSD maps fresh memory over the range (see decommitFreeBSD).
+@@ -211,28 +212,33 @@ pub fn decommit(
+         }
+     }
+ 
+-    // DiscardVirtualMemory releases the physical pages behind the range but
+-    // leaves it committed, so the commit charge stays with the process and a
+-    // later access finds a zero page or the old contents instead of faulting.
+-    // Zero mode clears its dirty prefix first, as on Darwin: the bytes read
+-    // as zero afterward whether or not the discard took. Strict mode skips
+-    // that write because its caller replaces the entire mapping after
+-    // recommit. The call reports failure through its return value rather
+-    // than the thread's last error.
++    // Win7 lacks DiscardVirtualMemory. MEM_RESET is sufficient for strict
++    // mode (contents are disposable), but does not guarantee zero reads.
++    // Zero mode must decommit and immediately recommit the retained reservation.
+     if (comptime builtin.target.os.tag == .windows) {
+-        if (comptime mode == .zero) @memset(memory[0..dirty_len], 0);
+-
+-        const rc = windows.exp.kernel32.DiscardVirtualMemory(
++        if (comptime mode == .zero) {
++            // MEM_DECOMMIT retains the reservation and its address.
++            if (windows.exp.kernel32.VirtualFree(memory.ptr, memory.len, 0x4000).toBool()) {
++                // After decommit there are no contents to fall back to, and
++                // this API cannot return an inaccessible mapping. Recommit
++                // can fail under memory pressure after releasing commit charge.
++                _ = windows.exp.kernel32.VirtualAlloc(
++                    memory.ptr,
++                    memory.len,
++                    windows.MEM_COMMIT,
++                    windows.PAGE_READWRITE,
++                ) orelse @panic("terminal memory recommit failed");
++                return true;
++            }
++            @memset(memory[0..dirty_len], 0);
++            return false;
++        }
++        return windows.exp.kernel32.VirtualAlloc(
+             memory.ptr,
+             memory.len,
+-        );
+-        if (rc == windows.ERROR_SUCCESS) return true;
+-
+-        // Zero mode has already cleared its bytes and strict callers must
+-        // leave the still-resident mapping alone, so there is nothing more
+-        // to do for either mode.
+-        log.warn("DiscardVirtualMemory failed err={d}", .{rc});
+-        return false;
++            0x80000, // MEM_RESET
++            windows.PAGE_READWRITE,
++        ) != null;
+     }
+ 
+     // FreeBSD's madvise cannot release pages right away, so map fresh memory
