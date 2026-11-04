@@ -11,7 +11,9 @@ import subprocess, sys, re
 
 # Known absent on Windows 7 SP1 (introduced in Windows 8 or later).
 DENY = {
-    "ntdll.dll": {"RtlWaitOnAddress", "RtlWakeAddressAll", "RtlWakeAddressSingle"},
+    "ntdll.dll": {"RtlWaitOnAddress", "RtlWakeAddressAll", "RtlWakeAddressSingle",
+                  "NtWaitForAlertByThreadId", "NtAlertThreadByThreadId",
+                  "NtAlertMultipleThreadByThreadId"},
     "kernel32.dll": {
         "WaitOnAddress", "WakeByAddressAll", "WakeByAddressSingle",
         "DiscardVirtualMemory", "OfferVirtualMemory", "ReclaimVirtualMemory",

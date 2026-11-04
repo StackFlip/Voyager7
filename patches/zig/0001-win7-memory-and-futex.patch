@@ -1,0 +1,97 @@
+# Win7: implement address waits with Vista SRW locks and per-waiter condition variables.
+# Static imports only; no runtime API probing.
+
+diff --git a/lib/std/os/windows/ntdll.zig b/lib/std/os/windows/ntdll.zig
+index cef623c..e163067 100644
+--- a/lib/std/os/windows/ntdll.zig
++++ b/lib/std/os/windows/ntdll.zig
+@@ -743,17 +743,78 @@ pub extern "ntdll" fn RtlReleaseSRWLockExclusive(
+     SRWLock: *SRWLOCK,
+ ) callconv(.winapi) void;
+ 
+-pub extern "ntdll" fn RtlWakeAddressAll(
+-    Address: ?*const anyopaque,
+-) callconv(.winapi) void;
+-pub extern "ntdll" fn RtlWakeAddressSingle(
+-    Address: ?*const anyopaque,
+-) callconv(.winapi) void;
+-pub extern "ntdll" fn RtlWaitOnAddress(
+-    Address: ?*const anyopaque,
+-    CompareAddress: ?*const anyopaque,
+-    AddressSize: SIZE_T,
+-    Timeout: ?*const LARGE_INTEGER,
++// Voyager7: Windows 7 has SRW locks and condition variables, but lacks
++// RtlWaitOnAddress. A stack waiter per address avoids hash collisions and
++// allocation, and the lock closes the compare/enqueue versus wake race.
++const AddressWaiter = struct {
++    address: ?*const anyopaque,
++    cv: CONDITION_VARIABLE = .{},
++    next: ?*AddressWaiter,
++    signaled: bool = false,
++};
++var address_lock: SRWLOCK = .{};
++var address_waiters: ?*AddressWaiter = null;
++
++pub fn RtlWakeAddressAll(address: ?*const anyopaque) void {
++    wakeAddress(address, true);
++}
++pub fn RtlWakeAddressSingle(address: ?*const anyopaque) void {
++    wakeAddress(address, false);
++}
++fn wakeAddress(address: ?*const anyopaque, all: bool) void {
++    RtlAcquireSRWLockExclusive(&address_lock);
++    defer RtlReleaseSRWLockExclusive(&address_lock);
++    var cursor = address_waiters;
++    while (cursor) |waiter| : (cursor = waiter.next) {
++        if (waiter.address != address or waiter.signaled) continue;
++        waiter.signaled = true;
++        RtlWakeConditionVariable(&waiter.cv);
++        if (!all) break;
++    }
++}
++pub fn RtlWaitOnAddress(
++    address: ?*const anyopaque,
++    compare: ?*const anyopaque,
++    size: SIZE_T,
++    timeout: ?*const LARGE_INTEGER,
++) NTSTATUS {
++    RtlAcquireSRWLockExclusive(&address_lock);
++    defer RtlReleaseSRWLockExclusive(&address_lock);
++    // The address is naturally aligned, as required by WaitOnAddress.
++    const equal = switch (size) {
++        1 => @atomicLoad(u8, @as(*const u8, @ptrCast(address.?)), .seq_cst) == @as(*const u8, @ptrCast(compare.?)).*,
++        2 => @atomicLoad(u16, @as(*const u16, @ptrCast(@alignCast(address.?))), .seq_cst) == @as(*align(1) const u16, @ptrCast(compare.?)).*,
++        4 => @atomicLoad(u32, @as(*const u32, @ptrCast(@alignCast(address.?))), .seq_cst) == @as(*align(1) const u32, @ptrCast(compare.?)).*,
++        8 => if (@sizeOf(usize) == 8)
++            @atomicLoad(u64, @as(*const u64, @ptrCast(@alignCast(address.?))), .seq_cst) == @as(*align(1) const u64, @ptrCast(compare.?)).*
++        else equal: {
++            // Zig's baseline x86 target cannot atomically load u64. A torn
++            // comparison may return spuriously. If it instead matches during
++            // a concurrent store, that store's wake must acquire address_lock
++            // after we enqueue, so it cannot be lost.
++            const words: *const [2]u32 = @ptrCast(@alignCast(address.?));
++            const expected: *align(1) const [2]u32 = @ptrCast(compare.?);
++            break :equal @atomicLoad(u32, &words[0], .seq_cst) == expected[0] and
++                @atomicLoad(u32, &words[1], .seq_cst) == expected[1];
++        },
++        else => return .INVALID_PARAMETER,
++    };
++    if (!equal) return .SUCCESS;
++    var waiter: AddressWaiter = .{ .address = address, .next = address_waiters };
++    address_waiters = &waiter;
++    // Native NT timeout units preserve relative and absolute deadlines without
++    // rounding to milliseconds. Spurious wakeups are allowed by the API.
++    const status = RtlSleepConditionVariableSRW(&waiter.cv, &address_lock, timeout, 0);
++    var link = &address_waiters;
++    while (link.* != &waiter) link = &link.*.?.next;
++    link.* = waiter.next;
++    return status;
++}
++extern "ntdll" fn RtlSleepConditionVariableSRW(
++    cv: *CONDITION_VARIABLE,
++    lock: *SRWLOCK,
++    timeout: ?*const LARGE_INTEGER,
++    flags: ULONG,
+ ) callconv(.winapi) NTSTATUS;
+ 
+ pub extern "ntdll" fn RtlWakeConditionVariable(
