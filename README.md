@@ -3,7 +3,8 @@
 A modern terminal emulator for Windows 7 and later, built on
 [libghostty-vt](https://github.com/ghostty-org/ghostty).
 
-> **Status:** pre-alpha. Nothing is built yet. This README records the goal and the design
+> **Status:** pre-alpha. libghostty-vt builds for Windows 7 and passes its test corpus there
+> (see [docs/test-results.md](docs/test-results.md)); no terminal yet. This README records the goal and the design
 > decisions made so far.
 
 ## Goal
@@ -71,8 +72,23 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 
 ## Roadmap
 
-1. **libghostty-vt on Windows 7.** Build it for a `win7` target, link it into a C test harness,
-   and feed it a VT corpus. Nobody has verified the engine on Windows 7 yet.
+1. **libghostty-vt on Windows 7.** ✅ Done 2026-11-04. Builds for `x86_64-windows.win7-gnu` and
+   `x86-windows.win7-gnu` with the patches in `patches/`, and the C harness passes all 27 corpus
+   cases on a real Windows 7 SP1 VM, matching Linux byte for byte. See
+   [docs/test-results.md](docs/test-results.md).
+
+   **Next up (test queue, before step 2):**
+   - [ ] **Wait/wake stress test on the VM.** Many threads hammering the SRW-lock and
+     condition-variable replacement for `RtlWaitOnAddress` (`patches/zig/0001-*`,
+     `src/lib/tinyio/windows.zig`): wake-one versus wake-all counts, timeouts (relative and
+     absolute), no lost wakeups, and a waiter freed while another thread wakes it. Run x64 and x86.
+   - [ ] **Memory reset under pressure.** Exercise the `DiscardVirtualMemory` replacement in
+     `src/terminal/mem.zig`: memory released with `MEM_RESET` stays usable afterwards, the
+     zero-required path really reads back zero after decommit and recommit, and the behavior on
+     recommit failure (currently an abort on out-of-memory) is what we want.
+   - [ ] **Scrollback and inactive-screen coverage.** The corpus only compares the visible
+     screen and its metadata. Extend the dump to scrollback, the inactive screen, and the saved
+     cursor.
 2. **Renderer.** Build the Win32, D3D11, and DirectWrite loop and drive it from a file of VT
    bytes, with no pty yet.
 3. **Scraper backend.** Fork the winpty agent (MIT). Add an adaptive poll interval in place of
@@ -86,7 +102,8 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 
 ## Open questions
 
-- Does libghostty-vt, through Zig's standard library, stay within Windows 7 APIs?
+- ~~Does libghostty-vt, through Zig's standard library, stay within Windows 7 APIs?~~ Not as shipped
+  (it needs Win8 wait/wake and `DiscardVirtualMemory`); yes with `patches/`. Verified 2026-11-04.
 - Are unfrozen console reads safe on Windows 7 if every region is clamped to the buffer size?
 - Does the hook DLL coexist with common antivirus on a stock Windows 7 SP1 machine?
 
