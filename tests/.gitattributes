@@ -1,0 +1,4 @@
+corpus/*.vt binary
+corpus/expected/*.txt text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
