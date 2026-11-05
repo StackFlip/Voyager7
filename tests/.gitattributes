@@ -2,5 +2,5 @@ corpus/*.vt binary
 corpus/expected/*.txt text eol=lf
 *.sh text eol=lf
 *.bat text eol=crlf
-# Bash must also be able to parse this cmd.exe/Bash polyglot.
-rendering-demo.bat text eol=lf
+# This UTF-8 demo needs CRLF in native Win7 cmd. Bash normalizes CRLF on entry.
+rendering-demo.bat text eol=crlf

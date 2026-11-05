@@ -1,7 +1,9 @@
+:; _v7_demo=$(<"$0"); _v7_demo=${_v7_demo#*$'\n'}; exec "$BASH" -c "${_v7_demo//$'\r'/}" "$0" "$@" #
 : <<'__VOYAGER7_BATCH__'
 @echo off
-setlocal DisableDelayedExpansion
-rem One file for cmd.exe and Bash. Save as UTF-8 without BOM, with LF endings.
+setlocal EnableExtensions DisableDelayedExpansion
+rem One file for cmd.exe and Bash. Save as UTF-8 without BOM, with CRLF endings.
+rem Bash's first-line wrapper normalizes CRLF before parsing the remaining script.
 rem RENDERING_ESC contains a literal ASCII escape byte (0x1B).
 rem Usage: rendering-demo.bat [--no-pause]
 for /f "tokens=2 delims=:" %%C in ('chcp') do set "RENDERING_CODEPAGE=%%C"
@@ -53,7 +55,7 @@ endlocal
 exit /b 0
 __VOYAGER7_BATCH__
 
-# Bash skips the batch section above. The displayed cases match cosmic-term.
+# Bash normalizes CRLF and skips the batch section. The displayed cases match cosmic-term.
 # Usage: bash tests/rendering-demo.bat [--no-pause]
 printf '\033[2J\033[H'
 printf '%s\n' \

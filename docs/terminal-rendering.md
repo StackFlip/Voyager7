@@ -181,7 +181,11 @@ Voyager7's reusable visual input is
 [`tests/rendering-demo.bat`](../tests/rendering-demo.bat), a cmd.exe/Bash polyglot
 ported from `cosmic-term/tests/rendering-demo.sh`. See the
 [demo instructions](../tests/README.md#visual-rendering-demo) for running it or
-capturing its output. Focused commands in the COSMIC checkouts are:
+capturing its output. Keep its Windows source in CRLF form: the UTF-8/LF version
+passed redirected-output checks but made a native Windows 7 console misparse
+commands and exit. The Bash entry wrapper normalizes CRLF before parsing. Check
+interactive console input as well as captured output when changing this fixture.
+Focused commands in the COSMIC checkouts are:
 
 ```sh
 # In the cosmic-term checkout:
