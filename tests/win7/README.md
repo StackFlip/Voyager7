@@ -32,21 +32,14 @@ an unpark token until consumed. Handles and slots live until process exit
 backport**: no resources are reclaimed on thread exit. The runner, test bodies,
 assertions and `std.testing.io` remain upstream. The existing patched address
 wait queue is unchanged; the independent runtime probe uses the original Nix
-library without this shim. The test-only x86 patch `0003-*` skips a 16 GiB
-layout assertion that cannot fit in 32-bit usize and scales the hyperlink test
-fixture to the architecture-dependent hint size.
+library without this shim.
 
 After the static import check, a tiny export probe queries every imported
 symbol on the VM before any test executable is launched. This catches gaps in
 the static denylist without asking the loader to start an incompatible test.
 
-On x86, the stock test-server protocol supplies test metadata and executes
-each compiled test by index. One named test, `Page.layout can take a maxed
-capacity`, is skipped because its layout cannot fit in 32-bit usize (a limit
-upstream explicitly documents). A test panic is recorded as a failure and the remaining tests run in a fresh
-stock-runner process (up to eight crashes); no crash is changed into a skip.
-Raw protocol requests, responses, names and diagnostics are retained; missing results, errors and leaks fail the run. This
-keeps every remaining original test function and its standard test setup.
+Voyager7 is x64-only (decided 2026-11-05). The 2026-11-05 run also covered x86;
+its results and the removed x86 helpers are in `REPORT.md` and git history.
 The two suite processes run together; memory-pressure probes run alone.
 
 Only `C:\v7work\runtime` is used. The runner supplies Ghostty's snapshot
@@ -74,13 +67,13 @@ adapters changes the wait/wake functions being measured.
   and hiding a lost wake.
 - The actual TinyIo Windows wrapper also gets zero-limit wake calls while
   waiters are queued and a one-nanosecond timeout to exercise sub-100ns rounding.
-- Changed-value returns, including a high-word-only u64 mismatch on x86;
+- Changed-value returns, including a high-word-only u64 mismatch;
   relative and absolute 5/250 ms deadlines for each width. Elapsed bounds allow
   20 ms early clock quantization and 400 ms late scheduler slop.
 - 32 producer/consumer pairs choosing among 512 address words from seeded
   pseudorandom per-pair pools, with random
   delays, timeout/wake races, and single/all wakes. All four compare widths run concurrently, including split-word stores racing
-  8-byte compares on x86. A release toggle and acknowledgment prevent ABA on
+  8-byte compares. A release toggle and acknowledgment prevent ABA on
   the small widths. Each publication must be
   acknowledged exactly once and in order. Some acknowledgement waits are
   infinite so timeout retries cannot mask lost wakes. Timed waits repeatedly
@@ -92,14 +85,13 @@ adapters changes the wait/wake functions being measured.
 - A watchdog exits the process if progress stalls for 20 seconds, including
   while joining stuck threads. It is a runtime liveness check, not a memory
   sanitizer; passing cannot prove absence of every possible stack lifetime bug.
-- 1,600 ranges per architecture, both reset modes, page counts 1/2/3/15/16/17/
+- 1,600 ranges, both reset modes, page counts 1/2/3/15/16/17/
   64/255 and page offsets 0..16. These include addresses not aligned to 64 KiB
   allocation granularity. Every zero byte is checked, strict-mode bytes are
   read and rewritten, and adjacent sentinel bytes must remain unchanged.
   These are ordinary 4 KiB pages and varying range sizes, not Windows large
   pages. A background thread touches and retains pressure allocations until
-  the memory probe completes. x64 requests 65% of freshly measured free RAM;
-  x86 caps that at 1,200 MiB to leave process address space available. Actual
+  the memory probe completes. The probe requests 65% of freshly measured free RAM. Actual
   allocation is printed, and pressure blocks are released before exit.
 
 The zero-required path's recommit abort is not deliberately forced: it would

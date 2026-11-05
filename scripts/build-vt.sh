@@ -5,7 +5,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 src=$root/build/ghostty-src
 "$root/scripts/prepare-ghostty-src.sh"
-targets=${TARGETS:-"x86_64-windows.win7-gnu x86-windows.win7-gnu"}
+targets=${TARGETS:-"x86_64-windows.win7-gnu"}
 for t in $targets; do
   echo "=== $t"
   (cd "$src" && zig build -Demit-lib-vt=true -Doptimize=${OPTIMIZE:-ReleaseFast} -Dtarget="$t" --prefix "$root/build/out/$t")

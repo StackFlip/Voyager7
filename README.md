@@ -9,7 +9,7 @@ A modern terminal emulator for Windows 7 and later, built on
 
 ## Goal
 
-- Runs on **Windows 7 SP1** (x64 and x86) without VxKex, Cygwin, or any system-wide shim.
+- Runs on **64-bit Windows 7 SP1** (x64 only) without VxKex, Cygwin, or any system-wide shim.
 - Uses **libghostty-vt** as its VT engine.
 - Is noticeably better than ConEmu on Windows 7: faster rendering, modern VT handling, and less
   fragile console interception.
@@ -68,41 +68,37 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 | Do not write a kernel driver | No Windows 7 process would ever call it. Intercepting ALPC means kernel hooking, and new Windows 7 x64 kernel drivers can no longer be signed in an acceptable way. |
 | Do not depend on VxKex | VxKex lets unmodified Windows 10 binaries run on Windows 7. We control our own binary, so we target a Windows 7 floor and late-bind newer APIs. |
 | Do not build on Cygwin | Cygwin's last Windows 7 release is 3.4.10, and native programs would still need a translator. |
+| x64 only, no 32-bit build | 32-bit builds hit upstream layout and overflow limits in libghostty-vt (an overflow in the snapshot decoder, and tests that assume 64-bit sizes). 32-bit Windows 7 is out of scope. Decided 2026-11-05. |
 | Use in-process hooks with a scraper fallback | Hooking is the only Windows 7 design whose ceiling is not Windows 7's conhost. The scraper catches anything the hooks miss. |
 
 ## Roadmap
 
-1. **libghostty-vt on Windows 7.** ✅ Done 2026-11-04. Builds for `x86_64-windows.win7-gnu` and
-   `x86-windows.win7-gnu` with the patches in `patches/`, and the C harness passes all 27 corpus
-   cases on a real Windows 7 SP1 VM, matching Linux byte for byte. See
+1. **libghostty-vt on Windows 7.** ✅ Done 2026-11-04. Builds for `x86_64-windows.win7-gnu` with
+   the patches in `patches/`, and the C harness passes the corpus on a real Windows 7 SP1 VM,
+   matching Linux byte for byte. See
    [docs/test-results.md](docs/test-results.md).
 
    **Next up (test queue, before step 2):**
    - [x] **Wait/wake stress test on the VM.** Many threads hammering the SRW-lock and
      condition-variable replacement for `RtlWaitOnAddress` (`patches/zig/0001-*`,
      `src/lib/tinyio/windows.zig`): wake-one versus wake-all counts, timeouts (relative and
-     absolute), no lost wakeups, and a waiter freed while another thread wakes it. Run x64 and x86.
+     absolute), no lost wakeups, and a waiter freed while another thread wakes it.
    - [x] **Memory reset under pressure.** Exercise the `DiscardVirtualMemory` replacement in
      `src/terminal/mem.zig`: memory released with `MEM_RESET` stays usable afterwards, the
      zero-required path really reads back zero after decommit and recommit, and the documented
      abort on recommit failure (forced out-of-memory remains unverified).
    - [x] **Scrollback and inactive-screen coverage.** Done 2026-11-05 (`VT-HARNESS 2`, 40
-     cases, passing on Win7 x64 and x86). The dump now covers scrollback. libghostty-vt's public
+     cases, passing on Win7). The dump now covers scrollback. libghostty-vt's public
      C API has no getters for the inactive screen or the saved cursor, so the dump marks them
      `unavailable public-api`; those are covered indirectly by restore cases such as 1049 and
      DECRC.
 
-   Verified 2026-11-05: both runtime probes pass on x64 and x86. Ghostty's full lib-vt suite
-   passes on Win7 x64 (7,119 passed, 0 failed). On Win7 x86 it has 24 failures: 22 are test
-   expectations that assume 64-bit sizes, and 2 are an upstream bug, listed below. See
-   [the runtime report](tests/win7/REPORT.md).
+   Verified 2026-11-05: both runtime probes pass, and Ghostty's full lib-vt suite passes on
+   Win7 x64 (7,119 passed, 70 skipped, 0 failed). See [the runtime report](tests/win7/REPORT.md).
+   An x86 run found 24 failures, including an upstream 32-bit overflow in the snapshot decoder.
+   That run led to the x64-only decision.
 
    **Still open:**
-   - [ ] **Upstream x86 snapshot-decoder overflow.** `Header.pageCapacity` calls
-     `TerminalPage.layout(cap)` before checking against `max_page_size`, so a hostile capacity
-     overflows 32-bit arithmetic: a panic in safe builds, undefined behavior in ReleaseFast.
-     This only matters if Voyager7 decodes snapshots from untrusted input. Report it upstream,
-     or carry a checked-size patch in `patches/ghostty/`.
    - [ ] **Recommit failure under forced commit exhaustion** (fault injection) is not tested.
 2. **Renderer.** Build the Win32, D3D11, and DirectWrite loop and drive it from a file of VT
    bytes, with no pty yet.

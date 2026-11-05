@@ -1,5 +1,9 @@
 # Windows 7 runtime validation — 2026-11-05
 
+> **Note (2026-11-05, later):** Voyager7 is now x64-only. The x86 results below are kept as
+> a historical record. The x86-only helpers (`zig_protocol.py`, `audit-goldens.py`, and
+> `patches/ghostty/0003-*`) were removed; they are in git history at `eb1d291`.
+
 **The wait/wake and memory-reset probes pass on x64 and x86.** No defect was
 found in the existing Win7 replacement patches, and neither patch was changed.
 The full Ghostty suite passes on x64. On x86 it exposes architecture-dependent

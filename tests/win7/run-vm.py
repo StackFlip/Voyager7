@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
-from zig_protocol import run_suite
 
 root = pathlib.Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('vm', root / 'scripts/win7vm.py')
@@ -22,14 +21,14 @@ results.mkdir(parents=True, exist_ok=True)
 # Generate export probes from the actual six completed artifacts.
 subprocess.run(['bash', str(root / 'tests/win7/build-import-probes.sh')], cwd=root, check=True)
 # Recheck at the execution boundary, including when this helper is run directly.
-for arch in ('x64', 'x86'):
+for arch in ('x64',):
     for name in ('ghostty-vt-test.exe', 'ghostty-vt-c-test.exe', 'runtime.exe', 'import-probe.exe'):
         binary = root / 'build/win7' / arch / 'bin' / name
         if not binary.is_file():
             raise SystemExit(f'Missing executable: {binary}')
         subprocess.run([sys.executable, str(root / 'scripts/check-win7-imports.py'), str(binary)], check=True)
 manifest = {}
-for arch in ('x64', 'x86'):
+for arch in ('x64',):
     for binary in sorted((root / 'build/win7' / arch / 'bin').glob('*.exe')):
         with binary.open('rb') as stream:
             digest = hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -56,28 +55,21 @@ def run_test(arch, kind, exe):
         raise SystemExit('WMIC failed: ' + out + err)
     (results / f'{arch}-{kind}-ram.txt').write_text(out + err)
     free_kb = int(re.search(r'FreePhysicalMemory=(\d+)', out)[1])
-    # 65% leaves margin below the requested 70%; x86 needs address space
-    # for the runtime, stacks and probe mappings as well as pressure.
+    # 65% leaves margin below the requested 70% cap on background memory pressure.
     mb = free_kb * 65 // 100 // 1024
-    if arch == 'x86':
-        mb = min(mb, 1200)
     args = f' {seconds} {mb}' if kind == 'runtime' else ''
     logfile = remote + f'\\{arch}-{kind}.log'
     print(f'RUN {arch} {kind} seconds={seconds} pressure_mb={mb if kind == "runtime" else 0}', flush=True)
     started = time.monotonic()
-    if arch == 'x86' and kind != 'runtime':
-        log, rc = run_suite(vm, remote + '\\' + arch + '\\' + exe, remote, f'{arch}-{kind}', results)
-        (results / f'{arch}-{kind}.log').write_text(log)
-    else:
-        rc, out, err = vm.run(f'cd /d {remote} && {arch}\\{exe}{args} > {logfile} 2>&1', max(3600 if kind != 'runtime' else 900, seconds + 300))
-        vm.pull(logfile, str(results / f'{arch}-{kind}.log'))
+    rc, out, err = vm.run(f'cd /d {remote} && {arch}\\{exe}{args} > {logfile} 2>&1', max(3600 if kind != 'runtime' else 900, seconds + 300))
+    vm.pull(logfile, str(results / f'{arch}-{kind}.log'))
     duration = time.monotonic() - started
     log = (results / f'{arch}-{kind}.log').read_text(errors='replace')
     lines = [line for line in log.splitlines() if re.search(r'passed|skipped|failed|FAIL|CRASH|PASS|pressure', line)]
     text = f'{arch} {kind} exit={rc} duration_s={duration:.3f}\n' + '\n'.join(lines)
     return text, rc
 
-for arch in ('x64', 'x86'):
+for arch in ('x64',):
     vm.run(f'if not exist {remote}\\{arch}\\ mkdir {remote}\\{arch}')
     probe = root / 'build/win7' / arch / 'bin/import-probe.exe'
     vm.push(str(probe), remote + '\\' + arch + '\\import-probe.exe')

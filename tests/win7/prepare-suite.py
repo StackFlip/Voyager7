@@ -17,6 +17,7 @@ lib = root / 'build/win7/test-zig-lib'
 zig = pathlib.Path(shutil.which('zig')).resolve()
 original_lib = zig.parent.parent / 'lib'
 if not lib.exists():
+    lib.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(['cp', '-as', str(original_lib), str(lib)], check=True)
 for name in ('std/testing.zig', 'std/os/windows/ntdll.zig'):
     target = lib / name

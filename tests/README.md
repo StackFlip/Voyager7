@@ -10,7 +10,7 @@ nix develop -c bash tests/run-corpus.sh
 ```
 
 Outputs are `build/harness/native/bin/vt_harness` and
-`build/harness/{x86_64,x86}-windows.win7-gnu/bin/vt_harness.exe`.
+`build/harness/x86_64-windows.win7-gnu/bin/vt_harness.exe` (Voyager7 is x64-only).
 The build script copies the pinned vendored source to `build/ghostty-src` and
 applies the repository library patches there. It leaves the submodule untouched.
 The compiler comes from the existing dev shell, including its Zig patches.

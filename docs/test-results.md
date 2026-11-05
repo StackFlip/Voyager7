@@ -1,5 +1,19 @@
 # Test results
 
+## 2026-11-05: x64-only rerun
+
+Voyager7 is now x64-only. This rerun is against the build with all x86 targets, helpers and
+32-bit goldens removed, and with the 32-bit test patch dropped.
+
+- **Import check:** OK for `ghostty-vt.dll`, `vt_harness.exe`, and every test exe.
+- **Corpus:** Linux 40/40. Win7 x64 40/40.
+- **Ghostty lib-vt suite, Win7 x64:** 3,316 + 3,803 passed, 35 + 35 skipped, 0 failed (7,119
+  passed in total).
+- **Wait/wake stress:** 60 s with 64 threads, 512 addresses and 1/2/4/8-byte widths:
+  4,237,592 handshakes, all passing.
+- **Memory reset:** 1,600 ranges in both modes, with 3,307 MiB of background pressure, all
+  passing.
+
 ## 2026-11-05: wait/wake stress and memory reset on Windows 7
 
 **Runtime probes pass on x64 and x86; full-suite x86 failures are documented.**
