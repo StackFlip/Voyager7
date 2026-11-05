@@ -33,7 +33,7 @@ and PowerShell do not write bytes. They call the Console API (`SetConsoleCursorP
 `WriteConsoleOutput`, `ReadConsoleInput`) against a cell grid inside `conhost.exe`. Something has
 to translate grid activity into bytes and keystrokes into console input events.
 
-On Windows 10 1809 and later, **ConPTY** is that translator. Windows 7 has no ConPTY and cannot
+On Windows 10 1809 and later, **ConPTY** is that Backend. Windows 7 has no ConPTY and cannot
 get one: ConPTY depends on the `condrv.sys` driver and on kernelbase routing that Windows 7 lacks.
 Voyager7 therefore supplies its own Backends. libghostty-vt sits downstream of the Backend and
 cannot replace it.
@@ -77,7 +77,7 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 | Do not backport ConPTY | It needs `condrv.sys` plus kernelbase routing. The driver is proprietary, and on Windows 7 the console client is hard-wired to ALPC. |
 | Do not write a kernel driver | No Windows 7 process would ever call it. Intercepting ALPC means kernel hooking, and new Windows 7 x64 kernel drivers can no longer be signed in an acceptable way. |
 | Do not depend on VxKex | VxKex lets unmodified Windows 10 binaries run on Windows 7. We control our own binary, so we target a Windows 7 floor and late-bind newer APIs. |
-| Do not build on Cygwin | Cygwin's last Windows 7 release is 3.4.10, and native programs would still need a translator. |
+| Do not build on Cygwin | Cygwin's last Windows 7 release is 3.4.10, and native programs would still need a Backend. |
 | x64 only, no 32-bit build | 32-bit builds hit upstream layout and overflow limits in libghostty-vt (an overflow in the snapshot decoder, and tests that assume 64-bit sizes). 32-bit Windows 7 is out of scope. Decided 2026-11-05. |
 | Use in-process hooks with a scraper fallback | Hooking is the only Windows 7 design whose ceiling is not Windows 7's conhost. The scraper catches anything the hooks miss. |
 | Rust, not Zig or C | Zig is pre-1.0 and breaks each release. Rust is stable, is where cosmic-text and wgpu live, and gives thread safety where the Backend, VT state and Renderer meet. Decided 2026-11-05. |
@@ -153,7 +153,7 @@ drawn on screen, Linux with wgpu, then macOS.
 
 - Native programs that use the Console API are limited to 16 colours and the API's mouse support.
   Only programs that emit VT get the full experience.
-- Each tab needs its own translator process or hidden console.
+- Each Surface needs its own Backend process or hidden console.
 - The scraper path still polls. Only the hooks turn polling into push.
 - SSH sessions and Cygwin-pty sessions get the full libghostty-vt experience regardless.
 
@@ -170,7 +170,7 @@ drawn on screen, Linux with wgpu, then macOS.
 
 ## References
 
-Primary source for the translator layers (the scraper and the hook DLL):
+Primary source for the Windows 7 Backends (the Scraper and the Hook):
 
 - [Microsoft Docs: Console reference](https://learn.microsoft.com/en-us/windows/console/console-reference)
   covers the console functions, structures, and the `CONSOLE_SCREEN_BUFFER_INFOEX` and
