@@ -86,9 +86,11 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
      `src/terminal/mem.zig`: memory released with `MEM_RESET` stays usable afterwards, the
      zero-required path really reads back zero after decommit and recommit, and the behavior on
      recommit failure (currently an abort on out-of-memory) is what we want.
-   - [ ] **Scrollback and inactive-screen coverage.** The corpus only compares the visible
-     screen and its metadata. Extend the dump to scrollback, the inactive screen, and the saved
-     cursor.
+   - [x] **Scrollback and inactive-screen coverage.** Done 2026-11-05 (`VT-HARNESS 2`, 40
+     cases, passing on Win7 x64 and x86). The dump now covers scrollback. libghostty-vt's public
+     C API has no getters for the inactive screen or the saved cursor, so the dump marks them
+     `unavailable public-api`; those are covered indirectly by restore cases such as 1049 and
+     DECRC.
 2. **Renderer.** Build the Win32, D3D11, and DirectWrite loop and drive it from a file of VT
    bytes, with no pty yet.
 3. **Scraper backend.** Our own implementation, written from Microsoft's Console API

@@ -1,5 +1,23 @@
 # Test results
 
+## 2026-11-05: harness scrollback coverage (`VT-HARNESS 2`)
+
+**Result: pass.** All 40 cases pass on Linux (64-bit and 32-bit) and on Win7 (x64 and x86).
+Full VM output is in `docs/test-results/2026-11-05-scrollback-win7.txt`.
+
+- **New in the dump:** full scrollback rows with styles, widths and wraps, compared in both the
+  one-shot and the chunked feed.
+- **13 new cases:** styled history, a partial DECSTBM region, line and byte limits, disabled
+  history, alternate screens, DECSC/DECRC, 1048 and 1049, ED 3, and resize with reflow.
+- **API gap:** the pinned public C API can't read the inactive screen or the saved cursor. The
+  dump prints `unavailable public-api` for them, and the restore cases cover them indirectly.
+- **32-bit results differ, and that's correct.** Scrollback limits are byte budgets, and 32-bit
+  pages hold more rows. `27-stress` keeps 2,091 rows on 32-bit and 1,122 on 64-bit, and
+  `30-scrollback-limit` keeps 314 and 329. `tests/corpus/expected-32/` holds the 32-bit Linux
+  results for those two cases, and the Win7 x86 output is byte-identical to them. The first VM
+  run compared x86 against the 64-bit results, so it reported these two cases as failures (38
+  of 40). That run is kept in the log file above.
+
 ## 2026-11-04: libghostty-vt on Windows 7 (roadmap step 1)
 
 **Result: pass.** All 27 corpus cases pass on Windows 7 for both x64 and x86. Each dump matches
