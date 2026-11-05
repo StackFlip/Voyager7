@@ -48,3 +48,77 @@ nix develop -c bash tests/harness/build.sh       # builds the harness for native
 nix develop -c bash tests/run-corpus.sh          # Linux goldens
 nix develop -c bash scripts/package-win7-test.sh # build/voyager7-win7-test.zip
 # Then on the Windows 7 machine: unzip it and run run-win7.bat.
+```
+
+## 2026-11-05: public-API scrollback corpus coverage
+
+Ghostty remains pinned at `c7f68a7`. The C11 harness now emits `VT-HARNESS 2`,
+appending oldest-first scrollback rows with graphemes, widths, wraps and styles.
+One-shot and seeded chunked feeds must match the entire dump, including history.
+All 27 existing active-screen/metadata dumps are byte-identical to their prior
+goldens after removing the format bump and appended sections. Every golden was
+regenerated with the native ReleaseFast build; all are ASCII with LF endings.
+
+Thirteen new cases (28–40) exercise styled history, partial scroll margins,
+page-granular pruning and disabled history, alternate-screen transitions,
+DECSC/DECRC and 1048/1049 with SGR and origin mode, ED 3, and resize/reflow.
+The styled-history and partial-region cases both retain the same 19 rows;
+partial-region scrolling adds no history. ED 3 and disabled history retain zero.
+The 6,000-line pruning case with a three-line limit retains 329 history rows
+(the public limit is explicitly page-granular). Resize from 40x12 to 23x8 leaves
+73 history rows, including soft wraps. Restore cases recover origin mode,
+position and SGR before printing their marker.
+
+**API limits:** inactive-screen and saved-cursor getters do not exist at this
+revision. Their dump records say `unavailable public-api`. Tracked references
+can retain individual inactive cells, but cannot enumerate arbitrary inactive
+screens. Snapshot APIs preserve state without structured getters for these
+fields. No internal pointers or private snapshot payloads are interpreted.
+Inactive-only/saved-only cases therefore remain coverage gaps; restore/return
+cases test observable effects. See [the dump specification](../tests/README.md).
+
+Linux output:
+
+```text
+Wine used: no (native harness)
+40 cases, 0 failures
+```
+
+Real Windows 7 Ultimate SP1 (6.1.7601), through the QEMU guest agent, output:
+
+```text
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+x64: 40 passed, 0 failed
+x86: 38 passed, 2 failed
+Details in results.txt
+```
+
+The import lines are from the build's checks of each executable before upload.
+The remaining lines are the VM batch runner's output (exit code 1).
+[Full results.txt pulled from the VM](test-results/2026-11-05-scrollback-win7.txt)
+records both x86 failures with `exit=0`: their harness runs succeeded, including
+chunked/one-shot equality, but history differs from the Linux x64 goldens:
+
+| Case | Linux x64 / Win7 x64 history rows | Win7 x86 history rows |
+|---|---:|---:|
+| 27-stress | 1,122 | 2,091 |
+| 30-scrollback-limit | 329 | 314 |
+
+In both cases the entire active-screen and metadata prefix is byte-identical.
+After accounting for history-local row numbering, every row, wrap, grapheme,
+width and style in the common retained suffix also matches. The pruning case's
+first retained line is `limit-5660` on x64 and `limit-5675` on x86. These retention
+extent differences are consistent with the API's page-granular estimates; the
+public API does not expose page geometry to determine the underlying cause.
+The strict comparison deliberately keeps these failures visible rather than
+truncating history or accepting architecture-specific goldens. All other cases
+match the native goldens byte for byte on both Windows architectures.
+
+Reproduction used `tests/harness/build.sh`, `tests/run-corpus.sh`, and
+`scripts/package-win7-test.sh` inside `nix develop`, then
+`scripts/win7vm.py push-dir build/voyager7-win7-test C:\v7work\harness`,
+`exec C:\v7work\harness\run-win7.bat`, and `pull` for the results and mismatches.
+The helper's quoted directory creation did not create missing directories;
+explicit `exec mkdir` commands created only the harness tree before retrying
+`push-dir` (86 files). No reboot or VM configuration changes were needed.

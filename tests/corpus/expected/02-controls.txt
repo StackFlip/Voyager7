@@ -1,4 +1,4 @@
-VT-HARNESS 1
+VT-HARNESS 2
 size 40 12
 screen 0
 cursor 17 2 pending-wrap=0 visible=1
@@ -71,3 +71,6 @@ row 10 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 [
 style 10 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
 row 11 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
 style 11 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+scrollback rows=0
+inactive-screen unavailable public-api
+saved-cursor unavailable public-api

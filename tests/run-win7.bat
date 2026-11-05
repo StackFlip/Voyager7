@@ -2,7 +2,8 @@
 setlocal enabledelayedexpansion
 rem Voyager7 Win7 VM check. Unzip the bundle anywhere and run this file.
 rem Runs the corpus with the x86 harness (and x64 on 64-bit Windows), compares each
-rem dump byte-for-byte with corpus\expected (Linux goldens), writes results.txt.
+rem dump byte-for-byte with corpus\expected (Linux goldens; x86 prefers corpus\expected-32),
+rem writes results.txt.
 cd /d "%~dp0"
 set "RESULTS=%~dp0results.txt"
 ver > "%RESULTS%"
@@ -19,7 +20,9 @@ for %%A in (%ARCHES%) do (
     set "RC=!errorlevel!"
     set "OK=1"
     if not !RC! equ 0 set "OK=0"
-    fc /b "!OUT!\%%~nF.txt" "%~dp0corpus\expected\%%~nF.txt" > nul 2>&1
+    set "EXP=%~dp0corpus\expected\%%~nF.txt"
+    if "%%A"=="x86" if exist "%~dp0corpus\expected-32\%%~nF.txt" set "EXP=%~dp0corpus\expected-32\%%~nF.txt"
+    fc /b "!OUT!\%%~nF.txt" "!EXP!" > nul 2>&1
     if not !errorlevel! equ 0 set "OK=0"
     if !OK! equ 1 (
       set /a PASS+=1 & echo PASS %%A %%~nF>> "%RESULTS%"

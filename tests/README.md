@@ -11,8 +11,8 @@ nix develop -c bash tests/run-corpus.sh
 
 Outputs are `build/harness/native/bin/vt_harness` and
 `build/harness/{x86_64,x86}-windows.win7-gnu/bin/vt_harness.exe`.
-The dependency is the vendored path, following Ghostty's c-vt-static example;
-it does not change the submodule pin or apply repository library patches.
+The build script copies the pinned vendored source to `build/ghostty-src` and
+applies the repository library patches there. It leaves the submodule untouched.
 The compiler comes from the existing dev shell, including its Zig patches.
 Win7 compatibility still depends on the separate library compatibility work;
 cross-compilation alone does not prove the executable loads on Win7.
@@ -39,7 +39,7 @@ have no status result: upstream deliberately absorbs malformed input.
 
 ## Dump format
 
-`VT-HARNESS 1` identifies the format. Coordinates and inclusive style-run ranges
+`VT-HARNESS 2` identifies the format. Coordinates and inclusive style-run ranges
 are zero-based. Each `row` includes its soft-wrap flag, then one `[text]:width`
 token per cell, including empty cells and trailing spaces. Width values are
 0=narrow, 1=wide, 2=wide tail, 3=wide wrap head. Full grapheme clusters are
@@ -52,18 +52,60 @@ resolved explicitly, because the grid style lookup only resolves the style ID.
 Every mode named in the pinned public `modes.h` is queried, including disabled
 modes. Title, cursor style, pending wrap and active screen are included.
 
-The comparison covers the observable active screen and metadata in this dump.
-It does not compare scrollback, inactive screens, saved cursors, parser
-continuations, palette mutation, hyperlinks, or terminal responses. Truncated
-input is fed as-is, with no artificial terminator appended.
+After the active rows, `scrollback rows=N` introduces all retained history,
+oldest first. History uses the same `row` and `style` records, with numbering
+restarting at zero. `SCROLLBACK_ROWS` supplies the count and HISTORY-tagged
+`ghostty_terminal_grid_ref` resolves each cell, including graphemes and styles.
+The complete dump participates in the chunked versus one-shot comparison.
+
+The final records explicitly report API gaps:
+
+```text
+inactive-screen unavailable public-api
+saved-cursor unavailable public-api
+```
+
+At the pinned revision, `terminal_get` has no inactive-screen selector or saved
+cursor getter. The public `screen.h` exposes cell and row values, not a screen
+handle or page iterator. The `c-vt-grid-traverse` example resolves active cells;
+SCREEN and HISTORY point tags extend that lookup to the current screen's history,
+not to the other screen. Tracked references can snapshot previously anchored
+individual cells while their owning screen is inactive, but cannot enumerate an
+arbitrary inactive screen or its pages. Snapshot encode/decode can preserve both
+screens and saved cursors, but exposes no structured getters for these fields;
+this harness does not interpret private snapshot payloads or internal pointers.
+Consequently an alt-active fixture does **not** compare the hidden primary,
+and saved-only fixtures do **not** compare the saved cursor slot. Restore/return
+fixtures compare their observable effects (position, SGR, origin mode and text).
+Full inactive-screen and saved-slot comparison remains an upstream API gap.
+
+Parser continuations, palette mutation, hyperlinks, and terminal responses also
+remain outside this dump. Truncated input is fed as-is, with no artificial
+terminator appended.
+
+Optional `<file>.vt.options` files describe host operations, using one decimal
+`key value` pair per line. `scrollback-max-lines` and `scrollback-max-bytes` set
+public terminal options before either feed; `resize-cols` and `resize-rows`
+(both required together) call `ghostty_terminal_resize` after each complete feed.
+Limits are page-granular estimates, not exact retained-line counts. A zero byte
+limit disables history. Resize reflows the primary when autowrap is enabled.
+The dimensions and resulting rows in the dump are those after resizing. This
+uses the host API because CSI 8 t only requests a resize via a callback.
+Copy sidecars alongside the VT files, including when running on Windows.
 
 ## Corpus and goldens
 
-The 27 files cover plain/wrapped text; CR/LF/BS/TAB; cursor moves; line/display
+The original 27 files cover plain/wrapped text; CR/LF/BS/TAB; cursor moves; line/display
 erasure; scroll margins and scrolling; 16/256/RGB colors; SGR flags; active and
 restored alternate screens; disabled autowrap; line/character edits; OSC 0/2;
 UTF-8, CJK, emoji and combining marks; invalid UTF-8; malformed/truncated CSI
 and OSC; modes; empty input; erased backgrounds; and a 323,088-byte stress stream.
+Cases 28–40 add styled history, history plus a partial DECSTBM region (region
+scrolls must not append history), page-granular line pruning, disabled history,
+primary content left behind an active alternate, DECSC/DECRC with SGR and origin
+mode, 1048 saved/restored, 1049 restored, ED 3, resize/reflow of wrapped history,
+and an alternate retained through mode 47. The saved-only and inactive cases
+record the API limits above; they are inputs for future getter coverage.
 The filenames describe each case. `gen_small.py` and `gen_stress.py` regenerate
 exact fixture bytes using only Python's standard library:
 
@@ -106,4 +148,5 @@ if any harness invocation fails. Copy the output directory back to Linux:
 diff -ru tests/corpus/expected /path/to/copied/output
 ```
 
-Actual Win7 execution is deferred until the library's Win8+ imports are fixed.
+The patched build and packaged runner have been verified on the real Win7 VM;
+see `docs/test-results.md` and the scrollback results recorded with this change.

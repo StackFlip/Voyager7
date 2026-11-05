@@ -31,6 +31,39 @@ fixtures = {
     '25-empty': b'',
     '26-erase-background': E+b'[41m'+E+b'[2J'+E+b'[3;4H'+E+b'[44m'+E+b'[K'+E+b'[5;6H'+E+b'[48;2;1;2;3m'+E+b'[5X'+E+b'[0m',
 }
+# History uses distinct labels/styles so pruning and partial-region leakage show up.
+history = b''.join(E + f'[38;5;{i + 20}mhistory-{i:03d}\r\n'.encode()
+                   for i in range(30)) + E + b'[0m'
+fixtures.update({
+    '28-scrollback-styles': history,
+    '29-scrollback-region': history + E+b'[3;8r'+E+b'[8;1H' +
+        b''.join(f'REGION-{i:02d}\r\n'.encode() for i in range(25)),
+    '30-scrollback-limit': b''.join(f'limit-{i:04d}\r\n'.encode() for i in range(6000)),
+    '31-scrollback-disabled': history,
+    '32-alt-primary-retained': history + E+b'[1;3;31mPRIMARY'+E+b'[?1049h'+
+        E+b'[0;44mALTERNATE'+E+b'[4;7Halt still active',
+    '33-decsc-saved': E+b'[3;10r'+E+b'[?6h'+E+b'[2;7H'+E+b'[1;31;44m'+E+b'7'+
+        E+b'[?6l'+E+b'[0m'+E+b'[9;2Hmutated',
+    '34-decsc-restored': E+b'[3;10r'+E+b'[?6h'+E+b'[2;7H'+E+b'[1;31;44m'+E+b'7'+
+        E+b'[?6l'+E+b'[0m'+E+b'[9;2Hmutated'+E+b'8RESTORED',
+    '35-1048-restored': E+b'[3;10r'+E+b'[?6h'+E+b'[2;7H'+E+b'[3;32m'+E+b'[?1048h'+
+        E+b'[?6l'+E+b'[0m'+E+b'[10;1Hchanged'+E+b'[?1048lRESTORED',
+    '36-1049-restored': history+E+b'[3;10r'+E+b'[?6h'+E+b'[2;7H'+E+b'[1;35m'+
+        E+b'[?1049h'+E+b'[?6l'+E+b'[0;46mALT'+E+b'[?1049lRESTORED',
+    '37-clear-scrollback': history+E+b'[3J',
+    '38-resize-reflow': b''.join(E+b'[32m'+f'wrapped-{i:02d}:'.encode()+
+        b'abcdefghijklmnopqrstuvwxyz0123456789'*2+E+b'[0m\r\n' for i in range(20)),
+    '39-alt-inactive-retained': b'PRIMARY'+E+b'[?47h'+E+b'[1;34mALT RETAINED'+E+b'[?47l',
+    '40-1048-saved': E+b'[3;10r'+E+b'[?6h'+E+b'[2;7H'+E+b'[3;32m'+E+b'[?1048h'+
+        E+b'[?6l'+E+b'[0m'+E+b'[10;1Hchanged',
+})
+fixture_options = {
+    '30-scrollback-limit': 'scrollback-max-lines 3\n',
+    '31-scrollback-disabled': 'scrollback-max-bytes 0\n',
+    '38-resize-reflow': 'resize-cols 23\nresize-rows 8\n',
+}
 if __name__ == '__main__':
     for name, data in fixtures.items():
         Path(__file__).with_name(name + '.vt').write_bytes(data)
+    for name, data in fixture_options.items():
+        Path(__file__).with_name(name + '.vt.options').write_text(data, encoding='ascii')
