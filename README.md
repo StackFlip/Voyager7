@@ -78,19 +78,32 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
    [docs/test-results.md](docs/test-results.md).
 
    **Next up (test queue, before step 2):**
-   - [ ] **Wait/wake stress test on the VM.** Many threads hammering the SRW-lock and
+   - [x] **Wait/wake stress test on the VM.** Many threads hammering the SRW-lock and
      condition-variable replacement for `RtlWaitOnAddress` (`patches/zig/0001-*`,
      `src/lib/tinyio/windows.zig`): wake-one versus wake-all counts, timeouts (relative and
      absolute), no lost wakeups, and a waiter freed while another thread wakes it. Run x64 and x86.
-   - [ ] **Memory reset under pressure.** Exercise the `DiscardVirtualMemory` replacement in
+   - [x] **Memory reset under pressure.** Exercise the `DiscardVirtualMemory` replacement in
      `src/terminal/mem.zig`: memory released with `MEM_RESET` stays usable afterwards, the
-     zero-required path really reads back zero after decommit and recommit, and the behavior on
-     recommit failure (currently an abort on out-of-memory) is what we want.
+     zero-required path really reads back zero after decommit and recommit, and the documented
+     abort on recommit failure (forced out-of-memory remains unverified).
    - [x] **Scrollback and inactive-screen coverage.** Done 2026-11-05 (`VT-HARNESS 2`, 40
      cases, passing on Win7 x64 and x86). The dump now covers scrollback. libghostty-vt's public
      C API has no getters for the inactive screen or the saved cursor, so the dump marks them
      `unavailable public-api`; those are covered indirectly by restore cases such as 1049 and
      DECRC.
+
+   Verified 2026-11-05: both runtime probes pass on x64 and x86. Ghostty's full lib-vt suite
+   passes on Win7 x64 (7,119 passed, 0 failed). On Win7 x86 it has 24 failures: 22 are test
+   expectations that assume 64-bit sizes, and 2 are an upstream bug, listed below. See
+   [the runtime report](tests/win7/REPORT.md).
+
+   **Still open:**
+   - [ ] **Upstream x86 snapshot-decoder overflow.** `Header.pageCapacity` calls
+     `TerminalPage.layout(cap)` before checking against `max_page_size`, so a hostile capacity
+     overflows 32-bit arithmetic: a panic in safe builds, undefined behavior in ReleaseFast.
+     This only matters if Voyager7 decodes snapshots from untrusted input. Report it upstream,
+     or carry a checked-size patch in `patches/ghostty/`.
+   - [ ] **Recommit failure under forced commit exhaustion** (fault injection) is not tested.
 2. **Renderer.** Build the Win32, D3D11, and DirectWrite loop and drive it from a file of VT
    bytes, with no pty yet.
 3. **Scraper backend.** Our own implementation, written from Microsoft's Console API

@@ -1,0 +1,2 @@
+FreePhysicalMemory=5212556
+TotalVisibleMemorySize=6290928

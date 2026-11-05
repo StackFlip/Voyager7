@@ -1,0 +1,134 @@
+warning: Git tree '/home/sal/.t3/worktrees/Voyager7/t3-de913eda' is dirty
+Reusing previously recorded artifacts; hashes and imports will be rechecked
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+PASS all test imports resolve on this Win7 guest
+RUN x64 suite-zig seconds=60 pressure_mb=0
+RUN x64 suite-c seconds=60 pressure_mb=0
+x64 suite-zig exit=0 duration_s=153.435
+1018/3351 terminal.render.test.fixed: garbage pin is skipped...OK
+1381/3351 terminal.Terminal.test.Terminal: resize failure paths preserve consistent state...[terminal] (warn): alternate screen resize failed, replacing it err=error.OutOfMemory
+1382/3351 terminal.Terminal.test.Terminal: alternate resize failure replaces active alternate screen...[terminal] (warn): alternate screen resize failed, replacing it err=error.OutOfMemory
+1383/3351 terminal.Terminal.test.Terminal: alternate resize replacement failure falls back to primary...[terminal] (warn): alternate screen resize failed, replacing it err=error.OutOfMemory
+2323/3351 terminal.osc.parsers.program_status.test.OSC 7501: malformed pairs and unknown keys are skipped...OK
+2663/3351 terminal.kitty.graphics_image.test.image load: regular file size rejects short data...[kitty_gfx] (warn): failed to read image file: error.EndOfStream
+2726/3351 terminal.kitty.graphics_command.test.ensure very large negative values don't get skipped...OK
+3139/3351 terminal.snapshot.kitty.test.Kitty graphics records are skipped without Kitty graphics support...OK
+3316 passed; 35 skipped; 0 failed.
+x64 suite-c exit=0 duration_s=134.445
+1136/3838 terminal.Terminal.test.Terminal: resize failure paths preserve consistent state...[terminal] (warn): alternate screen resize failed, replacing it err=error.OutOfMemory
+1137/3838 terminal.Terminal.test.Terminal: alternate resize failure replaces active alternate screen...[terminal] (warn): alternate screen resize failed, replacing it err=error.OutOfMemory
+1138/3838 terminal.Terminal.test.Terminal: alternate resize replacement failure falls back to primary...[terminal] (warn): alternate screen resize failed, replacing it err=error.OutOfMemory
+1799/3838 terminal.render.test.fixed: garbage pin is skipped...OK
+1833/3838 terminal.kitty.graphics_command.test.ensure very large negative values don't get skipped...OK
+1882/3838 terminal.osc.parsers.program_status.test.OSC 7501: malformed pairs and unknown keys are skipped...OK
+2716/3838 terminal.kitty.graphics_image.test.image load: regular file size rejects short data...[kitty_gfx] (warn): failed to read image file: error.EndOfStream
+3794/3838 terminal.snapshot.kitty.test.Kitty graphics records are skipped without Kitty graphics support...OK
+3803 passed; 35 skipped; 0 failed.
+RUN x64 runtime seconds=60 pressure_mb=3273
+x64 runtime exit=0 duration_s=71.647
+PASS wake-single size=1 waiters=24
+PASS wake-all size=1 waiters=24
+PASS wake-single size=2 waiters=24
+PASS wake-all size=2 waiters=24
+PASS wake-single size=4 waiters=24
+PASS wake-all size=4 waiters=24
+PASS wake-single size=8 waiters=24
+PASS wake-all size=8 waiters=24
+PASS TinyIo wake-zero and sub-100ns timeout
+PASS timeout size=1 absolute=false requested_ms=5 elapsed_ms=16
+PASS timeout size=1 absolute=true requested_ms=5 elapsed_ms=16
+PASS timeout size=1 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=1 absolute=true requested_ms=250 elapsed_ms=250
+PASS timeout size=2 absolute=false requested_ms=5 elapsed_ms=15
+PASS timeout size=2 absolute=true requested_ms=5 elapsed_ms=16
+PASS timeout size=2 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=2 absolute=true requested_ms=250 elapsed_ms=250
+PASS timeout size=4 absolute=false requested_ms=5 elapsed_ms=15
+PASS timeout size=4 absolute=true requested_ms=5 elapsed_ms=16
+PASS timeout size=4 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=4 absolute=true requested_ms=250 elapsed_ms=250
+PASS timeout size=8 absolute=false requested_ms=5 elapsed_ms=16
+PASS timeout size=8 absolute=true requested_ms=5 elapsed_ms=15
+PASS timeout size=8 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=8 absolute=true requested_ms=250 elapsed_ms=250
+PASS random addresses=512 threads=64 sizes=1,2,4,8 elapsed_ms=60063 handshakes=2979259
+PASS TinyIo std.Io mutex/condition threads=16 iterations=32000 elapsed_ms=453
+pressure requested_mb=3273 allocated_mb=3273
+PASS memory ranges=1600 modes=2 elapsed_ms=828 offsets=0..65536 page_counts=1,2,3,15,16,17,64,255
+PASS runtime complete pointer_bits=64
+PASS all test imports resolve on this Win7 guest
+RUN x86 suite-zig seconds=60 pressure_mb=0
+RUN x86 suite-c seconds=60 pressure_mb=0
+x86 suite-zig exit=1 duration_s=210.441
+934/3351 terminal.PageList.test.PageList grow carry-over respects byte limit...FAIL
+1018/3351 terminal.render.test.fixed: garbage pin is skipped...OK
+2323/3351 terminal.osc.parsers.program_status.test.OSC 7501: malformed pairs and unknown keys are skipped...OK
+2726/3351 terminal.kitty.graphics_command.test.ensure very large negative values don't get skipped...OK
+3130/3351 terminal.snapshot.kitty.test.golden snapshot with one placed RGBA image...FAIL
+3131/3351 terminal.snapshot.kitty.test.golden snapshot with a source rectangle and offsets...FAIL
+3132/3351 terminal.snapshot.kitty.test.golden snapshot with a virtual placement...FAIL
+3133/3351 terminal.snapshot.kitty.test.golden snapshot with a relative chain rooted at a pinned placement...FAIL
+3134/3351 terminal.snapshot.kitty.test.golden snapshot with placements in history...FAIL
+3135/3351 terminal.snapshot.kitty.test.golden snapshot with a running three-frame animation...FAIL
+3136/3351 terminal.snapshot.kitty.test.golden snapshot with an in-progress chunked load...FAIL
+3137/3351 terminal.snapshot.kitty.test.golden snapshot with an image on the alternate screen...FAIL
+3139/3351 terminal.snapshot.kitty.test.Kitty graphics records are skipped without Kitty graphics support...OK
+3150/3351 terminal.snapshot.kitty.test.a payload may come anywhere after READY...FAIL
+3228/3351 terminal.snapshot.snapshot.test.complete snapshot round trip with history and alternate screen...FAIL
+3302 passed; 37 skipped; 12 failed; 0 not run; 10 errors logged; 0 leaks.
+x86 suite-c exit=1 duration_s=239.789
+1081/3838 terminal.PageList.test.PageList grow carry-over respects byte limit...FAIL
+1799/3838 terminal.render.test.fixed: garbage pin is skipped...OK
+1833/3838 terminal.kitty.graphics_command.test.ensure very large negative values don't get skipped...OK
+1882/3838 terminal.osc.parsers.program_status.test.OSC 7501: malformed pairs and unknown keys are skipped...OK
+3671/3838 terminal.snapshot.snapshot.test.complete snapshot round trip with history and alternate screen...FAIL
+3785/3838 terminal.snapshot.kitty.test.golden snapshot with one placed RGBA image...FAIL
+3786/3838 terminal.snapshot.kitty.test.golden snapshot with a source rectangle and offsets...FAIL
+3787/3838 terminal.snapshot.kitty.test.golden snapshot with a virtual placement...FAIL
+3788/3838 terminal.snapshot.kitty.test.golden snapshot with a relative chain rooted at a pinned placement...FAIL
+3789/3838 terminal.snapshot.kitty.test.golden snapshot with placements in history...FAIL
+3790/3838 terminal.snapshot.kitty.test.golden snapshot with a running three-frame animation...FAIL
+3791/3838 terminal.snapshot.kitty.test.golden snapshot with an in-progress chunked load...FAIL
+3792/3838 terminal.snapshot.kitty.test.golden snapshot with an image on the alternate screen...FAIL
+3794/3838 terminal.snapshot.kitty.test.Kitty graphics records are skipped without Kitty graphics support...OK
+3805/3838 terminal.snapshot.kitty.test.a payload may come anywhere after READY...FAIL
+3789 passed; 37 skipped; 12 failed; 0 not run; 10 errors logged; 0 leaks.
+RUN x86 runtime seconds=60 pressure_mb=1200
+x86 runtime exit=0 duration_s=70.574
+PASS wake-single size=1 waiters=24
+PASS wake-all size=1 waiters=24
+PASS wake-single size=2 waiters=24
+PASS wake-all size=2 waiters=24
+PASS wake-single size=4 waiters=24
+PASS wake-all size=4 waiters=24
+PASS wake-single size=8 waiters=24
+PASS wake-all size=8 waiters=24
+PASS TinyIo wake-zero and sub-100ns timeout
+PASS timeout size=1 absolute=false requested_ms=5 elapsed_ms=16
+PASS timeout size=1 absolute=true requested_ms=5 elapsed_ms=16
+PASS timeout size=1 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=1 absolute=true requested_ms=250 elapsed_ms=250
+PASS timeout size=2 absolute=false requested_ms=5 elapsed_ms=15
+PASS timeout size=2 absolute=true requested_ms=5 elapsed_ms=16
+PASS timeout size=2 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=2 absolute=true requested_ms=250 elapsed_ms=250
+PASS timeout size=4 absolute=false requested_ms=5 elapsed_ms=16
+PASS timeout size=4 absolute=true requested_ms=5 elapsed_ms=15
+PASS timeout size=4 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=4 absolute=true requested_ms=250 elapsed_ms=250
+PASS timeout size=8 absolute=false requested_ms=5 elapsed_ms=16
+PASS timeout size=8 absolute=true requested_ms=5 elapsed_ms=15
+PASS timeout size=8 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=8 absolute=true requested_ms=250 elapsed_ms=250
+PASS random addresses=512 threads=64 sizes=1,2,4,8 elapsed_ms=60063 handshakes=4910121
+PASS TinyIo std.Io mutex/condition threads=16 iterations=32000 elapsed_ms=437
+pressure requested_mb=1200 allocated_mb=1200
+PASS memory ranges=1600 modes=2 elapsed_ms=704 offsets=0..65536 page_counts=1,2,3,15,16,17,64,255
+PASS runtime complete pointer_bits=32

@@ -13,7 +13,8 @@ import subprocess, sys, re
 DENY = {
     "ntdll.dll": {"RtlWaitOnAddress", "RtlWakeAddressAll", "RtlWakeAddressSingle",
                   "NtWaitForAlertByThreadId", "NtAlertThreadByThreadId",
-                  "NtAlertMultipleThreadByThreadId"},
+                  "NtAlertMultipleThreadByThreadId", "RtlGetSystemTimePrecise",
+                  "NtSetInformationVirtualMemory"},
     "kernel32.dll": {
         "WaitOnAddress", "WakeByAddressAll", "WakeByAddressSingle",
         "DiscardVirtualMemory", "OfferVirtualMemory", "ReclaimVirtualMemory",

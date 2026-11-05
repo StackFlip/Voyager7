@@ -1,0 +1,19 @@
+# Emit the second half of test-lib-vt without running foreign executables.
+# Separate steps allow sequential compilation on memory-limited hosts.
+
+--- a/build.zig
++++ b/build.zig
+@@ -363,2 +363,5 @@
+         });
++        const zig_test_build = b.step("test-lib-vt-zig-build", "Install Zig API tests without running");
++        const zig_test_install = b.addInstallArtifact(mod_vt_test, .{});
++        zig_test_build.dependOn(&zig_test_install.step);
+         const mod_vt_test_run = b.addRunArtifact(mod_vt_test);
+--- a/src/build/Config.zig
++++ b/src/build/Config.zig
+@@ -753,3 +753,4 @@
+         },
+-        .slow_runtime_safety = switch (optimize) {
++        // Exported tests call helpers that require slow safety even when optimized.
++        .slow_runtime_safety = self.emit_test_exe or switch (optimize) {
+             .debug => true,

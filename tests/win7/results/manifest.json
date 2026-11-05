@@ -1,0 +1,34 @@
+{
+  "x64/ghostty-vt-c-test.exe": {
+    "sha256": "372e6b638221bf7b6d0c487d35524cce8c28986a321133b7ed17c4d89ad55fe4",
+    "bytes": 21225472
+  },
+  "x64/ghostty-vt-test.exe": {
+    "sha256": "842c538d56a6d81ee6a5c6b7bb13b029bce44926eb566ef238c2ba7fa26e7f87",
+    "bytes": 20380672
+  },
+  "x64/import-probe.exe": {
+    "sha256": "ae77b7574a65e72ebd511282782bc79074f52baa4056e8c67bee2e3e520bb707",
+    "bytes": 10752
+  },
+  "x64/runtime.exe": {
+    "sha256": "9f53f62ab551a6d689c0fd8d8976f7f2c3fdb79c0404f15867fe188a8b9e423f",
+    "bytes": 286208
+  },
+  "x86/ghostty-vt-c-test.exe": {
+    "sha256": "d412c45252bdc6024a58bbf0b01140d841cdb1a81f2e1969080a476e07c09e97",
+    "bytes": 23050752
+  },
+  "x86/ghostty-vt-test.exe": {
+    "sha256": "a433645c9e653e02794274acfbd8e353b0b7b22b46c68ec09d09ff3c09126131",
+    "bytes": 22639616
+  },
+  "x86/import-probe.exe": {
+    "sha256": "29eee1d01ffa9e33f101d56aa5c96dc5e4bfee07e6bd661e03ca6d36325b7bf2",
+    "bytes": 8704
+  },
+  "x86/runtime.exe": {
+    "sha256": "9076f4c5fb429a6a3422050b3ad33a3e9cfdb6ea5e8f920ec79230a041690f3e",
+    "bytes": 333312
+  }
+}
