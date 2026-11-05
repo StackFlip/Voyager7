@@ -8,7 +8,9 @@
   scripts/win7vm.py pull REMOTE LOCAL
 
 Env: WIN7VM_DOMAIN (default win7), WIN7VM_URI (default qemu:///system).
-cmd gotcha: `if exist X a & b` puts b inside the if, so prefer one command per exec.
+cmd gotchas: qemu-ga passes `"` to cmd.exe as `\"`, which cmd does not unescape, so never quote
+paths in exec command lines (use paths without spaces). `if exist X a & b` puts b inside the if,
+so prefer one command per exec.
 Don't run binaries expected to fail to load: the loader error once took qemu-ga down.
 """
 import base64, json, os, subprocess, sys, time
@@ -55,7 +57,9 @@ def push_dir(local_dir, remote_dir):
     for root, dirs, files in os.walk(local_dir):
         rel = os.path.relpath(root, local_dir)
         rdir = remote_dir if rel == "." else remote_dir + "\\" + rel.replace("/", "\\")
-        run(f'if not exist "{rdir}\\" mkdir "{rdir}"')
+        if " " in rdir:
+            raise SystemExit(f"remote path has a space (unsupported, see module doc): {rdir}")
+        run(f"mkdir {rdir} 2>nul")
         for f in files:
             push(os.path.join(root, f), rdir + "\\" + f); n += 1
     return n
