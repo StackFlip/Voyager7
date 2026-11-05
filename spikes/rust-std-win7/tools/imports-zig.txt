@@ -1,0 +1,165 @@
+
+File: target-zig/x86_64-win7-windows-gnu/release/win7spike.exe
+Format: COFF-x86-64
+Arch: x86_64
+AddressSize: 64bit
+Import {
+  Name: KERNEL32.dll
+  ImportLookupTableRVA: 0x5F648
+  ImportAddressTableRVA: 0x5FA28
+  Symbol: AcquireSRWLockExclusive (0)
+  Symbol: AddVectoredExceptionHandler (0)
+  Symbol: CancelIo (0)
+  Symbol: CloseHandle (0)
+  Symbol: CompareStringOrdinal (0)
+  Symbol: CreateEventW (0)
+  Symbol: CreateFileMappingA (0)
+  Symbol: CreateFileW (0)
+  Symbol: CreateProcessW (0)
+  Symbol: CreateThread (0)
+  Symbol: CreateToolhelp32Snapshot (0)
+  Symbol: DeleteCriticalSection (0)
+  Symbol: DuplicateHandle (0)
+  Symbol: EnterCriticalSection (0)
+  Symbol: FlsAlloc (0)
+  Symbol: FlsFree (0)
+  Symbol: FlsSetValue (0)
+  Symbol: FormatMessageW (0)
+  Symbol: FreeEnvironmentStringsW (0)
+  Symbol: GetCommandLineW (0)
+  Symbol: GetConsoleMode (0)
+  Symbol: GetCurrentDirectoryW (0)
+  Symbol: GetCurrentProcess (0)
+  Symbol: GetCurrentThread (0)
+  Symbol: GetCurrentThreadId (0)
+  Symbol: GetEnvironmentStringsW (0)
+  Symbol: GetEnvironmentVariableW (0)
+  Symbol: GetExitCodeProcess (0)
+  Symbol: GetFileAttributesW (0)
+  Symbol: GetFileInformationByHandle (0)
+  Symbol: GetFileInformationByHandleEx (0)
+  Symbol: GetFullPathNameW (0)
+  Symbol: GetLastError (0)
+  Symbol: GetModuleFileNameW (0)
+  Symbol: GetModuleHandleA (0)
+  Symbol: GetModuleHandleExW (0)
+  Symbol: GetModuleHandleW (0)
+  Symbol: GetOverlappedResult (0)
+  Symbol: GetProcAddress (0)
+  Symbol: GetProcessHeap (0)
+  Symbol: GetStdHandle (0)
+  Symbol: GetSystemDirectoryW (0)
+  Symbol: GetWindowsDirectoryW (0)
+  Symbol: HeapAlloc (0)
+  Symbol: HeapFree (0)
+  Symbol: HeapReAlloc (0)
+  Symbol: InitializeCriticalSection (0)
+  Symbol: IsThreadAFiber (0)
+  Symbol: LeaveCriticalSection (0)
+  Symbol: MapViewOfFile (0)
+  Symbol: Module32FirstW (0)
+  Symbol: Module32NextW (0)
+  Symbol: MultiByteToWideChar (0)
+  Symbol: QueryPerformanceCounter (0)
+  Symbol: QueryPerformanceFrequency (0)
+  Symbol: ReadFile (0)
+  Symbol: ReadFileEx (0)
+  Symbol: ReleaseSRWLockExclusive (0)
+  Symbol: RtlCaptureContext (0)
+  Symbol: RtlLookupFunctionEntry (0)
+  Symbol: RtlRestoreContext (0)
+  Symbol: RtlUnwindEx (0)
+  Symbol: RtlVirtualUnwind (0)
+  Symbol: SetFileInformationByHandle (0)
+  Symbol: SetFileTime (0)
+  Symbol: SetLastError (0)
+  Symbol: SetThreadStackGuarantee (0)
+  Symbol: SetUnhandledExceptionFilter (0)
+  Symbol: Sleep (0)
+  Symbol: SleepConditionVariableSRW (0)
+  Symbol: SleepEx (0)
+  Symbol: SwitchToThread (0)
+  Symbol: TlsGetValue (0)
+  Symbol: TryAcquireSRWLockExclusive (0)
+  Symbol: UnmapViewOfFile (0)
+  Symbol: VirtualProtect (0)
+  Symbol: VirtualQuery (0)
+  Symbol: WaitForMultipleObjects (0)
+  Symbol: WaitForSingleObject (0)
+  Symbol: WakeAllConditionVariable (0)
+  Symbol: WriteConsoleW (0)
+  Symbol: WriteFileEx (0)
+}
+Import {
+  Name: ntdll.dll
+  ImportLookupTableRVA: 0x5F8E0
+  ImportAddressTableRVA: 0x5FCC0
+  Symbol: NtCreateNamedPipeFile (0)
+  Symbol: NtOpenFile (0)
+  Symbol: NtReadFile (0)
+  Symbol: NtWriteFile (0)
+  Symbol: RtlNtStatusToDosError (0)
+}
+Import {
+  Name: api-ms-win-crt-heap-l1-1-0.dll
+  ImportLookupTableRVA: 0x5F910
+  ImportAddressTableRVA: 0x5FCF0
+  Symbol: _set_new_mode (0)
+  Symbol: free (0)
+  Symbol: malloc (0)
+}
+Import {
+  Name: api-ms-win-crt-locale-l1-1-0.dll
+  ImportLookupTableRVA: 0x5F930
+  ImportAddressTableRVA: 0x5FD10
+  Symbol: _configthreadlocale (0)
+}
+Import {
+  Name: api-ms-win-crt-runtime-l1-1-0.dll
+  ImportLookupTableRVA: 0x5F940
+  ImportAddressTableRVA: 0x5FD20
+  Symbol: __p___argc (0)
+  Symbol: __p___argv (0)
+  Symbol: _cexit (0)
+  Symbol: _configure_narrow_argv (0)
+  Symbol: _crt_atexit (0)
+  Symbol: _exit (0)
+  Symbol: _initialize_narrow_environment (0)
+  Symbol: _initterm (0)
+  Symbol: _initterm_e (0)
+  Symbol: _seh_filter_exe (0)
+  Symbol: _set_app_type (0)
+  Symbol: _set_invalid_parameter_handler (0)
+  Symbol: abort (0)
+  Symbol: exit (0)
+}
+Import {
+  Name: api-ms-win-crt-stdio-l1-1-0.dll
+  ImportLookupTableRVA: 0x5F9B8
+  ImportAddressTableRVA: 0x5FD98
+  Symbol: __acrt_iob_func (0)
+  Symbol: __p__commode (0)
+  Symbol: __p__fmode (0)
+  Symbol: __stdio_common_vfprintf (0)
+  Symbol: fflush (0)
+  Symbol: fwrite (0)
+  Symbol: setvbuf (0)
+}
+Import {
+  Name: api-ms-win-crt-string-l1-1-0.dll
+  ImportLookupTableRVA: 0x5F9F8
+  ImportAddressTableRVA: 0x5FDD8
+  Symbol: wcslen (0)
+}
+Import {
+  Name: api-ms-win-crt-environment-l1-1-0.dll
+  ImportLookupTableRVA: 0x5FA08
+  ImportAddressTableRVA: 0x5FDE8
+  Symbol: __p__environ (0)
+}
+Import {
+  Name: api-ms-win-crt-math-l1-1-0.dll
+  ImportLookupTableRVA: 0x5FA18
+  ImportAddressTableRVA: 0x5FDF8
+  Symbol: __setusermatherr (0)
+}

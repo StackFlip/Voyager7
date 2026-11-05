@@ -1,0 +1,23 @@
+[package]
+name = "cosmic_text_win7_spike"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+cosmic-text = { path = "/home/sal/repo/pop-os/cosmic-text", default-features = false, features = ["no_std", "swash"] }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+strip = true
+
+[profile.dev]
+panic = "abort"
+
+[workspace]

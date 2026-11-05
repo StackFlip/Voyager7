@@ -1,0 +1,3 @@
+[target.x86_64-win7-windows-gnu]
+linker = "/tmp/claude-1000/-home-sal-dev-Voyager7/6cde4e4d-976b-4457-b7ef-14fea77def15/scratchpad/rust-std-win7-spike/tools/mingw-cc/bin/x86_64-w64-mingw32-gcc"
+rustflags = ["-L", "/tmp/claude-1000/-home-sal-dev-Voyager7/6cde4e4d-976b-4457-b7ef-14fea77def15/scratchpad/rust-std-win7-spike/crt", "-L", "/tmp/claude-1000/-home-sal-dev-Voyager7/6cde4e4d-976b-4457-b7ef-14fea77def15/scratchpad/rust-std-win7-spike/tools/mingw-pthreads/lib"]
