@@ -1,5 +1,17 @@
 # Test results
 
+## 2026-11-05: Zig patch without the x86 branch, and the out-of-memory recommit test
+
+- **Zig patch `7b9439f`.** The 8-byte compare is now a single atomic u64 load. The Ghostty suite
+  ran against a freshly rebuilt view of the Zig lib, which contains the new code (`27694ed`
+  fixed the stale-view bug). Win7 x64 results: 3,316 + 3,803 passed, 35 + 35 skipped, 0 failed.
+  The 60 s wait/wake stress test made 5,108,600 handshakes and passed. The memory reset test
+  passed on 1,600 ranges.
+- **Out-of-memory recommit test (`53df1cf`).** The test runs in a child process capped at
+  64 MiB by a Job Object. A real recommit failure happened on attempt 4. The child exited with
+  code 3 in 31 ms, printing `terminal memory recommit failed`. There was no hang, no access
+  violation, no error dialog, and no effect on the VM. See tests/win7/REPORT.md.
+
 ## 2026-11-05: x64-only rerun
 
 Voyager7 is now x64-only. This rerun is against the build with all x86 targets, helpers and
