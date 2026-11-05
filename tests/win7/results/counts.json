@@ -1,0 +1,92 @@
+{
+  "linux_historical": {
+    "mode": "Debug",
+    "passed": 7111,
+    "skipped": 74,
+    "failed": 0
+  },
+  "windows": {
+    "x64": {
+      "mode": "ReleaseSafe",
+      "slow_runtime_safety": true,
+      "suites": {
+        "suite-zig": {
+          "passed": 3316,
+          "skipped": 35,
+          "failed": 0
+        },
+        "suite-c": {
+          "passed": 3803,
+          "skipped": 35,
+          "failed": 0
+        }
+      },
+      "total": {
+        "passed": 7119,
+        "skipped": 70,
+        "failed": 0
+      },
+      "runtime": {
+        "stress_ms": 60063,
+        "handshakes": 2979259,
+        "addresses": 512,
+        "threads": 64,
+        "compare_sizes": [
+          1,
+          2,
+          4,
+          8
+        ],
+        "mutex_threads": 16,
+        "mutex_iterations": 32000,
+        "mutex_ms": 453,
+        "ranges": 1600,
+        "modes": 2,
+        "memory_ms": 828,
+        "pressure_requested_mb": 3273,
+        "pressure_allocated_mb": 3273
+      }
+    },
+    "x86": {
+      "mode": "ReleaseSafe",
+      "slow_runtime_safety": true,
+      "suites": {
+        "suite-zig": {
+          "passed": 3302,
+          "skipped": 37,
+          "failed": 12
+        },
+        "suite-c": {
+          "passed": 3789,
+          "skipped": 37,
+          "failed": 12
+        }
+      },
+      "total": {
+        "passed": 7091,
+        "skipped": 74,
+        "failed": 24
+      },
+      "runtime": {
+        "stress_ms": 60063,
+        "handshakes": 4910121,
+        "addresses": 512,
+        "threads": 64,
+        "compare_sizes": [
+          1,
+          2,
+          4,
+          8
+        ],
+        "mutex_threads": 16,
+        "mutex_iterations": 32000,
+        "mutex_ms": 437,
+        "ranges": 1600,
+        "modes": 2,
+        "memory_ms": 704,
+        "pressure_requested_mb": 1200,
+        "pressure_allocated_mb": 1200
+      }
+    }
+  }
+}

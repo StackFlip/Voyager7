@@ -1,0 +1,19 @@
+warning: Git tree '/home/sal/.t3/worktrees/Voyager7/t3-de913eda' is dirty
+applying 0001-win7-memory-and-futex.patch
+applying 0002-emit-zig-vt-tests.patch
+applying 0003-32bit-test-portability.patch
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+OK: no known post-Win7 imports
+PASS all test imports resolve on this Win7 guest

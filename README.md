@@ -78,14 +78,20 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
    [docs/test-results.md](docs/test-results.md).
 
    **Next up (test queue, before step 2):**
-   - [ ] **Wait/wake stress test on the VM.** Many threads hammering the SRW-lock and
+   - [x] **Wait/wake stress test on the VM.** Many threads hammering the SRW-lock and
      condition-variable replacement for `RtlWaitOnAddress` (`patches/zig/0001-*`,
      `src/lib/tinyio/windows.zig`): wake-one versus wake-all counts, timeouts (relative and
      absolute), no lost wakeups, and a waiter freed while another thread wakes it. Run x64 and x86.
-   - [ ] **Memory reset under pressure.** Exercise the `DiscardVirtualMemory` replacement in
+   - [x] **Memory reset under pressure.** Exercise the `DiscardVirtualMemory` replacement in
      `src/terminal/mem.zig`: memory released with `MEM_RESET` stays usable afterwards, the
-     zero-required path really reads back zero after decommit and recommit, and the behavior on
-     recommit failure (currently an abort on out-of-memory) is what we want.
+     zero-required path really reads back zero after decommit and recommit, and the documented
+     abort on recommit failure (forced out-of-memory remains unverified).
+
+   Verified 2026-11-05: both runtime probes pass on x64 and x86. The full upstream
+   suite passes on x64 and exposes separate x86 layout expectations and a snapshot
+   validation overflow. See [the runtime report](tests/win7/REPORT.md) for counts,
+   real output, and remaining limits.
+
    - [ ] **Scrollback and inactive-screen coverage.** The corpus only compares the visible
      screen and its metadata. Extend the dump to scrollback, the inactive screen, and the saved
      cursor.

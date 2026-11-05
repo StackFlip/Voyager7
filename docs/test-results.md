@@ -1,5 +1,26 @@
 # Test results
 
+## 2026-11-05: wait/wake stress and memory reset on Windows 7
+
+**Runtime probes pass on x64 and x86; full-suite x86 failures are documented.**
+Both architectures completed 60.063 seconds of mixed 1/2/4/8-byte waits across
+512 address words with 64 threads, 32,000 mutex/condition turns with 16 threads,
+and 1,600 memory ranges in both reset modes. The pressure thread obtained
+3,273 MiB on x64 and 1,200 MiB on x86. No replacement-patch defect was found.
+
+The complete Ghostty test step gives x64 **7,119 passed, 70 skipped, 0 failed**,
+and x86 **7,091 passed, 74 skipped, 24 failed**, with zero tests left unrun and
+zero leaks. The x86 failures are 22 native-layout expectations plus two instances
+of an upstream malformed-snapshot capacity-validation overflow. This decoder
+bug remains unfixed. The production Win7 patches are unchanged; the import
+checker now rejects two additional missing APIs discovered by a safe export probe.
+
+See [the full report](../tests/win7/REPORT.md),
+[actual runner output](../tests/win7/results/runner.txt), and
+[reproduction instructions](../tests/win7/README.md). Recommit failure under
+forced commit exhaustion was not tested. The final suites use ReleaseSafe with
+slow safety enabled; the earlier Linux baseline used Debug.
+
 ## 2026-11-04: libghostty-vt on Windows 7 (roadmap step 1)
 
 **Result: pass.** All 27 corpus cases pass on Windows 7 for both x64 and x86. Each dump matches

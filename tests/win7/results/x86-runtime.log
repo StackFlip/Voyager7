@@ -1,0 +1,30 @@
+PASS wake-single size=1 waiters=24
+PASS wake-all size=1 waiters=24
+PASS wake-single size=2 waiters=24
+PASS wake-all size=2 waiters=24
+PASS wake-single size=4 waiters=24
+PASS wake-all size=4 waiters=24
+PASS wake-single size=8 waiters=24
+PASS wake-all size=8 waiters=24
+PASS TinyIo wake-zero and sub-100ns timeout
+PASS timeout size=1 absolute=false requested_ms=5 elapsed_ms=16
+PASS timeout size=1 absolute=true requested_ms=5 elapsed_ms=16
+PASS timeout size=1 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=1 absolute=true requested_ms=250 elapsed_ms=250
+PASS timeout size=2 absolute=false requested_ms=5 elapsed_ms=15
+PASS timeout size=2 absolute=true requested_ms=5 elapsed_ms=16
+PASS timeout size=2 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=2 absolute=true requested_ms=250 elapsed_ms=250
+PASS timeout size=4 absolute=false requested_ms=5 elapsed_ms=16
+PASS timeout size=4 absolute=true requested_ms=5 elapsed_ms=15
+PASS timeout size=4 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=4 absolute=true requested_ms=250 elapsed_ms=250
+PASS timeout size=8 absolute=false requested_ms=5 elapsed_ms=16
+PASS timeout size=8 absolute=true requested_ms=5 elapsed_ms=15
+PASS timeout size=8 absolute=false requested_ms=250 elapsed_ms=250
+PASS timeout size=8 absolute=true requested_ms=250 elapsed_ms=250
+PASS random addresses=512 threads=64 sizes=1,2,4,8 elapsed_ms=60063 handshakes=4910121
+PASS TinyIo std.Io mutex/condition threads=16 iterations=32000 elapsed_ms=437
+pressure requested_mb=1200 allocated_mb=1200
+PASS memory ranges=1600 modes=2 elapsed_ms=704 offsets=0..65536 page_counts=1,2,3,15,16,17,64,255
+PASS runtime complete pointer_bits=32

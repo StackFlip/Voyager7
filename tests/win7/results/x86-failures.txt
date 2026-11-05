@@ -1,0 +1,24 @@
+934/3351 terminal.PageList.test.PageList grow carry-over respects byte limit...FAIL
+3130/3351 terminal.snapshot.kitty.test.golden snapshot with one placed RGBA image...FAIL
+3131/3351 terminal.snapshot.kitty.test.golden snapshot with a source rectangle and offsets...FAIL
+3132/3351 terminal.snapshot.kitty.test.golden snapshot with a virtual placement...FAIL
+3133/3351 terminal.snapshot.kitty.test.golden snapshot with a relative chain rooted at a pinned placement...FAIL
+3134/3351 terminal.snapshot.kitty.test.golden snapshot with placements in history...FAIL
+3135/3351 terminal.snapshot.kitty.test.golden snapshot with a running three-frame animation...FAIL
+3136/3351 terminal.snapshot.kitty.test.golden snapshot with an in-progress chunked load...FAIL
+3137/3351 terminal.snapshot.kitty.test.golden snapshot with an image on the alternate screen...FAIL
+3150/3351 terminal.snapshot.kitty.test.a payload may come anywhere after READY...FAIL
+3167/3351 terminal.snapshot.page.test.decode rejects capacity exceeding maximum page size...CRASH (guest exit 3; see round 0 diagnostics)
+3228/3351 terminal.snapshot.snapshot.test.complete snapshot round trip with history and alternate screen...FAIL
+1081/3838 terminal.PageList.test.PageList grow carry-over respects byte limit...FAIL
+3671/3838 terminal.snapshot.snapshot.test.complete snapshot round trip with history and alternate screen...FAIL
+3759/3838 terminal.snapshot.page.test.decode rejects capacity exceeding maximum page size...CRASH (guest exit 3; see round 0 diagnostics)
+3785/3838 terminal.snapshot.kitty.test.golden snapshot with one placed RGBA image...FAIL
+3786/3838 terminal.snapshot.kitty.test.golden snapshot with a source rectangle and offsets...FAIL
+3787/3838 terminal.snapshot.kitty.test.golden snapshot with a virtual placement...FAIL
+3788/3838 terminal.snapshot.kitty.test.golden snapshot with a relative chain rooted at a pinned placement...FAIL
+3789/3838 terminal.snapshot.kitty.test.golden snapshot with placements in history...FAIL
+3790/3838 terminal.snapshot.kitty.test.golden snapshot with a running three-frame animation...FAIL
+3791/3838 terminal.snapshot.kitty.test.golden snapshot with an in-progress chunked load...FAIL
+3792/3838 terminal.snapshot.kitty.test.golden snapshot with an image on the alternate screen...FAIL
+3805/3838 terminal.snapshot.kitty.test.a payload may come anywhere after READY...FAIL

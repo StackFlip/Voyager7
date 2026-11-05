@@ -1,0 +1,6 @@
+Caption=Microsoft Windows 7 Ultimate
+FreePhysicalMemory=5079836
+TotalVisibleMemorySize=6290928
+Version=6.1.7601
+Name=Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz
+NumberOfLogicalProcessors=4

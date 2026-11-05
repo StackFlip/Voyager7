@@ -1,0 +1,190 @@
+[
+  {
+    "fixture": "complete-v1.hex",
+    "bytes": 1338,
+    "changed_bytes": 20,
+    "only_page_capacity_and_valid_crc_differ": true,
+    "pages": [
+      {
+        "offset": "0x40c",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      },
+      {
+        "offset": "0x47a",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      },
+      {
+        "offset": "0x4ce",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      },
+      {
+        "offset": "0x4f7",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      }
+    ]
+  },
+  {
+    "fixture": "kitty-alternate-v1.hex",
+    "bytes": 1481,
+    "changed_bytes": 10,
+    "only_page_capacity_and_valid_crc_differ": true,
+    "pages": [
+      {
+        "offset": "0x3e4",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      },
+      {
+        "offset": "0x4b8",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      }
+    ]
+  },
+  {
+    "fixture": "kitty-animation-v1.hex",
+    "bytes": 1343,
+    "changed_bytes": 5,
+    "only_page_capacity_and_valid_crc_differ": true,
+    "pages": [
+      {
+        "offset": "0x3e4",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      }
+    ]
+  },
+  {
+    "fixture": "kitty-history-v1.hex",
+    "bytes": 1500,
+    "changed_bytes": 15,
+    "only_page_capacity_and_valid_crc_differ": true,
+    "pages": [
+      {
+        "offset": "0x3e4",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      },
+      {
+        "offset": "0x4bd",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      },
+      {
+        "offset": "0x528",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      }
+    ]
+  },
+  {
+    "fixture": "kitty-loading-v1.hex",
+    "bytes": 1225,
+    "changed_bytes": 5,
+    "only_page_capacity_and_valid_crc_differ": true,
+    "pages": [
+      {
+        "offset": "0x3e4",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      }
+    ]
+  },
+  {
+    "fixture": "kitty-payload-in-history-v1.hex",
+    "bytes": 1500,
+    "changed_bytes": 15,
+    "only_page_capacity_and_valid_crc_differ": true,
+    "pages": [
+      {
+        "offset": "0x3e4",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      },
+      {
+        "offset": "0x49d",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      },
+      {
+        "offset": "0x528",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      }
+    ]
+  },
+  {
+    "fixture": "kitty-placed-v1.hex",
+    "bytes": 1474,
+    "changed_bytes": 5,
+    "only_page_capacity_and_valid_crc_differ": true,
+    "pages": [
+      {
+        "offset": "0x3e4",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      }
+    ]
+  },
+  {
+    "fixture": "kitty-relative-v1.hex",
+    "bytes": 1410,
+    "changed_bytes": 5,
+    "only_page_capacity_and_valid_crc_differ": true,
+    "pages": [
+      {
+        "offset": "0x3e4",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      }
+    ]
+  },
+  {
+    "fixture": "kitty-source-rect-v1.hex",
+    "bytes": 1282,
+    "changed_bytes": 5,
+    "only_page_capacity_and_valid_crc_differ": true,
+    "pages": [
+      {
+        "offset": "0x3e4",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      }
+    ]
+  },
+  {
+    "fixture": "kitty-virtual-v1.hex",
+    "bytes": 1282,
+    "changed_bytes": 5,
+    "only_page_capacity_and_valid_crc_differ": true,
+    "pages": [
+      {
+        "offset": "0x3e4",
+        "valid_crc": true,
+        "expected_hyperlink_capacity": 192,
+        "actual_hyperlink_capacity": 112
+      }
+    ]
+  }
+]

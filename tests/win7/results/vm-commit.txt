@@ -1,0 +1,2 @@
+FreeVirtualMemory=11345392
+TotalVirtualMemorySize=12579956
