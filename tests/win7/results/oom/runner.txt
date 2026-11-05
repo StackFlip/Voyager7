@@ -1,0 +1,10 @@
+launcher_exit=0
+child_exit=3 elapsed_ms=31 quota_bytes=67108864
+PASS reserved MEM_COMMIT quota preflight error=1455 filler_bytes=45408256
+ATTEMPT iteration=1 helper_committed_bytes=0
+ATTEMPT iteration=2 helper_committed_bytes=0
+ATTEMPT iteration=3 helper_committed_bytes=0
+ATTEMPT iteration=4 helper_committed_bytes=0
+thread 2888 panic: terminal memory recommit failed
+Cannot print stack trace: stack tracing is disabled
+PASS quota recommit panic iterations=4; no timeout or access violation

@@ -14,6 +14,10 @@ root = pathlib.Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('vm', root / 'scripts/win7vm.py')
 vm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vm)
+if sys.argv[1:] == ['--oom']:
+    import runpy
+    runpy.run_path(str(root / 'tests/win7/run-oom.py'), run_name='__main__')
+    raise SystemExit(0)
 seconds = int(sys.argv[1]) if len(sys.argv) > 1 else 60
 assert 1 <= seconds <= 86400
 results = root / 'build/win7/results'

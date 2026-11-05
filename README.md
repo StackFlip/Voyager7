@@ -85,21 +85,24 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
      absolute), no lost wakeups, and a waiter freed while another thread wakes it.
    - [x] **Memory reset under pressure.** Exercise the `DiscardVirtualMemory` replacement in
      `src/terminal/mem.zig`: memory released with `MEM_RESET` stays usable afterwards, the
-     zero-required path really reads back zero after decommit and recommit, and the documented
-     abort on recommit failure (forced out-of-memory remains unverified).
+     zero-required path really reads back zero after decommit and recommit, and the
+     recommit-failure panic under a per-process Job Object memory quota.
    - [x] **Scrollback and inactive-screen coverage.** Done 2026-11-05 (`VT-HARNESS 2`, 40
      cases, passing on Win7). The dump now covers scrollback. libghostty-vt's public
      C API has no getters for the inactive screen or the saved cursor, so the dump marks them
      `unavailable public-api`; those are covered indirectly by restore cases such as 1049 and
      DECRC.
 
+   - [x] **Recommit failure under forced commit exhaustion.** Verified 2026-11-05 on
+     Win7 x64 with a 64 MiB per-process Job Object quota and a competing allocator
+     thread, using the real patched memory code. The child panics and exits promptly;
+     see [the OOM report](tests/win7/REPORT.md#recommit-failure-under-a-process-memory-quota).
+
    Verified 2026-11-05: both runtime probes pass, and Ghostty's full lib-vt suite passes on
    Win7 x64 (7,119 passed, 70 skipped, 0 failed). See [the runtime report](tests/win7/REPORT.md).
    An x86 run found 24 failures, including an upstream 32-bit overflow in the snapshot decoder.
    That run led to the x64-only decision.
 
-   **Still open:**
-   - [ ] **Recommit failure under forced commit exhaustion** (fault injection) is not tested.
 2. **Renderer.** Build the Win32, D3D11, and DirectWrite loop and drive it from a file of VT
    bytes, with no pty yet.
 3. **Scraper backend.** Our own implementation, written from Microsoft's Console API

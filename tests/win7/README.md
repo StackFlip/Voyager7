@@ -94,9 +94,51 @@ adapters changes the wait/wake functions being measured.
   the memory probe completes. The probe requests 65% of freshly measured free RAM. Actual
   allocation is printed, and pressure blocks are released before exit.
 
-The zero-required path's recommit abort is not deliberately forced: it would
-need another allocator to consume the released commit charge in the short
-VirtualFree/VirtualAlloc interval at the system commit limit. Holding 65% of
-free physical RAM does not exhaust commit, especially with a pagefile. An OOM
-race or an injected VirtualAlloc failure would test that panic; the runner
-neither changes pagefile settings nor exhausts the shared VM's system commit.
+## Optional recommit OOM race (x64 only)
+
+```sh
+nix develop -c tests/win7/run-oom.sh
+# Or build and run separately:
+nix develop -c tests/win7/build.sh --oom-only
+nix develop -c python3 tests/win7/run-vm.py --oom
+```
+
+This builds only `oom-recommit.exe` and its `oom-launcher.exe`, without building
+Ghostty's test suites or the runtime probe. The child imports the real patched
+`terminal/mem.zig` through `win7_probe.zig`, with `builtin.is_test == false`.
+The Ghostty pin and production patches are unchanged.
+
+The launcher sets `SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX`, creates the
+child suspended, assigns it to a Job Object with a **64 MiB per-process commit
+limit**, then resumes it. Kill-on-job-close cleans up the child even if the
+launcher exits early. Only the child is in the job. No pagefile, physical-memory
+limit, VM setting, or other process is changed.
+
+The child creates its helper thread and reservations before filling the quota.
+It first verifies a `MEM_COMMIT` into a separate reserved range fails at the
+quota, succeeds after one filler page is decommitted, and restores the full
+quota. The helper then repeatedly commits 4 KiB blocks in its own reservation,
+while the main thread loops over the actual `.zero` decommit/recommit of a
+4 MiB range. Every attempt is logged **before** calling `decommit`. The test
+is a real allocation race, with no API interception or injected return values;
+scheduling affects the iteration count. It fails if 100,000 attempts complete.
+The parent independently enforces a 30-second deadline.
+
+After a successful call the child checks every byte for zero. On recommit
+failure the library panics before returning, so the test never reads that
+uncommitted range. The executable uses Zig's default panic/abort implementation,
+with stack tracing disabled and the existing TinyIo diagnostic stderr adapter;
+it does not substitute a successful test exit for the panic. The launcher
+requires exit **3**, the exact recommit panic message, a successful quota
+preflight, and at least one attempt. A timeout, access violation, unexpected
+exit, or explicit failure fails the launcher.
+
+`run-oom.py` checks imports on both executables at the execution boundary. It
+waits for `runtime.exe`, `ghostty-vt-test.exe`, and `ghostty-vt-c-test.exe` (and
+other OOM probes) to disappear from `tasklist`, checking every 60 seconds. It
+checks again immediately before launch and stops if the VM has become busy.
+Guest-agent errors stop the run without restarting it. All guest paths are
+under `C:\v7work\oom`; raw stderr, the runner transcript, binary hashes and
+before/after task lists are saved under `build/win7/oom/results/`.
+
+See [REPORT.md](REPORT.md) for the observed result and production-policy assessment.

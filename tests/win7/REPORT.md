@@ -218,7 +218,8 @@ path. None of these adapters changes the address-wait implementation tested.
 
 ## Still unverified
 
-- Recommit failure/panic under forced commit exhaustion or fault injection.
+- Recommit failure is now verified under a process commit quota; see the addendum below.
+  System-wide commit exhaustion is intentionally not exercised.
 - Absence of every possible concurrency lifetime bug: no memory sanitizer was
   used; successful stress establishes the exercised schedules and invariants.
 - Full Debug-suite completion with correctly packaged fixtures; the final
@@ -227,3 +228,129 @@ path. None of these adapters changes the address-wait implementation tested.
 - Windows large pages and non-page-aligned inputs outside mem.zig's contract.
 - The upstream x86 decoder overflow remains unfixed. The snapshot golden cases'
   assertions after their early byte-comparison failure are not claimed as passed.
+
+## Recommit failure under a process memory quota
+
+Added and run 2026-11-05 from a worktree based on Voyager7 `27694ed`, with
+Ghostty still pinned at `c7f68a7f48c6a5b357689eb8c2328bc2dab5d8ed`.
+Only the two new x64 executables were built, in `nix develop`; neither full
+Ghostty test executable was built for this task. No production patch changed.
+
+**The real recommit failed.** The initial run reached the panic on iteration
+**6**, exiting **3** in **47 ms**. After improving the launcher's timeout
+reporting, the final end-to-end build and run reached the same panic on
+iteration **4**, exiting **3** in **31 ms**. Both launcher runs exited **0**.
+Iteration counts depend on scheduling; no fixed iteration count is asserted.
+
+Commands used for the final build and run:
+
+```sh
+nix develop -c tests/win7/run-oom.sh
+```
+
+Final VM output (the two executables also each printed `OK: no known post-Win7
+imports` during both build and launch checks):
+
+```text
+launcher_exit=0
+child_exit=3 elapsed_ms=31 quota_bytes=67108864
+PASS reserved MEM_COMMIT quota preflight error=1455 filler_bytes=45408256
+ATTEMPT iteration=1 helper_committed_bytes=0
+ATTEMPT iteration=2 helper_committed_bytes=0
+ATTEMPT iteration=3 helper_committed_bytes=0
+ATTEMPT iteration=4 helper_committed_bytes=0
+thread 2888 panic: terminal memory recommit failed
+Cannot print stack trace: stack tracing is disabled
+PASS quota recommit panic iterations=4; no timeout or access violation
+PASS guest agent responsive; no OOM processes remain
+```
+
+Evidence: [initial run](results/oom/first-run.txt),
+[final transcript](results/oom/runner.txt), [child stderr](results/oom/child-stderr.log),
+and [final executable SHA-256 hashes](results/oom/manifest.json). Before/after
+process lists remain in `build/win7/oom/results/`.
+
+### What this establishes
+
+The launcher applies `JOB_OBJECT_LIMIT_PROCESS_MEMORY` with a 64 MiB limit
+using `SetInformationJobObject(JobObjectExtendedLimitInformation)` before
+resuming the suspended child. The parent remains outside the job. Microsoft's
+[extended-limit documentation](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information)
+defines this as a limit on a process's committed virtual memory.
+
+The preflight fills a reservation until a commit fails (error 1455), verifies
+that committing a different reserved page also fails, decommits one filler
+page, and verifies that committing the other page then succeeds. It undoes
+that exchange before starting the race. Thus `MEM_COMMIT` on an existing
+reservation really is charged against the job quota on this Windows 7 guest;
+no alternate failure method was needed.
+
+The helper commits 4 KiB blocks in its own reservation and retains them. The
+main thread resets a separate 4 MiB range using the **actual patched**
+`terminal/mem.zig`, with `builtin.is_test == false`. There is no injected API
+failure, API wrapper, delay inserted between the production calls, or code
+change under test. The observed panic identifies the failed `VirtualAlloc`
+after successful `VirtualFree(MEM_DECOMMIT)`. The helper's cumulative count
+is sampled before each call: a zero in the final attempt line does not mean
+it remained zero during the subsequent decommit/recommit interval.
+
+The child uses Zig's default panic handler and Windows abort, which calls
+`RtlExitUserProcess(3)` in this pinned toolchain. Only the existing diagnostic
+I/O adapter and disabled stack tracing are supplied; `ghost.panicFn` (the
+runtime probe's test-specific exit adapter) is **not** used. The parent checks
+exit 3 and the exact panic message, rejects explicit failures and recursive
+panics, and imposes a 30-second deadline. An access violation would have a
+different exit status. The test reads the target only after `decommit`
+returns successfully; the failed recommit executes `@panic` and never reaches
+that read. This follows directly from control flow and the observed panic;
+no memory-access tracing or sanitizer was used.
+
+The parent sets `SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX` before creating
+the child. Children inherit this mode, per Microsoft's
+[SetErrorMode documentation](https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-seterrormode).
+No dialog blocked either run. All guest paths stayed under `C:\v7work\oom`.
+Before each run `tasklist` showed none of the protected test executables.
+No other process was stopped. No reboot, pagefile change, or VM reconfiguration
+occurred. **No adverse VM effect was observed:** the guest agent answered
+post-run pings and task lists, and no OOM process remained. Only this child's
+commit budget was exhausted; the shared system commit limit was not approached
+by design.
+
+### Production-policy assessment
+
+**Recommend keeping zero-mode memory committed and explicitly zeroing its dirty
+prefix, optionally using `MEM_RESET` before the zeroing.** This avoids releasing
+the commit charge that another allocation can steal. It trades explicit zeroing
+and retained commit for reliable continued use of the terminal's existing
+memory. `MEM_RESET` alone does not guarantee zero bytes; the explicit memset is
+essential. Its success must not be a prerequisite for zeroing already committed
+pages. These semantics follow the documented
+[VirtualAlloc behavior](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc).
+This recommendation concerns `.zero`; the separate `.strict` compression path
+has a different contract. Retaining commit does not cure other allocations'
+OOM failures, and should be evaluated against scrollback memory goals.
+
+- **End the process:** once recommit has failed, aborting is a defensible last
+  resort: the range is inaccessible and callers assume reusable memory. The
+  observed implementation fails promptly instead of continuing with an invalid
+  mapping. For a terminal emulator, however, an avoidable reset race should not
+  end all work hosted by that process. Preserve commit rather than deliberately
+  create a recoverability problem during an optional reset.
+- **Retry with backoff:** a bounded retry might recover if a competing allocator
+  releases commit soon. This test's helper retains its allocations, so backoff
+  offers no assurance of recovery. During retries the mapping remains unusable;
+  an unbounded retry can hang the terminal, and bounded retries still need an
+  explicit final policy. This is weaker than avoiding the release.
+- **Return an error:** the existing `bool` does not support a missing mapping.
+  In `src/terminal/PageList.zig`, `CompressionScratch.deinit` and
+  `destroyNodeExt` discard `.zero` results and return the item to a pool that
+  requires zeroed, usable memory. The wasm teardown also discards that result,
+  although it does not execute the Windows path. Simply returning `false`
+  after failed recommit would publish inaccessible memory. Supporting this
+  option requires redesigning callers and pool ownership so the failed range
+  can be released or quarantined without reuse; teardown paths currently return
+  `void`. Conversely, `compressPage` already checks `.strict` failure and retains
+  the resident node, but that path uses `MEM_RESET`, not the zero-mode recommit.
+
+The owner can choose a production policy separately; this commit supplies the
+reproducer and evidence and leaves `patches/ghostty/0001-*` unchanged.
