@@ -57,7 +57,7 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 |---|---|
 | VT engine | libghostty-vt, built with Zig for a `win7` target floor |
 | Window and renderer | Win32, Direct3D 11, and a DirectWrite glyph atlas, all in-box on Windows 7. Each frame snapshots the VT state and draws it. |
-| Translator on Windows 7 | An in-process hook DLL that forwards VT bytes directly, with a forked winpty-style screen scraper underneath as a fallback |
+| Translator on Windows 7 | An in-process hook DLL that forwards VT bytes directly, with our own screen scraper underneath as a fallback |
 | Translator on 1809+ | ConPTY |
 
 ## Design decisions
@@ -91,8 +91,11 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
      cursor.
 2. **Renderer.** Build the Win32, D3D11, and DirectWrite loop and drive it from a file of VT
    bytes, with no pty yet.
-3. **Scraper backend.** Fork the winpty agent (MIT). Add an adaptive poll interval in place of
-   the fixed 25 ms timer, unfrozen clamped reads, per-line diffing, and richer VT output.
+3. **Scraper backend.** Our own implementation, written from Microsoft's Console API
+   documentation, with no forked code. It reads the hidden console with `ReadConsoleOutputW`
+   and `GetConsoleScreenBufferInfoEx`, polls at an adaptive interval rather than a fixed timer,
+   clamps every read to the buffer without freezing the console, diffs line by line, and emits
+   VT output with full colour and attributes.
 4. **ConPTY backend.** Load ConPTY at runtime behind the same pty interface.
 5. **Minimal hook DLL.** Detour `SetConsoleMode`, `WriteConsoleA/W`, and `WriteFile` on console
    handles and forward raw bytes to the terminal. Propagate the DLL to child processes through
@@ -116,6 +119,17 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 - SSH sessions and Cygwin-pty sessions get the full libghostty-vt experience regardless.
 
 ## References
+
+Primary source for the translator layers (the scraper and the hook DLL):
+
+- [Microsoft Docs: Console reference](https://learn.microsoft.com/en-us/windows/console/console-reference)
+  covers the console functions, structures, and the `CONSOLE_SCREEN_BUFFER_INFOEX` and
+  `INPUT_RECORD` semantics.
+- [Microsoft Docs: Pseudoconsoles](https://learn.microsoft.com/en-us/windows/console/pseudoconsoles)
+  for the ConPTY backend.
+
+Prior art. We read these for design lessons only. Voyager7 does not fork them or copy code from
+them.
 
 - [microsoft/terminal](https://github.com/microsoft/terminal): `src/winconpty`, `src/host`, and
   `dep/Console`
