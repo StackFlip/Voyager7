@@ -5,7 +5,7 @@ diff --git a/lib/std/os/windows/ntdll.zig b/lib/std/os/windows/ntdll.zig
 index cef623c..e163067 100644
 --- a/lib/std/os/windows/ntdll.zig
 +++ b/lib/std/os/windows/ntdll.zig
-@@ -743,17 +743,78 @@ pub extern "ntdll" fn RtlReleaseSRWLockExclusive(
+@@ -743,17 +743,68 @@ pub extern "ntdll" fn RtlReleaseSRWLockExclusive(
      SRWLock: *SRWLOCK,
  ) callconv(.winapi) void;
  
@@ -62,18 +62,8 @@ index cef623c..e163067 100644
 +        1 => @atomicLoad(u8, @as(*const u8, @ptrCast(address.?)), .seq_cst) == @as(*const u8, @ptrCast(compare.?)).*,
 +        2 => @atomicLoad(u16, @as(*const u16, @ptrCast(@alignCast(address.?))), .seq_cst) == @as(*align(1) const u16, @ptrCast(compare.?)).*,
 +        4 => @atomicLoad(u32, @as(*const u32, @ptrCast(@alignCast(address.?))), .seq_cst) == @as(*align(1) const u32, @ptrCast(compare.?)).*,
-+        8 => if (@sizeOf(usize) == 8)
-+            @atomicLoad(u64, @as(*const u64, @ptrCast(@alignCast(address.?))), .seq_cst) == @as(*align(1) const u64, @ptrCast(compare.?)).*
-+        else equal: {
-+            // Zig's baseline x86 target cannot atomically load u64. A torn
-+            // comparison may return spuriously. If it instead matches during
-+            // a concurrent store, that store's wake must acquire address_lock
-+            // after we enqueue, so it cannot be lost.
-+            const words: *const [2]u32 = @ptrCast(@alignCast(address.?));
-+            const expected: *align(1) const [2]u32 = @ptrCast(compare.?);
-+            break :equal @atomicLoad(u32, &words[0], .seq_cst) == expected[0] and
-+                @atomicLoad(u32, &words[1], .seq_cst) == expected[1];
-+        },
++        // Voyager7 is x64-only, so an 8-byte atomic load is always available.
++        8 => @atomicLoad(u64, @as(*const u64, @ptrCast(@alignCast(address.?))), .seq_cst) == @as(*align(1) const u64, @ptrCast(compare.?)).*,
 +        else => return .INVALID_PARAMETER,
 +    };
 +    if (!equal) return .SUCCESS;
