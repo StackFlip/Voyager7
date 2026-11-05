@@ -105,7 +105,9 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
    That run led to the x64-only decision.
 
 2. **Renderer.** Build the Win32, D3D11, and DirectWrite loop and drive it from a file of VT
-   bytes, with no pty yet.
+   bytes, with no pty yet. Use the [terminal rendering acceptance checks](docs/terminal-rendering.md#renderer-acceptance-checks)
+   for font metrics, pixel alignment, emoji fallback, and color glyphs; the VT corpus alone
+   cannot validate the rendered result.
 3. **Scraper backend.** Our own implementation, written from Microsoft's Console API
    documentation, with no forked code. It reads the hidden console with `ReadConsoleOutputW`
    and `GetConsoleScreenBufferInfoEx`, polls at an adaptive interval rather than a fixed timer,
@@ -132,6 +134,12 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 - Each tab needs its own translator process or hidden console.
 - The scraper path still polls. Only the hooks turn polling into push.
 - SSH sessions and Cygwin-pty sessions get the full libghostty-vt experience regardless.
+
+## Engineering notes
+
+- [Terminal rendering gotchas](docs/terminal-rendering.md): lessons from the COSMIC border,
+  Powerline, and emoji fixes, with Windows 7 constraints and renderer acceptance checks.
+- [File Pilot](docs/filepilot.md): native rendering and performance observations.
 
 ## References
 

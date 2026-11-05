@@ -122,7 +122,7 @@ guidance, not decisions.
 |---|---|
 | UI thread blocks in `MsgWaitForMultipleObjectsEx(INFINITE)` | Block on window messages plus the PTY/scraper pipe handles. Draw only when VT state is dirty or input arrives. A blinking cursor is a timer, not a render loop. |
 | One instanced draw per batch, geometry derived from vertex ID | One instanced D3D11 draw per frame for cells: a per-cell record (glyph atlas index, fg, bg, flags) and the corners from `SV_VertexID`. Backgrounds, cursor, and selection go in the same pass. |
-| Shapes drawn by shader, not bitmaps | Box-drawing, block, and powerline glyphs, underlines, and the cursor drawn procedurally in the shader. The atlas holds only real font glyphs. |
+| Shapes drawn by shader, not bitmaps | Use shader geometry for backgrounds, selections, cursors, and decorations. Preserve the selected font's glyphs, including borders and Powerline symbols; see [terminal rendering gotchas](terminal-rendering.md). |
 | Cached, display-sized assets | Glyph atlas filled on demand at the current font size and DPI and kept between frames. Rasterize each glyph once. |
 | Background jobs for slow work | Child I/O, scraping, and VT parsing never run on the UI thread. The renderer takes a snapshot under a short lock. |
 | Change notifications instead of polling | The hook DLL pushes bytes. The scraper falls back to polling only when it has to, and backs off when the console is idle. |
