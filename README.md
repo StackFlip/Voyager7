@@ -4,8 +4,10 @@ A modern terminal emulator for Windows 7 and later, built on
 [libghostty-vt](https://github.com/ghostty-org/ghostty).
 
 > **Status:** pre-alpha. libghostty-vt builds for Windows 7 and passes its test corpus there
-> (see [docs/test-results.md](docs/test-results.md)); no terminal yet. This README records the goal and the design
-> decisions made so far.
+> (see [docs/test-results.md](docs/test-results.md)); no terminal yet. Planning closed on
+> 2026-11-05: the language, text engine, renderer, style and test doctrine are decided and
+> recorded in [docs/adr/](docs/adr/). This README records the goal, the architecture and the
+> roadmap. Vocabulary is fixed in [GLOSSARY.md](GLOSSARY.md).
 
 ## Goal
 
@@ -14,6 +16,9 @@ A modern terminal emulator for Windows 7 and later, built on
 - Is noticeably better than ConEmu on Windows 7: faster rendering, modern VT handling, and less
   fragile console interception.
 - The same binary runs fully on **Windows 10 1809+** by using ConPTY there.
+- Is **small, fast, and standalone**, in the way [File Pilot](docs/filepilot.md) is: one
+  executable, in-box system DLLs only, zero idle CPU, one draw call per frame.
+- Later: the kitty graphics protocol drawn on screen, and Linux and macOS ports.
 
 ## The core problem
 
@@ -30,7 +35,7 @@ to translate grid activity into bytes and keystrokes into console input events.
 
 On Windows 10 1809 and later, **ConPTY** is that translator. Windows 7 has no ConPTY and cannot
 get one: ConPTY depends on the `condrv.sys` driver and on kernelbase routing that Windows 7 lacks.
-Voyager7 therefore supplies its own translator. libghostty-vt sits downstream of the translator and
+Voyager7 therefore supplies its own Backends. libghostty-vt sits downstream of the Backend and
 cannot replace it.
 
 ## Architecture
@@ -39,26 +44,31 @@ cannot replace it.
 child (cmd, pwsh, tools)
   │  Console API calls, WriteFile/WriteConsole bytes
   ▼
-[hook DLL in child]  ── raw VT bytes ──────────────┐
+[Hook, in the child]  ── raw VT bytes ─────────────┐
   │ unhooked / unknown calls                        │
   ▼                                                 │
-hidden Win7 console  ── scraper agent (diff→VT) ───┤
+hidden Win7 console  ── Scraper (diff → VT) ───────┤
                                                     ▼
-                                            libghostty-vt  ──snapshot──▶  D3D11 renderer
-                                                    ▲
-keystrokes ── encoded by libghostty-vt ─────────────┘
-              → KEY_EVENT records into hidden console / hook
+                                            libghostty-vt  ──snapshot──▶  frame builder ──▶ D3D11 / WARP
+                                                    ▲                        ▲
+keystrokes ── encoded by libghostty-vt ─────────────┘                 cosmic-text glyph atlas
+              → KEY_EVENT records into hidden console / Hook
 ```
 
 On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at runtime with
 `GetProcAddress("CreatePseudoConsole")`, or uses a bundled `conpty.dll` and `OpenConsole.exe`.
 
-| Layer | Choice |
-|---|---|
-| VT engine | libghostty-vt, built with Zig for a `win7` target floor |
-| Window and renderer | Win32, Direct3D 11, and a DirectWrite glyph atlas, all in-box on Windows 7. Each frame snapshots the VT state and draws it. |
-| Translator on Windows 7 | An in-process hook DLL that forwards VT bytes directly, with our own screen scraper underneath as a fallback |
-| Translator on 1809+ | ConPTY |
+| Layer | Choice | Decision |
+|---|---|---|
+| Application language | Rust, stable. Every crate shipped on Windows is `no_std` plus `alloc`. | [ADR 0002](docs/adr/0002-rust-for-the-application.md), [ADR 0004](docs/adr/0004-no-std-on-windows.md) |
+| VT engine | libghostty-vt, built with Zig for a `win7` target floor, linked as a static library through its C API | step 1 |
+| Text Engine | cosmic-text on every platform, as a `no_std` crate; our own font discovery feeds it | [ADR 0001](docs/adr/0001-cosmic-text-as-text-engine.md) |
+| Renderer | One portable frame builder and glyph atlas; Direct3D 11 at feature level 10_0+ with WARP fallback on Windows; wgpu on Linux and macOS later | [ADR 0003](docs/adr/0003-gpu-backends.md) |
+| Window and platform | Win32 directly, our own platform layer; no CRT beyond msvcrt startup, no Universal CRT | [ADR 0004](docs/adr/0004-no-std-on-windows.md) |
+| Backends on Windows 7 | The Hook (in-process, forwards VT bytes) with the Scraper underneath as a fallback | step 7, 8 |
+| Backend on 1809+ | ConPTY | step 5 |
+| Inspector | A second window drawn by our own text UI through the same frame builder | step 6 |
+| Memory | Allocate at initialization and reconfiguration only; every buffer capped | [ADR 0005](docs/adr/0005-allocation-policy.md) |
 
 ## Design decisions
 
@@ -70,55 +80,67 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 | Do not build on Cygwin | Cygwin's last Windows 7 release is 3.4.10, and native programs would still need a translator. |
 | x64 only, no 32-bit build | 32-bit builds hit upstream layout and overflow limits in libghostty-vt (an overflow in the snapshot decoder, and tests that assume 64-bit sizes). 32-bit Windows 7 is out of scope. Decided 2026-11-05. |
 | Use in-process hooks with a scraper fallback | Hooking is the only Windows 7 design whose ceiling is not Windows 7's conhost. The scraper catches anything the hooks miss. |
+| Rust, not Zig or C | Zig is pre-1.0 and breaks each release. Rust is stable, is where cosmic-text and wgpu live, and gives thread safety where the Backend, VT state and Renderer meet. Decided 2026-11-05. |
+| `no_std` on Windows, stable toolchain | Rust's std needs Windows 10; the Windows 7 targets are tier 3 and nightly-only. `no_std` plus `alloc` builds on stable for the ordinary gnu target and imports nothing we did not call. Spikes on 2026-11-05 proved both routes; see the ADR. |
+| cosmic-text everywhere, about 1.4 MB | One Text Engine with one set of metrics on all platforms, Arabic handled well, our emoji fixes carried over, and color glyphs rasterized by swash where Windows 7's DirectWrite cannot. |
+| D3D11 on Windows, wgpu elsewhere | wgpu has no D3D11 backend and D3D12 and Vulkan do not fit Windows 7 hardware. D3D11 with WARP covers old Intel GPUs, VMs and Remote Desktop. |
+| Patches stay local | Windows 7 patches to Ghostty and Zig, and any C API additions we need, are carried in `patches/` and not upstreamed. |
+| Emoji font as a sidecar file | No emoji font is embedded. A `fonts` folder beside the exe is loaded if present, so Windows 7 users can add a color emoji font without the binary carrying 10 MB. |
 
 ## Roadmap
 
-1. **libghostty-vt on Windows 7.** ✅ Done 2026-11-04. Builds for `x86_64-windows.win7-gnu` with
-   the patches in `patches/`, and the C harness passes the corpus on a real Windows 7 SP1 VM,
-   matching Linux byte for byte. See
-   [docs/test-results.md](docs/test-results.md).
+Order agreed 2026-11-05. Steps 3 and 4 run in parallel; 3 has no Windows dependency.
+Each step is test-first per [docs/testing.md](docs/testing.md).
 
-   **Next up (test queue, before step 2):**
-   - [x] **Wait/wake stress test on the VM.** Many threads hammering the SRW-lock and
-     condition-variable replacement for `RtlWaitOnAddress` (`patches/zig/0001-*`,
-     `src/lib/tinyio/windows.zig`): wake-one versus wake-all counts, timeouts (relative and
-     absolute), no lost wakeups, and a waiter freed while another thread wakes it.
-   - [x] **Memory reset under pressure.** Exercise the `DiscardVirtualMemory` replacement in
-     `src/terminal/mem.zig`: memory released with `MEM_RESET` stays usable afterwards, and
-     the zero-required path really reads back zero.
-   - [x] **Scrollback and inactive-screen coverage.** Done 2026-11-05 (`VT-HARNESS 2`, 40
-     cases, passing on Win7). The dump now covers scrollback. libghostty-vt's public
-     C API has no getters for the inactive screen or the saved cursor, so the dump marks them
-     `unavailable public-api`; those are covered indirectly by restore cases such as 1049 and
-     DECRC.
+1. **libghostty-vt on Windows 7.** ✅ Done 2026-11-04, test queue closed 2026-11-05. Builds
+   for `x86_64-windows.win7-gnu` with the patches in `patches/`, and the C harness and
+   Ghostty's own lib-vt suite pass on a real Windows 7 SP1 VM (7,119 passed, 0 failed). The
+   wait/wake, memory-reset and out-of-memory probes pass. See
+   [docs/test-results.md](docs/test-results.md) and [tests/win7/REPORT.md](tests/win7/REPORT.md).
 
-   - [x] **Recommit failure under forced commit exhaustion.** Verified 2026-11-05 on
-     Win7 x64 with a 64 MiB per-process Job Object quota and a competing allocator
-     thread. The old decommit/recommit zero mode really failed (prompt panic). Zero mode
-     was then changed to zero the bytes and `MEM_RESET` while staying committed, and the
-     same quota test now passes: no commit charge is ever released, so nothing can fail;
-     see [the OOM report](tests/win7/REPORT.md#recommit-failure-under-a-process-memory-quota).
+2. **Foundations.** Cargo workspace (`v7-core`, `v7-text`, `v7-vt`, `v7-platform-windows`,
+   `v7-gpu-d3d11`, `v7-backend-conpty`, `v7-backend-scraper`, `v7-hook`, `voyager7`, `xtask`),
+   Nix shell with stable Rust and the `x86_64-pc-windows-gnu` target, Zig as the Windows
+   linker, libghostty-vt as a static library without a C runtime, the cosmic-text crate from
+   the 2026-11-05 spike, lints from [docs/STYLE.md](docs/STYLE.md), and a Universal CRT rule in
+   the import checker.
 
-   Verified 2026-11-05: both runtime probes pass, and Ghostty's full lib-vt suite passes on
-   Win7 x64 (7,119 passed, 70 skipped, 0 failed). See [the runtime report](tests/win7/REPORT.md).
-   An x86 run found 24 failures, including an upstream 32-bit overflow in the snapshot decoder.
-   That run led to the x64-only decision.
+3. **Text Engine, font discovery, cell geometry.** CPU-only and tested on Linux with approved
+   PNG goldens (seams 5 and 6): the
+   [renderer acceptance checks](docs/terminal-rendering.md#renderer-acceptance-checks) for
+   borders, Powerline, emoji presentation and fallback, sizes and scales. Discovery walks the
+   font folders and the registry Fonts key; fallback order is configured family, user
+   fallback list, platform per-script list, any installed font, sidecar last resort.
 
-2. **Renderer.** Build the Win32, D3D11, and DirectWrite loop and drive it from a file of VT
-   bytes, with no pty yet. Use the [terminal rendering acceptance checks](docs/terminal-rendering.md#renderer-acceptance-checks)
-   for font metrics, pixel alignment, emoji fallback, and color glyphs; the VT corpus alone
-   cannot validate the rendered result.
-3. **Scraper backend.** Our own implementation, written from Microsoft's Console API
-   documentation, with no forked code. It reads the hidden console with `ReadConsoleOutputW`
-   and `GetConsoleScreenBufferInfoEx`, polls at an adaptive interval rather than a fixed timer,
-   clamps every read to the buffer without freezing the console, diffs line by line, and emits
-   VT output with full colour and attributes.
-4. **ConPTY backend.** Load ConPTY at runtime behind the same pty interface.
-5. **Minimal hook DLL.** Detour `SetConsoleMode`, `WriteConsoleA/W`, and `WriteFile` on console
-   handles and forward raw bytes to the terminal. Propagate the DLL to child processes through
-   `CreateProcess`.
-6. **Full hook DLL.** Grow it to cover the full Console API, with our own grid semantics and the
-   scraper kept underneath.
+4. **Renderer.** Win32 window, D3D11 backend with the feature-level chain and WARP, the frame
+   builder, fed from a `.vt` file. One instanced draw per pass. WARP offscreen goldens on the
+   Windows 7 VM (seam 7) once the design settles.
+
+5. **ConPTY Backend and input.** `CreatePseudoConsole` behind the Backend interface, key and
+   mouse encoding through libghostty-vt (seam 4). First interactive terminal, on the Windows 10
+   VM.
+
+6. **Inspector.** A second window showing cursor, modes, the cell under the mouse, kitty
+   graphics counts, grid and cell geometry, the font chosen per cell, and renderer timings:
+   what the public C API exposes. More needs local C API patches.
+
+7. **Scraper.** Our own implementation from Microsoft's Console API documentation: read the
+   hidden console with `ReadConsoleOutputW` and `GetConsoleScreenBufferInfoEx`, poll at an
+   adaptive interval, clamp every read to the buffer, diff line by line, emit VT with full
+   attributes. The diff is a pure function tested on Linux with libghostty-vt as the oracle
+   (seam 2) before any Windows code.
+
+8. **Minimal Hook.** Detour `SetConsoleMode`, `WriteConsoleA/W` and `WriteFile` on console
+   handles, forward raw bytes, propagate through `CreateProcess`. A `no_std` DLL. Tested
+   against conhost on the Windows 7 VM (seam 3).
+
+9. **Alpha.** One window, one Surface, no tabs or splits. Ghostty-style `key = value` config
+   (font, size, shell, colors, caps), hardcoded keybindings, selection and clipboard, wheel
+   scrollback, the `fonts` sidecar folder, packaging, and the budgets in
+   [docs/testing.md](docs/testing.md#alpha-budgets) green on both VMs.
+
+After the alpha: the full Hook with our own grid semantics, tabs and splits, kitty graphics
+drawn on screen, Linux with wgpu, then macOS.
 
 ## Open questions
 
@@ -137,9 +159,14 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 
 ## Engineering notes
 
+- [Decisions](docs/adr/): one short ADR per hard-to-reverse choice.
+- [Style](docs/STYLE.md): TigerStyle adapted for Voyager7, enforced by lints.
+- [Testing](docs/testing.md): the seams, the golden rules, and the alpha budgets.
+- [Dependencies](docs/dependencies.md): the allowlist with a reason per crate.
 - [Terminal rendering gotchas](docs/terminal-rendering.md): lessons from the COSMIC border,
   Powerline, and emoji fixes, with Windows 7 constraints and renderer acceptance checks.
 - [File Pilot](docs/filepilot.md): native rendering and performance observations.
+- [Reference checkouts](docs/references.md): the local clones we read and what each is for.
 
 ## References
 
