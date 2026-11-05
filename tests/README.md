@@ -1,4 +1,43 @@
-# VT corpus harness
+# Terminal tests
+
+## Visual rendering demo
+
+[`rendering-demo.bat`](rendering-demo.bat) is a single cmd.exe/Bash polyglot,
+ported from COSMIC Terminal's rendering demo. It displays light/heavy/double
+borders, Powerline arrows against colored backgrounds, emoji rows, explicit
+text/emoji selectors, and bold emoji.
+
+From the repository root, run it in the terminal being tested:
+
+```bat
+tests\rendering-demo.bat
+```
+
+The same file runs on Linux with Bash:
+
+```sh
+bash tests/rendering-demo.bat
+```
+
+It waits for Enter. Pass `--no-pause` to capture its ANSI/UTF-8 stream instead:
+
+```bat
+tests\rendering-demo.bat --no-pause > rendering-demo.vt
+```
+
+On Windows it temporarily selects UTF-8 code page 65001 and restores the previous
+code page on normal completion. Keep the source **UTF-8 without BOM, with LF line
+endings**; `.gitattributes` preserves LF because the Bash section needs it. The
+`RENDERING_ESC` assignment contains a literal escape byte. The sections deliberately
+duplicate the cases so Windows needs no Bash, Python, or PowerShell installation.
+
+Both paths were checked against Windows 7 cmd.exe and Bash: their captured output
+matches after CRLF/LF normalization. This checks the script's output, not the
+terminal's rendering. Displaying ANSI colors and color emoji still requires a
+capable terminal and suitable fonts; stock Windows 7 conhost is not that renderer.
+See the [rendering acceptance checks](../docs/terminal-rendering.md#renderer-acceptance-checks).
+
+## VT corpus harness
 
 From the repository root, initialize the pinned submodule and build all three
 static executables (first builds can take several minutes):

@@ -177,8 +177,11 @@ about Voyager7's pinned libghostty-vt version or its future renderer.
 | cosmic-text `790c900d` | `src/shape.rs`, `src/font/fallback/mod.rs`, `tests/emoji_fallback.rs`: presentation runs, fallback order, and pixel/em advance correction. |
 | cosmic-text `2c9d3bad` | `src/font/fallback/unix.rs`: system emoji preference; additional selection and installed-font tests. |
 
-The reusable visual input is `cosmic-term/tests/rendering-demo.sh`. Focused commands
-in those checkouts are:
+Voyager7's reusable visual input is
+[`tests/rendering-demo.bat`](../tests/rendering-demo.bat), a cmd.exe/Bash polyglot
+ported from `cosmic-term/tests/rendering-demo.sh`. See the
+[demo instructions](../tests/README.md#visual-rendering-demo) for running it or
+capturing its output. Focused commands in the COSMIC checkouts are:
 
 ```sh
 # In the cosmic-term checkout:
