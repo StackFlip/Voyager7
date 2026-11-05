@@ -1,4 +1,4 @@
-VT-HARNESS 1
+VT-HARNESS 2
 size 40 12
 screen 0
 cursor 0 11 pending-wrap=0 visible=1
@@ -71,3 +71,28 @@ row 10 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 [
 style 10 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
 row 11 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
 style 11 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+scrollback rows=11
+row 0 wrap=0 [s]:0 [c]:0 [r]:0 [o]:0 [l]:0 [l]:0 [i]:0 [n]:0 [g]:0 [ ]:0 [l]:0 [i]:0 [n]:0 [e]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 0 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 1 wrap=0 [s]:0 [c]:0 [r]:0 [o]:0 [l]:0 [l]:0 [i]:0 [n]:0 [g]:0 [ ]:0 [l]:0 [i]:0 [n]:0 [e]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 1 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 2 wrap=0 [s]:0 [c]:0 [r]:0 [o]:0 [l]:0 [l]:0 [i]:0 [n]:0 [g]:0 [ ]:0 [l]:0 [i]:0 [n]:0 [e]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 2 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 3 wrap=0 [s]:0 [c]:0 [r]:0 [o]:0 [l]:0 [l]:0 [i]:0 [n]:0 [g]:0 [ ]:0 [l]:0 [i]:0 [n]:0 [e]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 3 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 4 wrap=0 [s]:0 [c]:0 [r]:0 [o]:0 [l]:0 [l]:0 [i]:0 [n]:0 [g]:0 [ ]:0 [l]:0 [i]:0 [n]:0 [e]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 4 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 5 wrap=0 [s]:0 [c]:0 [r]:0 [o]:0 [l]:0 [l]:0 [i]:0 [n]:0 [g]:0 [ ]:0 [l]:0 [i]:0 [n]:0 [e]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 5 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 6 wrap=0 [s]:0 [c]:0 [r]:0 [o]:0 [l]:0 [l]:0 [i]:0 [n]:0 [g]:0 [ ]:0 [l]:0 [i]:0 [n]:0 [e]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 6 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 7 wrap=0 [s]:0 [c]:0 [r]:0 [o]:0 [l]:0 [l]:0 [i]:0 [n]:0 [g]:0 [ ]:0 [l]:0 [i]:0 [n]:0 [e]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 7 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 8 wrap=0 [s]:0 [c]:0 [r]:0 [o]:0 [l]:0 [l]:0 [i]:0 [n]:0 [g]:0 [ ]:0 [l]:0 [i]:0 [n]:0 [e]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 8 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 9 wrap=0 [s]:0 [c]:0 [r]:0 [o]:0 [l]:0 [l]:0 [i]:0 [n]:0 [g]:0 [ ]:0 [l]:0 [i]:0 [n]:0 [e]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 9 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 10 wrap=0 [s]:0 [c]:0 [r]:0 [o]:0 [l]:0 [l]:0 [i]:0 [n]:0 [g]:0 [ ]:0 [l]:0 [i]:0 [n]:0 [e]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 10 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+inactive-screen unavailable public-api
+saved-cursor unavailable public-api

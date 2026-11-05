@@ -1,4 +1,4 @@
-/* Deterministic active-screen regression probe; see ../README.md for format. */
+/* Deterministic public-API regression probe; see ../README.md for format. */
 #include <ghostty/vt.h>
 #include <errno.h>
 #include <stdio.h>
@@ -48,41 +48,25 @@ static void style_key(char *buf, size_t n, const GhosttyStyle *s) {
         fg, bg, ul, s->bold, s->italic, s->faint, s->blink, s->inverse,
         s->invisible, s->strikethrough, s->overline, s->underline);
 }
-static GhosttyGridRef ref_at(GhosttyTerminal t, uint16_t x, uint16_t y) {
+static GhosttyGridRef ref_at(GhosttyTerminal t, GhosttyPointTag tag, uint16_t x, uint32_t y) {
     GhosttyGridRef ref = GHOSTTY_INIT_SIZED(GhosttyGridRef);
-    GhosttyPoint pt = { .tag = GHOSTTY_POINT_TAG_ACTIVE,
+    GhosttyPoint pt = { .tag = tag,
         .value = { .coordinate = { .x = x, .y = y } } };
     CHECK(ghostty_terminal_grid_ref(t, pt, &ref));
     return ref;
 }
-static void dump(GhosttyTerminal t, FILE *out) {
-    uint16_t cols, rows, x, y;
-    bool pending, visible;
-    GhosttyTerminalScreen screen;
-    GhosttyString title;
-    GhosttyStyle cursor = GHOSTTY_INIT_SIZED(GhosttyStyle);
+static void dump_rows(GhosttyTerminal t, FILE *out, GhosttyPointTag tag,
+                      uint16_t cols, uint32_t rows) {
     char key[384];
-    GET(COLS, cols); GET(ROWS, rows); GET(CURSOR_X, x); GET(CURSOR_Y, y);
-    GET(CURSOR_PENDING_WRAP, pending); GET(CURSOR_VISIBLE, visible);
-    GET(ACTIVE_SCREEN, screen); GET(TITLE, title); GET(CURSOR_STYLE, cursor);
-    fprintf(out, "VT-HARNESS 1\nsize %u %u\nscreen %d\ncursor %u %u pending-wrap=%d visible=%d\n", cols, rows, (int)screen, x, y, pending, visible);
-    style_key(key, sizeof key, &cursor); fprintf(out, "cursor-style %s\n", key);
-    fputs("title \"", out);
-    for (size_t i = 0; i < title.len; i++) escaped(out, (unsigned char)title.ptr[i]);
-    fputs("\"\n", out);
-#define MODE(m) do { GhosttyTerminalModeConfig v = {0}; v.mode = m; \
-    GET(MODE, v); fprintf(out, "mode %s %d\n", #m, v.value); } while (0);
-#include "modes.inc"
-#undef MODE
-    for (uint16_t row = 0; row < rows; row++) {
-        GhosttyGridRef first = ref_at(t, 0, row);
+    for (uint32_t row = 0; row < rows; row++) {
+        GhosttyGridRef first = ref_at(t, tag, 0, row);
         GhosttyRow r;
         bool wrap;
         CHECK(ghostty_grid_ref_row(&first, &r));
         CHECK(ghostty_row_get(r, GHOSTTY_ROW_DATA_WRAP, &wrap));
         fprintf(out, "row %u wrap=%d ", row, wrap);
         for (uint16_t col = 0; col < cols; col++) {
-            GhosttyGridRef ref = ref_at(t, col, row);
+            GhosttyGridRef ref = ref_at(t, tag, col, row);
             GhosttyCell cell;
             GhosttyCellWide wide;
             uint32_t small[16], *points = small;
@@ -105,7 +89,7 @@ static void dump(GhosttyTerminal t, FILE *out) {
         char previous[384] = "";
         uint16_t start = 0;
         for (uint16_t col = 0; col < cols; col++) {
-            GhosttyGridRef ref = ref_at(t, col, row);
+            GhosttyGridRef ref = ref_at(t, tag, col, row);
             GhosttyStyle s = GHOSTTY_INIT_SIZED(GhosttyStyle);
             CHECK(ghostty_grid_ref_style(&ref, &s));
             /* Erased cells may store their background directly, outside style_id. */
@@ -129,6 +113,34 @@ static void dump(GhosttyTerminal t, FILE *out) {
         }
         fprintf(out, "style %u %u..%u %s\n", row, start, cols - 1, previous);
     }
+}
+static void dump(GhosttyTerminal t, FILE *out) {
+    uint16_t cols, rows, x, y;
+    bool pending, visible;
+    GhosttyTerminalScreen screen;
+    GhosttyString title;
+    GhosttyStyle cursor = GHOSTTY_INIT_SIZED(GhosttyStyle);
+    char key[384];
+    GET(COLS, cols); GET(ROWS, rows); GET(CURSOR_X, x); GET(CURSOR_Y, y);
+    GET(CURSOR_PENDING_WRAP, pending); GET(CURSOR_VISIBLE, visible);
+    GET(ACTIVE_SCREEN, screen); GET(TITLE, title); GET(CURSOR_STYLE, cursor);
+    fprintf(out, "VT-HARNESS 2\nsize %u %u\nscreen %d\ncursor %u %u pending-wrap=%d visible=%d\n", cols, rows, (int)screen, x, y, pending, visible);
+    style_key(key, sizeof key, &cursor); fprintf(out, "cursor-style %s\n", key);
+    fputs("title \"", out);
+    for (size_t i = 0; i < title.len; i++) escaped(out, (unsigned char)title.ptr[i]);
+    fputs("\"\n", out);
+#define MODE(m) do { GhosttyTerminalModeConfig v = {0}; v.mode = m; \
+    GET(MODE, v); fprintf(out, "mode %s %d\n", #m, v.value); } while (0);
+#include "modes.inc"
+#undef MODE
+    dump_rows(t, out, GHOSTTY_POINT_TAG_ACTIVE, cols, rows);
+    size_t history;
+    GET(SCROLLBACK_ROWS, history);
+    if (history > UINT32_MAX) fail("history exceeds public coordinate range");
+    fprintf(out, "scrollback rows=%zu\n", history);
+    dump_rows(t, out, GHOSTTY_POINT_TAG_HISTORY, cols, (uint32_t)history);
+    fputs("inactive-screen unavailable public-api\n"
+          "saved-cursor unavailable public-api\n", out);
     if (ferror(out)) fail("dump write failed");
 }
 static uint16_t dimension(const char *s) {
@@ -137,6 +149,48 @@ static uint16_t dimension(const char *s) {
     unsigned long n = strtoul(s, &end, 10);
     if (errno || !*s || *end || n < 1 || n > 65535 || *s == '-') fail("dimension must be 1..65535");
     return (uint16_t)n;
+}
+/* Optional fixture-side host operations, shared by native and VM runners.
+ * These are deliberately outside the VT stream: CSI 8 t only requests resize. */
+typedef struct {
+    bool limit_lines, limit_bytes;
+    size_t lines, bytes;
+    uint16_t resize_cols, resize_rows;
+} Options;
+static Options options(const char *path) {
+    Options o = {0};
+    size_t n = strlen(path);
+    char *name = alloc(n + sizeof ".options");
+    memcpy(name, path, n);
+    memcpy(name + n, ".options", sizeof ".options");
+    FILE *f = fopen(name, "rb");
+    free(name);
+    if (!f) {
+        if (errno != ENOENT) fail("cannot open fixture options");
+        return o;
+    }
+    char line[128], key[64], value[64], extra;
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, "%63s %63s %c", key, value, &extra) != 2)
+            fail("invalid fixture option");
+        char *end;
+        errno = 0;
+        unsigned long long v = strtoull(value, &end, 10);
+        if (errno || !*value || *end || *value == '-' || v > SIZE_MAX)
+            fail("invalid fixture option value");
+        if (!strcmp(key, "scrollback-max-lines")) { o.limit_lines = true; o.lines = (size_t)v; }
+        else if (!strcmp(key, "scrollback-max-bytes")) { o.limit_bytes = true; o.bytes = (size_t)v; }
+        else if (!strcmp(key, "resize-cols")) o.resize_cols = dimension(value);
+        else if (!strcmp(key, "resize-rows")) o.resize_rows = dimension(value);
+        else fail("unknown fixture option");
+    }
+    if (ferror(f) || fclose(f)) fail("fixture options read failed");
+    if (!!o.resize_cols != !!o.resize_rows) fail("resize needs cols and rows");
+    return o;
+}
+static void configure(GhosttyTerminal t, const Options *o) {
+    if (o->limit_lines) CHECK(ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &o->lines));
+    if (o->limit_bytes) CHECK(ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &o->bytes));
 }
 int main(int argc, char **argv) {
     uint16_t cols = 40, rows = 12;
@@ -169,6 +223,8 @@ int main(int argc, char **argv) {
     GhosttyTerminal whole = NULL, chunks = NULL;
     CHECK(ghostty_terminal_new(NULL, &whole, cols, rows));
     CHECK(ghostty_terminal_new(NULL, &chunks, cols, rows));
+    Options o = options(argv[1]);
+    configure(whole, &o); configure(chunks, &o);
     ghostty_terminal_vt_write(whole, data, len);
     uint32_t seed = UINT32_C(0x76543210);
     for (size_t pos = 0; pos < len;) {
@@ -180,6 +236,10 @@ int main(int argc, char **argv) {
         pos += n;
     }
     free(data);
+    if (o.resize_cols) {
+        CHECK(ghostty_terminal_resize(whole, o.resize_cols, o.resize_rows, 8, 16));
+        CHECK(ghostty_terminal_resize(chunks, o.resize_cols, o.resize_rows, 8, 16));
+    }
     FILE *a = tmpfile(), *b = tmpfile();
     if (!a || !b) fail("cannot create dump temporary files");
     dump(whole, a); dump(chunks, b);
