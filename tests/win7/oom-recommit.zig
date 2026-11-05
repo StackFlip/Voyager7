@@ -65,11 +65,18 @@ pub fn main() void {
     check(VirtualAlloc(filler + n - page, page, 0x1000, 4) != null, "restore quota");
     std.debug.print("PASS reserved MEM_COMMIT quota preflight error={d} filler_bytes={d}\n", .{ quota_error, n });
     go.store(true, .release);
-    for (1..100001) |iteration| {
-        std.debug.print("ATTEMPT iteration={d} helper_committed_bytes={d}\n", .{ iteration, stolen.load(.acquire) });
+    // The helper now spins on commits for the whole loop. Zero mode must keep
+    // the range committed, so no commit charge is ever released for it to take.
+    const iterations = 256;
+    for (1..iterations + 1) |iteration| {
+        @memset(target[0..size], 0xa5);
         check(ghost.mem.decommit(.zero, target[0..size], size), "decommit returned false");
-        // Only reached after successful recommit; failed mappings are never read.
-        for (target[0..size]) |b| check(b == 0, "zero after successful recommit");
+        for (target[0..size]) |b| check(b == 0, "zero after decommit");
+        ghost.mem.recommit(target[0..size]);
+        if (iteration % 64 == 0) std.debug.print("ATTEMPT iteration={d} helper_committed_bytes={d}\n", .{ iteration, stolen.load(.acquire) });
     }
-    check(false, "race did not reproduce in 100000 iterations");
+    check(stolen.load(.acquire) == 0, "zero mode released commit charge");
+    check(VirtualAlloc(competitor, page, 0x1000, 4) == null, "quota still exhausted after loop");
+    std.debug.print("PASS zero decommit kept commit charge iterations={d} helper_committed_bytes=0\n", .{iterations});
+    ExitProcess(0);
 }

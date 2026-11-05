@@ -53,4 +53,4 @@ if rc_after != 0:
 if re.search(r'(?im)^\s*oom-(launcher|recommit)\.exe\s', after):
     raise SystemExit('OOM process remained after launcher exit')
 print('PASS guest agent responsive; no OOM processes remain', flush=True)
-raise SystemExit(0 if rc == 0 and 'PASS quota recommit panic' in out else 1)
+raise SystemExit(0 if rc == 0 and 'PASS quota zero decommit' in out else 1)

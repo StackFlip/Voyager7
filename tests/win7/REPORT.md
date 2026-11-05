@@ -354,3 +354,33 @@ OOM failures, and should be evaluated against scrollback memory goals.
 
 The owner can choose a production policy separately; this commit supplies the
 reproducer and evidence and leaves `patches/ghostty/0001-*` unchanged.
+
+### Follow-up: zero mode keeps memory committed (adopted 2026-11-05)
+
+The owner adopted the recommendation. Win7 zero mode in
+`patches/ghostty/0001-*` now mirrors upstream's `DiscardVirtualMemory` path
+with `MEM_RESET` in its place: clear the dirty prefix, then
+`VirtualAlloc(MEM_RESET)`. The range never leaves the committed state, so
+there is no recommit and no panic path. Physical pages can still be dropped.
+A page the system dropped reads back as zero: Microsoft's
+[VirtualAlloc documentation](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc)
+for `MEM_RESET_UNDO` says discarded data "has been replaced with zeroes".
+A page it kept holds the zeros just written. Strict mode is unchanged.
+
+The OOM child was changed to assert the new contract under the same 64 MiB
+quota and competing helper: 256 rounds of fill, `.zero` decommit, full zero
+check and recommit; the helper must commit **0** bytes throughout, and a commit
+must still fail at the quota afterwards. Result on the Win7 x64 VM:
+
+```text
+launcher_exit=0
+child_exit=0 elapsed_ms=1094 quota_bytes=67108864
+PASS reserved MEM_COMMIT quota preflight error=1455 filler_bytes=45408256
+ATTEMPT iteration=64 helper_committed_bytes=0
+ATTEMPT iteration=128 helper_committed_bytes=0
+ATTEMPT iteration=192 helper_committed_bytes=0
+ATTEMPT iteration=256 helper_committed_bytes=0
+PASS zero decommit kept commit charge iterations=256 helper_committed_bytes=0
+PASS quota zero decommit progress_lines=4; no panic, timeout or access violation
+PASS guest agent responsive; no OOM processes remain
+```

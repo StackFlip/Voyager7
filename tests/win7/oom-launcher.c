@@ -84,13 +84,14 @@ void mainCRTStartup(void) {
     for (char *p = captured; *p; ++p) {
         if ((p == captured || p[-1] == '\n') && p[0] == 'A' && p[1] == 'T') ++attempts;
     }
-    if (timed_out || code != 3 || !contains(captured, "panic: terminal memory recommit failed") ||
+    if (timed_out || code != 0 || contains(captured, "panic") ||
+        !contains(captured, "PASS zero decommit kept commit charge") ||
         !contains(captured, "PASS reserved MEM_COMMIT quota preflight") || !attempts ||
         contains(captured, "FAIL ") || contains(captured, "recursive panic")) {
         print(timed_out ? "FAIL child timeout/wait\n" : "FAIL unexpected child outcome\n");
         ExitProcess(1);
     }
-    print("PASS quota recommit panic iterations="); number(attempts);
-    print("; no timeout or access violation\n");
+    print("PASS quota zero decommit progress_lines="); number(attempts);
+    print("; no panic, timeout or access violation\n");
     ExitProcess(0);
 }

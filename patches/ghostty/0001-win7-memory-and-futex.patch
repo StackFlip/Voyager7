@@ -1,4 +1,4 @@
-# Win7: replace discard with retained reservations and share the safe futex queue.
+# Win7: replace DiscardVirtualMemory with MEM_RESET and share the safe futex queue.
 # Static imports only; no runtime API probing.
 
 diff --git a/src/lib/tinyio/windows.zig b/src/lib/tinyio/windows.zig
@@ -71,24 +71,23 @@ index cacac09..189290e 100644
  };
  
 diff --git a/src/terminal/mem.zig b/src/terminal/mem.zig
-index 01a6d7a..0284662 100644
+index 01a6d7a..48e2604 100644
 --- a/src/terminal/mem.zig
 +++ b/src/terminal/mem.zig
-@@ -33,8 +33,11 @@
+@@ -33,8 +33,10 @@
  //! against the process's memory limits. This is why `recommit` never has to
  //! acquire anything and cannot fail. Most platforms get there by asking the
  //! kernel to drop the pages in place. FreeBSD has no such request, so it maps
 -//! fresh memory over the same range instead. That reaches the same state by
 -//! the time `decommit` returns.
-+//! fresh memory over the same range instead. Windows zero mode decommits
-+//! and immediately recommits the retained reservation, also reaching that
-+//! state before returning. Unlike a discard, this briefly releases commit
-+//! charge: if recommit fails under memory pressure, the process must abort
-+//! because this API cannot return an inaccessible mapping.
++//! fresh memory over the same range instead. Windows 7 has no
++//! DiscardVirtualMemory, so it uses MEM_RESET, which keeps the range
++//! committed (no commit charge is released, so nothing can fail to come
++//! back) and lets the system drop the physical pages.
  const std = @import("std");
  const builtin = @import("builtin");
  const assert = @import("../quirks.zig").inlineAssert;
-@@ -96,11 +99,9 @@ pub inline fn canReclaim(comptime mode: DecommitMode) bool {
+@@ -96,11 +98,11 @@ pub inline fn canReclaim(comptime mode: DecommitMode) bool {
              // dependency to libghostty-vt.
              if (builtin.target.os.tag.isDarwin()) break :supported true;
  
@@ -97,13 +96,15 @@ index 01a6d7a..0284662 100644
 -            // committed, so nothing has to be committed again before reuse.
 -            // Page memory is already a VirtualAlloc region (see page.zig)
 -            // and kernel32 is linked by every Windows build.
-+            // Windows supports retained reservations through VirtualAlloc.
-+            // Zero mode decommits and immediately recommits; strict mode uses
-+            // MEM_RESET, retaining commitment while pages become reclaimable.
++            // Windows 7 provides VirtualAlloc(MEM_RESET), which lets the
++            // system drop the physical pages behind a committed range while
++            // keeping it committed, so nothing has to be committed again
++            // before reuse. Page memory is already a VirtualAlloc region (see
++            // page.zig) and kernel32 is linked by every Windows build.
              if (builtin.target.os.tag == .windows) break :supported true;
  
              // FreeBSD maps fresh memory over the range (see decommitFreeBSD).
-@@ -211,28 +212,33 @@ pub fn decommit(
+@@ -211,27 +213,31 @@ pub fn decommit(
          }
      }
  
@@ -115,44 +116,35 @@ index 01a6d7a..0284662 100644
 -    // that write because its caller replaces the entire mapping after
 -    // recommit. The call reports failure through its return value rather
 -    // than the thread's last error.
-+    // Win7 lacks DiscardVirtualMemory. MEM_RESET is sufficient for strict
-+    // mode (contents are disposable), but does not guarantee zero reads.
-+    // Zero mode must decommit and immediately recommit the retained reservation.
++    // Windows 7 has no DiscardVirtualMemory, so use MEM_RESET instead. It
++    // tells the system the range's contents are no longer needed: the
++    // physical pages can be dropped, but the range stays committed, so the
++    // commit charge stays with the process and recommit cannot fail.
++    // MEM_RESET alone does not promise zero reads, so zero mode clears its
++    // dirty prefix first, as on Darwin. A reset page then reads back either
++    // as those zeros or, if the system dropped it, as a zero page (the
++    // MEM_RESET_UNDO documentation says discarded data is replaced with
++    // zeroes). Strict mode skips that write because its caller replaces the
++    // entire mapping after recommit.
++    // https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc
      if (comptime builtin.target.os.tag == .windows) {
--        if (comptime mode == .zero) @memset(memory[0..dirty_len], 0);
--
+         if (comptime mode == .zero) @memset(memory[0..dirty_len], 0);
+ 
 -        const rc = windows.exp.kernel32.DiscardVirtualMemory(
-+        if (comptime mode == .zero) {
-+            // MEM_DECOMMIT retains the reservation and its address.
-+            if (windows.exp.kernel32.VirtualFree(memory.ptr, memory.len, 0x4000).toBool()) {
-+                // After decommit there are no contents to fall back to, and
-+                // this API cannot return an inaccessible mapping. Recommit
-+                // can fail under memory pressure after releasing commit charge.
-+                _ = windows.exp.kernel32.VirtualAlloc(
-+                    memory.ptr,
-+                    memory.len,
-+                    windows.MEM_COMMIT,
-+                    windows.PAGE_READWRITE,
-+                ) orelse @panic("terminal memory recommit failed");
-+                return true;
-+            }
-+            @memset(memory[0..dirty_len], 0);
-+            return false;
-+        }
-+        return windows.exp.kernel32.VirtualAlloc(
++        if (windows.exp.kernel32.VirtualAlloc(
              memory.ptr,
              memory.len,
 -        );
 -        if (rc == windows.ERROR_SUCCESS) return true;
--
--        // Zero mode has already cleared its bytes and strict callers must
--        // leave the still-resident mapping alone, so there is nothing more
--        // to do for either mode.
--        log.warn("DiscardVirtualMemory failed err={d}", .{rc});
--        return false;
 +            0x80000, // MEM_RESET
 +            windows.PAGE_READWRITE,
-+        ) != null;
++        ) != null) return true;
+ 
+         // Zero mode has already cleared its bytes and strict callers must
+         // leave the still-resident mapping alone, so there is nothing more
+         // to do for either mode.
+-        log.warn("DiscardVirtualMemory failed err={d}", .{rc});
++        log.warn("VirtualAlloc(MEM_RESET) failed", .{});
+         return false;
      }
  
-     // FreeBSD's madvise cannot release pages right away, so map fresh memory

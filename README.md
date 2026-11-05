@@ -84,9 +84,8 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
      `src/lib/tinyio/windows.zig`): wake-one versus wake-all counts, timeouts (relative and
      absolute), no lost wakeups, and a waiter freed while another thread wakes it.
    - [x] **Memory reset under pressure.** Exercise the `DiscardVirtualMemory` replacement in
-     `src/terminal/mem.zig`: memory released with `MEM_RESET` stays usable afterwards, the
-     zero-required path really reads back zero after decommit and recommit, and the
-     recommit-failure panic under a per-process Job Object memory quota.
+     `src/terminal/mem.zig`: memory released with `MEM_RESET` stays usable afterwards, and
+     the zero-required path really reads back zero.
    - [x] **Scrollback and inactive-screen coverage.** Done 2026-11-05 (`VT-HARNESS 2`, 40
      cases, passing on Win7). The dump now covers scrollback. libghostty-vt's public
      C API has no getters for the inactive screen or the saved cursor, so the dump marks them
@@ -95,7 +94,9 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 
    - [x] **Recommit failure under forced commit exhaustion.** Verified 2026-11-05 on
      Win7 x64 with a 64 MiB per-process Job Object quota and a competing allocator
-     thread, using the real patched memory code. The child panics and exits promptly;
+     thread. The old decommit/recommit zero mode really failed (prompt panic). Zero mode
+     was then changed to zero the bytes and `MEM_RESET` while staying committed, and the
+     same quota test now passes: no commit charge is ever released, so nothing can fail;
      see [the OOM report](tests/win7/REPORT.md#recommit-failure-under-a-process-memory-quota).
 
    Verified 2026-11-05: both runtime probes pass, and Ghostty's full lib-vt suite passes on

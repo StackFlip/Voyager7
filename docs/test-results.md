@@ -1,5 +1,18 @@
 # Test results
 
+## 2026-11-05: Zero mode keeps memory committed
+
+`patches/ghostty/0001-*` Win7 zero mode is now memset of the dirty prefix then
+`VirtualAlloc(MEM_RESET)`, replacing decommit/recommit (no recommit, no panic path).
+
+- **OOM test (now asserts the new contract).** 64 MiB Job Object quota plus a competing
+  allocator thread: 256 rounds of fill, zero decommit, full zero check and recommit. The helper
+  committed 0 bytes throughout and the quota stayed exhausted. Child exit 0 in 1,094 ms, no
+  panic, no VM effect.
+- **Full Win7 x64 rerun.** Ghostty suites: 3,316 + 3,803 passed, 35 + 35 skipped, 0 failed. The 60 s wait/wake stress test made
+  5,252,055 handshakes and passed. The memory reset test passed on 1,600 ranges in both modes.
+- **Native corpus:** 40 cases, 0 failures.
+
 ## 2026-11-05: Zig patch without the x86 branch, and the out-of-memory recommit test
 
 - **Zig patch `7b9439f`.** The 8-byte compare is now a single atomic u64 load. The Ghostty suite
