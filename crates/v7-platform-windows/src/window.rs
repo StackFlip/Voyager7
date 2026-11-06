@@ -16,6 +16,46 @@ pub struct Window {
     handle: HWND,
 }
 impl Window {
+    /// Native window handle; valid for the lifetime of this Window.
+    #[must_use]
+    pub fn handle(&self) -> HWND {
+        self.handle
+    }
+
+    /// Set the initial client area to the physical grid dimensions.
+    /// # Errors
+    /// Returns the Win32 failure stage or an invalid size.
+    pub fn set_client_size(&self, width: u32, height: u32) -> Result<(), u32> {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            AdjustWindowRect, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
+        };
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: i32::try_from(width).map_err(|_| 6_u32)?,
+            bottom: i32::try_from(height).map_err(|_| 6_u32)?,
+        };
+        // SAFETY: RECT is initialized; this thread owns the live HWND.
+        unsafe {
+            if AdjustWindowRect(&raw mut rect, WS_OVERLAPPEDWINDOW, 0) == 0 {
+                return Err(6);
+            }
+            if SetWindowPos(
+                self.handle,
+                ptr::null_mut(),
+                0,
+                0,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOMOVE | SWP_NOZORDER,
+            ) == 0
+            {
+                return Err(7);
+            }
+        }
+        Ok(())
+    }
     /// # Errors
     /// Returns the failed window setup stage.
     pub fn open(smoke: bool) -> Result<Self, u32> {
@@ -113,5 +153,24 @@ unsafe extern "system" fn window_proc(
             }
             _ => DefWindowProcW(window, message, word, long),
         }
+    }
+}
+
+/// System DPI using only APIs present on Windows 7; no per-monitor DPI import.
+#[must_use]
+pub fn system_dpi() -> u16 {
+    use windows_sys::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC};
+    // SAFETY: The desktop DC is released on this thread after the synchronous query.
+    unsafe {
+        let dc = GetDC(ptr::null_mut());
+        if dc.is_null() {
+            return 96;
+        }
+        let dpi = GetDeviceCaps(dc, 90);
+        ReleaseDC(ptr::null_mut(), dc);
+        u16::try_from(dpi)
+            .ok()
+            .filter(|dpi| (48..=384).contains(dpi))
+            .unwrap_or(96)
     }
 }

@@ -391,6 +391,13 @@ name = "v7-core"
 version = "0.0.0"
 
 [[package]]
+name = "v7-gpu-d3d11"
+version = "0.0.0"
+dependencies = [
+ "windows-sys",
+]
+
+[[package]]
 name = "v7-platform-windows"
 version = "0.0.0"
 dependencies = [
@@ -419,7 +426,10 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "voyager7"
 version = "0.0.0"
 dependencies = [
+ "v7-core",
+ "v7-gpu-d3d11",
  "v7-platform-windows",
+ "v7-text",
  "v7-vt",
 ]
 
@@ -441,6 +451,10 @@ dependencies = [
 [[package]]
 name = "xtask"
 version = "0.0.0"
+dependencies = [
+ "v7-core",
+ "v7-text",
+]
 
 [[package]]
 name = "yazi"

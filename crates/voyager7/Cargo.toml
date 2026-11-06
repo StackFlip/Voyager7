@@ -6,6 +6,9 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+v7-gpu-d3d11 = { path = "../v7-gpu-d3d11" }
+v7-text = { path = "../v7-text" }
+v7-core = { path = "../v7-core" }
 v7-vt = { path = "../v7-vt" }
 v7-platform-windows = { path = "../v7-platform-windows" }
 

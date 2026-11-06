@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod render;
+use render::vm_render;
 use std::env;
 use std::error::Error;
 use std::fmt::Write;
@@ -49,8 +51,10 @@ fn dispatch() -> TaskResult {
         }
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),
+        Some("shaders") => shaders(),
+        Some("vm-render") => vm_render(),
         _ => Err(
-            "usage: cargo xtask {build-vt [zig-targets]|check-imports [paths...]|lint|vm-smoke}"
+            "usage: cargo xtask {build-vt [zig-targets]|check-imports [paths...]|lint|vm-smoke|vm-render|shaders}"
                 .into(),
         ),
     }
@@ -164,4 +168,29 @@ fn replay_script() -> Result<String, Box<dyn Error>> {
     }
     script.push_str("echo 46 replay fixtures passed\r\nexit /b 0\r\n");
     Ok(script)
+}
+
+fn shaders() -> TaskResult {
+    for (stage, profile) in [("vs", "vs_4_0"), ("ps", "ps_4_0")] {
+        run(Command::new("nix").args([
+            "shell",
+            "--inputs-from",
+            ".",
+            "nixpkgs#vkd3d",
+            "-c",
+            "vkd3d-compiler",
+            "-x",
+            "hlsl",
+            "-b",
+            "dxbc-tpf",
+            "-p",
+            profile,
+            "-e",
+            stage,
+            "-o",
+            &format!("crates/v7-gpu-d3d11/shaders/{stage}.dxbc"),
+            "crates/v7-gpu-d3d11/shaders/quad.hlsl",
+        ]))?;
+    }
+    Ok(())
 }

@@ -2,6 +2,8 @@
 #![no_main]
 #![forbid(unsafe_code)]
 extern crate alloc;
+mod render;
+mod screen;
 use alloc::{format, string::String};
 use v7_platform_windows as platform;
 use v7_vt::{Options, Terminal};
@@ -37,22 +39,35 @@ fn run() -> u32 {
     }
 }
 fn replay(arguments: &[String]) -> Result<(), ()> {
-    let (mut input, mut expected) = (None, None);
+    let (mut input, mut expected, mut output) = (None, None, None);
+    let mut font = "C:\\Windows\\Fonts\\consola.ttf";
+    let mut warp = false;
+    let mut smoke = false;
     let (mut cols, mut rows) = (40, 12);
     let mut args = arguments.iter().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--smoke" {
+            smoke = true;
+            continue;
+        }
+        if flag == "--warp" {
+            warp = true;
+            continue;
+        }
         let value = args.next().ok_or(())?;
         match flag.as_str() {
             "--replay" => input = Some(value),
             "--expect" => expected = Some(value),
+            "--render" => output = Some(value),
+            "--font" => font = value,
             "--cols" => cols = value.parse().map_err(|_| ())?,
             "--rows" => rows = value.parse().map_err(|_| ())?,
             _ => return Err(()),
         }
     }
-    let (input, expected) = (input.ok_or(())?, expected.ok_or(())?);
+    let input = input.ok_or(())?;
     let bytes = platform::read_file(input).map_err(|_| ())?;
-    let golden = platform::read_file(expected).map_err(|_| ())?;
+
     let options = match platform::read_file(&format!("{input}.options")) {
         Ok(bytes) => {
             Options::parse(core::str::from_utf8(&bytes).map_err(|_| ())?).map_err(|_| ())?
@@ -65,6 +80,10 @@ fn replay(arguments: &[String]) -> Result<(), ()> {
     terminal.write(&bytes);
     terminal.finish(&options).map_err(|_| ())?;
     let actual = terminal.dump().map_err(|_| ())?;
+    let Some(expected) = expected else {
+        return render::render(&actual, font, output, warp, smoke);
+    };
+    let golden = platform::read_file(expected).map_err(|_| ())?;
     if actual.as_bytes() == golden {
         return Ok(());
     }

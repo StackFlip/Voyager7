@@ -21,9 +21,11 @@ mod files;
 #[cfg(windows)]
 pub use files::{read_file, write_file};
 #[cfg(windows)]
+pub use heap::allocation_count;
+#[cfg(windows)]
 pub use runtime::{arguments, debug, exit};
 #[cfg(windows)]
-pub use window::Window;
+pub use window::{Window, system_dpi};
 #[cfg(windows)]
 pub fn smoke_check() {
     heap::smoke_check();

@@ -1,3 +1,6 @@
+use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+use windows_sys::Win32::Storage::FileSystem::WriteFile;
+use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
 use windows_sys::Win32::System::Diagnostics::Debug::OutputDebugStringA;
 use windows_sys::Win32::System::Environment::GetCommandLineW;
 use windows_sys::Win32::System::Threading::ExitProcess;
@@ -27,6 +30,17 @@ pub fn debug(message: &str) {
     // SAFETY: The message has a trailing NUL and lives throughout the call.
     unsafe {
         OutputDebugStringA(bytes.as_ptr());
+        let handle = GetStdHandle(STD_ERROR_HANDLE);
+        if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+            let mut written = 0;
+            WriteFile(
+                handle,
+                message.as_ptr(),
+                u32::try_from(message.len()).unwrap_or(0),
+                &raw mut written,
+                core::ptr::null_mut(),
+            );
+        }
     }
 }
 

@@ -1,5 +1,10 @@
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr;
+use core::sync::atomic::{AtomicU64, Ordering};
+static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+pub fn allocation_count() -> u64 {
+    ALLOCATIONS.load(Ordering::Relaxed)
+}
 use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapAlloc, HeapFree, HeapReAlloc};
 
 // The Windows x64 heap guarantees 16-byte alignment. Larger alignments carry
@@ -14,6 +19,7 @@ static HEAP: ProcessHeap = ProcessHeap;
 // their heap base, and deallocation/reallocation recover it with the same layout.
 unsafe impl GlobalAlloc for ProcessHeap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
         if layout.align() <= HEAP_ALIGNMENT {
             // SAFETY: The process heap is valid for the process lifetime.
             return unsafe { HeapAlloc(GetProcessHeap(), 0, layout.size().max(1)).cast() };
@@ -60,6 +66,7 @@ unsafe impl GlobalAlloc for ProcessHeap {
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
         if layout.align() <= HEAP_ALIGNMENT {
             // SAFETY: pointer is a live allocation on the process heap, aligned to 16.
             return unsafe { HeapReAlloc(GetProcessHeap(), 0, pointer.cast(), size).cast() };
