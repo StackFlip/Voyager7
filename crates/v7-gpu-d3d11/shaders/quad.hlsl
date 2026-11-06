@@ -9,8 +9,10 @@ Pixel vs(Input i, uint id : SV_VertexID) {
     return o;
 }
 Texture2D atlas : register(t0);
+Texture2D colors : register(t1);
 SamplerState nearestSampler : register(s0);
 float4 ps(Pixel i) : SV_Target {
+    if (i.color.a < 0) return colors.Sample(nearestSampler, i.uv);
     float coverage = atlas.Sample(nearestSampler, i.uv).r;
-    return float4(i.color.rgb * coverage, i.color.a * coverage);
+    return i.color * coverage;
 }

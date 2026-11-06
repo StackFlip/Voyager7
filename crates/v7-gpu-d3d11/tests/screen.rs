@@ -2,31 +2,50 @@ extern crate alloc;
 #[path = "../../voyager7/src/screen.rs"]
 mod screen;
 #[test]
-fn corpus_snapshot_preserves_styles_and_wide_trails() {
-    let indexed = screen::Screen::parse(include_str!(
-        "../../../tests/corpus/expected/09-sgr-256.txt"
-    ))
-    .unwrap();
-    assert_eq!((indexed.cols, indexed.rows), (40, 12));
-    let first = indexed.cells.first().unwrap();
-    assert_eq!(first.text, "i");
-    assert_eq!(first.foreground, [255, 0, 0]);
-    assert_eq!(first.background, [0, 95, 0]);
-    let rgb = screen::Screen::parse(include_str!(
-        "../../../tests/corpus/expected/10-sgr-rgb.txt"
-    ))
-    .unwrap();
-    assert_eq!(rgb.cells.first().unwrap().foreground, [1, 128, 255]);
-    assert_eq!(rgb.cells.first().unwrap().background, [240, 20, 3]);
-    let wide = screen::Screen::parse(include_str!(
-        "../../../tests/corpus/expected/19-utf8-wide.txt"
-    ))
-    .unwrap();
-    assert!(wide.cells.iter().any(|cell| cell.text == "日"));
-    assert!(wide.cells.iter().any(|cell| cell.wide == 2));
+fn typed_snapshot_styles_graphemes_and_dirty_rows() -> Result<(), Box<dyn std::error::Error>> {
+    let mut terminal = v7_vt::Terminal::new(40, 12)?;
+    terminal.write(b"\x1b[38;2;1;128;255;48;2;240;20;3;4:3;9mA");
+    terminal.write("日e\u{301}".as_bytes());
+    let mut state = v7_vt::render::RenderState::new()?;
+    state.update(&mut terminal)?;
+    let screen = screen::Screen::capture(&mut state).map_err(|()| "capture")?;
+    assert_eq!(screen.rows, 12);
+    let cell = screen.cells.first().ok_or("cell")?;
+    assert_eq!(cell.foreground, [1, 128, 255]);
+    assert_eq!(cell.background, [240, 20, 3]);
+    assert_eq!(cell.style.underline, 3);
+    assert!(cell.style.strike());
+    assert!(screen.cells.iter().any(|cell| cell.wide == 2));
+    assert!(screen.cells.iter().any(|cell| cell.text == "e\u{301}"));
+    state.clean()?;
+    state.update(&mut terminal)?;
+    assert_eq!(state.next_dirty_row()?, None);
+    terminal.write(b"\x1b[3;1HX");
+    state.update(&mut terminal)?;
+    assert_eq!(state.next_dirty_row()?, Some(0));
+    assert_eq!(state.next_dirty_row()?, Some(2));
+    assert_eq!(state.next_dirty_row()?, None);
+    Ok(())
 }
+
 #[test]
-fn malformed_snapshots_are_rejected() {
-    assert!(screen::Screen::parse("VT-HARNESS 2\nsize 0 12").is_err());
-    assert!(screen::Screen::parse("VT-HARNESS 2\nsize 40 12\nrow 0 wrap=0 [").is_err());
+fn typed_cursor_shapes_visibility_and_inverse() -> Result<(), Box<dyn std::error::Error>> {
+    let mut terminal = v7_vt::Terminal::new(4, 2)?;
+    let mut state = v7_vt::render::RenderState::new()?;
+    for (sequence, shape) in [("\x1b[2 q", 1), ("\x1b[4 q", 2), ("\x1b[6 q", 0)] {
+        terminal.write(sequence.as_bytes());
+        state.update(&mut terminal)?;
+        assert_eq!(state.cursor.shape, shape);
+        assert!(state.cursor.visible);
+        state.clean()?;
+    }
+    terminal.write(b"\x1b[?25l\x1b[31;44;7;8mX");
+    state.update(&mut terminal)?;
+    assert!(!state.cursor.visible);
+    let screen = screen::Screen::capture(&mut state).map_err(|()| "capture")?;
+    let first = screen.cells.first().ok_or("cell")?;
+    assert!(first.style.inverse());
+    assert!(first.style.invisible());
+    assert_eq!(first.foreground, first.background);
+    Ok(())
 }

@@ -22,6 +22,8 @@ pub struct Renderer {
     staging: Com,
     atlas: Com,
     resource: Com,
+    color_atlas: Com,
+    color_resource: Com,
     instances: Com,
     layout: Com,
     vertex: Com,
@@ -54,6 +56,8 @@ impl Renderer {
             staging: Com::default(),
             atlas: Com::default(),
             resource: Com::default(),
+            color_atlas: Com::default(),
+            color_resource: Com::default(),
             instances: Com::default(),
             layout: Com::default(),
             vertex: Com::default(),
@@ -70,6 +74,30 @@ impl Renderer {
         r.create_target()?;
         r.create_pipeline()?;
         Ok(r)
+    }
+    /// Resize the blt buffers after dropping every reference to the old target.
+    /// # Errors
+    /// Returns the resize or target creation HRESULT.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), i32> {
+        if width == 0 || height == 0 || width > 8192 || height > 8192 {
+            return Err(-1);
+        }
+        // SAFETY: Unbinding releases context references before ResizeBuffers.
+        unsafe {
+            com!(self.context.0,33,fn(u32,*const Raw,Raw)->();0,ptr::null(),ptr::null_mut());
+        }
+        self.view = Com::default();
+        self.target = Com::default();
+        self.staging = Com::default();
+        if !self.swap.0.is_null() {
+            // SAFETY: No old backbuffer references survive and dimensions are validated.
+            unsafe {
+                check(com!(self.swap.0,13,fn(u32,u32,u32,u32,u32)->i32;1,width,height,87,0))?;
+            }
+        }
+        self.width = width;
+        self.height = height;
+        self.create_target()
     }
     fn create_device(&mut self, window: Option<HWND>, force_warp: bool) -> Result<(), i32> {
         let desc = Swap {
@@ -247,7 +275,12 @@ impl Renderer {
     /// Returns a D3D resource creation HRESULT.
     /// # Panics
     /// Panics if the atlas or instance cap is violated.
-    pub fn configure(&mut self, atlas: &[u8], instances: &[Instance]) -> Result<(), i32> {
+    pub fn configure(
+        &mut self,
+        atlas: &[u8],
+        color: &[u8],
+        instances: &[Instance],
+    ) -> Result<(), i32> {
         assert_eq!(atlas.len(), (ATLAS_SIZE * ATLAS_SIZE) as usize);
         assert!(instances.len() <= INSTANCE_CAP);
         let desc = Texture {
@@ -271,22 +304,53 @@ impl Renderer {
                 slice: 0,
             }),
         )?;
+        assert_eq!(color.len(), 256 * 256 * 4);
+        self.color_atlas = self.texture(
+            &Texture {
+                width: 256,
+                height: 256,
+                format: 28,
+                ..desc
+            },
+            Some(&Data {
+                pixels: color.as_ptr().cast(),
+                pitch: 256 * 4,
+                slice: 0,
+            }),
+        )?;
+        let mut color_resource = Com::default();
+        // SAFETY: Default SRV matches the owned RGBA texture.
+        unsafe {
+            check(
+                com!(self.device.0,7,fn(Raw,*const c_void,*mut Raw)->i32;self.color_atlas.0,ptr::null(),&raw mut color_resource.0),
+            )?;
+        }
+        self.color_resource = color_resource;
         let mut resource = Com::default();
         // SAFETY: SRV defaults match the R8 texture; source instance bytes cover the initialized prefix.
         unsafe {
             check(
                 com!(self.device.0,7,fn(Raw,*const c_void,*mut Raw)->i32;self.atlas.0,ptr::null(),&raw mut resource.0),
             )?;
-            // UpdateSubresource copies the entire buffer, so upload a zeroed capped buffer.
-            let mut padded =
-                alloc::vec![Instance {rect:[0.0;4],uv:[0.0;4],color:[0.0;4]};INSTANCE_CAP];
-            padded
-                .get_mut(..instances.len())
-                .ok_or(-1)?
-                .copy_from_slice(instances);
-            com!(self.context.0,48,fn(Raw,u32,*const c_void,*const c_void,u32,u32)->();self.instances.0,0,ptr::null(),padded.as_ptr().cast(),0,0);
         }
         self.resource = resource;
+        self.update_instances(instances)
+    }
+    /// Upload a prepared instance prefix without allocating or recreating textures.
+    /// # Errors
+    /// Returns an invalid-capacity error.
+    pub fn update_instances(&mut self, instances: &[Instance]) -> Result<(), i32> {
+        if instances.len() > INSTANCE_CAP {
+            return Err(-1);
+        }
+        if !instances.is_empty() {
+            let size = u32::try_from(core::mem::size_of_val(instances)).map_err(|_| -1)?;
+            let region = [0_u32, 0, 0, size, 1, 1];
+            // SAFETY: The byte box and input slice describe the same initialized buffer prefix.
+            unsafe {
+                com!(self.context.0,48,fn(Raw,u32,*const c_void,*const c_void,u32,u32)->();self.instances.0,0,region.as_ptr().cast(),instances.as_ptr().cast(),0,0);
+            }
+        }
         self.count = u32::try_from(instances.len()).map_err(|_| -1)?;
         Ok(())
     }
@@ -314,7 +378,7 @@ impl Renderer {
             com!(self.context.0,24,fn(u32)->();5);
             com!(self.context.0,11,fn(Raw,*const Raw,u32)->();self.vertex.0,ptr::null(),0);
             com!(self.context.0,9,fn(Raw,*const Raw,u32)->();self.pixel.0,ptr::null(),0);
-            com!(self.context.0,8,fn(u32,u32,*const Raw)->();0,1,&raw const self.resource.0);
+            com!(self.context.0,8,fn(u32,u32,*const Raw)->();0,2,[self.resource.0,self.color_resource.0].as_ptr());
             com!(self.context.0,10,fn(u32,u32,*const Raw)->();0,1,&raw const self.sampler.0);
             com!(self.context.0,35,fn(Raw,*const f32,u32)->();self.blend.0,ptr::null(),u32::MAX);
             com!(self.context.0,21,fn(u32,u32,u32,u32)->();4,self.count,0,0);

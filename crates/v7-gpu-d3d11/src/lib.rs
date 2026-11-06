@@ -17,7 +17,7 @@ pub struct Instance {
     pub uv: [f32; 4],
     pub color: [f32; 4],
 }
-/// Maximum background plus glyph quads for the skeleton's bounded grid.
-pub const INSTANCE_CAP: usize = 32768;
+/// Maximum background plus glyph quads for the bounded grid, including decorations and cursor overlays.
+pub const INSTANCE_CAP: usize = 69632;
 /// R8 mask atlas; texel (0,0) is solid white for backgrounds.
 pub const ATLAS_SIZE: u32 = 2048;

@@ -1,33 +1,64 @@
 use crate::{EXE, TARGET, TaskResult, check_imports, run, vm_command};
 use std::{fs, path::Path, process::Command};
-const FIXTURES: [&str; 4] = ["08-sgr-16", "09-sgr-256", "10-sgr-rgb", "19-utf8-wide"];
+const FIXTURES: [&str; 5] = [
+    "08-sgr-16",
+    "09-sgr-256",
+    "10-sgr-rgb",
+    "19-utf8-wide",
+    "alpha",
+];
 pub fn vm_render() -> TaskResult {
     run(Command::new("cargo").args(["build", "--release", "--target", TARGET, "-p", "voyager7"]))?;
     check_imports(&[EXE.into()])?;
     for domain in ["win7", "win10"] {
         let directory = format!("build/vm-render/{domain}");
         fs::create_dir_all(&directory)?;
-        run(vm_command(domain).args(["exec", r"if not exist C:\v7\w8 mkdir C:\v7\w8"]))?;
-        run(vm_command(domain).args(["push", EXE, r"C:\v7\w8\voyager7.exe"]))?;
-        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\w8\corpus"]))?;
+        run(vm_command(domain).args(["exec", r"if not exist C:\v7\w11 mkdir C:\v7\w11"]))?;
+        run(vm_command(domain).args(["push", EXE, r"C:\v7\w11\voyager7.exe"]))?;
+        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\w11\corpus"]))?;
         run(vm_command(domain).args([
             "pull",
             r"C:\Windows\Fonts\consola.ttf",
             &format!("{directory}/consola.ttf"),
         ]))?;
+        run(vm_command(domain).args([
+            "push-dir",
+            "crates/v7-gpu-d3d11/tests/fixtures",
+            r"C:\v7\w11\fixtures",
+        ]))?;
+        if domain == "win7" {
+            run(vm_command(domain).args([
+                "exec",
+                r"if not exist C:\v7\w11\fonts mkdir C:\v7\w11\fonts",
+            ]))?;
+            run(vm_command(domain).args([
+                "push",
+                "crates/v7-text/tests/golden-fixtures/CosmicTestEmoji.ttf",
+                r"C:\v7\w11\fonts\CosmicTestEmoji.ttf",
+            ]))?;
+        }
         for name in FIXTURES {
-            run(vm_command(domain).args(["exec",&format!(r"C:\v7\w8\voyager7.exe --replay C:\v7\w8\corpus\{name}.vt --render C:\v7\w8\{name}.bmp --warp"),"--timeout","60"]))?;
+            let folder = if name == "alpha" {
+                "fixtures"
+            } else {
+                "corpus"
+            };
+            run(vm_command(domain).args(["exec",&format!(r"C:\v7\w11\voyager7.exe --replay C:\v7\w11\{folder}\{name}.vt --render C:\v7\w11\{name}.bmp --warp"),"--timeout","60"]))?;
             for extension in ["bmp", "bmp.txt"] {
                 run(vm_command(domain).args([
                     "pull",
-                    &format!(r"C:\v7\w8\{name}.{extension}"),
+                    &format!(r"C:\v7\w11\{name}.{extension}"),
                     &format!("{directory}/{name}.{extension}"),
                 ]))?;
             }
-            check_image(Path::new(&directory), name)?;
+            if name == "alpha" {
+                check_alpha(Path::new(&directory), domain)?;
+            } else {
+                check_image(Path::new(&directory), name)?;
+            }
         }
         println!(
-            "{domain}: four WARP images passed size, background, foreground and blank-cell checks"
+            "{domain}: five WARP images passed size, background, foreground and blank-cell checks"
         );
     }
     Ok(())
@@ -54,11 +85,14 @@ fn check_image(directory: &Path, name: &str) -> TaskResult {
     if (width, height) != (expected_width, expected_height) {
         return Err("independent Geometry dimensions".into());
     }
-    if width != cw * 40 || height != ch * 12 || data.len() != 54 + (width * height * 4) as usize {
+    if width != cw * 40 + 8
+        || height != ch * 12 + 8
+        || data.len() != 54 + (width * height * 4) as usize
+    {
         return Err("BMP grid dimensions".into());
     }
     let pixel = |x: u32, y: u32| -> Result<[u8; 3], Box<dyn std::error::Error>> {
-        let offset = 54 + ((y * width + x) * 4) as usize;
+        let offset = 54 + (((y + 4) * width + x + 4) * 4) as usize;
         let bgr = data.get(offset..offset + 3).ok_or("BMP pixel")?;
         let [b, g, r]: [u8; 3] = bgr.try_into()?;
         Ok([r, g, b])
@@ -136,7 +170,72 @@ fn expected_size(directory: &Path) -> Result<(u32, u32), Box<dyn std::error::Err
         },
     );
     Ok((
-        u32::try_from(geometry.grid_rect().width().0)?,
-        u32::try_from(geometry.grid_rect().height().0)?,
+        u32::try_from(geometry.grid_rect().width().0)? + 8,
+        u32::try_from(geometry.grid_rect().height().0)? + 8,
     ))
+}
+
+fn check_alpha(directory: &Path, domain: &str) -> TaskResult {
+    let data = fs::read(directory.join("alpha.bmp"))?;
+    let report = fs::read_to_string(directory.join("alpha.bmp.txt"))?;
+    let (cw, ch) = report
+        .split_whitespace()
+        .find_map(|s| s.strip_prefix("cell="))
+        .ok_or("cell")?
+        .split_once('x')
+        .ok_or("cell")?;
+    let (cw, ch): (u32, u32) = (cw.parse()?, ch.parse()?);
+    let width = number(&data, 18)?;
+    let pixel = |x: u32, y: u32| -> Result<[u8; 3], Box<dyn std::error::Error>> {
+        let offset = 54 + (((y + 4) * width + x + 4) * 4) as usize;
+        Ok(data.get(offset..offset + 3).ok_or("pixel")?.try_into()?)
+    };
+    let mut joining_row = false;
+    for y in 0..ch {
+        let mut continuous = true;
+        for x in 0..12 * cw {
+            if pixel(x, y)? == [0; 3] {
+                continuous = false;
+                break;
+            }
+        }
+        joining_row |= continuous;
+    }
+    if !joining_row {
+        return Err("sprite line does not join all 12 cells".into());
+    }
+    if pixel(cw + cw / 2, 3 * ch + ch / 2)? == [0; 3] {
+        return Err("cursor cell blank".into());
+    }
+    let mut underline = false;
+    for y in 4 * ch..5 * ch {
+        let mut continuous = true;
+        for x in 0..12 * cw {
+            if pixel(x, y)? == [0; 3] {
+                continuous = false;
+                break;
+            }
+        }
+        underline |= continuous;
+    }
+    if !underline {
+        return Err("underline row blank or discontinuous".into());
+    }
+    let mut colored = false;
+    for y in 7 * ch..8 * ch {
+        for x in 0..2 * cw {
+            let [b, g, r] = pixel(x, y)?;
+            if r != g || g != b {
+                colored = true;
+            }
+        }
+    }
+    if domain == "win10" && (!colored || report.contains("color-glyphs=0")) {
+        return Err("emoji is grayscale".into());
+    }
+    println!(
+        "{domain}: alpha sprite joins, cursor, underline, emoji-color={colored}; {}",
+        report.trim()
+    );
+    Ok(())
 }

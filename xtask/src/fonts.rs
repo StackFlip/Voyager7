@@ -74,7 +74,7 @@ fn coverage(directory: &Path) -> TaskResult {
         let mut pixels = 0;
         for y in 0..ch {
             for x in column * cw..(column + 2) * cw {
-                let offset = 54 + (y * cw * 40 + x) * 4;
+                let offset = 54 + ((y + 4) * (cw * 40 + 8) + x + 4) * 4;
                 if bytes.get(offset..offset + 3).ok_or("pixel")? != [0, 0, 0] {
                     pixels += 1;
                 }

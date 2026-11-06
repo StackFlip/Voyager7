@@ -52,9 +52,14 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let mut font = "";
     let mut warp = false;
     let mut smoke = false;
+    let mut sprites = true;
     let (mut cols, mut rows) = (40, 12);
     let mut args = arguments.iter().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--no-sprites" {
+            sprites = false;
+            continue;
+        }
         if flag == "--smoke" {
             smoke = true;
             continue;
@@ -88,10 +93,10 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     terminal.configure(&options).map_err(|_| ())?;
     terminal.write(&bytes);
     terminal.finish(&options).map_err(|_| ())?;
-    let actual = terminal.dump().map_err(|_| ())?;
     let Some(expected) = expected else {
-        return render::render(&actual, font, output, warp, smoke, start);
+        return render::render(&mut terminal, font, output, warp, smoke, start, sprites);
     };
+    let actual = terminal.dump().map_err(|_| ())?;
     let golden = platform::read_file(expected).map_err(|_| ())?;
     if actual.as_bytes() == golden {
         return Ok(());

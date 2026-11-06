@@ -22,6 +22,32 @@ impl Window {
         self.handle
     }
 
+    /// Current physical client size; minimized windows return zero dimensions.
+    /// # Errors
+    /// Returns a Win32 query failure.
+    pub fn client_size(&self) -> Result<(u32, u32), u32> {
+        let mut rect = windows_sys::Win32::Foundation::RECT::default();
+        // SAFETY: The handle is live and rect is writable on this window's thread.
+        unsafe {
+            if windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(
+                self.handle,
+                &raw mut rect,
+            ) == 0
+            {
+                return Err(8);
+            }
+        }
+        Ok((
+            u32::try_from(rect.right).map_err(|_| 8_u32)?,
+            u32::try_from(rect.bottom).map_err(|_| 8_u32)?,
+        ))
+    }
+    /// Whether this window owns keyboard focus.
+    #[must_use]
+    pub fn focused(&self) -> bool {
+        // SAFETY: GetFocus reads this thread's window state.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == self.handle }
+    }
     /// Set the initial client area to the physical grid dimensions.
     /// # Errors
     /// Returns the Win32 failure stage or an invalid size.

@@ -6,22 +6,29 @@ use v7_core::{
 };
 use v7_gpu_d3d11::{ATLAS_SIZE, INSTANCE_CAP, Instance, Renderer};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
+// Physical padding remains fixed across display scales.
+const PADDING: u32 = 4;
 
 pub fn render(
-    dump: &str,
+    terminal: &mut v7_vt::Terminal,
     font: &str,
     output: Option<&String>,
     warp: bool,
     smoke: bool,
     start: i64,
+    sprites: bool,
 ) -> Result<(), ()> {
-    let screen = Screen::parse(dump)?;
+    let mut state = v7_vt::render::RenderState::new().map_err(|_| ())?;
+    state.update(terminal).map_err(|_| ())?;
+    let screen = Screen::capture(&mut state)?;
     let mut engine = crate::fonts::configure(&screen, font)?;
     let attrs = Attrs::new().family(Family::Monospace);
     let geometry = geometry(&screen, &mut engine, &attrs)?;
     let rect = geometry.grid_rect();
-    let width = u32::try_from(rect.width().0).map_err(|_| ())?;
-    let height = u32::try_from(rect.height().0).map_err(|_| ())?;
+    let width =
+        u32::try_from(rect.right.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
+    let height =
+        u32::try_from(rect.bottom.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
     let window = if output.is_none() {
         Some(platform::Window::open(smoke).map_err(|_| ())?)
     } else {
@@ -38,13 +45,40 @@ pub fn render(
     )
     .map_err(|code| platform::debug(&format!("D3D create {code:08x}\n")))?;
     let mut frame = Frame::new(width, height);
-    frame.build(&screen, geometry, &mut engine, &attrs)?;
+    frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
     renderer
-        .configure(&frame.atlas, &frame.instances)
+        .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
         .map_err(|_| ())?;
+    state.clean().map_err(|_| ())?;
     renderer
         .paint()
         .map_err(|code| platform::debug(&format!("D3D paint {code:08x}\n")))?;
+    export(&renderer, &frame, geometry, output, start)?;
+    if let Some(window) = window {
+        window_loop(
+            window,
+            terminal,
+            Presentation {
+                renderer,
+                frame,
+                screen,
+                geometry,
+                state,
+                engine,
+            },
+            sprites,
+        )?;
+    }
+    Ok(())
+}
+fn export(
+    renderer: &Renderer,
+    frame: &Frame,
+    geometry: Geometry,
+    output: Option<&String>,
+    start: i64,
+) -> Result<(), ()> {
+    let (width, height) = (frame.width, frame.height);
     let report = format!(
         "path={} feature-level={:04x} size={}x{} cell={}x{} draw-calls=1 paint-allocations=0 missing-clusters={} color-glyphs={}\n",
         if renderer.warp { "WARP" } else { "hardware" },
@@ -71,14 +105,80 @@ pub fn render(
         platform::write_file(output, &renderer.bitmap().map_err(|_| ())?).map_err(|_| ())?;
         platform::write_file(&format!("{output}.txt"), report.as_bytes()).map_err(|_| ())?;
     }
-    if let Some(mut window) = window {
-        // Application-owned, intentionally unbounded event loop; each paint is fixed-cap.
-        while window.dispatch().map_err(|_| ())? {
-            renderer.paint().map_err(|_| ())?;
+    Ok(())
+}
+struct Presentation {
+    renderer: Renderer,
+    frame: Frame,
+    screen: Screen,
+    geometry: Geometry,
+    state: v7_vt::render::RenderState,
+    engine: Engine,
+}
+fn window_loop(
+    mut window: platform::Window,
+    terminal: &mut v7_vt::Terminal,
+    scene: Presentation,
+    sprites: bool,
+) -> Result<(), ()> {
+    let Presentation {
+        mut renderer,
+        mut frame,
+        mut screen,
+        mut geometry,
+        mut state,
+        mut engine,
+    } = scene;
+    let attrs = Attrs::new().family(Family::Monospace);
+    // Application-owned, intentionally unbounded event loop; each paint is fixed-cap.
+    while window.dispatch().map_err(|_| ())? {
+        let (new_width, new_height) = window.client_size().map_err(|_| ())?;
+        if new_width == 0 || new_height == 0 {
+            continue;
         }
+        if (new_width, new_height) != (frame.width, frame.height) {
+            let cols = u16::try_from(
+                ((new_width.saturating_sub(PADDING * 2))
+                    / u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
+                .clamp(1, 256),
+            )
+            .map_err(|_| ())?;
+            let rows = u16::try_from(
+                ((new_height.saturating_sub(PADDING * 2))
+                    / u32::try_from(geometry.cell_height_px().0).map_err(|_| ())?)
+                .clamp(1, 64),
+            )
+            .map_err(|_| ())?;
+            terminal.resize(cols, rows).map_err(|_| ())?;
+            state.update(terminal).map_err(|_| ())?;
+            screen = Screen::capture(&mut state)?;
+            geometry = crate::render::geometry(&screen, &mut engine, &attrs)?;
+            renderer.resize(new_width, new_height).map_err(|_| ())?;
+            frame = Frame::new(new_width, new_height);
+            frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
+            renderer
+                .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
+                .map_err(|_| ())?;
+            state.clean().map_err(|_| ())?;
+        }
+        let shape = if window.focused() {
+            state.cursor.shape
+        } else {
+            3
+        };
+        if screen.cursor.shape != shape {
+            screen.cursor.shape = shape;
+            screen.dirty.fill(false);
+            frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
+            renderer
+                .update_instances(&frame.instances)
+                .map_err(|_| ())?;
+        }
+        renderer.paint().map_err(|_| ())?;
     }
     Ok(())
 }
+
 fn geometry(screen: &Screen, engine: &mut Engine, attrs: &Attrs<'_>) -> Result<Geometry, ()> {
     let metrics = engine.font_metrics(attrs, 16.0).ok_or(())?;
     Ok(Geometry::new(
@@ -97,8 +197,8 @@ fn geometry(screen: &Screen, engine: &mut Engine, attrs: &Attrs<'_>) -> Result<G
         },
         DisplayScale(f64::from(platform::system_dpi()) / 96.0),
         ViewportOrigin {
-            x: LogicalPx(0.0),
-            y: LogicalPx(0.0),
+            x: LogicalPx(f64::from(PADDING) / (f64::from(platform::system_dpi()) / 96.0)),
+            y: LogicalPx(f64::from(PADDING) / (f64::from(platform::system_dpi()) / 96.0)),
         },
     ))
 }
@@ -109,11 +209,27 @@ struct Raster {
     top: i32,
     width: i32,
     height: i32,
+    color: bool,
+}
+#[derive(Debug)]
+struct Scratch {
+    text: String,
+    mapping: Vec<(usize, u16)>,
+    run: GlyphRun,
+    bitmap: Bitmap,
 }
 #[derive(Debug)]
 struct Frame {
-    cache: Vec<(Glyph, Raster)>,
+    sprite_uv: Vec<(char, [f32; 4])>,
+    decoration_uv: [Option<[f32; 4]>; 6],
+    sprite_mask: Vec<u8>,
+    weight: u16,
+    rows: Vec<Vec<Instance>>,
+    scratch: Option<Scratch>,
+    cache: Vec<(Glyph, u16, Raster)>,
     atlas: Vec<u8>,
+    color_atlas: Vec<u8>,
+    color_position: [u32; 3],
     instances: Vec<Instance>,
     x: u32,
     y: u32,
@@ -126,12 +242,25 @@ struct Frame {
 impl Frame {
     fn new(width: u32, height: u32) -> Self {
         let mut atlas = vec![0; (ATLAS_SIZE * ATLAS_SIZE) as usize];
-        if let Some(pixel) = atlas.first_mut() {
-            *pixel = 255;
+        if let Some(pixel) = atlas.get_mut(..1) {
+            pixel.fill(255);
         }
         Self {
+            sprite_uv: Vec::with_capacity(164),
+            decoration_uv: [None; 6],
+            sprite_mask: vec![0; 65536],
+            weight: 400,
+            rows: (0..64).map(|_| Vec::with_capacity(8192)).collect(),
+            scratch: Some(Scratch {
+                text: String::with_capacity(16384),
+                mapping: Vec::with_capacity(256),
+                run: GlyphRun::new(4096),
+                bitmap: Bitmap::new(256 * 256 * 4),
+            }),
             cache: Vec::with_capacity(4096),
             atlas,
+            color_atlas: vec![0; 256 * 256 * 4],
+            color_position: [1, 1, 0],
             instances: Vec::with_capacity(INSTANCE_CAP),
             x: 1,
             y: 1,
@@ -173,79 +302,168 @@ impl Frame {
         geometry: Geometry,
         engine: &mut Engine,
         attrs: &Attrs<'_>,
+        sprites: bool,
     ) -> Result<(), ()> {
-        self.backgrounds(screen, geometry)?;
-        // Shape contiguous same-color runs, preserving Arabic context and VT wide-cell allocation.
-        let mut run = GlyphRun::new(4096);
-        let mut bitmap = Bitmap::new(256 * 256 * 4);
+        let mut scratch = self.scratch.take().ok_or(())?;
         let metrics = engine.font_metrics(attrs, 16.0).ok_or(())?;
         let size = 16.0 * f32::from(u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
             / metrics.advance;
         for row in 0..screen.rows {
-            let mut column = 0;
+            if !screen.dirty.get(usize::from(row)).copied().ok_or(())? {
+                continue;
+            }
+            self.instances.clear();
+            self.backgrounds(screen, geometry, row)?;
+            self.build_row(
+                screen,
+                geometry,
+                engine,
+                attrs,
+                (sprites, row, size),
+                &mut scratch,
+            )?;
+            self.decorations(screen, geometry, row)?;
+            let cached = self.rows.get_mut(usize::from(row)).ok_or(())?;
+            cached.clear();
+            cached.extend_from_slice(&self.instances);
+        }
+        self.scratch = Some(scratch);
+        self.instances.clear();
+        // All backgrounds precede glyphs, preserving overhang across row boundaries.
+        for backgrounds in [true, false] {
+            for row in self.rows.iter().take(usize::from(screen.rows)) {
+                let split = usize::from(screen.cols);
+                let instances = if backgrounds {
+                    row.get(..split)
+                } else {
+                    row.get(split..)
+                }
+                .ok_or(())?;
+                if self.instances.len() + instances.len() > INSTANCE_CAP {
+                    return Err(());
+                }
+                self.instances.extend_from_slice(instances);
+            }
+        }
+        self.cursor(screen, geometry);
+        Ok(())
+    }
+    fn build_row(
+        &mut self,
+        screen: &Screen,
+        geometry: Geometry,
+        engine: &mut Engine,
+        attrs: &Attrs<'_>,
+        options: (bool, u16, f32),
+        scratch: &mut Scratch,
+    ) -> Result<(), ()> {
+        let (sprites, row, size) = options;
+        let mut column = 0;
+        while column < screen.cols {
+            let first = screen
+                .cells
+                .get(usize::from(row) * usize::from(screen.cols) + usize::from(column))
+                .ok_or(())?;
+            let color = first.foreground;
+            let style = first.style;
+            if style.invisible() {
+                column += 1;
+                continue;
+            }
+            if sprites && self.sprite(first, column, row, geometry)? {
+                column += 1;
+                continue;
+            }
+            let text = &mut scratch.text;
+            text.clear();
+            let mapping = &mut scratch.mapping;
+            mapping.clear();
             while column < screen.cols {
-                let first = screen
+                let source = screen
                     .cells
                     .get(usize::from(row) * usize::from(screen.cols) + usize::from(column))
                     .ok_or(())?;
-                let color = first.foreground;
-                let mut text = String::new();
-                let mut mapping = Vec::new();
-                while column < screen.cols {
-                    let source = screen
-                        .cells
-                        .get(usize::from(row) * usize::from(screen.cols) + usize::from(column))
-                        .ok_or(())?;
-                    if source.foreground != color {
-                        break;
-                    }
-                    if source.wide != 2 && source.wide != 3 {
-                        mapping.push((text.len(), column));
-                        text.push_str(if source.text.is_empty() {
-                            " "
-                        } else {
-                            &source.text
-                        });
-                    }
-                    if text.len() > 16 * 1024 {
-                        return Err(());
-                    }
-                    column += 1;
+                if source.foreground != color
+                    || source.style != style
+                    || (sprites && source.text.chars().next().is_some_and(is_sprite))
+                {
+                    break;
                 }
-                engine.shape(&text, attrs, size, &mut run);
-                self.missing_clusters += run.missing_clusters().len();
-                for glyph in run.glyphs() {
-                    let col = mapping
-                        .iter()
-                        .rev()
-                        .find(|(byte, _)| *byte <= glyph.cluster().start as usize)
-                        .ok_or(())?
-                        .1;
-                    let baseline = geometry.glyph_baseline(Cell {
-                        column: Column(col),
-                        row: Row(row),
+                if source.wide != 2 && source.wide != 3 {
+                    mapping.push((text.len(), column));
+                    text.push_str(if source.text.is_empty() {
+                        " "
+                    } else {
+                        &source.text
                     });
-                    let raster = self.raster(engine, glyph, size, &mut bitmap)?;
-                    if raster.width == 0 || raster.height == 0 {
-                        continue;
-                    }
-                    let uv = raster.uv;
-                    let (dx, dy) = glyph.offset();
-                    let left = baseline.x.0 + raster.left + round_pixel(dx);
-                    let top = baseline.y.0 - raster.top - round_pixel(dy);
-                    self.quad(
-                        [left, top, left + raster.width, top + raster.height],
-                        uv,
-                        color,
-                    );
                 }
+                if text.len() > 16 * 1024 {
+                    return Err(());
+                }
+                column += 1;
+            }
+            self.weight =
+                if style.bold() { 700 } else { 400 } + if style.italic() { 1000 } else { 0 };
+            let styled = attrs
+                .clone()
+                .weight(v7_text::fontdb::Weight(if style.bold() {
+                    700
+                } else {
+                    400
+                }))
+                .style(if style.italic() {
+                    v7_text::fontdb::Style::Italic
+                } else {
+                    v7_text::fontdb::Style::Normal
+                });
+            engine.shape(text, &styled, size, &mut scratch.run);
+            self.missing_clusters += scratch.run.missing_clusters().len();
+            self.glyphs(engine, geometry, row, size, color, scratch)?;
+        }
+        Ok(())
+    }
+    fn glyphs(
+        &mut self,
+        engine: &mut Engine,
+        geometry: Geometry,
+        row: u16,
+        size: f32,
+        color: [u8; 3],
+        scratch: &mut Scratch,
+    ) -> Result<(), ()> {
+        for glyph in scratch.run.glyphs() {
+            let col = scratch
+                .mapping
+                .iter()
+                .rev()
+                .find(|(byte, _)| *byte <= glyph.cluster().start as usize)
+                .ok_or(())?
+                .1;
+            let baseline = geometry.glyph_baseline(Cell {
+                column: Column(col),
+                row: Row(row),
+            });
+            let raster = self.raster(engine, glyph, size, &mut scratch.bitmap)?;
+            if raster.width == 0 || raster.height == 0 {
+                continue;
+            }
+            let uv = raster.uv;
+            let (dx, dy) = glyph.offset();
+            let left = baseline.x.0 + raster.left + round_pixel(dx);
+            let top = baseline.y.0 - raster.top - round_pixel(dy);
+            self.quad(
+                [left, top, left + raster.width, top + raster.height],
+                uv,
+                if raster.color { [255; 3] } else { color },
+            );
+            if raster.color {
+                self.instances.last_mut().ok_or(())?.color[3] = -1.0;
             }
         }
         Ok(())
     }
-    // The Frame fixes size, normal weight/style, no variations, disabled hinting,
-    // alpha rendering and integer raster origin. Color is applied only in the shader.
-    // A font/size/style change builds a new Frame, invalidating every cached entry.
+    // Frame fixes physical size, variation defaults, hinting and integer raster origin.
+    // Cache keys include face, glyph and weight/style; monochrome color is applied in the shader.
     fn raster(
         &mut self,
         engine: &mut Engine,
@@ -253,11 +471,11 @@ impl Frame {
         size: f32,
         bitmap: &mut Bitmap,
     ) -> Result<Raster, ()> {
-        if let Some((_, raster)) = self
-            .cache
-            .iter()
-            .find(|(key, _)| key.font_id() == glyph.font_id() && key.glyph_id() == glyph.glyph_id())
-        {
+        if let Some((_, _, raster)) = self.cache.iter().find(|(key, weight, _)| {
+            *weight == self.weight
+                && key.font_id() == glyph.font_id()
+                && key.glyph_id() == glyph.glyph_id()
+        }) {
             return Ok(*raster);
         }
         assert!(self.cache.len() < 4096);
@@ -275,34 +493,258 @@ impl Frame {
             top: bitmap.top(),
             width: i32::try_from(bitmap.width()).map_err(|_| ())?,
             height: i32::try_from(bitmap.height()).map_err(|_| ())?,
+            color: bitmap.format() == BitmapFormat::Rgba,
         };
-        self.cache.push((glyph.clone(), raster));
+        self.cache.push((glyph.clone(), self.weight, raster));
         Ok(raster)
     }
-    fn backgrounds(&mut self, screen: &Screen, geometry: Geometry) -> Result<(), ()> {
-        for row in 0..screen.rows {
-            for column in 0..screen.cols {
-                let source = screen
-                    .cells
-                    .get(usize::from(row) * usize::from(screen.cols) + usize::from(column))
-                    .ok_or(())?;
-                let cell = Cell {
-                    column: Column(column),
-                    row: Row(row),
-                };
-                let rect = geometry.cell_rect(cell);
-                self.quad(
-                    [rect.left.0, rect.top.0, rect.right.0, rect.bottom.0],
-                    [0.5 / 2048.0; 4],
-                    source.background,
-                );
-            }
+    fn backgrounds(&mut self, screen: &Screen, geometry: Geometry, row: u16) -> Result<(), ()> {
+        for column in 0..screen.cols {
+            let source = screen
+                .cells
+                .get(usize::from(row) * usize::from(screen.cols) + usize::from(column))
+                .ok_or(())?;
+            let cell = Cell {
+                column: Column(column),
+                row: Row(row),
+            };
+            let rect = geometry.cell_rect(cell);
+            self.quad(
+                [rect.left.0, rect.top.0, rect.right.0, rect.bottom.0],
+                [0.5 / 2048.0; 4],
+                source.background,
+            );
         }
         Ok(())
     }
+    fn copy_pixels(&mut self, width: u32, height: u32, data: &[u8], color: bool) -> Result<(), ()> {
+        assert!(!color);
+        for (row, source) in data
+            .chunks_exact(width as usize)
+            .take(height as usize)
+            .enumerate()
+        {
+            let offset = (self.y as usize + row) * ATLAS_SIZE as usize + self.x as usize;
+            self.atlas
+                .get_mut(offset..offset + source.len())
+                .ok_or(())?
+                .copy_from_slice(source);
+        }
+        Ok(())
+    }
+    fn insert_color(&mut self, bitmap: &Bitmap) -> Result<[f32; 4], ()> {
+        let (width, height) = (bitmap.width(), bitmap.height());
+        let [mut x, mut y, mut row_height] = self.color_position;
+        if x + width + 1 >= 256 {
+            x = 1;
+            y += row_height + 1;
+            row_height = 0;
+        }
+        if y + height + 1 >= 256 {
+            return Err(());
+        }
+        for row in 0..height {
+            for col in 0..width {
+                let offset = ((row * width + col) * 4) as usize;
+                let [red, green, blue, alpha]: [u8; 4] = bitmap
+                    .data()
+                    .get(offset..offset + 4)
+                    .ok_or(())?
+                    .try_into()
+                    .map_err(|_| ())?;
+                let target = (((y + row) * 256 + x + col) * 4) as usize;
+                self.color_atlas
+                    .get_mut(target..target + 4)
+                    .ok_or(())?
+                    .copy_from_slice(&[
+                        premultiply(red, alpha),
+                        premultiply(green, alpha),
+                        premultiply(blue, alpha),
+                        alpha,
+                    ]);
+            }
+        }
+        self.color_position = [x + width + 1, y, row_height.max(height)];
+        Ok([x, y, x + width, y + height].map(|v| f32::from(u16::try_from(v).unwrap_or(0)) / 256.0))
+    }
+    fn sprite(
+        &mut self,
+        source: &crate::screen::Cell,
+        column: u16,
+        row: u16,
+        geometry: Geometry,
+    ) -> Result<bool, ()> {
+        let Some(character) = source.text.chars().next().filter(|ch| is_sprite(*ch)) else {
+            return Ok(false);
+        };
+        let width = u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?;
+        let height = u16::try_from(geometry.cell_height_px().0).map_err(|_| ())?;
+        let uv = if let Some((_, uv)) = self.sprite_uv.iter().find(|(ch, _)| *ch == character) {
+            *uv
+        } else {
+            let mut mask = core::mem::take(&mut self.sprite_mask);
+            let data = mask
+                .get_mut(..usize::from(width) * usize::from(height))
+                .ok_or(())?;
+            v7_text::sprite::rasterize(character, width, height, data);
+            let uv = self.insert_data(u32::from(width), u32::from(height), data, false)?;
+            self.sprite_mask = mask;
+            self.sprite_uv.push((character, uv));
+            uv
+        };
+        let rect = geometry.cell_rect(Cell {
+            column: Column(column),
+            row: Row(row),
+        });
+        self.solid_rect(rect, uv, source.foreground);
+        Ok(true)
+    }
+    fn solid_rect(&mut self, rect: v7_core::PhysicalRect, uv: [f32; 4], color: [u8; 3]) {
+        self.quad(
+            [rect.left.0, rect.top.0, rect.right.0, rect.bottom.0],
+            uv,
+            color,
+        );
+    }
+    fn decorations(&mut self, screen: &Screen, geometry: Geometry, row: u16) -> Result<(), ()> {
+        for column in 0..screen.cols {
+            let source = screen
+                .cells
+                .get(usize::from(row) * usize::from(screen.cols) + usize::from(column))
+                .ok_or(())?;
+            if source.style.invisible() {
+                continue;
+            }
+            let cell = Cell {
+                column: Column(column),
+                row: Row(row),
+            };
+            if source.style.strike() {
+                self.solid_rect(
+                    geometry.strikethrough_rect(cell),
+                    [0.5 / 2048.0; 4],
+                    source.foreground,
+                );
+            }
+            let kind = usize::try_from(source.style.underline).map_err(|_| ())?;
+            if kind == 0 {
+                continue;
+            }
+            let uv = self.decoration(geometry, kind)?;
+            self.solid_rect(geometry.cell_rect(cell), uv, source.style.underline_color);
+        }
+        Ok(())
+    }
+    fn decoration(&mut self, geometry: Geometry, kind: usize) -> Result<[f32; 4], ()> {
+        if let Some(uv) = self.decoration_uv.get(kind).copied().flatten() {
+            return Ok(uv);
+        }
+        let cell = Cell {
+            column: Column(0),
+            row: Row(0),
+        };
+        let bounds = geometry.cell_rect(cell);
+        let rect = geometry.underline_rect(cell);
+        let width = u32::try_from(bounds.width().0).map_err(|_| ())?;
+        let height = u32::try_from(bounds.height().0).map_err(|_| ())?;
+        let mut mask = core::mem::take(&mut self.sprite_mask);
+        let data = mask.get_mut(..(width * height) as usize).ok_or(())?;
+        data.fill(0);
+        for y in 0..height {
+            for x in 0..width {
+                let phase = i32::try_from(x).map_err(|_| ())?;
+                if (kind == 4 && phase % 2 != 0) || (kind == 5 && phase % 6 >= 4) {
+                    continue;
+                }
+                let offset = if kind == 3 {
+                    (phase % 4 - 1).abs() - 1
+                } else {
+                    0
+                };
+                let top = rect.top.0 - bounds.top.0 + offset;
+                let bottom = rect.bottom.0 - bounds.top.0 + offset;
+                let y = i32::try_from(y).map_err(|_| ())?;
+                if (y >= top && y < bottom) || (kind == 2 && y >= top - 2 && y < bottom - 2) {
+                    *data
+                        .get_mut(usize::try_from(y).map_err(|_| ())? * width as usize + x as usize)
+                        .ok_or(())? = 255;
+                }
+            }
+        }
+        let uv = self.insert_data(width, height, data, false)?;
+        self.sprite_mask = mask;
+        *self.decoration_uv.get_mut(kind).ok_or(())? = Some(uv);
+        Ok(uv)
+    }
+    fn cursor(&mut self, screen: &Screen, geometry: Geometry) {
+        let cursor = screen.cursor;
+        if !cursor.visible || !cursor.positioned {
+            return;
+        }
+        let cell = Cell {
+            column: Column(cursor.column),
+            row: Row(cursor.row),
+        };
+        let shape = match cursor.shape {
+            0 => v7_core::CursorShape::Bar(v7_core::PhysicalPx(2)),
+            2 => v7_core::CursorShape::Underline(v7_core::PhysicalPx(2)),
+            _ => v7_core::CursorShape::Block,
+        };
+        let rect = geometry.cursor_rect(cell, shape);
+        if cursor.shape == 3 {
+            for edges in [
+                [rect.left.0, rect.top.0, rect.right.0, rect.top.0 + 1],
+                [rect.left.0, rect.bottom.0 - 1, rect.right.0, rect.bottom.0],
+                [rect.left.0, rect.top.0, rect.left.0 + 1, rect.bottom.0],
+                [rect.right.0 - 1, rect.top.0, rect.right.0, rect.bottom.0],
+            ] {
+                self.quad(edges, [0.5 / 2048.0; 4], [192; 3]);
+            }
+        } else {
+            self.solid_rect(rect, [0.5 / 2048.0; 4], [192; 3]);
+            if cursor.shape == 1 {
+                self.cursor_text(screen.cursor.row);
+            }
+        }
+    }
+    fn cursor_text(&mut self, row: u16) {
+        let Some(cursor) = self.instances.last().copied() else {
+            return;
+        };
+        let Some(instances) = self.rows.get(usize::from(row)) else {
+            return;
+        };
+        for glyph in instances {
+            if glyph.uv.map(f32::to_bits) == [f32::to_bits(0.5 / 2048.0); 4] {
+                continue;
+            }
+            if let Some(mut clipped) = clip_instance(*glyph, cursor.rect) {
+                if glyph.color[3] >= 0.0 {
+                    clipped.color = [0.0, 0.0, 0.0, 1.0];
+                }
+                assert!(self.instances.len() < INSTANCE_CAP);
+                self.instances.push(clipped);
+            }
+        }
+    }
     fn insert(&mut self, bitmap: &Bitmap) -> Result<[f32; 4], ()> {
-        let width = bitmap.width();
-        let height = bitmap.height();
+        if bitmap.format() == BitmapFormat::Rgba {
+            return self.insert_color(bitmap);
+        }
+        self.insert_data(
+            bitmap.width(),
+            bitmap.height(),
+            bitmap.data(),
+            bitmap.format() == BitmapFormat::Rgba,
+        )
+    }
+    fn insert_data(
+        &mut self,
+        width: u32,
+        height: u32,
+        data: &[u8],
+        color: bool,
+    ) -> Result<[f32; 4], ()> {
         if width + 2 >= ATLAS_SIZE || height + 2 >= ATLAS_SIZE {
             return Err(());
         }
@@ -314,24 +756,7 @@ impl Frame {
         if self.y + height + 1 >= ATLAS_SIZE {
             return Err(());
         }
-        let mask: Vec<u8>;
-        let data = if bitmap.format() == BitmapFormat::Alpha {
-            bitmap.data()
-        } else {
-            mask = bitmap
-                .data()
-                .chunks_exact(4)
-                .map(|pixel| pixel.get(3).copied().unwrap_or(0))
-                .collect();
-            &mask
-        };
-        for (row, source) in data.chunks_exact(width as usize).enumerate() {
-            let start = (self.y as usize + row) * ATLAS_SIZE as usize + self.x as usize;
-            self.atlas
-                .get_mut(start..start + source.len())
-                .ok_or(())?
-                .copy_from_slice(source);
-        }
+        self.copy_pixels(width, height, data, color)?;
         let uv = [
             f32::from(u16::try_from(self.x).unwrap_or(u16::MAX)) / 2048.0,
             f32::from(u16::try_from(self.y).unwrap_or(u16::MAX)) / 2048.0,
@@ -361,4 +786,33 @@ fn round_pixel(value: f32) -> i32 {
         result += 1;
     }
     if value < 0.0 { -result } else { result }
+}
+
+fn premultiply(value: u8, alpha: u8) -> u8 {
+    u8::try_from((u16::from(value) * u16::from(alpha) + 127) / 255).unwrap_or(0)
+}
+fn is_sprite(ch: char) -> bool {
+    matches!(u32::from(ch),0x2500..=0x259f|0xe0b0..=0xe0b3)
+}
+
+fn clip_instance(mut instance: Instance, rect: [f32; 4]) -> Option<Instance> {
+    let [left, top, right, bottom] = instance.rect;
+    let clipped = [
+        left.max(rect[0]),
+        top.min(rect[1]),
+        right.min(rect[2]),
+        bottom.max(rect[3]),
+    ];
+    if clipped[0] >= clipped[2] || clipped[1] <= clipped[3] {
+        return None;
+    }
+    let [u0, v0, u1, v1] = instance.uv;
+    instance.uv = [
+        u0 + (u1 - u0) * (clipped[0] - left) / (right - left),
+        v0 + (v1 - v0) * (clipped[1] - top) / (bottom - top),
+        u0 + (u1 - u0) * (clipped[2] - left) / (right - left),
+        v0 + (v1 - v0) * (clipped[3] - top) / (bottom - top),
+    ];
+    instance.rect = clipped;
+    Some(instance)
 }
