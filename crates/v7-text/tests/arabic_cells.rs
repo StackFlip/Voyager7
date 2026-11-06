@@ -532,7 +532,7 @@ fn wrap_join_candidate() {
 }
 
 #[test]
-#[ignore = "selection highlight candidate requires owner approval"]
+#[ignore = "writes a review candidate; the approved copy lives in tests/golden"]
 fn selection_candidate() {
     let text = "ABC ببب XYZ";
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
@@ -549,4 +549,17 @@ fn selection_candidate() {
     let mut provenance = fs::read_to_string(&path).unwrap();
     provenance.push_str("Selection: logical cells [0,6), blue [46,82,140,255] per mapped visual cell before glyphs; non-contiguous expected.\nRegenerate: cargo test -p v7-text --test arabic_cells selection_candidate -- --ignored\n");
     fs::write(path, provenance).unwrap();
+}
+
+/// Owner-approved selection highlight (2026-11-06): logical cells [0,6) of a bidi
+/// row, highlighted per mapped visual cell. Pixels must match exactly.
+#[test]
+fn approved_selection_golden() {
+    let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
+    let image = render_selection(&mut engine, "ABC ببب XYZ", false, Base::Ltr, Some(0..6));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/bidi-selection.png");
+    assert!(
+        golden_matches(&path, &image),
+        "bidi-selection differs from its approved golden"
+    );
 }

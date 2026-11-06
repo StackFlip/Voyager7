@@ -1,4 +1,4 @@
-Approval: PENDING owner review; CPU candidate; copy to tests/golden only after approval.
+Approval: APPROVED by the owner on 2026-11-06 (non-contiguous bidi selection highlight); pixels must match exactly.
 Input UTF-8: ABC ببب XYZ
 Input hex: 41424320d8a8d8a8d8a82058595a
 Font: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.

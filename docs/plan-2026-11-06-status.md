@@ -142,9 +142,9 @@ Click-drag selects cells, double-click selects Unicode alphanumeric/underscore
 words, and triple-click selects the visible soft-wrap chain. Copy follows logical
 order, joins soft wraps, preserves hard CRLF breaks and trims trailing blanks.
 [ADR 0008](adr/0008-alpha-selection.md) records the conservative clearing rule,
-clipboard caps, keybindings and drag boundary policy. The selection highlight
-candidate is `crates/v7-text/tests/golden-candidates/bidi-selection.png` with its
-provenance; its generator remains ignored. Approved images are unchanged.
+clipboard caps, keybindings and drag boundary policy. The owner approved the
+selection highlight `bidi-selection.png` (now in `crates/v7-text/tests/golden/`,
+checked by `approved_selection_golden`). Other approved images are unchanged.
 
 Ctrl+Shift+C, Ctrl+C with selection and right click copy through Windows 7
 CF_UNICODETEXT. Ctrl+Shift+V and right click without selection reuse the existing
