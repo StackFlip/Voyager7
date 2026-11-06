@@ -198,3 +198,22 @@ fn trailing_empty_cells_reset_to_rtl() {
     );
     assert_eq!(row.logical_to_visual(), &[4, 3, 2, 1, 0]);
 }
+
+#[test]
+fn borders_are_strong_l_and_keep_columns_at_ltr_base() {
+    let input = cells("│ 1 │ هذا ملف تجريبي │");
+    let mut row = RowLayout::new(64, 512, 128);
+    row.resolve(
+        &input,
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+    );
+    for (i, cell) in input.iter().enumerate() {
+        if cell.text == "│" || cell.text == "1" {
+            assert_eq!(usize::from(row.logical_to_visual()[i]), i);
+        }
+    }
+    for c in ['\u{2500}', '\u{259f}'] {
+        assert!(v7_text::bidi::classify(&c.to_string()).ltr);
+    }
+    assert!(!v7_text::bidi::classify("123 .").ltr);
+}

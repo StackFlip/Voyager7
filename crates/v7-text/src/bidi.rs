@@ -4,14 +4,47 @@
 //! allocate internally (see the crate README and allocation measurements).
 use crate::{Attrs, Direction, Engine, Glyph, GlyphRun, joining};
 use alloc::{string::String, vec::Vec};
-use unicode_bidi::{BidiClass, Level, ParagraphBidiInfo, bidi_class};
+use unicode_bidi::{
+    BidiClass, BidiDataSource, HardcodedBidiData, Level, ParagraphBidiInfo, bidi_class,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Whether a row needs implicit bidirectional resolution (ADR 0006 fast path).
 #[must_use]
 pub fn contains_rtl(text: &str) -> bool {
-    text.chars()
-        .any(|c| matches!(bidi_class(c), BidiClass::R | BidiClass::AL))
+    classify(text).rtl
+}
+
+/// Strong classes used by paragraph policy and the resolver.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Classes {
+    pub rtl: bool,
+    pub ltr: bool,
+}
+
+struct TerminalData;
+impl BidiDataSource for TerminalData {
+    fn bidi_class(&self, c: char) -> BidiClass {
+        if ('\u{2500}'..='\u{259f}').contains(&c) {
+            BidiClass::L
+        } else {
+            HardcodedBidiData.bidi_class(c)
+        }
+    }
+}
+
+/// Classify terminal text, treating Unicode borders and blocks as strong L.
+#[must_use]
+pub fn classify(text: &str) -> Classes {
+    let mut classes = Classes::default();
+    for c in text.chars() {
+        match TerminalData.bidi_class(c) {
+            BidiClass::L => classes.ltr = true,
+            BidiClass::R | BidiClass::AL => classes.rtl = true,
+            _ => {}
+        }
+    }
+    classes
 }
 
 /// Paragraph direction supplied by the caller.
@@ -137,7 +170,8 @@ impl RowLayout {
         self.used_bidi = matches!(mode, Mode::Implicit(_))
             && (base == Base::Rtl || cells.iter().any(|cell| contains_rtl(cell.text)));
         if self.used_bidi {
-            let bidi = ParagraphBidiInfo::new(
+            let bidi = ParagraphBidiInfo::new_with_data_source(
+                &TerminalData,
                 &self.text,
                 Some(if base == Base::Rtl {
                     Level::rtl()
