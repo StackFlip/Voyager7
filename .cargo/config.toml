@@ -1,0 +1,6 @@
+[alias]
+xtask = "run --package xtask --"
+
+[target.x86_64-pc-windows-gnu]
+linker = "scripts/zig-link-windows.py"
+rustflags = ["-C", "link-self-contained=no", "-C", "dlltool=llvm-dlltool"]

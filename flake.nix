@@ -1,5 +1,5 @@
 {
-  description = "Voyager7 dev shell: Zig 0.17.0 (+ Win7 std patches) for libghostty-vt";
+  description = "Voyager7 dev shell: stable Rust and Zig 0.17.0 (+ Win7 patches)";
 
   # Pinned to the same revisions as vendor/ghostty/flake.lock (see flake.lock).
   inputs = {
@@ -26,7 +26,10 @@
   in {
     devShells = forAll (pkgs: system: {
       default = pkgs.mkShell {
-        packages = [ (zigPatched system) pkgs.binutils pkgs.python3 pkgs.git ];
+        packages = [
+          (zigPatched system) pkgs.binutils pkgs.python3 pkgs.git
+          pkgs.rustup pkgs.llvmPackages.bintools
+        ];
       };
     });
   };
