@@ -1,0 +1,101 @@
+//! Additional font checks use the task's isolated guest directory.
+use crate::{EXE, TaskResult, run, vm_command};
+use std::{fs, path::Path};
+pub fn vm_render() -> TaskResult {
+    crate::render::vm_render()?;
+    for domain in ["win7", "win10"] {
+        let directory = format!("build/vm-fonts/{domain}");
+        fs::create_dir_all(&directory)?;
+        let clear = format!("{directory}/clear-cache.cmd");
+        fs::write(
+            &clear,
+            "@echo off\r\nif exist %LOCALAPPDATA%\\Voyager7\\fonts-v3.cache del %LOCALAPPDATA%\\Voyager7\\fonts-v3.cache\r\nexit /b 0\r\n",
+        )?;
+        run(vm_command(domain).args(["exec", r"if not exist C:\v7\w9 mkdir C:\v7\w9"]))?;
+        run(vm_command(domain).args(["push", EXE, r"C:\v7\w9\voyager7.exe"]))?;
+        run(vm_command(domain).args(["push", &clear, r"C:\v7\w9\clear-cache.cmd"]))?;
+        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\w9\corpus"]))?;
+        if domain == "win7" {
+            run(vm_command(domain)
+                .args(["exec", r"if not exist C:\v7\w9\fonts mkdir C:\v7\w9\fonts"]))?;
+            run(vm_command(domain).args([
+                "push",
+                "crates/v7-text/tests/golden-fixtures/CosmicTestEmoji.ttf",
+                r"C:\v7\w9\fonts\CosmicTestEmoji.ttf",
+            ]))?;
+        }
+        run(vm_command(domain).args(["exec", r"C:\v7\w9\clear-cache.cmd"]))?;
+        run(vm_command(domain).args([
+            "exec",
+            r"C:\v7\w9\voyager7.exe --list-fonts C:\v7\w9\fonts.txt",
+        ]))?;
+        run(vm_command(domain).args([
+            "pull",
+            r"C:\v7\w9\fonts.txt",
+            &format!("{directory}/fonts.txt"),
+        ]))?;
+        run(vm_command(domain).args(["exec", r"C:\v7\w9\clear-cache.cmd"]))?;
+        run(vm_command(domain).args(["exec", r"C:\v7\w9\voyager7.exe --replay C:\v7\w9\corpus\19-utf8-wide.vt --render C:\v7\w9\wide.bmp --warp", "--timeout", "60"]))?;
+        for extension in ["bmp", "bmp.txt"] {
+            run(vm_command(domain).args([
+                "pull",
+                &format!(r"C:\v7\w9\wide.{extension}"),
+                &format!("{directory}/wide.{extension}"),
+            ]))?;
+        }
+        coverage(Path::new(&directory))?;
+        if domain == "win7" {
+            check_budget(Path::new(&directory))?;
+        }
+        println!(
+            "{domain}: CJK and emoji cells have foreground coverage; {}",
+            fs::read_to_string(format!("{directory}/fonts.txt"))?
+                .lines()
+                .next()
+                .unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+fn coverage(directory: &Path) -> TaskResult {
+    let bytes = fs::read(directory.join("wide.bmp"))?;
+    let report = fs::read_to_string(directory.join("wide.bmp.txt"))?;
+    if !report.contains("missing-clusters=0") {
+        return Err("missing glyphs in wide fixture".into());
+    }
+    let (cw, ch) = report
+        .split_whitespace()
+        .find_map(|s| s.strip_prefix("cell="))
+        .ok_or("metrics")?
+        .split_once('x')
+        .ok_or("metrics")?;
+    let (cw, ch): (usize, usize) = (cw.parse()?, ch.parse()?);
+    for column in [14, 16, 18, 21, 23] {
+        let mut pixels = 0;
+        for y in 0..ch {
+            for x in column * cw..(column + 2) * cw {
+                let offset = 54 + (y * cw * 40 + x) * 4;
+                if bytes.get(offset..offset + 3).ok_or("pixel")? != [0, 0, 0] {
+                    pixels += 1;
+                }
+            }
+        }
+        if pixels == 0 {
+            return Err(format!("wide cell {column} is blank").into());
+        }
+    }
+    Ok(())
+}
+
+fn check_budget(directory: &Path) -> TaskResult {
+    let report = fs::read_to_string(directory.join("wide.bmp.txt"))?;
+    let time: u64 = report
+        .split_whitespace()
+        .find_map(|s| s.strip_prefix("first-frame-us="))
+        .ok_or("frame time")?
+        .parse()?;
+    if time > 150_000 {
+        return Err(format!("Win7 cold first frame {time} us exceeds 150 ms").into());
+    }
+    Ok(())
+}

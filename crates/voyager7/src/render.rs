@@ -5,7 +5,7 @@ use v7_core::{
     ViewportOrigin,
 };
 use v7_gpu_d3d11::{ATLAS_SIZE, INSTANCE_CAP, Instance, Renderer};
-use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun, Limits};
+use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
 
 pub fn render(
     dump: &str,
@@ -13,10 +13,10 @@ pub fn render(
     output: Option<&String>,
     warp: bool,
     smoke: bool,
+    start: i64,
 ) -> Result<(), ()> {
     let screen = Screen::parse(dump)?;
-    let font = platform::read_file(font).map_err(|_| ())?;
-    let mut engine = Engine::new(&[&font], Limits::default()).map_err(|_| ())?;
+    let mut engine = crate::fonts::configure(&screen, font)?;
     let attrs = Attrs::new().family(Family::Monospace);
     let geometry = geometry(&screen, &mut engine, &attrs)?;
     let rect = geometry.grid_rect();
@@ -42,19 +42,26 @@ pub fn render(
     renderer
         .configure(&frame.atlas, &frame.instances)
         .map_err(|_| ())?;
+    renderer
+        .paint()
+        .map_err(|code| platform::debug(&format!("D3D paint {code:08x}\n")))?;
     let report = format!(
-        "path={} feature-level={:04x} size={}x{} cell={}x{} draw-calls=1 paint-allocations=0\n",
+        "path={} feature-level={:04x} size={}x{} cell={}x{} draw-calls=1 paint-allocations=0 missing-clusters={} color-glyphs={}\n",
         if renderer.warp { "WARP" } else { "hardware" },
         renderer.feature_level,
         width,
         height,
         geometry.cell_width_px().0,
-        geometry.cell_height_px().0
+        geometry.cell_height_px().0,
+        frame.missing_clusters,
+        frame.color_glyphs
+    );
+    let report = format!(
+        "{}first-frame-us={}\n",
+        report,
+        platform::fonts::elapsed_us(start)
     );
     platform::debug(&report);
-    renderer
-        .paint()
-        .map_err(|code| platform::debug(&format!("D3D paint {code:08x}\n")))?;
     let allocations = platform::allocation_count();
     for _ in 0..8 {
         renderer.paint().map_err(|_| ())?;
@@ -113,6 +120,8 @@ struct Frame {
     row_height: u32,
     width: u32,
     height: u32,
+    missing_clusters: usize,
+    color_glyphs: usize,
 }
 impl Frame {
     fn new(width: u32, height: u32) -> Self {
@@ -129,6 +138,8 @@ impl Frame {
             row_height: 0,
             width,
             height,
+            missing_clusters: 0,
+            color_glyphs: 0,
         }
     }
     fn quad(&mut self, rect: [i32; 4], uv: [f32; 4], color: [u8; 3]) {
@@ -202,6 +213,7 @@ impl Frame {
                     column += 1;
                 }
                 engine.shape(&text, attrs, size, &mut run);
+                self.missing_clusters += run.missing_clusters().len();
                 for glyph in run.glyphs() {
                     let col = mapping
                         .iter()
@@ -250,6 +262,9 @@ impl Frame {
         }
         assert!(self.cache.len() < 4096);
         engine.rasterize(glyph, size, bitmap);
+        if bitmap.format() == BitmapFormat::Rgba {
+            self.color_glyphs += 1;
+        }
         let raster = Raster {
             uv: if bitmap.width() > 0 && bitmap.height() > 0 {
                 self.insert(bitmap)?
@@ -286,9 +301,6 @@ impl Frame {
         Ok(())
     }
     fn insert(&mut self, bitmap: &Bitmap) -> Result<[f32; 4], ()> {
-        if bitmap.format() != BitmapFormat::Alpha {
-            return Err(());
-        }
         let width = bitmap.width();
         let height = bitmap.height();
         if width + 2 >= ATLAS_SIZE || height + 2 >= ATLAS_SIZE {
@@ -302,7 +314,18 @@ impl Frame {
         if self.y + height + 1 >= ATLAS_SIZE {
             return Err(());
         }
-        for (row, source) in bitmap.data().chunks_exact(width as usize).enumerate() {
+        let mask: Vec<u8>;
+        let data = if bitmap.format() == BitmapFormat::Alpha {
+            bitmap.data()
+        } else {
+            mask = bitmap
+                .data()
+                .chunks_exact(4)
+                .map(|pixel| pixel.get(3).copied().unwrap_or(0))
+                .collect();
+            &mask
+        };
+        for (row, source) in data.chunks_exact(width as usize).enumerate() {
             let start = (self.y as usize + row) * ATLAS_SIZE as usize + self.x as usize;
             self.atlas
                 .get_mut(start..start + source.len())

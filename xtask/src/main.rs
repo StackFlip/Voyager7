@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod fonts;
 mod render;
-use render::vm_render;
 use std::env;
 use std::error::Error;
 use std::fmt::Write;
@@ -52,7 +52,7 @@ fn dispatch() -> TaskResult {
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),
         Some("shaders") => shaders(),
-        Some("vm-render") => vm_render(),
+        Some("vm-render") => fonts::vm_render(),
         _ => Err(
             "usage: cargo xtask {build-vt [zig-targets]|check-imports [paths...]|lint|vm-smoke|vm-render|shaders}"
                 .into(),

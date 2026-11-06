@@ -2,6 +2,7 @@
 #![no_main]
 #![forbid(unsafe_code)]
 extern crate alloc;
+mod fonts;
 mod render;
 mod screen;
 use alloc::{format, string::String};
@@ -9,9 +10,17 @@ use v7_platform_windows as platform;
 use v7_vt::{Options, Terminal};
 platform::entry!(run);
 fn run() -> u32 {
+    let start = platform::fonts::ticks();
     let arguments = platform::arguments();
+    if let Some(i) = arguments.iter().position(|a| a == "--list-fonts") {
+        return u32::from(
+            arguments
+                .get(i + 1)
+                .is_none_or(|path| fonts::list(path).is_err()),
+        );
+    }
     if arguments.iter().any(|argument| argument == "--replay") {
-        return if replay(&arguments).is_ok() {
+        return if replay(&arguments, start).is_ok() {
             0
         } else {
             platform::debug("Voyager7: replay failed\n");
@@ -38,7 +47,7 @@ fn run() -> u32 {
         }
     }
 }
-fn replay(arguments: &[String]) -> Result<(), ()> {
+fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let (mut input, mut expected, mut output) = (None, None, None);
     let mut font = "C:\\Windows\\Fonts\\consola.ttf";
     let mut warp = false;
@@ -81,7 +90,7 @@ fn replay(arguments: &[String]) -> Result<(), ()> {
     terminal.finish(&options).map_err(|_| ())?;
     let actual = terminal.dump().map_err(|_| ())?;
     let Some(expected) = expected else {
-        return render::render(&actual, font, output, warp, smoke);
+        return render::render(&actual, font, output, warp, smoke, start);
     };
     let golden = platform::read_file(expected).map_err(|_| ())?;
     if actual.as_bytes() == golden {

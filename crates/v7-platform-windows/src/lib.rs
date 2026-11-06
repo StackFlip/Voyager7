@@ -42,3 +42,6 @@ macro_rules! entry {
         }
     };
 }
+
+#[cfg(windows)]
+pub mod fonts;
