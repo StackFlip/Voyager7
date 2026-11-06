@@ -141,6 +141,15 @@ fn golden_matches(path: &std::path::Path, image: &Compositor) -> bool {
 }
 
 fn render(engine: &mut Engine, text: &str, before: bool, base: Base) -> Compositor {
+    render_selection(engine, text, before, base, None)
+}
+fn render_selection(
+    engine: &mut Engine,
+    text: &str,
+    before: bool,
+    base: Base,
+    selection: Option<core::ops::Range<u16>>,
+) -> Compositor {
     let height = if before { 64 } else { 96 };
     let mut image = Compositor::new(960, height);
     let mut cells = vec![
@@ -154,6 +163,20 @@ fn render(engine: &mut Engine, text: &str, before: bool, base: Base) -> Composit
     for (column, cluster) in text.graphemes(true).enumerate() {
         if cluster == "│" {
             cells[column + if before { 0 } else { 80 }].content = Content::Sprite('│');
+        }
+    }
+    if let Some(selection) = selection {
+        let mut logical = logical_cells(text);
+        logical.resize(80, LogicalCell { text: "", width: 1 });
+        let mut layout = RowLayout::new(80, 1024, 256);
+        layout.resolve(
+            &logical,
+            v7_text::bidi::Mode::Implicit(base),
+            v7_text::bidi::Context::default(),
+        );
+        for column in selection {
+            cells[80 + usize::from(layout.logical_to_visual()[usize::from(column)])].bg =
+                [46, 82, 140, 255];
         }
     }
     image.render(engine, &cells, GRID);
@@ -505,5 +528,25 @@ fn wrap_join_candidate() {
     let provenance = fs::read_to_string(&path).unwrap()
         .replace("image 960x", "image 24x")
         .replace("After: UAX #9 at LTR base;", "After: ADR 0007 RTL base, two columns, soft wrap خل / ال, neighbouring edge graphemes with ZWJ preventing cross-row lam-alef ligation; page margins; UAX #9 row levels;");
+    fs::write(path, provenance).unwrap();
+}
+
+#[test]
+#[ignore = "selection highlight candidate requires owner approval"]
+fn selection_candidate() {
+    let text = "ABC ببب XYZ";
+    let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
+    let image = render_selection(&mut engine, text, false, Base::Ltr, Some(0..6));
+    write_candidate(
+        "bidi-selection",
+        text,
+        false,
+        &image,
+        v7_text::RasterHinting::Enabled,
+    );
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden-candidates/bidi-selection.txt");
+    let mut provenance = fs::read_to_string(&path).unwrap();
+    provenance.push_str("Selection: logical cells [0,6), blue [46,82,140,255] per mapped visual cell before glyphs; non-contiguous expected.\nRegenerate: cargo test -p v7-text --test arabic_cells selection_candidate -- --ignored\n");
     fs::write(path, provenance).unwrap();
 }

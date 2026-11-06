@@ -164,6 +164,18 @@ fn export(
     }
     Ok(())
 }
+fn diagnostic_write(terminal: &mut v7_vt::Terminal, arguments: &[String]) -> Result<(), ()> {
+    if let Some(path) = arguments
+        .iter()
+        .position(|a| a == "--diag-vt")
+        .and_then(|i| arguments.get(i + 1))
+    {
+        terminal.write(&platform::read_file(path).map_err(|_| ())?);
+    } else {
+        terminal.write(b"diagnostic Surface change\r\n");
+    }
+    Ok(())
+}
 struct Presentation {
     renderer: Renderer,
     frame: Frame,
@@ -185,6 +197,7 @@ fn window_loop(
         scene.screen.rows,
         session.shell,
     )?;
+    let mut mouse = crate::mouse::Input::new()?;
     let arguments = platform::arguments();
     let diagnostic: Option<Vec<u16>> = arguments
         .iter()
@@ -206,7 +219,7 @@ fn window_loop(
             };
             events.merge(event);
             dispatches += 1;
-            let (updated, exited) = input.tick(&window, terminal)?;
+            let (updated, exited) = scene.input(&mut mouse, &window, terminal, &mut input)?;
             changed |= updated;
             if exited {
                 return Ok(());
@@ -217,13 +230,15 @@ fn window_loop(
             scene.renderer.sync_interval = 0;
         }
         if diagnostic.is_some() && events.surface() {
-            terminal.write(b"diagnostic Surface change\r\n");
+            diagnostic_write(terminal, &arguments)?;
             changed = true;
         }
         let size = window.client_size().map_err(|_| ())?;
         if size.0 > 0 && size.1 > 0 && !window.sizing() {
             let resized = scene.resize(size, terminal, &mut input, session)?;
             if resized {
+                mouse.selection.clear();
+                scene.frame.selection = mouse.selection;
                 builds += 1;
             }
             let dirty = scene.update(terminal, changed, window.focused(), session)?;
@@ -247,6 +262,46 @@ fn window_loop(
     }
 }
 impl Presentation {
+    fn input(
+        &mut self,
+        mouse: &mut crate::mouse::Input,
+        window: &platform::Window,
+        terminal: &mut v7_vt::Terminal,
+        input: &mut crate::backend::SurfaceInput,
+    ) -> Result<(bool, bool), ()> {
+        let previous = mouse.selection;
+        let skip_key = mouse.key(window, &self.screen);
+        let mut scrolled = window.input().is_some() && !skip_key;
+        if scrolled {
+            terminal.scroll(None);
+            mouse.selection.clear();
+        }
+        if let Some(event) = window.mouse {
+            let point = v7_core::PhysicalPoint {
+                x: v7_core::PhysicalPx(event.x),
+                y: v7_core::PhysicalPx(event.y),
+            };
+            let cell = self.geometry.hit_test(point).and_then(|c| {
+                v7_core::logical_hit(
+                    self.geometry,
+                    point,
+                    self.frame.inverse_maps.get(usize::from(c.row.0))?,
+                )
+            });
+            scrolled |= mouse.event(event, cell, window, &self.screen, terminal, input)?;
+        }
+        let (updated, exited) = input.tick(window, terminal, skip_key)?;
+        if updated {
+            mouse.selection.clear();
+        }
+        if previous != mouse.selection {
+            self.frame.selection = mouse.selection;
+            self.frame.selection_dirty = true;
+        }
+
+        Ok((updated || scrolled, exited))
+    }
+
     fn snapshot(&self, path: &[u16], dispatches: u64, builds: u64) -> Result<(), ()> {
         let [frames, last, max, resizes, uploads, updates] = self.renderer.metrics.get();
         platform::desktop::snapshot(
@@ -313,7 +368,7 @@ impl Presentation {
         self.screen.cursor.shape = shape;
         let cursor_changed = previous_cursor != cursor_appearance(self.screen.cursor);
         let rows_changed = changed && self.screen.dirty.iter().any(|row| *row);
-        if !rows_changed && !cursor_changed {
+        if !rows_changed && !cursor_changed && !self.frame.selection_dirty {
             return Ok(false);
         }
         if !changed {
@@ -330,6 +385,7 @@ impl Presentation {
             &attrs,
             session.sprites,
         )?;
+        self.frame.selection_dirty = false;
         self.state.clean().map_err(|_| ())?;
         Ok(true)
     }
@@ -471,6 +527,8 @@ struct Scratch {
 }
 #[derive(Debug)]
 struct Frame {
+    selection: crate::selection::Selection,
+    selection_dirty: bool,
     shape_allocations: u64,
     shape_calls: u64,
     row_cost: [[u64; 3]; 2],
@@ -484,6 +542,7 @@ struct Frame {
     // replaces Frame and its atlas together, so cache entries never cross generations.
     row_cache: v7_gpu_d3d11::row_cache::RowCache,
     maps: Vec<Vec<u16>>,
+    inverse_maps: Vec<Vec<u16>>,
     sprite_uv: Vec<(char, [f32; 4])>,
     decoration_uv: [Option<[f32; 4]>; 6],
     sprite_mask: Vec<u8>,
@@ -511,6 +570,8 @@ impl Frame {
             pixel.fill(255);
         }
         Self {
+            selection: crate::selection::Selection::default(),
+            selection_dirty: false,
             shape_allocations: 0,
             shape_calls: 0,
             row_cost: [[0; 3]; 2],
@@ -526,6 +587,9 @@ impl Frame {
                 layout.row_instances,
                 screen.cols,
             ),
+            inverse_maps: (0..screen.rows)
+                .map(|_| (0..screen.cols).collect())
+                .collect(),
             maps: (0..screen.rows)
                 .map(|_| (0..screen.cols).collect())
                 .collect(),
@@ -674,6 +738,7 @@ impl Frame {
             cached.extend_from_slice(&self.instances);
         }
         self.scratch = Some(scratch);
+        self.invert_maps()?;
         self.assemble(screen, geometry)?;
         crate::memory::text_growth(memory_before);
         Ok(())
@@ -800,7 +865,7 @@ impl Frame {
         self.instances.clear();
         // All backgrounds precede glyphs, preserving overhang across row boundaries.
         for backgrounds in [true, false] {
-            for row in self.rows.iter().take(usize::from(screen.rows)) {
+            for (row_index, row) in self.rows.iter().take(usize::from(screen.rows)).enumerate() {
                 let split = usize::from(screen.cols);
                 let instances = if backgrounds {
                     row.get(..split)
@@ -811,7 +876,22 @@ impl Frame {
                 if self.instances.len() + instances.len() > self.instances.capacity() {
                     return Err(());
                 }
+                let offset = self.instances.len();
                 self.instances.extend_from_slice(instances);
+                if backgrounds {
+                    for logical in 0..screen.cols {
+                        if self.selection.contains(
+                            u32::try_from(row_index).map_err(|_| ())? * u32::from(screen.cols)
+                                + u32::from(logical),
+                        ) {
+                            let instance = self
+                                .instances
+                                .get_mut(offset + usize::from(logical))
+                                .ok_or(())?;
+                            instance.color = [0.18, 0.32, 0.55, 1.0];
+                        }
+                    }
+                }
             }
         }
         self.cursor(screen, geometry);
@@ -824,11 +904,20 @@ impl Frame {
             .copied()
             .unwrap_or(logical)
     }
+    fn invert_maps(&mut self) -> Result<(), ()> {
+        for (map, inverse) in self.maps.iter().zip(&mut self.inverse_maps) {
+            for (logical, &visual) in map.iter().enumerate() {
+                *inverse.get_mut(usize::from(visual)).ok_or(())? =
+                    u16::try_from(logical).map_err(|_| ())?;
+            }
+        }
+        Ok(())
+    }
     fn logical_column(&self, row: u16, visual: u16) -> u16 {
-        self.maps
+        self.inverse_maps
             .get(usize::from(row))
-            .and_then(|map| map.iter().position(|&c| c == visual))
-            .and_then(|column| u16::try_from(column).ok())
+            .and_then(|m| m.get(usize::from(visual)))
+            .copied()
             .unwrap_or(visual)
     }
     fn resolve_row(

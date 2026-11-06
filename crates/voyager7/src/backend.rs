@@ -72,12 +72,13 @@ pub fn drain(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> bool 
         }
     }
     if changed {
+        terminal.scroll(None);
         crate::platform::desktop::trace_mark(6);
     }
     changed
 }
 
-fn paste(backend: &mut dyn Backend, terminal: &v7_vt::Terminal) -> Result<(), ()> {
+pub fn paste(backend: &mut dyn Backend, terminal: &v7_vt::Terminal) -> Result<(), ()> {
     let mut text = [0; 16368];
     let Ok(count) = platform_clipboard(&mut text) else {
         return Ok(());
@@ -92,7 +93,7 @@ fn platform_clipboard(output: &mut [u8]) -> Result<usize, u32> {
 }
 
 pub struct SurfaceInput {
-    backend: Option<ConPty>,
+    pub backend: Option<ConPty>,
     encoder: v7_vt::key::Encoder,
     focused: bool,
 }
@@ -119,6 +120,7 @@ impl SurfaceInput {
         &mut self,
         window: &crate::platform::Window,
         terminal: &mut v7_vt::Terminal,
+        skip_key: bool,
     ) -> Result<(bool, bool), ()> {
         let Some(backend) = &mut self.backend else {
             return Ok((false, false));
@@ -126,15 +128,18 @@ impl SurfaceInput {
         if window.focused() != self.focused {
             self.focused = window.focused();
             if terminal.mode(1004) {
+                let mut bytes = [0; 8];
+                let count = v7_vt::mouse::focus(self.focused, &mut bytes).map_err(|_| ())?;
                 backend
-                    .write(if self.focused { b"\x1b[I" } else { b"\x1b[O" })
+                    .write(bytes.get(..count).ok_or(())?)
                     .map_err(|_| ())?;
             }
         }
-        if let Some(input) = window.input() {
+        if let Some(input) = window.input().filter(|_| !skip_key) {
+            terminal.scroll(None);
             key(backend, &mut self.encoder, terminal, input)?;
         }
-        let changed = drain(backend, terminal);
+        let changed = drain(backend, terminal) || (window.input().is_some() && !skip_key);
         if window.backend_wake() {
             backend.rearm();
         }
