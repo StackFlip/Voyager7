@@ -7,7 +7,7 @@ static const WCHAR stats_path[] = L"C:\\v7\\w18\\stats.bin";
 static HANDLE log_file;
 static PROCESS_INFORMATION child;
 static HWND window;
-static uint64_t stats[23];
+static uint64_t stats[24];
 static int failures;
 static void text(const char *s) {
     DWORD n = 0, len = 0;
@@ -91,10 +91,10 @@ static void idle_and_burst(void) {
 }
 static void stages(void) {
     LARGE_INTEGER frequency; QueryPerformanceFrequency(&frequency);
-    const char *names[] = {"receive", "write-start", "write-end", "read-end", "publish", "drain", "parse-end", "build-end", "paint-start", "present-return", "compositor-complete"};
+    const char *names[] = {"receive", "write-start", "write-end", "read-end", "publish", "drain", "parse-end", "build-end", "paint-start", "present-return", "compositor-complete", "dirty-end"};
     uint64_t origin = stats[12];
     text("stage-offset-us:");
-    for (unsigned i = 0; i < 11; ++i) {
+    for (unsigned i = 0; i < 12; ++i) {
         text(" "); text(names[i]); text("=");
         if (stats[12+i] >= origin && stats[12+i]) number((stats[12+i]-origin)*1000000/frequency.QuadPart);
         else text("n/a");

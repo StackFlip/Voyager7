@@ -96,7 +96,7 @@ pub fn snapshot(path: &[u16], counters: &[u64]) -> Result<(), u32> {
 // Diagnostic transaction: first timestamp at each boundary, shared QPC clock on both threads.
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 static TRACING: AtomicBool = AtomicBool::new(false);
-static TRACE: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
+static TRACE: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
 /// Arm one diagnostic input-to-compositor transaction. No sampling timer is installed.
 pub fn trace_arm() {
     TRACING.store(false, Ordering::Release);
@@ -116,7 +116,7 @@ pub fn trace_mark(stage: usize) {
 }
 /// Raw QPC timestamps; zero means the boundary was not crossed (e.g. no Win7 Backend).
 #[must_use]
-pub fn trace_snapshot() -> [u64; 11] {
+pub fn trace_snapshot() -> [u64; 12] {
     core::array::from_fn(|i| TRACE.get(i).map_or(0, |s| s.load(Ordering::Acquire)))
 }
 /// Diagnostic-only compositor completion bound, never a normal rendering wait.

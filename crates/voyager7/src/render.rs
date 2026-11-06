@@ -275,6 +275,7 @@ impl Presentation {
                 platform::desktop::trace_snapshot()[8],
                 platform::desktop::trace_snapshot()[9],
                 platform::desktop::trace_snapshot()[10],
+                platform::desktop::trace_snapshot()[11],
             ],
         )
         .map_err(|_| ())
@@ -302,6 +303,7 @@ impl Presentation {
         if !changed {
             self.screen.dirty.fill(false);
         }
+        platform::desktop::trace_mark(11);
         let attrs = Attrs::new().family(Family::Monospace);
         live_frame(
             &mut self.renderer,
