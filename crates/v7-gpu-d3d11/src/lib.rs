@@ -6,6 +6,7 @@ extern crate alloc;
 mod abi;
 #[cfg(windows)]
 mod renderer;
+pub mod row_cache;
 #[cfg(windows)]
 pub use renderer::Renderer;
 
