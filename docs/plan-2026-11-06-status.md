@@ -40,8 +40,9 @@ in `crates/v7-text/tests/golden/` and `approved_paragraph_goldens` checks them.
 1. Memory: idle private bytes are 36 MiB (Windows 7) and 42 MiB (Windows 10); the
    row cache alone is 6.7 MiB at 80x24. Needs a breakdown and a budget.
 2. The Surface is capped at 64 rows; a 240x67 window is clamped. Lift the cap.
-3. Keypress to frame is 47 ms on the Windows 10 VM (WARP); the alpha budget is one
-   refresh.
+3. Latency: app submission is now below 17 ms on both VMs. Win10 DWM/WARP
+   compositor completion is about 21 ms; physical visibility remains unverified.
+   See [the latency investigation](latency-2026-11-06.md).
 4. Mouse input and selection are not wired (the bidi inverse map is ready).
 5. Shaping of non-fast-path rows still allocates inside cosmic-text (about 75 per
    new row).
@@ -70,3 +71,25 @@ All VM commands held `build/vm.lock`; no guest-agent failure or reboot occurred.
 `cargo xtask vm-desktop` passes on both: Surface-to-frame 15 ms (win7), 47 ms
 (win10), with all Presents below 50 ms. The first Windows 10 run, concurrent with
 CPU-heavy host tests, failed this timing check at 93 ms; an isolated rerun passed.
+
+
+## Latency investigation outcome
+
+QPC tracing now separates keyboard receipt, pipe writes/reads, reader-to-UI handoff,
+VT parsing, dirty marking, frame/upload, Present and diagnostic compositor completion.
+The old 47 ms number included diagnostic file IPC and did not measure visibility.
+Sync interval 0 removes a measured 17.4 ms Win10 Present stall; QueryInterface-based
+IDXGIDevice1 queue limiting caps queued frames at one. Win7 retains blt/discard and
+immediate dirty-only rendering. No idle polling or normal compositor wait was added.
+
+Final isolated `vm-desktop` results: all 21 assertions pass on each VM. Win7 is
+9.367 ms to submission; Win10 is 6.460 ms to submission and 21.086 ms through
+DwmFlush completion. Gates are 17 ms submission on both, plus 35 ms compositor
+completion on Win10. This does not claim the 17 ms visibility target is met:
+desktop capture did not observe the changed pixels, and compositor completion is
+a bound rather than physical scanout. Flip/waitable swap chains and precise
+WARP-versus-DWM attribution remain untested. Full before/after stages and repeat
+results are in [the investigation](latency-2026-11-06.md).
+
+Final workspace lint and tests pass. `cargo xtask size`: **3,261,440 bytes**,
+below the 5,000,000-byte budget (includes concurrent memory/Surface changes).
