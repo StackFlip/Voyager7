@@ -10,12 +10,13 @@ const FIXTURES: [&str; 5] = [
 pub fn vm_render() -> TaskResult {
     run(Command::new("cargo").args(["build", "--release", "--target", TARGET, "-p", "voyager7"]))?;
     check_imports(&[EXE.into()])?;
+    crate::sidecar::sidecar()?;
     for domain in ["win7", "win10"] {
         let directory = format!("build/vm-render/{domain}");
         fs::create_dir_all(&directory)?;
-        run(vm_command(domain).args(["exec", r"if not exist C:\v7\w11 mkdir C:\v7\w11"]))?;
-        run(vm_command(domain).args(["push", EXE, r"C:\v7\w11\voyager7.exe"]))?;
-        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\w11\corpus"]))?;
+        run(vm_command(domain).args(["exec", r"if not exist C:\v7\w16 mkdir C:\v7\w16"]))?;
+        run(vm_command(domain).args(["push", EXE, r"C:\v7\w16\voyager7.exe"]))?;
+        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\w16\corpus"]))?;
         run(vm_command(domain).args([
             "pull",
             r"C:\Windows\Fonts\consola.ttf",
@@ -24,30 +25,31 @@ pub fn vm_render() -> TaskResult {
         run(vm_command(domain).args([
             "push-dir",
             "crates/v7-gpu-d3d11/tests/fixtures",
-            r"C:\v7\w11\fixtures",
+            r"C:\v7\w16\fixtures",
         ]))?;
         if domain == "win7" {
             run(vm_command(domain).args([
                 "exec",
-                r"if not exist C:\v7\w11\fonts mkdir C:\v7\w11\fonts",
+                r"if not exist C:\v7\w16\fonts mkdir C:\v7\w16\fonts",
             ]))?;
             run(vm_command(domain).args([
                 "push",
                 "crates/v7-text/tests/golden-fixtures/CosmicTestEmoji.ttf",
-                r"C:\v7\w11\fonts\CosmicTestEmoji.ttf",
+                r"C:\v7\w16\fonts\CosmicTestEmoji.ttf",
             ]))?;
         }
+        run(vm_command(domain).args(["push-dir", "build/sidecar/fonts", r"C:\v7\w16\fonts"]))?;
         for name in FIXTURES {
             let folder = if name == "alpha" {
                 "fixtures"
             } else {
                 "corpus"
             };
-            run(vm_command(domain).args(["exec",&format!(r"C:\v7\w11\voyager7.exe --replay C:\v7\w11\{folder}\{name}.vt --render C:\v7\w11\{name}.bmp --warp"),"--timeout","60"]))?;
+            run(vm_command(domain).args(["exec",&format!(r"C:\v7\w16\voyager7.exe --replay C:\v7\w16\{folder}\{name}.vt --render C:\v7\w16\{name}.bmp --warp --font C:\Windows\Fonts\consola.ttf"),"--timeout","60"]))?;
             for extension in ["bmp", "bmp.txt"] {
                 run(vm_command(domain).args([
                     "pull",
-                    &format!(r"C:\v7\w11\{name}.{extension}"),
+                    &format!(r"C:\v7\w16\{name}.{extension}"),
                     &format!("{directory}/{name}.{extension}"),
                 ]))?;
             }
@@ -56,6 +58,11 @@ pub fn vm_render() -> TaskResult {
             } else {
                 check_image(Path::new(&directory), name)?;
             }
+        }
+        bidi_fixtures(domain, Path::new(&directory))?;
+        bidi_styles(domain, Path::new(&directory))?;
+        if domain == "win10" {
+            render_bursts(domain, Path::new(&directory))?;
         }
         println!(
             "{domain}: five WARP images passed size, background, foreground and blank-cell checks"
@@ -190,20 +197,7 @@ fn check_alpha(directory: &Path, domain: &str) -> TaskResult {
         let offset = 54 + (((y + 4) * width + x + 4) * 4) as usize;
         Ok(data.get(offset..offset + 3).ok_or("pixel")?.try_into()?)
     };
-    let mut joining_row = false;
-    for y in 0..ch {
-        let mut continuous = true;
-        for x in 0..12 * cw {
-            if pixel(x, y)? == [0; 3] {
-                continuous = false;
-                break;
-            }
-        }
-        joining_row |= continuous;
-    }
-    if !joining_row {
-        return Err("sprite line does not join all 12 cells".into());
-    }
+    check_box(cw, ch, pixel)?;
     if pixel(cw + cw / 2, 3 * ch + ch / 2)? == [0; 3] {
         return Err("cursor cell blank".into());
     }
@@ -237,5 +231,309 @@ fn check_alpha(directory: &Path, domain: &str) -> TaskResult {
         "{domain}: alpha sprite joins, cursor, underline, emoji-color={colored}; {}",
         report.trim()
     );
+    Ok(())
+}
+
+fn check_box(
+    cw: u32,
+    ch: u32,
+    pixel: impl Fn(u32, u32) -> Result<[u8; 3], Box<dyn std::error::Error>>,
+) -> TaskResult {
+    for row in [0, 2] {
+        let mut joined = false;
+        for y in row * ch..(row + 1) * ch {
+            let mut continuous = true;
+            for x in cw / 2..12 * cw - cw / 2 {
+                continuous &= pixel(x, y)? != [0; 3];
+            }
+            joined |= continuous;
+        }
+        if !joined {
+            return Err("box horizontal edge does not join corners".into());
+        }
+    }
+    for column in [0, 11] {
+        let mut joined = false;
+        for x in column * cw..(column + 1) * cw {
+            let mut continuous = true;
+            for y in ch / 2..3 * ch - ch / 2 {
+                continuous &= pixel(x, y)? != [0; 3];
+            }
+            joined |= continuous;
+        }
+        if !joined {
+            return Err("box vertical edge does not join corners".into());
+        }
+    }
+    Ok(())
+}
+
+fn bidi_fixtures(domain: &str, directory: &Path) -> TaskResult {
+    for name in ["english", "arabic", "mixed", "bat"] {
+        let name = format!("bidi-{name}");
+        run(vm_command(domain).args(["exec", &format!(r"C:\v7\w16\voyager7.exe --replay C:\v7\w16\fixtures\{name}.vt --render C:\v7\w16\{name}.bmp --cols 80 --warp") , "--timeout", "60"]))?;
+        for extension in ["bmp", "bmp.txt"] {
+            run(vm_command(domain).args([
+                "pull",
+                &format!(r"C:\v7\w16\{name}.{extension}"),
+                directory
+                    .join(format!("{name}.{extension}"))
+                    .to_str()
+                    .ok_or("path")?,
+            ]))?;
+        }
+        compare_bidi(directory, &name)?;
+    }
+    Ok(())
+}
+fn report_value<'a>(report: &'a str, key: &str) -> Result<&'a str, Box<dyn std::error::Error>> {
+    report
+        .split_whitespace()
+        .find_map(|v| v.strip_prefix(key))
+        .ok_or_else(|| format!("missing {key}").into())
+}
+fn compare_bidi(directory: &Path, name: &str) -> TaskResult {
+    use v7_text::{
+        Attrs, Family,
+        bidi::{Cell, RowLayout},
+        compose::{Compositor, Grid},
+    };
+    let report = fs::read_to_string(directory.join(format!("{name}.bmp.txt")))?;
+    let (cw, ch) = report_value(&report, "cell=")?
+        .split_once('x')
+        .ok_or("cell")?;
+    let (cw, ch): (u16, u16) = (cw.parse()?, ch.parse()?);
+    let size = report_value(&report, "shape-size=")?.parse()?;
+    let baseline = report_value(&report, "baseline=")?.parse()?;
+    let font = fs::read("build/sidecar/fonts/CascadiaMono.ttf")?;
+    let mut engine =
+        v7_text::Engine::new(&[&font], v7_text::Limits::default()).map_err(|_| "font")?;
+    let input = fs::read_to_string(format!("crates/v7-gpu-d3d11/tests/fixtures/{name}.vt"))?;
+    let clusters = owner_clusters(&input)?;
+    let cells: Vec<_> = clusters
+        .iter()
+        .map(|text| Cell { text, width: 1 })
+        .collect();
+    let mut layout = RowLayout::new(80, 16384, 4096);
+    layout.resolve(&cells, true);
+    layout.shape(
+        &mut engine,
+        &Attrs::new().family(Family::Name("Cascadia Mono")),
+        size,
+        cw,
+    );
+    let grid = Grid {
+        columns: 80,
+        cell_width: cw,
+        cell_height: ch,
+        origin_x: 4,
+        origin_y: 4,
+        baseline,
+        size_px: size,
+    };
+    let mut cpu = Compositor::new(cw * 80 + 8, ch * 12 + 8);
+    let background = vec![
+        v7_text::compose::Cell {
+            content: v7_text::compose::Content::Empty,
+            fg: [255; 4],
+            bg: [0, 0, 0, 255]
+        };
+        80 * 12
+    ];
+    cpu.render(&mut engine, &background, grid);
+    for glyph in layout.glyphs() {
+        if clusters
+            .get(usize::from(glyph.logical_column))
+            .is_some_and(|s| s == "│")
+        {
+            continue;
+        }
+        cpu.overlay_glyph(
+            &mut engine,
+            &glyph.glyph,
+            (4 + i32::from(glyph.visual_column * cw), 4),
+            grid,
+            [255; 4],
+        );
+    }
+    // Box borders are geometric cell sprites in both compositors.
+    let sprite_image = bidi_sprites(&clusters, &layout, background, &mut engine, grid);
+    compare_coverage(directory, name, &cpu, &sprite_image, cw, ch)?;
+    println!("{name}: CPU visual-cell coverage passed; {}", report.trim());
+    Ok(())
+}
+fn owner_clusters(input: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut clusters: Vec<String> = Vec::new();
+    for c in input.trim_start_matches("\u{1b}[?25l").chars() {
+        if c == '\u{651}' {
+            clusters.last_mut().ok_or("mark")?.push(c);
+        } else {
+            clusters.push(c.to_string());
+        }
+    }
+    clusters.resize(80, String::new());
+    Ok(clusters)
+}
+fn bidi_sprites(
+    clusters: &[String],
+    layout: &v7_text::bidi::RowLayout,
+    background: Vec<v7_text::compose::Cell<'static>>,
+    engine: &mut v7_text::Engine,
+    grid: v7_text::compose::Grid,
+) -> v7_text::compose::Compositor {
+    let mut sprites = background;
+    for (logical, text) in clusters.iter().enumerate() {
+        if text == "│" {
+            let visual = *layout.logical_to_visual().get(logical).unwrap_or(&0);
+            sprites
+                .get_mut(usize::from(visual))
+                .unwrap_or_else(|| unreachable!())
+                .content = v7_text::compose::Content::Sprite('│');
+        }
+    }
+    let mut sprite_image =
+        v7_text::compose::Compositor::new(grid.cell_width * 80 + 8, grid.cell_height * 12 + 8);
+    sprite_image.render(engine, &sprites, grid);
+    sprite_image
+}
+fn compare_coverage(
+    directory: &Path,
+    name: &str,
+    cpu: &v7_text::compose::Compositor,
+    sprites: &v7_text::compose::Compositor,
+    cw: u16,
+    ch: u16,
+) -> TaskResult {
+    fs::write(directory.join(format!("{name}.cpu.rgba")), cpu.rgba())?;
+    fs::write(
+        directory.join(format!("{name}.sprites.rgba")),
+        sprites.rgba(),
+    )?;
+    let gpu = fs::read(directory.join(format!("{name}.bmp")))?;
+    let width = usize::from(cpu.width());
+    for column in 0..80_usize {
+        let (mut expected, mut actual) = (0_u32, 0_u32);
+        for y in 4..usize::from(ch) + 4 {
+            for x in column * usize::from(cw) + 4..(column + 1) * usize::from(cw) + 4 {
+                let offset = (y * width + x) * 4;
+                let reference = cpu
+                    .rgba()
+                    .get(offset)
+                    .copied()
+                    .ok_or("cpu")?
+                    .max(sprites.rgba().get(offset).copied().ok_or("sprite")?);
+                let rendered = *gpu.get(offset + 54).ok_or("gpu")?;
+                if reference.abs_diff(rendered) > 2 {
+                    return Err(
+                        format!("{name} pixel {x},{y}: CPU={reference}, GPU={rendered}").into(),
+                    );
+                }
+                expected += u32::from(reference > 8);
+                actual += u32::from(*gpu.get(offset + 54).ok_or("gpu")? > 8);
+            }
+        }
+        if expected.abs_diff(actual) > 2 {
+            return Err(format!("{name} column {column}: CPU={expected}, GPU={actual}").into());
+        }
+    }
+    run(Command::new("python3").args([
+        "-c",
+        r#"import sys, struct, zlib
+b = open(sys.argv[1], "rb").read()
+w, h = struct.unpack_from("<ii", b, 18)
+assert h < 0
+rows = bytearray()
+for y in range(-h):
+    rows.append(0)
+    for x in range(w):
+        off = 54 + (y*w+x)*4
+        blue, green, red, _ = b[off:off+4]
+        rows.extend((red, green, blue, 255))
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind+data))
+open(sys.argv[2], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, -h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+"#,
+        directory
+            .join(format!("{name}.bmp"))
+            .to_str()
+            .ok_or("path")?,
+        directory
+            .join(format!("{name}.png"))
+            .to_str()
+            .ok_or("path")?,
+    ]))
+}
+
+fn bidi_styles(domain: &str, directory: &Path) -> TaskResult {
+    for (suffix, flag, red, green) in [
+        ("implicit", "", 4_u32, 3_u32),
+        ("explicit", "--no-bidi", 3, 4),
+    ] {
+        let name = format!("bidi-style-{suffix}");
+        run(vm_command(domain).args(["exec", &format!(r"C:\v7\w16\voyager7.exe --replay C:\v7\w16\fixtures\bidi-style.vt --render C:\v7\w16\{name}.bmp --warp {flag}"), "--timeout", "60"]))?;
+        for extension in ["bmp", "bmp.txt"] {
+            run(vm_command(domain).args([
+                "pull",
+                &format!(r"C:\v7\w16\{name}.{extension}"),
+                directory
+                    .join(format!("{name}.{extension}"))
+                    .to_str()
+                    .ok_or("path")?,
+            ]))?;
+        }
+        let report = fs::read_to_string(directory.join(format!("{name}.bmp.txt")))?;
+        let (cw, _) = report_value(&report, "cell=")?
+            .split_once('x')
+            .ok_or("cell")?;
+        let cw: u32 = cw.parse()?;
+        let data = fs::read(directory.join(format!("{name}.bmp")))?;
+        let width = number(&data, 18)?;
+        let pixel = |x: u32, y: u32| -> Result<[u8; 3], Box<dyn std::error::Error>> {
+            let offset = 54 + (((y + 4) * width + x + 4) * 4) as usize;
+            Ok(data.get(offset..offset + 3).ok_or("pixel")?.try_into()?)
+        };
+        // Top-right pixels avoid glyph ink and bottom decorations. The two-pixel
+        // bar cursor must follow logical cell 3 to its visual column.
+        if pixel(red * cw + cw - 1, 0)? != [0, 0, 204]
+            || pixel(green * cw + cw - 1, 0)? != [0, 204, 0]
+        {
+            return Err("bidi cell backgrounds did not follow logical content".into());
+        }
+        if pixel(red * cw, 0)? != [192; 3] {
+            return Err("bidi cursor visual column".into());
+        }
+        let baseline: u32 = report_value(&report, "baseline=")?.parse()?;
+        if pixel(red * cw + cw - 1, baseline + 1)? != [255; 3]
+            || pixel(green * cw + cw - 1, baseline - 5)? != [255; 3]
+        {
+            return Err("bidi decoration visual columns".into());
+        }
+        println!("{domain}: {name} background, decoration and cursor columns passed");
+    }
+    Ok(())
+}
+
+fn render_bursts(domain: &str, directory: &Path) -> TaskResult {
+    for (name, flag) in [("dir-burst", ""), ("arabic-burst", "--arabic-burst")] {
+        run(vm_command(domain).args([
+            "exec",
+            &format!(r"C:\v7\w16\voyager7.exe --render-burst C:\v7\w16\{name}.txt {flag}"),
+            "--timeout",
+            "60",
+        ]))?;
+        run(vm_command(domain).args([
+            "pull",
+            &format!(r"C:\v7\w16\{name}.txt"),
+            directory
+                .join(format!("{name}.txt"))
+                .to_str()
+                .ok_or("path")?,
+        ]))?;
+        let report = fs::read_to_string(directory.join(format!("{name}.txt")))?;
+        if name == "arabic-burst" && report.contains("RTL-rows-us-allocs=[0,") {
+            return Err("Arabic ConPTY probe did not render any RTL rows".into());
+        }
+        println!("{name}: {report}");
+    }
     Ok(())
 }

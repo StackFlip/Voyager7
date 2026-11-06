@@ -11,35 +11,37 @@ pub fn vm_render() -> TaskResult {
             &clear,
             "@echo off\r\nif exist %LOCALAPPDATA%\\Voyager7\\fonts-v3.cache del %LOCALAPPDATA%\\Voyager7\\fonts-v3.cache\r\nexit /b 0\r\n",
         )?;
-        run(vm_command(domain).args(["exec", r"if not exist C:\v7\w9 mkdir C:\v7\w9"]))?;
-        run(vm_command(domain).args(["push", EXE, r"C:\v7\w9\voyager7.exe"]))?;
-        run(vm_command(domain).args(["push", &clear, r"C:\v7\w9\clear-cache.cmd"]))?;
-        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\w9\corpus"]))?;
+        run(vm_command(domain).args(["exec", r"if not exist C:\v7\w16 mkdir C:\v7\w16"]))?;
+        run(vm_command(domain).args(["push", EXE, r"C:\v7\w16\voyager7.exe"]))?;
+        run(vm_command(domain).args(["push", &clear, r"C:\v7\w16\clear-cache.cmd"]))?;
+        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\w16\corpus"]))?;
         if domain == "win7" {
-            run(vm_command(domain)
-                .args(["exec", r"if not exist C:\v7\w9\fonts mkdir C:\v7\w9\fonts"]))?;
+            run(vm_command(domain).args([
+                "exec",
+                r"if not exist C:\v7\w16\fonts mkdir C:\v7\w16\fonts",
+            ]))?;
             run(vm_command(domain).args([
                 "push",
                 "crates/v7-text/tests/golden-fixtures/CosmicTestEmoji.ttf",
-                r"C:\v7\w9\fonts\CosmicTestEmoji.ttf",
+                r"C:\v7\w16\fonts\CosmicTestEmoji.ttf",
             ]))?;
         }
-        run(vm_command(domain).args(["exec", r"C:\v7\w9\clear-cache.cmd"]))?;
+        run(vm_command(domain).args(["exec", r"C:\v7\w16\clear-cache.cmd"]))?;
         run(vm_command(domain).args([
             "exec",
-            r"C:\v7\w9\voyager7.exe --list-fonts C:\v7\w9\fonts.txt",
+            r"C:\v7\w16\voyager7.exe --list-fonts C:\v7\w16\fonts.txt",
         ]))?;
         run(vm_command(domain).args([
             "pull",
-            r"C:\v7\w9\fonts.txt",
+            r"C:\v7\w16\fonts.txt",
             &format!("{directory}/fonts.txt"),
         ]))?;
-        run(vm_command(domain).args(["exec", r"C:\v7\w9\clear-cache.cmd"]))?;
-        run(vm_command(domain).args(["exec", r"C:\v7\w9\voyager7.exe --replay C:\v7\w9\corpus\19-utf8-wide.vt --render C:\v7\w9\wide.bmp --warp", "--timeout", "60"]))?;
+        run(vm_command(domain).args(["exec", r"C:\v7\w16\clear-cache.cmd"]))?;
+        run(vm_command(domain).args(["exec", r"C:\v7\w16\voyager7.exe --replay C:\v7\w16\corpus\19-utf8-wide.vt --render C:\v7\w16\wide.bmp --warp", "--timeout", "60"]))?;
         for extension in ["bmp", "bmp.txt"] {
             run(vm_command(domain).args([
                 "pull",
-                &format!(r"C:\v7\w9\wide.{extension}"),
+                &format!(r"C:\v7\w16\wide.{extension}"),
                 &format!("{directory}/wide.{extension}"),
             ]))?;
         }

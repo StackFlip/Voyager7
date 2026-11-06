@@ -9,6 +9,9 @@ fn typed_snapshot_styles_graphemes_and_dirty_rows() -> Result<(), Box<dyn std::e
     let mut state = v7_vt::render::RenderState::new()?;
     state.update(&mut terminal)?;
     let screen = screen::Screen::capture(&mut state).map_err(|()| "capture")?;
+    let mut key = Vec::with_capacity(73728);
+    screen.row_key(0, &mut key).map_err(|()| "key")?;
+    assert!(!key.is_empty());
     assert_eq!(screen.rows, 12);
     let cell = screen.cells.first().ok_or("cell")?;
     assert_eq!(cell.foreground, [1, 128, 255]);
@@ -47,5 +50,30 @@ fn typed_cursor_shapes_visibility_and_inverse() -> Result<(), Box<dyn std::error
     assert!(first.style.inverse());
     assert!(first.style.invisible());
     assert_eq!(first.foreground, first.background);
+    Ok(())
+}
+
+#[test]
+fn row_cache_key_changes_with_text_style_and_width() -> Result<(), Box<dyn std::error::Error>> {
+    let mut terminal = v7_vt::Terminal::new(4, 2)?;
+    terminal.write(b"A");
+    let mut state = v7_vt::render::RenderState::new()?;
+    state.update(&mut terminal)?;
+    let mut screen = screen::Screen::capture(&mut state).map_err(|()| "capture")?;
+    let mut original = Vec::with_capacity(73728);
+    let mut changed = Vec::with_capacity(73728);
+    screen.row_key(0, &mut original).map_err(|()| "key")?;
+    let cell = screen.cells.first_mut().ok_or("cell")?;
+    cell.text = "ب".into();
+    screen.row_key(0, &mut changed).map_err(|()| "key")?;
+    assert_ne!(original, changed);
+    original.clone_from(&changed);
+    screen.cells.first_mut().ok_or("cell")?.style.underline = 3;
+    screen.row_key(0, &mut changed).map_err(|()| "key")?;
+    assert_ne!(original, changed);
+    original.clone_from(&changed);
+    screen.cells.first_mut().ok_or("cell")?.wide = 1;
+    screen.row_key(0, &mut changed).map_err(|()| "key")?;
+    assert_ne!(original, changed);
     Ok(())
 }
