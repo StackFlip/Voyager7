@@ -1,0 +1,12 @@
+[package]
+name = "v7-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cosmic-text = { version = "=0.19.0", default-features = false, features = ["no_std", "swash"] }
+
+[lints]
+workspace = true
