@@ -139,7 +139,8 @@ Enforced by tools, failing the build:
   `clippy::expect_used`, `clippy::panic`, `clippy::indexing_slicing`,
   `clippy::too_many_lines` at a 70-line threshold.
 - `#![forbid(unsafe_code)]` in every portable crate. `unsafe` is allowed only in
-  `v7-platform-windows`, `v7-gpu-d3d11`, `v7-vt`, and `v7-hook`.
+  `v7-platform-windows`, `v7-gpu-d3d11`, `v7-vt`, `v7-backend-conpty`,
+  `v7-backend-scraper`, and `v7-hook` (the crates that call Win32 or C directly).
 - `#![no_std]` in every crate that ships on Windows ([ADR 0004](adr/0004-no-std-on-windows.md)).
 - The Windows import checker runs on every Windows artifact and fails on any import
   newer than Windows 7 SP1 and on any Universal CRT import.

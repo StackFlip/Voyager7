@@ -1,0 +1,409 @@
+use alloc::{boxed::Box, vec, vec::Vec};
+use core::{
+    ptr,
+    sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
+};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, GetLastError, HANDLE, HWND, WAIT_OBJECT_0},
+    Storage::FileSystem::{ReadFile, WriteFile},
+    System::{
+        Console::COORD,
+        LibraryLoader::{GetModuleHandleW, GetProcAddress},
+        Pipes::CreatePipe,
+        Threading::{
+            CreateProcessW, CreateThread, DeleteProcThreadAttributeList,
+            EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
+            InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+            PROCESS_INFORMATION, STARTUPINFOEXW, Sleep, TerminateProcess,
+            UpdateProcThreadAttribute, WaitForSingleObject,
+        },
+    },
+    UI::WindowsAndMessaging::PostMessageW,
+};
+use windows_sys::core::w;
+
+// One burst fits in 64 KiB. Backpressure preserves bytes once the ring is full.
+const CAP: usize = 65536;
+const WAKE: u32 = 0x8001;
+type Create = unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut isize) -> i32;
+type Resize = unsafe extern "system" fn(isize, COORD) -> i32;
+type Close = unsafe extern "system" fn(isize);
+#[derive(Debug)]
+struct Api {
+    create: Create,
+    resize: Resize,
+    close: Close,
+}
+impl Api {
+    fn load() -> Option<Self> {
+        // SAFETY: kernel32 is loaded for the process lifetime. Signatures match Win32.
+        unsafe {
+            let module = GetModuleHandleW(w!("kernel32.dll"));
+            Some(Self {
+                create: core::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(
+                    GetProcAddress(module, c"CreatePseudoConsole".as_ptr().cast())?,
+                ),
+                resize: core::mem::transmute::<unsafe extern "system" fn() -> isize, Resize>(
+                    GetProcAddress(module, c"ResizePseudoConsole".as_ptr().cast())?,
+                ),
+                close: core::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(
+                    GetProcAddress(module, c"ClosePseudoConsole".as_ptr().cast())?,
+                ),
+            })
+        }
+    }
+}
+#[derive(Debug)]
+struct Handle(HANDLE);
+impl Default for Handle {
+    fn default() -> Self {
+        Self(ptr::null_mut())
+    }
+}
+impl Drop for Handle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: This wrapper uniquely owns the handle.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+fn pipe() -> Result<(Handle, Handle), u32> {
+    let (mut read, mut write) = (Handle::default(), Handle::default());
+    // SAFETY: Writable handle outputs, non-inheritable synchronous pipe.
+    unsafe {
+        if CreatePipe(&raw mut read.0, &raw mut write.0, ptr::null(), 65536) == 0 {
+            return Err(GetLastError());
+        }
+    }
+    Ok((read, write))
+}
+#[derive(Debug)]
+struct Shared {
+    bytes: Box<[AtomicU8]>,
+    read: AtomicUsize,
+    write: AtomicUsize,
+    stop: AtomicBool,
+    pending: AtomicBool,
+    done: AtomicBool,
+    process: AtomicUsize,
+    output: Handle,
+    window: HWND,
+}
+impl Shared {
+    fn wake(&self) {
+        if !self.pending.swap(true, Ordering::AcqRel) && !self.window.is_null() {
+            // SAFETY: Posting does not dereference the HWND and carries no borrowed data.
+            unsafe {
+                PostMessageW(self.window, WAKE, 0, 0);
+            }
+        }
+    }
+}
+/// Owns the child, pipes, pseudoconsole and reader thread. Drop joins before freeing buffers.
+#[derive(Debug)]
+pub struct ConPty {
+    api: Api,
+    console: isize,
+    input: Handle,
+    child: Handle,
+    reader: Handle,
+    waiter: Handle,
+    shared: Box<Shared>,
+}
+impl ConPty {
+    #[must_use]
+    pub fn available() -> bool {
+        Api::load().is_some()
+    }
+    /// # Errors
+    /// Returns a Win32 error or unavailable (50).
+    pub fn start(command: &str, cols: u16, rows: u16, window: HWND) -> Result<Self, u32> {
+        let api = Api::load().ok_or(50_u32)?;
+        let (input_read, input) = pipe()?;
+        let (output, output_write) = pipe()?;
+        let mut console = 0;
+        let size = size(cols, rows)?;
+        // SAFETY: Pipes remain live until child startup completes; console is writable.
+        let result =
+            unsafe { (api.create)(size, input_read.0, output_write.0, 0, &raw mut console) };
+        if result < 0 {
+            return Err(result.cast_unsigned());
+        }
+        let mut backend = Self {
+            api,
+            console,
+            input,
+            child: Handle::default(),
+            reader: Handle::default(),
+            waiter: Handle::default(),
+            shared: Box::new(Shared {
+                bytes: (0..CAP).map(|_| AtomicU8::new(0)).collect(),
+                read: AtomicUsize::new(0),
+                write: AtomicUsize::new(0),
+                stop: AtomicBool::new(false),
+                pending: AtomicBool::new(false),
+                done: AtomicBool::new(false),
+                process: AtomicUsize::new(0),
+                output,
+                window,
+            }),
+        };
+        // SAFETY: Shared stays at this boxed address until the reader joins in Drop.
+        unsafe {
+            backend.reader.0 = CreateThread(
+                ptr::null(),
+                0,
+                Some(reader),
+                ptr::from_ref(backend.shared.as_ref()).cast_mut().cast(),
+                0,
+                ptr::null_mut(),
+            );
+        }
+        if backend.reader.0.is_null() {
+            drop(input_read);
+            drop(output_write);
+            return Err(8);
+        }
+        let child = spawn(command, console);
+        drop(input_read);
+        drop(output_write);
+        backend.child = child?;
+        backend
+            .shared
+            .process
+            .store(backend.child.0 as usize, Ordering::Release);
+        // SAFETY: Shared and its process handle remain live until both threads join.
+        unsafe {
+            backend.waiter.0 = CreateThread(
+                ptr::null(),
+                0,
+                Some(waiter),
+                ptr::from_ref(backend.shared.as_ref()).cast_mut().cast(),
+                0,
+                ptr::null_mut(),
+            );
+        }
+        if backend.waiter.0.is_null() {
+            return Err(8);
+        }
+        Ok(backend)
+    }
+    /// # Errors
+    /// Returns a Win32 error for a broken input channel.
+    pub fn write(&mut self, bytes: &[u8]) -> Result<(), u32> {
+        for chunk in bytes.chunks(4096) {
+            let mut count = 0;
+            // SAFETY: Borrowed input lives through synchronous WriteFile.
+            unsafe {
+                if WriteFile(
+                    self.input.0,
+                    chunk.as_ptr(),
+                    u32::try_from(chunk.len()).map_err(|_| 87_u32)?,
+                    &raw mut count,
+                    ptr::null_mut(),
+                ) == 0
+                {
+                    return Err(GetLastError());
+                }
+            }
+            if usize::try_from(count).ok() != Some(chunk.len()) {
+                return Err(29);
+            }
+        }
+        Ok(())
+    }
+    /// Drain at most the caller's capacity. Acknowledge the wake once per UI tick.
+    pub fn drain(&mut self, output: &mut [u8]) -> usize {
+        let mut read = self.shared.read.load(Ordering::Relaxed);
+        let write = self.shared.write.load(Ordering::Acquire);
+        let count = output.len().min(write.wrapping_sub(read));
+        for byte in output.iter_mut().take(count) {
+            *byte = self
+                .shared
+                .bytes
+                .get(read % CAP)
+                .map_or(0, |b| b.load(Ordering::Relaxed));
+            read = read.wrapping_add(1);
+        }
+        self.shared.read.store(read, Ordering::Release);
+        count
+    }
+    /// Acknowledge a delivered UI wake after the whole bounded batch has drained.
+    pub fn rearm(&mut self) {
+        self.shared.pending.store(false, Ordering::Release);
+        if self.shared.write.load(Ordering::Acquire) != self.shared.read.load(Ordering::Acquire) {
+            self.shared.wake();
+        }
+    }
+    /// # Errors
+    /// Returns invalid dimensions or a `ConPTY` failure.
+    pub fn resize(&mut self, cols: u16, rows: u16) -> Result<(), u32> {
+        let size = size(cols, rows)?;
+        // SAFETY: Sole live pseudoconsole handle; dimensions are positive.
+        let result = unsafe { (self.api.resize)(self.console, size) };
+        if result < 0 {
+            return Err(result.cast_unsigned());
+        }
+        Ok(())
+    }
+    #[must_use]
+    pub fn exit_code(&self) -> Option<u32> {
+        // SAFETY: Child handle is live; code output is writable.
+        unsafe {
+            if WaitForSingleObject(self.child.0, 0) != WAIT_OBJECT_0 {
+                return None;
+            }
+            let mut code = 0;
+            if GetExitCodeProcess(self.child.0, &raw mut code) == 0 {
+                return None;
+            }
+            Some(code)
+        }
+    }
+    #[must_use]
+    pub fn finished(&self) -> bool {
+        self.shared.done.load(Ordering::Acquire)
+    }
+}
+impl Drop for ConPty {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+        // SAFETY: Reader discards output while closing, preventing ClosePseudoConsole deadlock.
+        unsafe {
+            if !self.child.0.is_null() && self.exit_code().is_none() {
+                TerminateProcess(self.child.0, 1);
+            }
+            (self.api.close)(self.console);
+            if !self.waiter.0.is_null() {
+                WaitForSingleObject(self.waiter.0, INFINITE);
+            }
+            if !self.reader.0.is_null() {
+                WaitForSingleObject(self.reader.0, INFINITE);
+            }
+        }
+    }
+}
+fn size(cols: u16, rows: u16) -> Result<COORD, u32> {
+    if cols == 0 || rows == 0 {
+        return Err(87);
+    }
+    Ok(COORD {
+        X: i16::try_from(cols).map_err(|_| 87_u32)?,
+        Y: i16::try_from(rows).map_err(|_| 87_u32)?,
+    })
+}
+fn spawn(command: &str, console: isize) -> Result<Handle, u32> {
+    let mut command: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
+    let mut length = 0;
+    // SAFETY: First query only computes the required attribute storage size.
+    unsafe {
+        InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &raw mut length);
+    }
+    let mut storage = vec![0_usize; length.div_ceil(core::mem::size_of::<usize>())];
+    let list = storage.as_mut_ptr().cast();
+    // SAFETY: Storage is aligned and sized from the API query; all pointers live through CreateProcess.
+    unsafe {
+        if InitializeProcThreadAttributeList(list, 1, 0, &raw mut length) == 0 {
+            return Err(GetLastError());
+        }
+        let mut info: STARTUPINFOEXW = core::mem::zeroed();
+        info.StartupInfo.cb =
+            u32::try_from(core::mem::size_of::<STARTUPINFOEXW>()).map_err(|_| 87_u32)?;
+        info.lpAttributeList = list;
+        // Explicit empty standard handles prevent inheriting a launcher's redirected pipes.
+        info.StartupInfo.dwFlags = windows_sys::Win32::System::Threading::STARTF_USESTDHANDLES;
+        let mut process: PROCESS_INFORMATION = core::mem::zeroed();
+        let updated = UpdateProcThreadAttribute(
+            list,
+            0,
+            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+            console as *const _,
+            core::mem::size_of::<isize>(),
+            ptr::null_mut(),
+            ptr::null(),
+        ) != 0;
+        let created = updated
+            && CreateProcessW(
+                ptr::null(),
+                command.as_mut_ptr(),
+                ptr::null(),
+                ptr::null(),
+                0,
+                EXTENDED_STARTUPINFO_PRESENT,
+                ptr::null(),
+                ptr::null(),
+                &raw const info.StartupInfo,
+                &raw mut process,
+            ) != 0;
+        let error = GetLastError();
+        DeleteProcThreadAttributeList(list);
+        if !created {
+            return Err(error);
+        }
+        CloseHandle(process.hThread);
+        Ok(Handle(process.hProcess))
+    }
+}
+unsafe extern "system" fn reader(context: *mut core::ffi::c_void) -> u32 {
+    // SAFETY: Start gives this thread a boxed Shared; Drop joins before freeing it.
+    let shared = unsafe { &*context.cast::<Shared>() };
+    let mut buffer = [0_u8; 4096];
+    // Intentional lifetime loop: each read and ring publication is bounded to 4096 bytes.
+    loop {
+        assert_eq!(shared.bytes.len(), CAP);
+        let mut count = 0;
+        // SAFETY: Dedicated thread owns reads; buffer is valid for the synchronous call.
+        if unsafe {
+            ReadFile(
+                shared.output.0,
+                buffer.as_mut_ptr(),
+                4096,
+                &raw mut count,
+                ptr::null_mut(),
+            )
+        } == 0
+            || count == 0
+        {
+            break;
+        }
+        for byte in buffer.iter().take(usize::try_from(count).unwrap_or(0)) {
+            let write = shared.write.load(Ordering::Relaxed);
+            while write.wrapping_sub(shared.read.load(Ordering::Acquire)) == CAP {
+                if shared.stop.load(Ordering::Acquire) {
+                    break;
+                }
+                // SAFETY: Yield while the UI consumes the bounded ring.
+                unsafe {
+                    Sleep(1);
+                }
+            }
+            if shared.stop.load(Ordering::Acquire) {
+                break;
+            }
+            if let Some(slot) = shared.bytes.get(write % CAP) {
+                slot.store(*byte, Ordering::Relaxed);
+            }
+            shared.write.store(write.wrapping_add(1), Ordering::Release);
+        }
+        shared.wake();
+    }
+    shared.done.store(true, Ordering::Release);
+    shared.wake();
+    0
+}
+
+unsafe extern "system" fn waiter(context: *mut core::ffi::c_void) -> u32 {
+    // SAFETY: The Backend joins this thread before releasing Shared or child.
+    let shared = unsafe { &*context.cast::<Shared>() };
+    // SAFETY: The child handle remains live through this wait.
+    unsafe {
+        WaitForSingleObject(shared.process.load(Ordering::Acquire) as HANDLE, INFINITE);
+    }
+    // Always signal termination even if an earlier output wake has been consumed.
+    shared.pending.store(false, Ordering::Release);
+    shared.wake();
+    0
+}

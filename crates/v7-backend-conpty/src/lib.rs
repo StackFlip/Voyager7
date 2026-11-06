@@ -1,0 +1,7 @@
+//! Runtime-resolved Windows 10 Backend. No `ConPTY` functions are static imports.
+#![no_std]
+extern crate alloc;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::ConPty;

@@ -387,6 +387,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
+name = "v7-backend-conpty"
+version = "0.0.0"
+dependencies = [
+ "windows-sys",
+]
+
+[[package]]
 name = "v7-core"
 version = "0.0.0"
 
@@ -402,6 +409,7 @@ dependencies = [
 name = "v7-platform-windows"
 version = "0.0.0"
 dependencies = [
+ "v7-core",
  "windows-sys",
 ]
 
@@ -433,6 +441,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "voyager7"
 version = "0.0.0"
 dependencies = [
+ "v7-backend-conpty",
  "v7-core",
  "v7-gpu-d3d11",
  "v7-platform-windows",
