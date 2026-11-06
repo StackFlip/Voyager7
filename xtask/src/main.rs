@@ -2,6 +2,7 @@
 
 mod fonts;
 mod render;
+mod size;
 use std::env;
 use std::error::Error;
 use std::fmt::Write;
@@ -49,6 +50,7 @@ fn dispatch() -> TaskResult {
                 .arg("scripts/build-vt.sh")
                 .env("TARGETS", targets))
         }
+        Some("size") => size::size(),
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),
         Some("shaders") => shaders(),
