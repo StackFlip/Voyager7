@@ -7,6 +7,13 @@ use alloc::{string::String, vec::Vec};
 use unicode_bidi::{BidiClass, Level, ParagraphBidiInfo, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Whether a row needs implicit bidirectional resolution (ADR 0006 fast path).
+#[must_use]
+pub fn contains_rtl(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(bidi_class(c), BidiClass::R | BidiClass::AL))
+}
+
 /// One extended grapheme cluster (or erased cell), occupying one or two columns.
 #[derive(Clone, Copy, Debug)]
 pub struct Cell<'a> {

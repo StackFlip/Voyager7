@@ -14,6 +14,9 @@ platform::entry!(run);
 fn run() -> u32 {
     let start = platform::fonts::ticks();
     let arguments = platform::arguments();
+    if arguments.iter().any(|a| a == "--render-burst") {
+        return u32::from(render::burst(&arguments).is_err());
+    }
     if let Some(i) = arguments.iter().position(|a| a == "--list-fonts") {
         return u32::from(
             arguments
@@ -73,6 +76,7 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
     }
     let session = render::Session {
         sprites: !arguments.iter().any(|a| a == "--no-sprites"),
+        bidi: render::IMPLICIT_BIDI && !arguments.iter().any(|a| a == "--no-bidi"),
         shell: Some(&shell),
     };
     u32::from(
@@ -95,9 +99,14 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let mut warp = false;
     let mut smoke = false;
     let mut sprites = true;
+    let mut bidi = render::IMPLICIT_BIDI;
     let (mut cols, mut rows) = (40, 12);
     let mut args = arguments.iter().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--no-bidi" {
+            bidi = false;
+            continue;
+        }
         if flag == "--no-sprites" {
             sprites = false;
             continue;
@@ -145,6 +154,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
             start,
             render::Session {
                 sprites,
+                bidi,
                 shell: None,
             },
         );

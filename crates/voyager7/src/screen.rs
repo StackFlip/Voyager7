@@ -70,3 +70,36 @@ impl Screen {
         Ok(())
     }
 }
+
+impl Screen {
+    // Unambiguous full key: lengths delimit text; all rendered attributes follow.
+    pub fn row_key(&self, row: u16, key: &mut Vec<u8>) -> Result<(), ()> {
+        key.clear();
+        for cell in self
+            .cells
+            .chunks_exact(usize::from(self.cols))
+            .nth(usize::from(row))
+            .ok_or(())?
+        {
+            assert!(cell.text.len() <= 256);
+            key.extend_from_slice(
+                &u16::try_from(cell.text.len())
+                    .map_err(|_| ())?
+                    .to_le_bytes(),
+            );
+            key.extend_from_slice(cell.text.as_bytes());
+            key.push(cell.wide);
+            key.extend_from_slice(&cell.foreground);
+            key.extend_from_slice(&cell.background);
+            key.extend_from_slice(&cell.style.underline_color);
+            key.extend_from_slice(&cell.style.underline.to_le_bytes());
+            key.extend_from_slice(&[
+                u8::from(cell.style.bold()),
+                u8::from(cell.style.italic()),
+                u8::from(cell.style.invisible()),
+                u8::from(cell.style.strike()),
+            ]);
+        }
+        Ok(())
+    }
+}

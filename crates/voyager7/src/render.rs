@@ -8,10 +8,12 @@ use v7_gpu_d3d11::{ATLAS_SIZE, INSTANCE_CAP, Instance, Renderer};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
 // Physical padding remains fixed across display scales.
 const PADDING: u32 = 4;
+pub const IMPLICIT_BIDI: bool = true;
 
 #[derive(Clone, Copy)]
 pub struct Session<'a> {
     pub sprites: bool,
+    pub bidi: bool,
     pub shell: Option<&'a str>,
 }
 
@@ -27,7 +29,7 @@ pub fn render(
     let sprites = session.sprites;
     let mut state = v7_vt::render::RenderState::new().map_err(|_| ())?;
     state.update(terminal).map_err(|_| ())?;
-    let screen = Screen::capture(&mut state)?;
+    let mut screen = Screen::capture(&mut state)?;
     let mut engine = crate::fonts::configure(&screen, font)?;
     let attrs = Attrs::new().family(Family::Monospace);
     let geometry = geometry(&screen, &mut engine, &attrs)?;
@@ -51,7 +53,7 @@ pub fn render(
         warp,
     )
     .map_err(|code| platform::debug(&format!("D3D create {code:08x}\n")))?;
-    let mut frame = Frame::new(width, height);
+    let mut frame = Frame::new(width, height, session.bidi);
     frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
     renderer
         .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
@@ -61,6 +63,14 @@ pub fn render(
         .paint()
         .map_err(|code| platform::debug(&format!("D3D paint {code:08x}\n")))?;
     export(&renderer, &frame, geometry, output, start)?;
+    verify_cached_frames(
+        &mut frame,
+        &mut screen,
+        geometry,
+        &mut engine,
+        &attrs,
+        sprites,
+    )?;
     if let Some(window) = window {
         window_loop(
             window,
@@ -76,6 +86,24 @@ pub fn render(
             session,
         )?;
     }
+    Ok(())
+}
+fn verify_cached_frames(
+    frame: &mut Frame,
+    screen: &mut Screen,
+    geometry: Geometry,
+    engine: &mut Engine,
+    attrs: &Attrs<'_>,
+    sprites: bool,
+) -> Result<(), ()> {
+    screen.dirty.fill(true);
+    let before = platform::allocation_count();
+    frame.build(screen, geometry, engine, attrs, sprites)?;
+    assert_eq!(platform::allocation_count(), before);
+    screen.dirty.fill(false);
+    let before = platform::allocation_count();
+    frame.build(screen, geometry, engine, attrs, sprites)?;
+    assert_eq!(platform::allocation_count(), before);
     Ok(())
 }
 fn export(
@@ -98,10 +126,25 @@ fn export(
         frame.color_glyphs
     );
     let report = format!(
+        "{report}shape-size={} baseline={} cache-hits={} cache-misses={}\n",
+        frame.shape_size.unwrap_or(0.0),
+        geometry
+            .glyph_baseline(Cell {
+                column: Column(0),
+                row: Row(0)
+            })
+            .y
+            .0
+            - 4,
+        frame.row_cache.hits,
+        frame.row_cache.misses
+    );
+    let report = format!(
         "{}first-frame-us={}\n",
         report,
         platform::fonts::elapsed_us(start)
     );
+    let report = format!("{report}{}", frame.statistics());
     platform::debug(&report);
     let allocations = platform::allocation_count();
     for _ in 0..8 {
@@ -128,7 +171,11 @@ fn window_loop(
     scene: Presentation,
     session: Session<'_>,
 ) -> Result<(), ()> {
-    let Session { sprites, shell } = session;
+    let Session {
+        sprites,
+        shell,
+        bidi,
+    } = session;
     let Presentation {
         mut renderer,
         mut frame,
@@ -172,7 +219,7 @@ fn window_loop(
             screen = Screen::capture(&mut state)?;
             geometry = crate::render::geometry(&screen, &mut engine, &attrs)?;
             renderer.resize(new_width, new_height).map_err(|_| ())?;
-            frame = Frame::new(new_width, new_height);
+            frame = Frame::new(new_width, new_height, bidi);
             frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
             renderer
                 .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
@@ -264,6 +311,8 @@ struct Raster {
 }
 #[derive(Debug)]
 struct Scratch {
+    layout: v7_text::bidi::RowLayout,
+    key: Vec<u8>,
     text: String,
     mapping: Vec<(usize, u16)>,
     run: GlyphRun,
@@ -271,6 +320,15 @@ struct Scratch {
 }
 #[derive(Debug)]
 struct Frame {
+    shape_allocations: u64,
+    shape_calls: u64,
+    row_cost: [[u64; 3]; 2],
+    shape_size: Option<f32>,
+    implicit_bidi: bool,
+    // A Frame owns one immutable font-set/size/bidi/sprite generation. Reconfiguration
+    // replaces Frame and its atlas together, so cache entries never cross generations.
+    row_cache: v7_gpu_d3d11::row_cache::RowCache,
+    maps: Vec<Vec<u16>>,
     sprite_uv: Vec<(char, [f32; 4])>,
     decoration_uv: [Option<[f32; 4]>; 6],
     sprite_mask: Vec<u8>,
@@ -291,18 +349,27 @@ struct Frame {
     color_glyphs: usize,
 }
 impl Frame {
-    fn new(width: u32, height: u32) -> Self {
+    fn new(width: u32, height: u32, implicit_bidi: bool) -> Self {
         let mut atlas = vec![0; (ATLAS_SIZE * ATLAS_SIZE) as usize];
         if let Some(pixel) = atlas.get_mut(..1) {
             pixel.fill(255);
         }
         Self {
+            shape_allocations: 0,
+            shape_calls: 0,
+            row_cost: [[0; 3]; 2],
+            shape_size: None,
+            implicit_bidi,
+            row_cache: v7_gpu_d3d11::row_cache::RowCache::new(64, 73728, 8192, 256),
+            maps: (0..64).map(|_| (0..256).collect()).collect(),
             sprite_uv: Vec::with_capacity(164),
             decoration_uv: [None; 6],
             sprite_mask: vec![0; 65536],
             weight: 400,
             rows: (0..64).map(|_| Vec::with_capacity(8192)).collect(),
             scratch: Some(Scratch {
+                layout: v7_text::bidi::RowLayout::new(256, 16384, 4096),
+                key: Vec::with_capacity(73728),
                 text: String::with_capacity(16384),
                 mapping: Vec::with_capacity(256),
                 run: GlyphRun::new(4096),
@@ -356,29 +423,104 @@ impl Frame {
         sprites: bool,
     ) -> Result<(), ()> {
         let mut scratch = self.scratch.take().ok_or(())?;
-        let metrics = engine.font_metrics(attrs, 16.0).ok_or(())?;
-        let size = 16.0 * f32::from(u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
-            / metrics.advance;
+        let size = if let Some(size) = self.shape_size {
+            size
+        } else {
+            let metrics = engine.font_metrics(attrs, 16.0).ok_or(())?;
+            let size = 16.0 * f32::from(u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
+                / metrics.advance;
+            self.shape_size = Some(size);
+            size
+        };
         for row in 0..screen.rows {
             if !screen.dirty.get(usize::from(row)).copied().ok_or(())? {
                 continue;
             }
             self.instances.clear();
-            self.backgrounds(screen, geometry, row)?;
+            screen.row_key(row, &mut scratch.key)?;
+            let origin = -2.0
+                * f32::from(row)
+                * f32::from(u16::try_from(geometry.cell_height_px().0).map_err(|_| ())?)
+                / f32::from(u16::try_from(self.height).map_err(|_| ())?);
+            let map = self.maps.get_mut(usize::from(row)).ok_or(())?;
+            if !self
+                .row_cache
+                .restore(&scratch.key, origin, &mut self.instances, map)
+            {
+                self.row_miss(
+                    screen,
+                    geometry,
+                    engine,
+                    attrs,
+                    (sprites, row, size),
+                    &mut scratch,
+                )?;
+                self.row_cache.insert(
+                    &scratch.key,
+                    origin,
+                    &self.instances,
+                    self.maps.get(usize::from(row)).ok_or(())?,
+                );
+            }
+            let cached = self.rows.get_mut(usize::from(row)).ok_or(())?;
+            cached.clear();
+            cached.extend_from_slice(&self.instances);
+        }
+        self.scratch = Some(scratch);
+        self.assemble(screen, geometry)
+    }
+    fn row_miss(
+        &mut self,
+        screen: &Screen,
+        geometry: Geometry,
+        engine: &mut Engine,
+        attrs: &Attrs<'_>,
+        options: (bool, u16, f32),
+        scratch: &mut Scratch,
+    ) -> Result<(), ()> {
+        let (sprites, row, size) = options;
+        let start = platform::fonts::ticks();
+        let allocations = platform::allocation_count();
+        let rtl = self.resolve_row(screen, row, &mut scratch.layout)?;
+        self.backgrounds(screen, geometry, row)?;
+        if rtl {
+            self.bidi_glyphs(
+                screen,
+                geometry,
+                engine,
+                attrs,
+                (sprites, row, size),
+                scratch,
+            )?;
+        } else {
             self.build_row(
                 screen,
                 geometry,
                 engine,
                 attrs,
                 (sprites, row, size),
-                &mut scratch,
+                scratch,
             )?;
-            self.decorations(screen, geometry, row)?;
-            let cached = self.rows.get_mut(usize::from(row)).ok_or(())?;
-            cached.clear();
-            cached.extend_from_slice(&self.instances);
         }
-        self.scratch = Some(scratch);
+        self.decorations(screen, geometry, row)?;
+        let cost = self.row_cost.get_mut(usize::from(rtl)).ok_or(())?;
+        cost[0] += 1;
+        cost[1] += u64::try_from(platform::fonts::elapsed_us(start)).map_err(|_| ())?;
+        cost[2] += platform::allocation_count() - allocations;
+        Ok(())
+    }
+    fn statistics(&self) -> String {
+        format!(
+            "shape-calls={} shape-allocations={} cache-capacity=64 cache-hits={} cache-misses={} LTR-rows-us-allocs={:?} RTL-rows-us-allocs={:?}\n",
+            self.shape_calls,
+            self.shape_allocations,
+            self.row_cache.hits,
+            self.row_cache.misses,
+            self.row_cost[0],
+            self.row_cost[1]
+        )
+    }
+    fn assemble(&mut self, screen: &Screen, geometry: Geometry) -> Result<(), ()> {
         self.instances.clear();
         // All backgrounds precede glyphs, preserving overhang across row boundaries.
         for backgrounds in [true, false] {
@@ -397,6 +539,193 @@ impl Frame {
             }
         }
         self.cursor(screen, geometry);
+        Ok(())
+    }
+    fn visual_column(&self, row: u16, logical: u16) -> u16 {
+        self.maps
+            .get(usize::from(row))
+            .and_then(|m| m.get(usize::from(logical)))
+            .copied()
+            .unwrap_or(logical)
+    }
+    fn logical_column(&self, row: u16, visual: u16) -> u16 {
+        self.maps
+            .get(usize::from(row))
+            .and_then(|map| map.iter().position(|&c| c == visual))
+            .and_then(|column| u16::try_from(column).ok())
+            .unwrap_or(visual)
+    }
+    fn resolve_row(
+        &mut self,
+        screen: &Screen,
+        row: u16,
+        layout: &mut v7_text::bidi::RowLayout,
+    ) -> Result<bool, ()> {
+        let sources = screen
+            .cells
+            .chunks_exact(usize::from(screen.cols))
+            .nth(usize::from(row))
+            .ok_or(())?;
+        let rtl =
+            self.implicit_bidi && sources.iter().any(|c| v7_text::bidi::contains_rtl(&c.text));
+        if !rtl {
+            for (column, visual) in self
+                .maps
+                .get_mut(usize::from(row))
+                .ok_or(())?
+                .iter_mut()
+                .enumerate()
+            {
+                *visual = u16::try_from(column).map_err(|_| ())?;
+            }
+            return Ok(false);
+        }
+        let mut cells = [v7_text::bidi::Cell { text: "", width: 1 }; 256];
+        let mut count = 0;
+        for source in screen
+            .cells
+            .chunks_exact(usize::from(screen.cols))
+            .nth(usize::from(row))
+            .ok_or(())?
+        {
+            if source.wide == 2 || source.wide == 3 {
+                continue;
+            }
+            *cells.get_mut(count).ok_or(())? = v7_text::bidi::Cell {
+                text: &source.text,
+                width: if source.wide == 1 { 2 } else { 1 },
+            };
+            count += 1;
+        }
+        layout.resolve(cells.get(..count).ok_or(())?, self.implicit_bidi);
+        let map = self.maps.get_mut(usize::from(row)).ok_or(())?;
+        for (logical, target) in map.iter_mut().enumerate() {
+            *target = layout
+                .logical_to_visual()
+                .get(logical)
+                .copied()
+                .unwrap_or(u16::try_from(logical).map_err(|_| ())?);
+        }
+        Ok(true)
+    }
+    fn bidi_glyphs(
+        &mut self,
+        screen: &Screen,
+        geometry: Geometry,
+        engine: &mut Engine,
+        attrs: &Attrs<'_>,
+        options: (bool, u16, f32),
+        scratch: &mut Scratch,
+    ) -> Result<(), ()> {
+        let (sprites, row, size) = options;
+        let sources = screen
+            .cells
+            .chunks_exact(usize::from(screen.cols))
+            .nth(usize::from(row))
+            .ok_or(())?;
+        // Shape full context for each used face style; color boundaries never break joining.
+        for variant in 0..4 {
+            if !sources
+                .iter()
+                .any(|c| usize::from(c.style.bold()) + 2 * usize::from(c.style.italic()) == variant)
+            {
+                continue;
+            }
+            self.weight =
+                if variant & 1 != 0 { 700 } else { 400 } + if variant & 2 != 0 { 1000 } else { 0 };
+            let styled = attrs
+                .clone()
+                .weight(v7_text::fontdb::Weight(if variant & 1 != 0 {
+                    700
+                } else {
+                    400
+                }))
+                .style(if variant & 2 != 0 {
+                    v7_text::fontdb::Style::Italic
+                } else {
+                    v7_text::fontdb::Style::Normal
+                });
+            let before = platform::allocation_count();
+            scratch.layout.shape(
+                engine,
+                &styled,
+                size,
+                u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?,
+            );
+            self.shape_allocations += platform::allocation_count() - before;
+            self.shape_calls += 1;
+            self.bidi_overlay(
+                sources,
+                geometry,
+                engine,
+                (sprites, row, size, variant),
+                &scratch.layout,
+                &mut scratch.bitmap,
+            )?;
+        }
+        if sprites {
+            for (column, source) in sources.iter().enumerate() {
+                if !source.style.invisible() {
+                    self.sprite(
+                        source,
+                        self.visual_column(row, u16::try_from(column).map_err(|_| ())?),
+                        row,
+                        geometry,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn bidi_overlay(
+        &mut self,
+        sources: &[crate::screen::Cell],
+        geometry: Geometry,
+        engine: &mut Engine,
+        options: (bool, u16, f32, usize),
+        layout: &v7_text::bidi::RowLayout,
+        bitmap: &mut Bitmap,
+    ) -> Result<(), ()> {
+        let (sprites, row, size, variant) = options;
+        for anchored in layout.glyphs() {
+            let source = sources
+                .get(usize::from(anchored.logical_column))
+                .ok_or(())?;
+            if source.style.invisible()
+                || usize::from(source.style.bold()) + 2 * usize::from(source.style.italic())
+                    != variant
+            {
+                continue;
+            }
+            if sprites && source.text.chars().next().is_some_and(is_sprite) {
+                continue;
+            }
+            let glyph = &anchored.glyph;
+            self.missing_clusters += usize::from(glyph.glyph_id() == 0);
+            let baseline = geometry.glyph_baseline(Cell {
+                column: Column(anchored.visual_column),
+                row: Row(row),
+            });
+            let raster = self.raster(engine, glyph, size, bitmap)?;
+            if raster.width == 0 || raster.height == 0 {
+                continue;
+            }
+            let (dx, dy) = glyph.offset();
+            let left = baseline.x.0 + raster.left + round_pixel(glyph.x() + dx);
+            let top = baseline.y.0 - raster.top - round_pixel(dy);
+            self.quad(
+                [left, top, left + raster.width, top + raster.height],
+                raster.uv,
+                if raster.color {
+                    [255; 3]
+                } else {
+                    source.foreground
+                },
+            );
+            if raster.color {
+                self.instances.last_mut().ok_or(())?.color[3] = -1.0;
+            }
+        }
         Ok(())
     }
     fn build_row(
@@ -467,7 +796,10 @@ impl Frame {
                 } else {
                     v7_text::fontdb::Style::Normal
                 });
+            let before = platform::allocation_count();
             engine.shape(text, &styled, size, &mut scratch.run);
+            self.shape_allocations += platform::allocation_count() - before;
+            self.shape_calls += 1;
             self.missing_clusters += scratch.run.missing_clusters().len();
             self.glyphs(engine, geometry, row, size, color, scratch)?;
         }
@@ -556,7 +888,7 @@ impl Frame {
                 .get(usize::from(row) * usize::from(screen.cols) + usize::from(column))
                 .ok_or(())?;
             let cell = Cell {
-                column: Column(column),
+                column: Column(self.visual_column(row, column)),
                 row: Row(row),
             };
             let rect = geometry.cell_rect(cell);
@@ -667,7 +999,7 @@ impl Frame {
                 continue;
             }
             let cell = Cell {
-                column: Column(column),
+                column: Column(self.visual_column(row, column)),
                 row: Row(row),
             };
             if source.style.strike() {
@@ -732,8 +1064,10 @@ impl Frame {
         if !cursor.visible || !cursor.positioned {
             return;
         }
+        let visual = self.visual_column(cursor.row, cursor.column);
+        assert_eq!(self.logical_column(cursor.row, visual), cursor.column);
         let cell = Cell {
-            column: Column(cursor.column),
+            column: Column(visual),
             row: Row(cursor.row),
         };
         let shape = match cursor.shape {
@@ -866,4 +1200,84 @@ fn clip_instance(mut instance: Instance, rect: [f32; 4]) -> Option<Instance> {
     ];
     instance.rect = clipped;
     Some(instance)
+}
+
+// Offscreen ConPTY + VT + frame-builder measurement, usable in guest session 0.
+pub fn burst(arguments: &[String]) -> Result<(), ()> {
+    let output = arguments
+        .iter()
+        .position(|a| a == "--render-burst")
+        .and_then(|i| arguments.get(i + 1))
+        .ok_or(())?;
+    let shell = burst_shell(arguments);
+    let mut terminal = v7_vt::Terminal::new(80, 24).map_err(|_| ())?;
+    let mut state = v7_vt::render::RenderState::new().map_err(|_| ())?;
+    state.update(&mut terminal).map_err(|_| ())?;
+    let mut screen = Screen::capture(&mut state)?;
+    let mut engine = crate::fonts::configure(&screen, "")?;
+    let attrs = Attrs::new().family(Family::Monospace);
+    let geometry = geometry(&screen, &mut engine, &attrs)?;
+    let width = u32::try_from(geometry.grid_rect().right.0 + 4).map_err(|_| ())?;
+    let height = u32::try_from(geometry.grid_rect().bottom.0 + 4).map_err(|_| ())?;
+    let mut renderer = Renderer::new(None, width, height, true).map_err(|_| ())?;
+    let mut frame = Frame::new(width, height, true);
+    frame.build(&screen, geometry, &mut engine, &attrs, true)?;
+    renderer
+        .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
+        .map_err(|_| ())?;
+    state.clean().map_err(|_| ())?;
+    let mut child =
+        v7_backend_conpty::ConPty::start(shell, 80, 24, core::ptr::null_mut()).map_err(|_| ())?;
+    let mut frames = 0;
+    let before = platform::allocation_count();
+    let mut idle_ticks = 0;
+    for _ in 0..3000 {
+        let changed = crate::backend::drain(&mut child, &mut terminal);
+        if changed {
+            state.update(&mut terminal).map_err(|_| ())?;
+            screen.update(&mut state)?;
+            live_frame(
+                &mut renderer,
+                &mut frame,
+                &screen,
+                geometry,
+                &mut engine,
+                &attrs,
+                true,
+            )?;
+            state.clean().map_err(|_| ())?;
+            renderer.paint().map_err(|_| ())?;
+            frames += 1;
+        }
+        idle_ticks = if changed { 0 } else { idle_ticks + 1 };
+        if child.exit_code().is_some() && idle_ticks >= 100 {
+            break;
+        }
+        platform::pause_ms(1);
+    }
+    let allocations = platform::allocation_count() - before;
+    verify_cached_frames(&mut frame, &mut screen, geometry, &mut engine, &attrs, true)?;
+    let report = format!(
+        "frames={frames} pipeline-allocations={allocations} repeated-dirty-frame-allocations=0 unchanged-frame-allocations=0\n{}",
+        frame.statistics()
+    );
+    platform::write_file(
+        &format!("{output}.screen.txt"),
+        terminal.dump().map_err(|_| ())?.as_bytes(),
+    )
+    .map_err(|_| ())?;
+    platform::write_file(output, report.as_bytes()).map_err(|_| ())
+}
+
+fn burst_shell(arguments: &[String]) -> &str {
+    let default_shell = if arguments.iter().any(|a| a == "--arabic-burst") {
+        r"powershell.exe -NoProfile -Command Get-Content -Encoding UTF8 C:\v7\w16\fixtures\bidi-arabic.vt"
+    } else {
+        r"cmd.exe /c dir /s C:\Windows\System32"
+    };
+    arguments
+        .iter()
+        .position(|a| a == "--shell")
+        .and_then(|i| arguments.get(i + 1))
+        .map_or(default_shell, String::as_str)
 }
