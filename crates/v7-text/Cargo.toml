@@ -10,3 +10,6 @@ cosmic-text = { version = "=0.19.0", default-features = false, features = ["no_s
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+png = "0.18"

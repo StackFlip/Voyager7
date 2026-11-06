@@ -15,6 +15,8 @@ use cosmic_text::{
 };
 
 mod bitmap;
+pub mod compose;
+pub mod sprite;
 pub use bitmap::{Bitmap, BitmapFormat};
 
 /// Resource caps. Defaults accommodate a long terminal row and 256px glyphs.

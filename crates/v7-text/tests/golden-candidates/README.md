@@ -1,0 +1,29 @@
+# Pending CPU reference images
+
+These seven PNGs are candidates, not approved goldens. Each adjacent `.txt`
+contains its input, fonts and SHA256 hashes, pixel size, scale, backend, OS and
+color/alpha policy. `compose_goldens.rs` keeps all five golden tests ignored
+until a person reviews the images and records approval in the adding commit.
+
+- `sprites-6x12.png`, `sprites-9x17.png`, `sprites-24x48.png`: all 164 sprites.
+- `powerline-prompt.png`: opposing arrows between contrasting prompt segments.
+- `box-table.png`: a connected 11-column table.
+- `latin-arabic.png`: Latin and Arabic, with contextual shaping and bidi.
+- `color-lightning.png`: bare lightning and FE0E/FE0F requests in a pinned color
+  font. This proves artwork preservation, not text-versus-emoji fallback choice.
+
+Regenerate with `cargo test -p v7-text --test compose_goldens -- --ignored`.
+Until approval this intentionally fails, writing candidates and records under
+`target/golden-candidates/`. Copy updated candidates here for review; never
+blindly promote them to `tests/golden/`. The comparison decodes PNG pixels, so
+encoder metadata/compression changes do not cause false differences.
+
+The CPU compositor uses straight RGBA8, source-over in encoded sRGB, and applies
+coverage once to source alpha. It clips glyphs to the image, preserving cell
+overhangs. Images and scratch allocate only at construction; Engine raster-cache
+misses can allocate as documented in the existing Engine API. Integer origins
+are already physical pixels; logical-to-physical snapping belongs to seam 5.
+
+The task explicitly requests sprites. This overrides terminal-rendering.md's
+font-shape-preservation guidance for these selected code points; that document
+needs owner reconciliation. No Engine API was changed.
