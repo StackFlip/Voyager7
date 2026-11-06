@@ -49,6 +49,13 @@ The renderer needs its own tests.
   width_px = right_px - left_px
   ```
 
+- **Voyager7's policy (`v7-core`, 2026-11-06):** the cell size is rounded to whole
+  physical pixels once, `cell_w = round(advance * s)` and
+  `cell_h = round((ascent + descent + line_gap) * s)`; the viewport origin snaps once,
+  `origin_px = round(origin * s)`; every edge is `origin_px + index * cell_size`. All
+  cells are identical, so instanced quads, the glyph atlas and box-drawing sprites
+  share one cell size, and the rule above holds because both edges are integers. The
+  font is scaled uniformly by `glyph_scale = cell_w / (advance * s)` to fit.
 - The COSMIC fix rounded the physical cell width, then scaled the whole font
   uniformly to fit that width. Merely changing the advance left native outlines
   crossing fractional cell edges. This is one tested policy, not a requirement to
