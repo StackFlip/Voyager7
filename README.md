@@ -64,7 +64,7 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 | VT engine | libghostty-vt, built with Zig for a `win7` target floor, linked as a static library through its C API | step 1 |
 | Text Engine | cosmic-text on every platform, as a `no_std` crate; our own font discovery feeds it | [ADR 0001](docs/adr/0001-cosmic-text-as-text-engine.md) |
 | Renderer | One portable frame builder and glyph atlas; Direct3D 11 at feature level 10_0+ with WARP fallback on Windows; wgpu on Linux and macOS later | [ADR 0003](docs/adr/0003-gpu-backends.md) |
-| Window and platform | Win32 directly, our own platform layer; no CRT beyond msvcrt startup, no Universal CRT | [ADR 0004](docs/adr/0004-no-std-on-windows.md) |
+| Window and platform | Win32 directly, our own platform layer; no C runtime at all: our own entry point, heap allocator and memory routines | [ADR 0004](docs/adr/0004-no-std-on-windows.md) |
 | Backends on Windows 7 | The Hook (in-process, forwards VT bytes) with the Scraper underneath as a fallback | step 7, 8 |
 | Backend on 1809+ | ConPTY | step 5 |
 | Inspector | A second window drawn by our own text UI through the same frame builder | step 6 |
