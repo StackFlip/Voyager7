@@ -4,7 +4,7 @@ use v7_core::{
     Cell, Column, ColumnCount, DisplayScale, Geometry, GridSize, LogicalPx, Row, RowCount,
     ViewportOrigin,
 };
-use v7_gpu_d3d11::{ATLAS_SIZE, INSTANCE_CAP, Instance, Renderer};
+use v7_gpu_d3d11::{ATLAS_SIZE, Instance, Renderer};
 use v7_text::bidi::{Base, BaseSetting, Classes, classify, paragraph_base};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
 // Physical padding remains fixed across display scales.
@@ -369,7 +369,7 @@ fn resized_grid(width: u32, height: u32, geometry: Geometry) -> Result<(u16, u16
     .clamp(1, 256);
     let rows = (height.saturating_sub(PADDING * 2)
         / u32::try_from(geometry.cell_height_px().0).map_err(|_| ())?)
-    .clamp(1, 64);
+    .clamp(1, u32::from(u16::MAX));
     Ok((
         u16::try_from(cols).map_err(|_| ())?,
         u16::try_from(rows).map_err(|_| ())?,
@@ -459,8 +459,9 @@ struct Frame {
     shape_size: Option<f32>,
     implicit_bidi: bool,
     base_setting: BaseSetting,
-    classes: [Classes; 64],
-    bases: [Base; 64],
+    classes: Vec<Classes>,
+    bases: Vec<Base>,
+    dirty: Vec<bool>,
     // A Frame owns one immutable font-set/size/bidi/sprite generation. Reconfiguration
     // replaces Frame and its atlas together, so cache entries never cross generations.
     row_cache: v7_gpu_d3d11::row_cache::RowCache,
@@ -498,8 +499,9 @@ impl Frame {
             shape_size: None,
             implicit_bidi,
             base_setting: BaseSetting::Auto,
-            classes: [Classes::default(); 64],
-            bases: [Base::Ltr; 64],
+            classes: vec![Classes::default(); usize::from(screen.rows)],
+            dirty: vec![false; usize::from(screen.rows)],
+            bases: vec![Base::Ltr; usize::from(screen.rows)],
             row_cache: v7_gpu_d3d11::row_cache::RowCache::new(
                 layout.entries,
                 layout.key_bytes,
@@ -528,7 +530,9 @@ impl Frame {
             atlas,
             color_atlas: vec![0; 256 * 256 * 4],
             color_position: [1, 1, 0],
-            instances: Vec::with_capacity(INSTANCE_CAP),
+            instances: Vec::with_capacity(
+                usize::from(screen.cols) * usize::from(screen.rows) * 32 + 512,
+            ),
             x: 1,
             y: 1,
             row_height: 0,
@@ -558,7 +562,7 @@ impl Frame {
         screen.dirty.fill(true);
     }
     fn quad(&mut self, rect: [i32; 4], uv: [f32; 4], color: [u8; 3]) {
-        assert!(self.instances.len() < INSTANCE_CAP);
+        assert!(self.instances.len() < self.instances.capacity());
         let [left, top, right, bottom] = rect;
         self.instances.push(Instance {
             rect: [
@@ -590,7 +594,7 @@ impl Frame {
         attrs: &Attrs<'_>,
         sprites: bool,
     ) -> Result<(), ()> {
-        let dirty = self.paragraphs(screen)?;
+        self.paragraphs(screen)?;
         let mut scratch = self.scratch.take().ok_or(())?;
         let size = if let Some(size) = self.shape_size {
             size
@@ -603,7 +607,7 @@ impl Frame {
             size
         };
         for row in 0..screen.rows {
-            if !dirty.get(usize::from(row)).copied().ok_or(())? {
+            if !self.dirty.get(usize::from(row)).copied().ok_or(())? {
                 continue;
             }
             self.instances.clear();
@@ -653,8 +657,9 @@ impl Frame {
         self.scratch = Some(scratch);
         self.assemble(screen, geometry)
     }
-    fn paragraphs(&mut self, screen: &Screen) -> Result<[bool; 64], ()> {
-        let mut dirty = screen.dirty;
+    fn paragraphs(&mut self, screen: &Screen) -> Result<(), ()> {
+        let dirty = &mut self.dirty;
+        dirty.copy_from_slice(&screen.dirty);
         for (row, cells) in screen
             .cells
             .chunks_exact(usize::from(screen.cols))
@@ -714,7 +719,7 @@ impl Frame {
             }
             start = end;
         }
-        Ok(dirty)
+        Ok(())
     }
     fn row_miss(
         &mut self,
@@ -782,7 +787,7 @@ impl Frame {
                     row.get(split..)
                 }
                 .ok_or(())?;
-                if self.instances.len() + instances.len() > INSTANCE_CAP {
+                if self.instances.len() + instances.len() > self.instances.capacity() {
                     return Err(());
                 }
                 self.instances.extend_from_slice(instances);
@@ -1368,7 +1373,7 @@ impl Frame {
                 if glyph.color[3] >= 0.0 {
                     clipped.color = [0.0, 0.0, 0.0, 1.0];
                 }
-                assert!(self.instances.len() < INSTANCE_CAP);
+                assert!(self.instances.len() < self.instances.capacity());
                 self.instances.push(clipped);
             }
         }

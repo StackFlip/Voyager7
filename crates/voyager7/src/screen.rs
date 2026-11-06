@@ -15,14 +15,14 @@ pub struct Screen {
     pub cells: Vec<Cell>,
     pub row_flags: Vec<u8>,
     pub alternate: bool,
-    pub dirty: [bool; 64],
+    pub dirty: Vec<bool>,
     pub cursor: v7_vt::render::Cursor,
 }
 impl Screen {
     pub fn capture(state: &mut v7_vt::render::RenderState) -> Result<Self, ()> {
         let cols = state.columns;
         let rows = state.row_count;
-        if cols == 0 || rows == 0 || cols > 256 || rows > 64 {
+        if cols == 0 || rows == 0 || cols > 256 {
             return Err(());
         }
         let mut screen = Self {
@@ -40,7 +40,7 @@ impl Screen {
             cursor: state.cursor,
             row_flags: alloc::vec![0; usize::from(rows)],
             alternate: state.alternate,
-            dirty: [true; 64],
+            dirty: alloc::vec![true; usize::from(rows)],
         };
         screen.update(state)?;
         Ok(screen)

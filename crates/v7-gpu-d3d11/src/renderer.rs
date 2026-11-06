@@ -1,5 +1,5 @@
 use crate::{
-    ATLAS_SIZE, INSTANCE_CAP, Instance,
+    ATLAS_SIZE, Instance,
     abi::{
         Blend, BlendTarget, Buffer, Com, D3D11CreateDeviceAndSwapChain, Data, Element, Mapped,
         Mode, Raw, Sample, Sampler, Swap, Texture, check, com,
@@ -34,6 +34,7 @@ pub struct Renderer {
     width: u32,
     height: u32,
     count: u32,
+    instance_capacity: usize,
     pub feature_level: u32,
     pub warp: bool,
     pub sync_interval: u32,
@@ -70,6 +71,7 @@ impl Renderer {
             width,
             height,
             count: 0,
+            instance_capacity: 1,
             sync_interval: 1,
             metrics: Cell::new([0; 6]),
             feature_level: 0,
@@ -235,7 +237,7 @@ impl Renderer {
                 com!(self.device.0,11,fn(*const Element,u32,*const u8,usize,*mut Raw)->i32;elements.as_ptr(),3,VS.as_ptr(),VS.len(),&raw mut self.layout.0),
             )?;
             let desc = Buffer {
-                bytes: u32::try_from(INSTANCE_CAP * size_of::<Instance>()).map_err(|_| -1)?,
+                bytes: u32::try_from(size_of::<Instance>()).map_err(|_| -1)?,
                 usage: 0,
                 bind: 1,
                 ..Buffer::default()
@@ -290,7 +292,6 @@ impl Renderer {
         instances: &[Instance],
     ) -> Result<(), i32> {
         assert_eq!(atlas.len(), (ATLAS_SIZE * ATLAS_SIZE) as usize);
-        assert!(instances.len() <= INSTANCE_CAP);
         let desc = Texture {
             width: ATLAS_SIZE,
             height: ATLAS_SIZE,
@@ -351,8 +352,22 @@ impl Renderer {
     /// # Errors
     /// Returns an invalid-capacity error.
     pub fn update_instances(&mut self, instances: &[Instance]) -> Result<(), i32> {
-        if instances.len() > INSTANCE_CAP {
-            return Err(-1);
+        if instances.len() > self.instance_capacity {
+            let desc = Buffer {
+                bytes: u32::try_from(core::mem::size_of_val(instances)).map_err(|_| -1)?,
+                usage: 0,
+                bind: 1,
+                ..Buffer::default()
+            };
+            let mut buffer = Com::default();
+            // SAFETY: Descriptor is initialized and output owns the returned buffer.
+            unsafe {
+                check(
+                    com!(self.device.0,3,fn(*const Buffer,*const Data,*mut Raw)->i32;&raw const desc,ptr::null(),&raw mut buffer.0),
+                )?;
+            }
+            self.instances = buffer;
+            self.instance_capacity = instances.len();
         }
         if !instances.is_empty() {
             let size = u32::try_from(core::mem::size_of_val(instances)).map_err(|_| -1)?;

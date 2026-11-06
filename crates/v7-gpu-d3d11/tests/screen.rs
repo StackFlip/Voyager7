@@ -91,3 +91,25 @@ fn joining_context_follows_only_soft_wraps() -> Result<(), Box<dyn std::error::E
     assert_eq!(screen.context(2).before, None);
     Ok(())
 }
+
+#[test]
+fn tall_surface_captures_and_updates_last_row() -> Result<(), Box<dyn std::error::Error>> {
+    for rows in [67, 128] {
+        let mut terminal = v7_vt::Terminal::new(240, rows)?;
+        terminal.write(format!("\x1b[{rows};1HLAST").as_bytes());
+        let mut state = v7_vt::render::RenderState::new()?;
+        state.update(&mut terminal)?;
+        let screen = screen::Screen::capture(&mut state).map_err(|()| "capture")?;
+        assert_eq!(screen.rows, rows);
+        assert_eq!(screen.dirty.len(), usize::from(rows));
+        assert_eq!(screen.cells.len(), usize::from(rows) * 240);
+        assert_eq!(
+            screen
+                .cells
+                .get((usize::from(rows) - 1) * 240)
+                .map(|c| c.text.as_str()),
+            Some("L")
+        );
+    }
+    Ok(())
+}
