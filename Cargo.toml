@@ -1,0 +1,36 @@
+# Voyager7 Cargo workspace. Crate list and roles: README.md (roadmap step 2).
+# Lints follow docs/STYLE.md; every member opts in with `[lints] workspace = true`.
+# `#![forbid(unsafe_code)]` and `#![no_std]` are crate attributes, not set here,
+# because only some crates may use unsafe (STYLE.md) and only Windows crates are no_std.
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+# The 70-line limit is set in clippy.toml.
+too_many_lines = "deny"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = "fat"
+codegen-units = 1
+strip = true

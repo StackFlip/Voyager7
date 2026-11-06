@@ -1,0 +1,6 @@
+# Stable only (ADR 0004). Bump deliberately; the Windows 7 VM run is the gate for a bump.
+[toolchain]
+channel = "1.96.0"
+components = ["rustfmt", "clippy", "rust-src"]
+targets = ["x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu"]
+profile = "minimal"

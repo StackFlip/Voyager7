@@ -3,3 +3,4 @@ build/
 zig-out/
 __pycache__/
 .scratch/
+/target/
