@@ -31,6 +31,10 @@ pub struct AnchoredGlyph {
     pub direction: Direction,
 }
 
+// A kashida span (from, to), relative to a group's left edge, and the kashida
+// glyph id and advance in pixels that fill it.
+type Stretch = ((f32, f32), (u16, f32));
+
 #[derive(Clone, Copy, Debug)]
 struct Entry {
     byte: usize,
@@ -239,55 +243,103 @@ impl RowLayout {
                 continue;
             };
             let (start, end, origin, extent) = glyph_group(self.shaped.glyphs(), source);
-            let mut visual = u16::MAX;
-            let mut right = 0;
-            for covered in self
-                .entries
-                .iter()
-                .filter(|e| e.byte >= start && e.byte < end)
-            {
-                let column = self
-                    .logical_to_visual
-                    .get(usize::from(covered.column))
-                    .copied()
-                    .unwrap_or(covered.column);
-                visual = visual.min(column);
-                right = right.max(column + u16::from(covered.width));
-            }
-            assert!(visual < right);
+            let (visual, right) = self.group_columns(start, end);
             // A right-to-left ligature narrower than its cells (lam-alef) leaves
             // spare width. Placement never changes a cursor/selection map.
-            let spare = if source.direction() == Direction::RightToLeft {
-                let free = f32::from(right - visual) * f32::from(cell_width_px) - extent;
-                self.rtl_spare_offset(start, end, free.max(0.0))
+            let free = (f32::from(right - visual) * f32::from(cell_width_px) - extent).max(0.0);
+            let (spare, stretch) = self.rtl_placement(engine, source, (start, end), extent, free);
+            let direction = if entry.level.is_rtl() {
+                Direction::RightToLeft
             } else {
-                0.0
+                Direction::LeftToRight
             };
             let mut glyph = source.clone();
             glyph.0.x += spare - origin;
-            assert!(self.glyphs.len() < self.glyphs_limit as usize);
-            self.glyphs.push(AnchoredGlyph {
+            let anchored = AnchoredGlyph {
                 glyph,
                 logical_column: entry.column,
                 visual_column: visual,
-                direction: if entry.level.is_rtl() {
-                    Direction::RightToLeft
-                } else {
-                    Direction::LeftToRight
-                },
-            });
+                direction,
+            };
+            push(
+                &mut self.glyphs,
+                self.glyphs_limit as usize,
+                &anchored,
+                stretch,
+            );
         }
         self.glyphs.sort_unstable_by_key(|g| g.visual_column);
     }
 }
 
 impl RowLayout {
-    // Put a right-to-left group's spare width on the side that does not join, so
-    // a gap never reads as a word break: visual left when it connects to the
-    // letter before it (on its right), visual right when it connects only to the
-    // letter after it, and split in whole pixels when it connects to neither.
-    // When both sides join, the left join breaks, as before.
-    fn rtl_spare_offset(&self, start: usize, end: usize, free: f32) -> f32 {
+    // Leftmost visual column and right edge covered by the cells in `start..end`.
+    fn group_columns(&self, start: usize, end: usize) -> (u16, u16) {
+        let mut visual = u16::MAX;
+        let mut right = 0;
+        for covered in self
+            .entries
+            .iter()
+            .filter(|e| e.byte >= start && e.byte < end)
+        {
+            let column = self
+                .logical_to_visual
+                .get(usize::from(covered.column))
+                .copied()
+                .unwrap_or(covered.column);
+            visual = visual.min(column);
+            right = right.max(column + u16::from(covered.width));
+        }
+        assert!(visual < right);
+        (visual, right)
+    }
+
+    // Artwork offset for `source`, plus the kashida span and glyph to draw with
+    // it. The span is emitted once per group, with the group's first glyph.
+    fn rtl_placement(
+        &self,
+        engine: &Engine,
+        source: &Glyph,
+        (start, end): (usize, usize),
+        extent: f32,
+        free: f32,
+    ) -> (f32, Option<Stretch>) {
+        if source.direction() != Direction::RightToLeft {
+            return (0.0, None);
+        }
+        let kashida = if free >= 1.0 {
+            engine.kashida(source)
+        } else {
+            None
+        };
+        let (spare, fill) = self.rtl_spare(start, end, extent, free, kashida.is_some());
+        let first =
+            self.shaped.glyphs().iter().find(|g| {
+                g.0.start >= start && g.0.end <= end && g.direction() == source.direction()
+            });
+        match (fill, kashida, first) {
+            (Some(span), Some(kashida), Some(first)) if core::ptr::eq(first, source) => {
+                (spare, Some((span, kashida)))
+            }
+            _ => (spare, None),
+        }
+    }
+
+    // Where a right-to-left group's spare width goes, so a gap never reads as a
+    // word break. With a kashida (U+0640) in the font, a joined side is bridged
+    // by stretching the connection, as Arabic typesetting does: the spare width is
+    // filled with kashida between the artwork and the letter it joins. Without
+    // one, the artwork moves against the joined side. When neither side joins,
+    // the spare width splits evenly in whole pixels. Returns the artwork's offset
+    // and the kashida span, both relative to the group's left edge.
+    fn rtl_spare(
+        &self,
+        start: usize,
+        end: usize,
+        extent: f32,
+        free: f32,
+        kashida: bool,
+    ) -> (f32, Option<(f32, f32)>) {
         let base = |entry: &Entry| self.text.get(entry.byte..).and_then(|t| t.chars().next());
         let mut covered = self
             .entries
@@ -304,14 +356,44 @@ impl RowLayout {
             .and_then(base);
         let next = self.entries.iter().find(|e| e.byte >= end).and_then(base);
         let joins = |a: Option<char>, b: Option<char>| matches!((a, b), (Some(a), Some(b)) if joining::joins_forward(a) && joining::joins_backward(b));
+        let kashida = kashida && free >= 1.0;
         match (joins(previous, first), joins(last, next)) {
-            (false, true) => 0.0,
             (false, false) => {
                 let half = free * 0.5;
-                half - half % 1.0
+                (half - half % 1.0, None)
             }
-            _ => free,
+            (true, false) if kashida => (0.0, Some((extent, extent + free))),
+            (false, true) if !kashida => (0.0, None),
+            (_, true) if kashida => (free, Some((0.0, free))),
+            _ => (free, None),
         }
+    }
+}
+
+// Push a placed glyph, then kashida glyphs (id, advance) covering `span`.
+fn push(
+    glyphs: &mut Vec<AnchoredGlyph>,
+    limit: usize,
+    anchored: &AnchoredGlyph,
+    stretch: Option<Stretch>,
+) {
+    assert!(glyphs.len() < limit);
+    glyphs.push(anchored.clone());
+    let Some(((from, to), (id, advance))) = stretch else {
+        return;
+    };
+    if advance <= 0.0 {
+        return;
+    }
+    let mut x = from;
+    while x < to - 0.001 {
+        let placed = x.min((to - advance).max(from));
+        assert!(glyphs.len() < limit);
+        glyphs.push(AnchoredGlyph {
+            glyph: anchored.glyph.substitute(id, placed, advance),
+            ..anchored.clone()
+        });
+        x += advance;
     }
 }
 

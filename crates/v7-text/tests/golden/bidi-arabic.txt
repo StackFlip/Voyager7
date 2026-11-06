@@ -1,4 +1,4 @@
-Approval: PENDING; CPU candidate only; test stays ignored until owner approval.
+Approval: APPROVED by the owner on 2026-11-06 (hinted, spare split on the non-joining side, viewed natively at 100%); pixels must match exactly.
 Input UTF-8: لمّا كان الاعتراف بالكرامة المتأصلة في جميع
 Input hex: d984d985d991d8a720d983d8a7d98620d8a7d984d8a7d8b9d8aad8b1d8a7d98120d8a8d8a7d984d983d8b1d8a7d985d8a920d8a7d984d985d8aad8a3d8b5d984d8a920d981d98a20d8acd985d98ad8b9
 Font: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.
@@ -10,5 +10,5 @@ Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disab
 OS: Linux x86_64.
 FG: e6e6e6ff; BG: 14181eff; straight RGBA8; encoded-sRGB source-over.
 Strict LTR before: false; before shapes isolated graphemes in logical columns, with label on first row.
-After: UAX #9 at LTR base; whole-cell L2 reorder; shape logical runs with joining; overlapping shaped clusters placed as a group; spare RTL width on the non-joining side (split when neither joins); cell maps unchanged.
+After: UAX #9 at LTR base; whole-cell L2 reorder; shape logical runs with joining; overlapping shaped clusters placed as a group; spare RTL width filled with kashida on a joined side, split evenly when neither side joins; cell maps unchanged.
 Regenerate: cargo test -p v7-text --test arabic_cells -- --ignored

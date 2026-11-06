@@ -1,4 +1,4 @@
-Approval: APPROVED by the owner on 2026-11-06 (viewed natively at 100%); pixels must match exactly.
+Approval: APPROVED by the owner on 2026-11-06 (kashida version, viewed natively at 100%); pixels must match exactly.
 Input UTF-8: │ علا مرحبا │
 Input hex: e2948220d8b9d984d8a720d985d8b1d8add8a8d8a720e29482
 Font: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.
@@ -10,5 +10,5 @@ Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disab
 OS: Linux x86_64.
 FG: e6e6e6ff; BG: 14181eff; straight RGBA8; encoded-sRGB source-over.
 Strict LTR before: false; before shapes isolated graphemes in logical columns, with label on first row.
-After: UAX #9 at LTR base; whole-cell L2 reorder; shape logical runs with joining; overlapping shaped clusters placed as a group; spare RTL width on the non-joining side (split when neither joins); cell maps unchanged.
+After: UAX #9 at LTR base; whole-cell L2 reorder; shape logical runs with joining; overlapping shaped clusters placed as a group; spare RTL width filled with kashida on a joined side, split evenly when neither side joins; cell maps unchanged.
 Regenerate: cargo test -p v7-text --test arabic_cells -- --ignored

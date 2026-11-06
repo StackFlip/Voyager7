@@ -96,6 +96,16 @@ impl Glyph {
             self.0.y_offset * self.0.font_size,
         )
     }
+    /// This glyph's font, size and attributes drawing `glyph_id` at `x` instead.
+    pub(crate) fn substitute(&self, glyph_id: u16, x: f32, advance: f32) -> Self {
+        let mut glyph = self.0.clone();
+        glyph.glyph_id = glyph_id;
+        glyph.x = x;
+        glyph.w = advance;
+        glyph.x_offset = 0.0;
+        glyph.y_offset = 0.0;
+        Self(glyph)
+    }
     #[must_use]
     pub fn direction(&self) -> Direction {
         if self.0.level.is_rtl() {
@@ -184,6 +194,21 @@ impl Engine {
             raster_hinting: RasterHinting::default(),
             simple: None,
         })
+    }
+
+    /// The kashida (U+0640 ARABIC TATWEEL) in `glyph`'s font: glyph id and advance
+    /// in pixels at `glyph`'s size, or `None` when the font has no kashida.
+    pub(crate) fn kashida(&self, glyph: &Glyph) -> Option<(u16, f32)> {
+        self.fonts
+            .db()
+            .with_face_data(glyph.font_id(), |data, index| {
+                let face = ttf_parser::Face::parse(data, index).ok()?;
+                let id = face.glyph_index('\u{640}')?;
+                let advance = f32::from(face.glyph_hor_advance(id)?);
+                let scale = glyph.0.font_size / f32::from(face.units_per_em());
+                Some((id.0, advance * scale))
+            })
+            .flatten()
     }
 
     /// Shape one line. Attributes must not override size or add letter spacing.

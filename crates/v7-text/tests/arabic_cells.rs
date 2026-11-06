@@ -7,7 +7,7 @@ use v7_text::{Attrs, Engine, Family, GlyphRun, Limits};
 
 const FONT: &[u8] = include_bytes!("fonts/CascadiaMono.ttf");
 const ARABIC: &str = "لمّا كان الاعتراف بالكرامة المتأصلة في جميع";
-const FONT_HASH: &str = "0289c67964112d03f84f743eef9b2f51efd790270dfb01d22ebf4e16d5501511";
+const FONT_HASH: &str = "a6f78f83aa5e9342103bc75eba86f182e0af17fe93a266dacd0ded6d041c1add";
 const GRID: Grid = Grid {
     columns: 80,
     cell_width: 12,
@@ -68,13 +68,16 @@ fn joining_and_cluster_placement() {
 }
 
 #[test]
-#[ignore = "CPU golden candidates require owner approval"]
+#[ignore = "writes review candidates; approved copies live in tests/golden"]
 fn owner_line_candidates() {
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
     let hinting = v7_text::RasterHinting::Enabled;
     engine.set_raster_hinting(hinting);
     let image = render(&mut engine, ARABIC, false);
     write_candidate("bidi-arabic", ARABIC, false, &image, hinting);
+    let border = "│ علا مرحبا │";
+    let image = render(&mut engine, border, false);
+    write_candidate("bidi-ligature-border", border, false, &image, hinting);
 }
 
 /// Owner-approved per-cell bidi lines (2026-11-06). Pixels must match exactly.
@@ -82,6 +85,7 @@ fn owner_line_candidates() {
 fn approved_bidi_goldens() {
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let mut differing = Vec::new();
     for (name, text) in [
         (
             "bidi-english",
@@ -90,13 +94,17 @@ fn approved_bidi_goldens() {
         ("bidi-mixed", "File: مرحبا.txt"),
         ("bidi-bat", "│ 1 │ هذا ملف تجريبي │"),
         ("bidi-ligature-border", "│ علا مرحبا │"),
+        ("bidi-arabic", ARABIC),
     ] {
         let image = render(&mut engine, text, false);
-        assert!(
-            golden_matches(&root.join(format!("{name}.png")), &image),
-            "{name} differs from its approved golden; regenerate candidates with --ignored"
-        );
+        if !golden_matches(&root.join(format!("{name}.png")), &image) {
+            differing.push(name);
+        }
     }
+    assert!(
+        differing.is_empty(),
+        "{differing:?} differ from their approved goldens; regenerate candidates with --ignored"
+    );
 }
 
 fn golden_matches(path: &std::path::Path, image: &Compositor) -> bool {
@@ -202,12 +210,16 @@ fn write_candidate(
         write!(hex, "{b:02x}").unwrap();
     }
     fs::write(root.join(format!("{name}.txt")), format!(
-        "Approval: PENDING; CPU candidate only; test stays ignored until owner approval.\nInput UTF-8: {text}\nInput hex: {hex}\nFont: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.\nFont SHA256: {FONT_HASH}\nSource SHA256: 06520d032ec274fa5040b22c6f4a1d829081b24ba40b2da56dae89bf10c7b481\nSize: 20.48 px (15.36 pt); 12x32 px cells; baseline 24px; image 960x{}.\nScale: 1.0; 96 DPI; all coordinates physical pixels.\nBackend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting {hinting:?}; box borders use cell sprites.\nOS: Linux x86_64.\nFG: e6e6e6ff; BG: 14181eff; straight RGBA8; encoded-sRGB source-over.\nStrict LTR before: {before}; before shapes isolated graphemes in logical columns, with label on first row.\nAfter: UAX #9 at LTR base; whole-cell L2 reorder; shape logical runs with joining; overlapping shaped clusters placed as a group; spare RTL width on the non-joining side (split when neither joins); cell maps unchanged.\nRegenerate: cargo test -p v7-text --test arabic_cells -- --ignored\n", image.height())).unwrap();
+        "Approval: PENDING owner review; CPU candidate; copy to tests/golden only after approval.\nInput UTF-8: {text}\nInput hex: {hex}\nFont: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.\nFont SHA256: {FONT_HASH}\nSource SHA256: 06520d032ec274fa5040b22c6f4a1d829081b24ba40b2da56dae89bf10c7b481\nSize: 20.48 px (15.36 pt); 12x32 px cells; baseline 24px; image 960x{}.\nScale: 1.0; 96 DPI; all coordinates physical pixels.\nBackend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting {hinting:?}; box borders use cell sprites.\nOS: Linux x86_64.\nFG: e6e6e6ff; BG: 14181eff; straight RGBA8; encoded-sRGB source-over.\nStrict LTR before: {before}; before shapes isolated graphemes in logical columns, with label on first row.\nAfter: UAX #9 at LTR base; whole-cell L2 reorder; shape logical runs with joining; overlapping shaped clusters placed as a group; spare RTL width filled with kashida on a joined side, split evenly when neither side joins; cell maps unchanged.\nRegenerate: cargo test -p v7-text --test arabic_cells -- --ignored\n", image.height())).unwrap();
 }
 
 #[test]
 fn lam_alef_group_preserves_offsets_columns_and_maps() {
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
+    let mut run = v7_text::GlyphRun::new(8);
+    engine.shape("ـ", &attrs(), GRID.size_px, &mut run);
+    let kashida = run.glyphs()[0].glyph_id();
+    assert_ne!(kashida, 0, "the test font must carry U+0640");
     for text in ["لا", "علا", "الاعتراف", "│ لا │", "│ علا مرحبا │"]
     {
         let cells = logical_cells(text);
@@ -222,30 +234,37 @@ fn lam_alef_group_preserves_offsets_columns_and_maps() {
             .windows(2)
             .position(|p| p[0].text == "ل" && p[1].text == "ا")
             .unwrap();
-        let halves: Vec<_> = row
+        let in_group = |g: &&v7_text::bidi::AnchoredGlyph| {
+            usize::from(g.logical_column) == lam || usize::from(g.logical_column) == lam + 1
+        };
+        let (stretched, origins): (Vec<_>, Vec<_>) = row
             .glyphs()
             .iter()
-            .filter(|g| {
-                usize::from(g.logical_column) == lam || usize::from(g.logical_column) == lam + 1
+            .filter(in_group)
+            .map(|g| {
+                let x = f32::from(g.visual_column) * 12.0 + g.glyph.x();
+                (g.glyph.glyph_id() == kashida, x)
             })
-            .collect();
-        assert_eq!(halves.len(), 2);
-        let origins: Vec<_> = halves
-            .iter()
-            .map(|g| f32::from(g.visual_column) * 12.0 + g.glyph.x())
-            .collect();
+            .partition(|&(is_kashida, _)| is_kashida);
+        let stretched: Vec<f32> = stretched.into_iter().map(|(_, x)| x).collect();
+        let origins: Vec<f32> = origins.into_iter().map(|(_, x)| x).collect();
+        assert_eq!(origins.len(), 2);
         assert!(
             (origins[0] - origins[1]).abs() < 0.001,
             "{text}: {origins:?}"
         );
-        // Joined to ain on its right, the artwork fills the right cell and the
-        // spare cell is visual left. Joined to nothing, the spare splits evenly.
+        // Joined to ain on its right, the artwork takes the left cell and a
+        // kashida fills the right cell up to the ain. Joined to nothing, the
+        // spare width splits evenly and nothing is stretched.
         let joined = text.contains("علا");
-        let expected = f32::from(maps.0[lam]) * 12.0 - if joined { 0.0 } else { 6.0 };
+        let lam_cell = f32::from(maps.0[lam]) * 12.0;
+        let expected = lam_cell - if joined { 12.0 } else { 6.0 };
         assert!(
             (origins[0] - expected).abs() < 0.001,
             "{text}: {origins:?} != {expected}"
         );
+        let expected_kashida: &[f32] = if joined { &[lam_cell] } else { &[] };
+        assert_eq!(stretched, expected_kashida, "{text}");
         assert_eq!(row.logical_to_visual(), maps.0);
         assert_eq!(row.visual_to_logical(), maps.1);
         for glyph in row.glyphs() {
