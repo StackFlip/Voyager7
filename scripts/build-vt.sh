@@ -8,7 +8,7 @@ src=$root/build/ghostty-src
 targets=${TARGETS:-"x86_64-windows.win7-gnu"}
 for t in $targets; do
   echo "=== $t"
-  (cd "$src" && zig build -Demit-lib-vt=true -Doptimize=${OPTIMIZE:-ReleaseFast} -Dtarget="$t" --prefix "$root/build/out/$t")
+  (cd "$src" && zig build -Demit-lib-vt=true -Doptimize=${OPTIMIZE:-ReleaseFast} -Dvoyager7-kitty-graphics=${KITTY_GRAPHICS:-false} -Dtarget="$t" --prefix "$root/build/out/$t")
   case "$t" in
     *-windows*) test -s "$root/build/out/$t/lib/ghostty-vt-static.lib" ;;
   esac

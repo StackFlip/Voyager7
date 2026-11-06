@@ -1,0 +1,16 @@
+# Voyager7 alpha does not render kitty images. Use the upstream feature gate
+# to eliminate image parsing, storage, and Wuffs; retain an explicit opt-in.
+--- a/src/build/Config.zig
++++ b/src/build/Config.zig
+@@ -465,7 +465,10 @@
+                 "or `feature` enables, `-feature` disables, and `all` " ++
+                 "means every feature (e.g. `-all,+render-state` for a " ++
+                 "render-only build). Only applies to lib artifacts.",
+-        ) orelse break :features .{};
++        ) orelse break :features .{
++            .kitty_graphics = b.option(bool, "voyager7-kitty-graphics",
++                "Enable post-alpha kitty images and Wuffs in Voyager7 lib-vt") orelse false,
++        };
+         break :features TerminalBuildOptions.Features.parse(list) catch {
+             var valid: std.ArrayList(u8) = .empty;
+             inline for (@typeInfo(TerminalBuildOptions.Features).@"struct".field_names) |name| {

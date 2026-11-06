@@ -37,3 +37,7 @@ strip = true
 
 [workspace.dependencies]
 windows-sys = { version = "=0.61.2", default-features = false }
+
+# Shrink external dependencies; keep workspace hot paths at opt-level 3.
+[profile.release.package."*"]
+opt-level = "s"
