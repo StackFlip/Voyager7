@@ -47,29 +47,29 @@ mode GHOSTTY_MODE_COLOR_SCHEME_REPORT 0
 mode GHOSTTY_MODE_VISIBILITY_REPORT 0
 mode GHOSTTY_MODE_IN_BAND_RESIZE 0
 mode GHOSTTY_MODE_PASTE_EVENTS 0
-row 0 wrap=1 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 []:3
+row 0 wrap=1 continuation=1 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 []:3
 style 0 0..15 fg=#0C2238 bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
 style 0 16..16 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
-row 1 wrap=1 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2
+row 1 wrap=1 continuation=1 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2
 style 1 0..16 fg=#0C2238 bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
-row 2 wrap=1 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 []:3
+row 2 wrap=1 continuation=1 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 []:3
 style 2 0..15 fg=#0C2238 bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
 style 2 16..16 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
-row 3 wrap=1 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2
+row 3 wrap=1 continuation=1 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2
 style 3 0..16 fg=#0C2238 bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
-row 4 wrap=1 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 []:3
+row 4 wrap=1 continuation=1 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 []:3
 style 4 0..15 fg=#0C2238 bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
 style 4 16..16 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
-row 5 wrap=0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+row 5 wrap=0 continuation=1 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
 style 5 0..2 fg=#0C2238 bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
 style 5 3..16 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
 scrollback rows=3
-row 0 wrap=1 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2
+row 0 wrap=1 continuation=0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2
 style 0 0..16 fg=#0C2238 bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
-row 1 wrap=1 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 []:3
+row 1 wrap=1 continuation=1 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 []:3
 style 1 0..15 fg=#0C2238 bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
 style 1 16..16 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
-row 2 wrap=1 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2
+row 2 wrap=1 continuation=1 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2 [a\u{0301}]:0 [\u{4E2D}]:1 []:2
 style 2 0..16 fg=#0C2238 bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
 inactive-screen unavailable public-api
 saved-cursor unavailable public-api

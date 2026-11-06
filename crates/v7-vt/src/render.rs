@@ -74,6 +74,7 @@ pub struct RenderState {
     pub columns: u16,
     pub row_count: u16,
     pub cursor: Cursor,
+    pub alternate: bool,
     foreground: [u8; 3],
     background: [u8; 3],
     palette: [[u8; 3]; 256],
@@ -90,6 +91,7 @@ impl RenderState {
             columns: 0,
             row_count: 0,
             cursor: Cursor::default(),
+            alternate: false,
             foreground: [192; 3],
             background: [0; 3],
             palette: [[0; 3]; 256],
@@ -113,6 +115,7 @@ impl RenderState {
     /// # Errors
     /// Returns snapshot allocation or query failures.
     pub fn update(&mut self, terminal: &mut Terminal) -> Result<(), Error> {
+        self.alternate = terminal.active_screen()? != 0;
         self.cursor.size = size_of::<Cursor>();
         // SAFETY: All handles are owned and keys match render.h output types.
         unsafe {
@@ -139,6 +142,29 @@ impl RenderState {
             query(self.rows, 3, &mut self.cells, ghostty_render_state_row_get)?;
         }
         Ok(Some(row))
+    }
+    /// Flags for the selected dirty row: wrap=1, continuation=2, prompt=4.
+    /// # Errors
+    /// Returns a raw row or flag query error.
+    pub fn row_flags(&self) -> Result<u8, Error> {
+        let mut row = 0_u64;
+        let mut flags = 0;
+        // SAFETY: RAW row key 2 writes a packed u64 row; keys 1/2/6 write bool.
+        unsafe {
+            query(self.rows, 2, &mut row, ghostty_render_state_row_get)?;
+            for (key, bit) in [(1, 1), (2, 2), (6, 4)] {
+                let mut value = false;
+                check(ffi::ghostty_row_get(
+                    row,
+                    key,
+                    ptr::from_mut(&mut value).cast(),
+                ))?;
+                if value {
+                    flags |= bit;
+                }
+            }
+        }
+        Ok(flags)
     }
     /// Read a cell on the selected row, including its entire UTF-8 grapheme.
     /// # Errors

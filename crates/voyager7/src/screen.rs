@@ -13,6 +13,8 @@ pub struct Screen {
     pub cols: u16,
     pub rows: u16,
     pub cells: Vec<Cell>,
+    pub row_flags: Vec<u8>,
+    pub alternate: bool,
     pub dirty: [bool; 64],
     pub cursor: v7_vt::render::Cursor,
 }
@@ -36,6 +38,8 @@ impl Screen {
                 })
                 .collect(),
             cursor: state.cursor,
+            row_flags: alloc::vec![0; usize::from(rows)],
+            alternate: state.alternate,
             dirty: [true; 64],
         };
         screen.update(state)?;
@@ -43,9 +47,12 @@ impl Screen {
     }
     pub fn update(&mut self, state: &mut v7_vt::render::RenderState) -> Result<(), ()> {
         self.cursor = state.cursor;
+        self.alternate = state.alternate;
         self.dirty.fill(false);
         while let Some(row) = state.next_dirty_row().map_err(|_| ())? {
             *self.dirty.get_mut(usize::from(row)).ok_or(())? = true;
+            *self.row_flags.get_mut(usize::from(row)).ok_or(())? =
+                state.row_flags().map_err(|_| ())?;
             for column in 0..self.cols {
                 let mut text = [0; 256];
                 let (len, wide, style) = state.cell(column, &mut text).map_err(|_| ())?;

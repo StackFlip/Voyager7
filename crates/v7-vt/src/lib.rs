@@ -91,6 +91,17 @@ impl Terminal {
         // SAFETY: Data tag 37 takes GhosttyTerminalModeConfig.
         unsafe { self.get(37, &mut value).is_ok() && value.value }
     }
+    /// Read the active screen (0 primary, 1 alternate) from the public C API.
+    /// # Errors
+    /// Returns a terminal query error.
+    pub fn active_screen(&self) -> Result<u32, Error> {
+        let mut screen = 0_u32;
+        // SAFETY: Terminal data key 6 writes GhosttyTerminalScreen, a C enum.
+        unsafe {
+            self.get(6, &mut screen)?;
+        }
+        Ok(screen)
+    }
     pub fn write(&mut self, bytes: &[u8]) {
         // SAFETY: The terminal is uniquely borrowed and the input lives through the call.
         unsafe {

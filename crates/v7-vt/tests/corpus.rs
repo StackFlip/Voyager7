@@ -76,3 +76,32 @@ fn long_grapheme_and_moving_owner() -> Result<(), v7_vt::Error> {
     assert!(moved.dump()?.contains(&expected));
     Ok(())
 }
+
+#[test]
+fn render_wrap_and_screen_flags() -> Result<(), v7_vt::Error> {
+    let mut terminal = Terminal::new(4, 4)?;
+    let mut state = v7_vt::render::RenderState::new()?;
+    terminal.write(b"abcde");
+    state.update(&mut terminal)?;
+    let mut flags = [0; 4];
+    while let Some(row) = state.next_dirty_row()? {
+        *flags.get_mut(usize::from(row)).ok_or(v7_vt::Error(-1))? = state.row_flags()?;
+    }
+    assert_eq!(flags.first().copied().unwrap_or(0) & 1, 1);
+    assert_eq!(flags.get(1).copied().unwrap_or(0) & 2, 2);
+    assert!(!state.alternate);
+    terminal.write(b"\x1b[?1049h");
+    state.update(&mut terminal)?;
+    assert!(state.alternate);
+    terminal.write(b"\x1b[?1049l\x1b[3;1H\x1b]133;A\x07$");
+    state.update(&mut terminal)?;
+    assert!(!state.alternate);
+    let mut prompt = false;
+    while let Some(row) = state.next_dirty_row()? {
+        if row == 2 {
+            prompt = state.row_flags()? & 4 != 0;
+        }
+    }
+    assert!(prompt);
+    Ok(())
+}

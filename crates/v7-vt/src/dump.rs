@@ -200,7 +200,7 @@ fn dump_rows(
 ) -> Result<(), Error> {
     for y in 0..rows {
         let first = reference(terminal, tag, 0, y)?;
-        let (mut row, mut wrap) = (0_u64, false);
+        let (mut row, mut wrap, mut continuation) = (0_u64, false, false);
         // SAFETY: Row is read under a live immutable terminal borrow; WRAP writes bool.
         unsafe {
             check(ffi::ghostty_grid_ref_row(&raw const first, &raw mut row))?;
@@ -210,7 +210,22 @@ fn dump_rows(
                 ptr::from_mut(&mut wrap).cast(),
             ))?;
         }
-        append(out, format_args!("row {y} wrap={} ", u8::from(wrap)))?;
+        // SAFETY: Row key 2 writes a bool under the same immutable borrow.
+        unsafe {
+            check(ffi::ghostty_row_get(
+                row,
+                2,
+                ptr::from_mut(&mut continuation).cast(),
+            ))?;
+        }
+        append(
+            out,
+            format_args!(
+                "row {y} wrap={} continuation={} ",
+                u8::from(wrap),
+                u8::from(continuation)
+            ),
+        )?;
         for x in 0..cols {
             if x > 0 {
                 out.push(' ');
