@@ -31,7 +31,12 @@ fn run_probe(source: &str, memory: bool) -> TaskResult {
             "-o",
             "build/vm-desktop/probe.exe",
         ]))?;
-    check_imports(&[EXE.into(), format!("{DIRECTORY}/probe.exe")])?;
+    mouse_fixture()?;
+    check_imports(&[
+        EXE.into(),
+        format!("{DIRECTORY}/probe.exe"),
+        format!("{DIRECTORY}/mouse-fixture.exe"),
+    ])?;
     let xml: Vec<u8> = core::iter::once(0xfeff)
         .chain(task_xml().encode_utf16())
         .flat_map(u16::to_le_bytes)
@@ -44,13 +49,7 @@ fn run_probe(source: &str, memory: bool) -> TaskResult {
         if memory {
             run(vm_command(domain).args(["push-dir", "build/sidecar/fonts", r"C:\v7\w18\fonts"]))?;
         }
-        for name in ["probe.exe", "task.xml", "run.cmd"] {
-            run(vm_command(domain).args([
-                "push",
-                &format!("{DIRECTORY}/{name}"),
-                &format!(r"C:\v7\w18\{name}"),
-            ]))?;
-        }
+        push_probe(domain)?;
         let result =
             run(vm_command(domain).args(["exec", r"C:\v7\w18\run.cmd", "--timeout", "60"]));
         let cleanup =
@@ -77,6 +76,44 @@ fn run_probe(source: &str, memory: bool) -> TaskResult {
             return Err(format!("{domain}: desktop responsiveness gate failed").into());
         }
     }
+    Ok(())
+}
+fn push_probe(domain: &str) -> TaskResult {
+    for name in [
+        "probe.exe",
+        "task.xml",
+        "run.cmd",
+        "mouse-fixture.exe",
+        "mouse.vt",
+        "mouse-modes.vt",
+    ] {
+        run(vm_command(domain).args([
+            "push",
+            &format!("{DIRECTORY}/{name}"),
+            &format!(r"C:\v7\w18\{name}"),
+        ]))?;
+    }
+    Ok(())
+}
+fn mouse_fixture() -> TaskResult {
+    run(Command::new("zig").args([
+        "cc",
+        "-isystem",
+        &zig_headers()?,
+        "-target",
+        "x86_64-windows.win7-gnu",
+        "-Os",
+        "-nostdlib",
+        "-Wl,--entry,mainCRTStartup",
+        "xtask/src/mouse_fixture.c",
+        "-lkernel32",
+        "-o",
+        "build/vm-desktop/mouse-fixture.exe",
+    ]))?;
+    let mut replay = "history\r\n".repeat(60);
+    replay.push_str("\x1b[2J\x1b[Hmouse selection\r\nمرحبا");
+    fs::write(format!("{DIRECTORY}/mouse.vt"), replay)?;
+    fs::write(format!("{DIRECTORY}/mouse-modes.vt"), b"\x1b[?2004h")?;
     Ok(())
 }
 fn zig_headers() -> Result<String, Box<dyn std::error::Error>> {

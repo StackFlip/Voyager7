@@ -7,6 +7,7 @@ use windows_sys::Win32::{
     },
 };
 const FILE_BYTES_MAX: usize = 16 * 1024 * 1024;
+#[derive(Debug)]
 struct File(windows_sys::Win32::Foundation::HANDLE);
 impl Drop for File {
     fn drop(&mut self) {
@@ -93,4 +94,56 @@ pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), u32> {
         return Err(1);
     }
     Ok(())
+}
+
+/// Opt-in synchronous byte trace for desktop acceptance diagnostics.
+#[derive(Debug)]
+pub struct Trace {
+    file: File,
+    remaining: usize,
+}
+impl Trace {
+    /// Open the file named by an optional diagnostic argument.
+    /// # Errors
+    /// Returns a file creation failure.
+    pub fn argument(flag: &str) -> Result<Option<Self>, u32> {
+        let args = crate::arguments();
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .map(|path| {
+                open(path, true).map(|file| Self {
+                    file,
+                    remaining: FILE_BYTES_MAX,
+                })
+            })
+            .transpose()
+    }
+    /// Record at most 16 MiB; never allocates during input handling.
+    /// # Errors
+    /// Returns I/O failure or the trace capacity limit.
+    pub fn record(&mut self, bytes: &[u8]) -> Result<(), u32> {
+        if bytes.len() > self.remaining {
+            return Err(122);
+        }
+        let mut count = 0;
+        // SAFETY: Owned file and borrowed bytes stay live through synchronous WriteFile.
+        if unsafe {
+            WriteFile(
+                self.file.0,
+                bytes.as_ptr(),
+                u32::try_from(bytes.len()).map_err(|_| 122_u32)?,
+                &raw mut count,
+                core::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(5);
+        }
+        if count as usize != bytes.len() {
+            return Err(29);
+        }
+        self.remaining -= bytes.len();
+        Ok(())
+    }
 }

@@ -146,6 +146,32 @@ impl SurfaceInput {
         replies(backend, terminal)?;
         Ok((changed, backend.exit_code().is_some()))
     }
+    pub fn arrow(&mut self, terminal: &v7_vt::Terminal, up: bool) -> Result<(), ()> {
+        use v7_vt::key::{Action, Event, Key};
+        self.encoder.sync_terminal(terminal);
+        let mut bytes = [0; 128];
+        let count = self
+            .encoder
+            .encode(
+                Event {
+                    key: if up { Key::ARROW_UP } else { Key::ARROW_DOWN },
+                    action: Action::Press,
+                    mods: 0,
+                    consumed_mods: 0,
+                    text: "",
+                    composing: false,
+                    unshifted: None,
+                },
+                &mut bytes,
+            )
+            .map_err(|_| ())?;
+        if let Some(backend) = &mut self.backend {
+            backend
+                .write(bytes.get(..count).ok_or(())?)
+                .map_err(|_| ())?;
+        }
+        Ok(())
+    }
     pub fn resize(
         &mut self,
         cols: u16,

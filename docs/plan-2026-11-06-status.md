@@ -45,7 +45,8 @@ in `crates/v7-text/tests/golden/` and `approved_paragraph_goldens` checks them.
 3. Latency: app submission is now below 17 ms on both VMs. Win10 DWM/WARP
    compositor completion is about 21 ms; physical visibility remains unverified.
    See [the latency investigation](latency-2026-11-06.md).
-4. Mouse input and selection are not wired (the bidi inverse map is ready).
+4. Mouse input, logical selection, clipboard shortcuts and wheel routing are wired;
+   see the mouse outcome below for desktop coverage and ConPTY translation limits.
 5. Shaping of non-fast-path rows still allocates inside cosmic-text (about 75 per
    new row).
 6. The Inspector (roadmap step 6), the Scraper (7) and the minimal Hook (8) are not
@@ -126,3 +127,64 @@ and individual cosmic-text internal caches are not independently tagged.
 `cargo xtask vm-render` passes on both guests: WARP baseline images, bidi style,
 ADR 0007 UDHR/mixed/prompt/wrap joining, and CJK/emoji foreground coverage. All
 VM work held the shared lock; no guest-agent outage or reboot occurred.
+
+
+## Mouse and clipboard outcome
+
+The Surface now receives captured Win32 pointer events, maps padded physical
+pixels through the rendered row's visual-to-logical cell map, and uses Ghostty's
+public mouse encoder. X10, normal, button-event and any-event tracking, legacy,
+UTF-8, SGR and urxvt cell encodings and focus events need no Ghostty patches.
+Shift bypasses application reporting. Selection highlights logical ranges at each
+cell's visual position, including non-contiguous highlights on mixed bidi rows.
+
+Click-drag selects cells, double-click selects Unicode alphanumeric/underscore
+words, and triple-click selects the visible soft-wrap chain. Copy follows logical
+order, joins soft wraps, preserves hard CRLF breaks and trims trailing blanks.
+[ADR 0008](adr/0008-alpha-selection.md) records the conservative clearing rule,
+clipboard caps, keybindings and drag boundary policy. The selection highlight
+candidate is `crates/v7-text/tests/golden-candidates/bidi-selection.png` with its
+provenance; its generator remains ignored. Approved images are unchanged.
+
+Ctrl+Shift+C, Ctrl+C with selection and right click copy through Windows 7
+CF_UNICODETEXT. Ctrl+Shift+V and right click without selection reuse the existing
+bounded sanitized/bracketed paste encoder. Primary-screen wheel input scrolls the
+Ghostty viewport three rows per notch; output and forwarded keyboard input return
+to bottom. Reporting sends wheel events to the app; alternate-screen mode 1007
+uses Ghostty's key encoder for arrow keys. Hover without reporting or dragging
+continues to produce zero frames, builds and uploads.
+
+Desktop acceptance uses an interactive Sal scheduled task on both guests. It
+adds a known ASCII/Arabic replay, drag-copy checks and wheel history round trips.
+On Win10 a native fixture receives paste through ConPTY; a
+bounded opt-in `--diag-input` trace records exact submitted VT bytes. Diagnostic
+`--diag-vt PATH` replays mode requests on Surface damage (only with `--diag-file`)
+because this guest's ConPTY consumes the fixture's output mode requests. The
+fixture's initial ReadFile sees paste text after ConPTY removes bracket framing;
+VT encoding is checked separately at the pipe boundary. This distinguishes the
+Surface's output from ConPTY's console-input translation.
+
+The Win10 guest did **not** deliver either SGR or legacy mouse reports as native
+console mouse records in this fixture. The desktop check prints this as a LIMIT,
+and verifies exact encoded bytes at the ConPTY input boundary instead. Thus VT
+mouse reporting is tested through submission, not proved end-to-end in a native
+console app on this guest. All requested mouse formats and focus encoding exist
+in the pinned C API; no Ghostty source was modified. Windows-specific Win32 input
+mode 9001 is not exposed by this pinned VT implementation and is not implemented
+here. Future Backend work may need to handle that transport for native apps.
+
+Final validation: `cargo xtask lint` and `cargo test --workspace` pass, including
+all approved text images and the new hit-test/encoder/viewport/selection tests.
+`cargo xtask vm-render` passes on both guests. `cargo xtask size` reports
+**3,274,752 bytes**; executable and both desktop helpers pass the Win7 import
+check. All VM commands held the shared lock; no guest-agent outage or reboot.
+
+Latest `vm-desktop`: **win7 25 PASS / 0 FAIL**, submission 8.632 ms; **win10
+28 PASS / 1 FAIL**, submission 9.556 ms, compositor completion 36.879 ms against
+the unchanged 35 ms limit. All eight additional Win10 checks pass, as do all four
+additional Win7 checks. The unresolved Win10 assertion is the existing compositor
+latency assertion; it also measured 37.490 ms and 36.879 ms on successive isolated
+runs. Earlier runs passed all original 21 assertions on each guest. Some Win7
+runs also exceeded the 17 ms submission bound (18.530 and 19.531 ms); the final
+Win7 run passes it. These results do not establish a clean final desktop gate on
+Win10. No threshold was raised and no timing assertion removed.

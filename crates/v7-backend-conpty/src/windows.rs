@@ -112,6 +112,7 @@ pub struct ConPty {
     reader: Handle,
     waiter: Handle,
     shared: Box<Shared>,
+    input_trace: Option<v7_platform_windows::Trace>,
 }
 impl ConPty {
     #[must_use]
@@ -122,6 +123,7 @@ impl ConPty {
     /// Returns a Win32 error or unavailable (50).
     pub fn start(command: &str, cols: u16, rows: u16, window: HWND) -> Result<Self, u32> {
         let api = Api::load().ok_or(50_u32)?;
+        let input_trace = v7_platform_windows::Trace::argument("--diag-input")?;
         let (input_read, input) = pipe()?;
         let (output, output_write) = pipe()?;
         let mut console = 0;
@@ -135,6 +137,7 @@ impl ConPty {
         let mut backend = Self {
             api,
             console,
+            input_trace,
             input,
             child: Handle::default(),
             reader: Handle::default(),
@@ -194,6 +197,9 @@ impl ConPty {
     /// # Errors
     /// Returns a Win32 error for a broken input channel.
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), u32> {
+        if let Some(trace) = &mut self.input_trace {
+            trace.record(bytes)?;
+        }
         if !bytes.is_empty() {
             v7_platform_windows::desktop::trace_mark(1);
         }

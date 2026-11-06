@@ -277,9 +277,19 @@ impl Presentation {
             mouse.selection.clear();
         }
         if let Some(event) = window.mouse {
+            let bounds = self.geometry.grid_rect();
+            let captured = event.pressed || event.action == 1;
             let point = v7_core::PhysicalPoint {
-                x: v7_core::PhysicalPx(event.x),
-                y: v7_core::PhysicalPx(event.y),
+                x: v7_core::PhysicalPx(if captured {
+                    event.x.clamp(bounds.left.0, bounds.right.0 - 1)
+                } else {
+                    event.x
+                }),
+                y: v7_core::PhysicalPx(if captured {
+                    event.y.clamp(bounds.top.0, bounds.bottom.0 - 1)
+                } else {
+                    event.y
+                }),
             };
             let cell = self.geometry.hit_test(point).and_then(|c| {
                 v7_core::logical_hit(

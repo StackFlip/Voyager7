@@ -134,13 +134,9 @@ impl Input {
                 }
             }
         } else if screen.alternate {
-            if terminal.mode(1007)
-                && let Some(backend) = &mut input.backend
-            {
+            if terminal.mode(1007) {
                 for _ in 0..ticks.unsigned_abs().min(32) * 3 {
-                    backend
-                        .write(if ticks > 0 { b"\x1b[A" } else { b"\x1b[B" })
-                        .map_err(|_| ())?;
+                    input.arrow(terminal, ticks > 0)?;
                 }
             }
         } else if ticks != 0 {

@@ -23,7 +23,7 @@ extern crate alloc;
 #[cfg(windows)]
 mod files;
 #[cfg(windows)]
-pub use files::{read_file, write_file};
+pub use files::{Trace, read_file, write_file};
 #[cfg(windows)]
 pub use heap::{allocation_bytes, allocation_count};
 #[cfg(windows)]

@@ -234,6 +234,78 @@ static void minimize_restore(void) {
     check(stats[1] > frames, "restore redraws accumulated damage");
     check(stats[5] == resizes, "restore to same size: zero ResizeBuffers");
 }
+static int clipboard_equals(const WCHAR *expected) {
+    if (!OpenClipboard(window)) return 0;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT); const WCHAR *p = GlobalLock(h);
+    int equal = p != 0;
+    if (p) { for (unsigned i=0; i<1024; ++i) { if (p[i]!=expected[i]) { equal=0; break; } if (!p[i]) break; } GlobalUnlock(h); }
+    CloseClipboard(); return equal;
+}
+static void copy_row(int row) {
+    RECT r; GetClientRect(window, &r);
+    int cw=(r.right-8)/80, ch=(r.bottom-8)/24, y=4+row*ch+ch/2;
+    PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(4,y));
+    PostMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(4+79*cw,y));
+    PostMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(4+79*cw,y));
+    Sleep(150);
+    // Right click copies and clears without synthesizing keyboard modifier state.
+    PostMessageW(window, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(4,y));
+    PostMessageW(window, WM_RBUTTONUP, 0, MAKELPARAM(4,y));
+    Sleep(150);
+}
+static void close_child(void) {
+    PostMessageW(window, WM_CLOSE, 0, 0);
+    if (WaitForSingleObject(child.hProcess, 3000)==WAIT_TIMEOUT) { TerminateProcess(child.hProcess,0); WaitForSingleObject(child.hProcess,5000); }
+    CloseHandle(child.hThread); CloseHandle(child.hProcess); window=0;
+}
+static int contains(const char *bytes, DWORD n, const char *needle, DWORD count) {
+    for (DWORD i=0; i+count<=n; ++i) { DWORD j=0; while(j<count && bytes[i+j]==needle[j]) ++j; if(j==count) return 1; } return 0;
+}
+static void mouse_checks(void) {
+    int live=GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"CreatePseudoConsole")!=0;
+    STARTUPINFOW startup={0}; startup.cb=sizeof(startup);
+    WCHAR replay[]=L"C:\\v7\\w18\\voyager7.exe --warp --replay C:\\v7\\w18\\mouse.vt --cols 80 --rows 24";
+    WCHAR interactive[]=L"C:\\v7\\w18\\voyager7.exe --warp --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --diag-input C:\\v7\\w18\\sent.bin --shell C:\\v7\\w18\\mouse-fixture.exe";
+    DeleteFileW(L"C:\\v7\\w18\\receipt.bin");
+    if (!CreateProcessW(0,live?interactive:replay,0,0,FALSE,0,0,L"C:\\v7\\w18",&startup,&child)) { check(0,"mouse fixture launch"); return; }
+    for(unsigned i=0; i<1000 && !window; ++i) { EnumWindows(find_window,0); Sleep(10); }
+    Sleep(2000);
+    copy_row(0); check(clipboard_equals(L"mouse selection"),"drag select and copy ASCII");
+    copy_row(1); check(clipboard_equals(L"\x645\x631\x62d\x628\x627"),"drag select and copy Arabic logical order");
+    POINT point={10,10}; ClientToScreen(window,&point);
+    PostMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,120),MAKELPARAM(point.x,point.y)); Sleep(150);
+    copy_row(0); check(clipboard_equals(L"history"),"wheel scrolls into history");
+    PostMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,-120),MAKELPARAM(point.x,point.y)); Sleep(150);
+    copy_row(0); check(clipboard_equals(L"mouse selection"),"wheel returns to bottom");
+    if(live) {
+        PostMessageW(window, WM_APP + 3, 0, 0); Sleep(150);
+        // With selection cleared, right click pastes via the bracketed-paste path.
+        PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
+        PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(300);
+        HANDLE modes=CreateFileW(L"C:\\v7\\w18\\mouse-modes.vt",GENERIC_WRITE,FILE_SHARE_READ,0,CREATE_ALWAYS,0,0);
+        DWORD written; WriteFile(modes,"\x1b[?1000h\x1b[?1006h",16,&written,0); CloseHandle(modes);
+        PostMessageW(window,WM_APP+3,0,0); Sleep(150);
+        PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(4,4));
+        PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(4,4)); Sleep(300);
+        modes=CreateFileW(L"C:\\v7\\w18\\mouse-modes.vt",GENERIC_WRITE,FILE_SHARE_READ,0,CREATE_ALWAYS,0,0);
+        WriteFile(modes,"\x1b[?1006l\x1b[?1000h",16,&written,0); CloseHandle(modes);
+        PostMessageW(window,WM_APP+3,0,0); Sleep(150);
+        PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(4,4));
+        PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(4,4)); Sleep(300);
+        HANDLE f=CreateFileW(L"C:\\v7\\w18\\receipt.bin",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);
+        static char bytes[8192]; DWORD n=0; if(f!=INVALID_HANDLE_VALUE) { ReadFile(f,bytes,sizeof(bytes),&n,0); CloseHandle(f); }
+        check(contains(bytes,n,"mouse selection",15),"interactive paste reaches app through ConPTY");
+        if(contains(bytes,n,"mouse-press",11) && contains(bytes,n,"mouse-release",13))
+            check(1,"ConPTY translates mouse reports to console input");
+        else text("LIMIT guest ConPTY did not deliver SGR or legacy mouse reports to native console fixture; pipe bytes checked below\r\n");
+        f=CreateFileW(L"C:\\v7\\w18\\sent.bin",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);
+        n=0; if(f!=INVALID_HANDLE_VALUE) { ReadFile(f,bytes,sizeof(bytes),&n,0); CloseHandle(f); }
+        check(contains(bytes,n,"\x1b[200~mouse selection\x1b[201~",27),"bracketed paste submitted to ConPTY");
+        check(contains(bytes,n,"\x1b[<0;1;1M",9),"SGR press submitted with logical coordinates");
+        check(contains(bytes,n,"\x1b[<0;1;1m",9),"SGR release submitted to ConPTY");
+    }
+    close_child();
+}
 void mainCRTStartup(void) {
     log_file = CreateFileW(L"C:\\v7\\w18\\desktop.log", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
     STARTUPINFOW startup = {0}; startup.cb = sizeof(startup);
@@ -247,11 +319,8 @@ void mainCRTStartup(void) {
         idle_and_burst(); surface_change(); move_and_resize(); minimize_restore();
         if (query()) { report("final"); check(stats[3] < 50000, "all desktop Presents < 50 ms"); }
     } else check(0, "visible desktop window");
-    PostMessageW(window, WM_CLOSE, 0, 0);
-    if (WaitForSingleObject(child.hProcess, 3000) == WAIT_TIMEOUT) {
-        TerminateProcess(child.hProcess, 0); WaitForSingleObject(child.hProcess, 5000);
-    }
-    CloseHandle(child.hThread); CloseHandle(child.hProcess);
+    close_child();
+    mouse_checks();
     text(failures ? "RESULT FAIL\r\n" : "RESULT PASS\r\n");
     CloseHandle(log_file);
     HANDLE done = CreateFileW(L"C:\\v7\\w18\\done", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);

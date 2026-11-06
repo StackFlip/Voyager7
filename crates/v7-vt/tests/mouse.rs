@@ -65,3 +65,76 @@ fn public_mouse_encoder_modes_and_formats() {
         }
     }
 }
+
+#[test]
+fn viewport_scrolls_history_and_returns_to_bottom() {
+    let mut terminal = Terminal::new(8, 2).unwrap();
+    terminal.write(b"one\r\ntwo\r\nthree");
+    let mut state = v7_vt::render::RenderState::new().unwrap();
+    terminal.scroll(Some(-1));
+    state.update(&mut terminal).unwrap();
+    assert_eq!(state.next_dirty_row().unwrap(), Some(0));
+    let mut text = [0; 256];
+    let (n, _, _) = state.cell(0, &mut text).unwrap();
+    assert_eq!(&text[..n], b"o");
+    state.clean().unwrap();
+    terminal.scroll(None);
+    state.update(&mut terminal).unwrap();
+    assert_eq!(state.next_dirty_row().unwrap(), Some(0));
+    let (n, _, _) = state.cell(0, &mut text).unwrap();
+    assert_eq!(&text[..n], b"t");
+}
+
+#[test]
+fn wheel_and_focus_public_encoders() {
+    let mut terminal = Terminal::new(80, 24).unwrap();
+    terminal.write(b"\x1b[?1000h\x1b[?1006h");
+    let mut encoder = Encoder::new().unwrap();
+    let mut bytes = [0; 128];
+    for (button, expected) in [(4, b"\x1b[<64;1;1M"), (5, b"\x1b[<65;1;1M")] {
+        let n = encoder
+            .encode(
+                &terminal,
+                Event {
+                    action: 0,
+                    button,
+                    column: 0,
+                    row: 0,
+                    mods: 0,
+                    pressed: false,
+                },
+                (80, 24),
+                &mut bytes,
+            )
+            .unwrap();
+        assert_eq!(&bytes[..n], expected);
+    }
+    for (focused, expected) in [(true, b"\x1b[I"), (false, b"\x1b[O")] {
+        let n = v7_vt::mouse::focus(focused, &mut bytes).unwrap();
+        assert_eq!(&bytes[..n], expected);
+    }
+}
+
+#[test]
+fn utf8_mouse_coordinates_above_single_byte_range() {
+    let mut terminal = Terminal::new(256, 24).unwrap();
+    terminal.write(b"\x1b[?1000h\x1b[?1005h");
+    let mut encoder = Encoder::new().unwrap();
+    let mut bytes = [0; 128];
+    let n = encoder
+        .encode(
+            &terminal,
+            Event {
+                action: 0,
+                button: 1,
+                mods: 0,
+                column: 223,
+                row: 2,
+                pressed: true,
+            },
+            (256, 24),
+            &mut bytes,
+        )
+        .unwrap();
+    assert_eq!(&bytes[..n], b"\x1b[M \xc4\x80#");
+}

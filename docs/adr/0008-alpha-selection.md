@@ -11,7 +11,9 @@ it. Pixel-only resizing preserves it. Tracking selections through reflow and
 history would require stable anchors plus content invalidation; clearing instead
 prevents copying text different from what the user selected. This deliberately
 also clears selection when output affects another row. Selection does not scroll
-automatically when a drag leaves the grid; release outside ends the drag.
+automatically when a drag leaves the grid. Captured motion and releases clamp
+to the nearest grid cell so application button releases are never lost outside
+the client area; release outside ends the drag.
 
 Hit testing uses the row's visual-to-logical map after subtracting the physical
 padding. Backgrounds are highlighted at each selected logical cell's visual
