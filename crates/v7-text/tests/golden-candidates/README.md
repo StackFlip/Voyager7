@@ -45,7 +45,19 @@ text and multi-cell ligatures remain outside this candidate's coverage.
 
 The owner viewed the bidi candidates natively at 100%: `bidi-english`, `bidi-mixed`
 and `bidi-bat` are approved and live in `tests/golden/`. `bidi-arabic` is not:
-letters do not join cleanly; joined baseline strokes dip to about 65% coverage
-mid-cell (x = 17, 149, 219, 353 on row 22), the pattern of two separately
-antialiased edges meeting inside a pixel and composited source-over.
+the owner found the joins unsatisfactory. The R1 research traced the reported
+mid-cell coverage dips to curves within single glyph masks, rather than shared
+antialiased edges. Separately, independent cluster anchoring split the two
+lam–alef glyphs, which share a shaped origin.
 `bidi-before` is a comparison image only and is never a golden.
+
+
+W17 candidates (ignored until owner approval): `bidi-arabic-hinted.png`,
+`bidi-arabic-unhinted.png`, and `bidi-ligature-border.png` (`│ علا مرحبا │`, hinted).
+Each has a provenance record. The new placement preserves lam–alef artwork as a
+unit, reserving its spare column on visual left and retaining all cell maps and
+border columns. Existing approved images were not regenerated. All older records
+now distinguish disabled layout hinting from enabled raster hinting.
+
+Generate: `cargo test -p v7-text --test arabic_cells -- --ignored`.
+Four-times nearest-neighbour inspection images are under `build/w17/`.

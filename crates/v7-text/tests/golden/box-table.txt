@@ -1,7 +1,7 @@
 Input UTF-8: "┌────┬────┐│    │    │├────┼────┤│    │    │└────┴────┘", row-major 11 columns
 Cell: 9x17 px; sprites bypass fonts
 FG: e6e6e6ff; BG: 14181eff
-Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; hinting disabled
+Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting enabled
 OS: linux
 Scale: 1.0 (dimensions already physical pixels); 96 DPI, pt = px * 0.75
 Alpha: straight RGBA8; blending: encoded sRGB source-over

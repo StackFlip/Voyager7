@@ -49,7 +49,7 @@ fn compare(name: &str, image: &Compositor, record: &str) -> bool {
         .unwrap()
         .write_image_data(image.rgba())
         .unwrap();
-    fs::write(directory.join(format!("{name}.txt")),format!("{record}\nBackend: CPU reference, v7-text + cosmic-text 0.19.0/swash; hinting disabled\nOS: {}\nScale: 1.0 (dimensions already physical pixels); 96 DPI, pt = px * 0.75\nAlpha: straight RGBA8; blending: encoded sRGB source-over\nFonts: tests/fonts/Latin.ttf, Noto Sans Regular 2.004, SHA256 ba6f0632d0e319de970737c1a381dc4bc53122cc6c3a83105686dbb8e1290c4f\n tests/fonts/Arabic.ttf, Noto Sans Arabic Regular 2.005, SHA256 c8f632f7f984d82b9a0ffa681efd1f7281921e1e2e74af28d8e616890ed7b993\nApproval: PENDING; never auto-copy into tests/golden\n",std::env::consts::OS)).unwrap();
+    fs::write(directory.join(format!("{name}.txt")),format!("{record}\nBackend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting enabled\nOS: {}\nScale: 1.0 (dimensions already physical pixels); 96 DPI, pt = px * 0.75\nAlpha: straight RGBA8; blending: encoded sRGB source-over\nFonts: tests/fonts/Latin.ttf, Noto Sans Regular 2.004, SHA256 ba6f0632d0e319de970737c1a381dc4bc53122cc6c3a83105686dbb8e1290c4f\n tests/fonts/Arabic.ttf, Noto Sans Arabic Regular 2.005, SHA256 c8f632f7f984d82b9a0ffa681efd1f7281921e1e2e74af28d8e616890ed7b993\nApproval: PENDING; never auto-copy into tests/golden\n",std::env::consts::OS)).unwrap();
     eprintln!(
         "Missing/different approved golden; review {}",
         candidate.display()

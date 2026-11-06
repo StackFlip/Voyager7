@@ -141,3 +141,115 @@ fn row_layout_allocation_counts() {
         }
     }
 }
+
+#[test]
+fn configured_simple_rows_allocate_nothing() {
+    let mut engine = Engine::new(
+        &[include_bytes!("fonts/CascadiaMono-Latin.ttf")],
+        Limits::default(),
+    )
+    .unwrap();
+    let attrs = Attrs::new().family(Family::Name("Cascadia Mono"));
+    let mut run = GlyphRun::new(256);
+    let text = "11/06/2026  12:34 PM    <DIR>          Voyager7 files.txt";
+    let before = count(|| engine.shape(text, &attrs, 20.48, &mut run));
+    engine.configure_simple_text(&attrs, 20.48);
+    assert!(engine.simple_text_eligible(text, &attrs, 20.48));
+    let after = count(|| engine.shape(text, &attrs, 20.48, &mut run));
+    println!("dir row allocations before={before}, after={after}");
+    assert_eq!(after, 0);
+    for text in ["لا", "AB بب C", "e\u{301}", "a\tbc"] {
+        assert!(!engine.simple_text_eligible(text, &attrs, 20.48));
+    }
+}
+
+#[test]
+fn simple_stream_and_corpus_measurements() {
+    use unicode_segmentation::UnicodeSegmentation;
+    use v7_text::bidi::{Cell as RowCell, RowLayout};
+    let mut engine = Engine::new(
+        &[include_bytes!("fonts/CascadiaMono-Latin.ttf")],
+        Limits::default(),
+    )
+    .unwrap();
+    let attrs = Attrs::new().family(Family::Name("Cascadia Mono"));
+    let mut run = GlyphRun::new(256);
+    let rows: Vec<_> = (0..1000)
+        .map(|i| format!("11/06/2026  12:34 PM    {i:10} file-{i:04}.txt"))
+        .collect();
+    engine.shape(&rows[0], &attrs, 20.48, &mut run);
+    let before = count(|| {
+        for text in &rows {
+            engine.shape(text, &attrs, 20.48, &mut run);
+        }
+    });
+    engine.configure_simple_text(&attrs, 20.48);
+    let after = count(|| {
+        for text in &rows {
+            engine.shape(text, &attrs, 20.48, &mut run);
+        }
+    });
+    println!("1000 unique dir rows: before={before}, after={after}");
+    assert_eq!(after, 0);
+    let cells: Vec<_> = rows[0]
+        .graphemes(true)
+        .map(|text| RowCell { text, width: 1 })
+        .collect();
+    let mut row = RowLayout::new(256, 2048, 256);
+    assert_eq!(
+        count(|| {
+            row.resolve(&cells, true);
+            row.shape(&mut engine, &attrs, 20.48, 12);
+        }),
+        0
+    );
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/expected");
+    let (mut eligible, mut total, mut nonempty, mut eligible_nonempty) = (0, 0, 0, 0);
+    for entry in std::fs::read_dir(root).unwrap() {
+        let data = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        for line in data.lines().filter(|s| s.starts_with("row ")) {
+            let text = corpus_row(line).unwrap();
+            let simple = engine.simple_text_eligible(&text, &attrs, 20.48);
+            total += 1;
+            eligible += u32::from(simple);
+            if !text.trim().is_empty() {
+                nonempty += 1;
+                eligible_nonempty += u32::from(simple);
+            }
+        }
+    }
+    println!(
+        "corpus final screen rows: {eligible}/{total} eligible; nonempty {eligible_nonempty}/{nonempty}"
+    );
+    assert!(eligible > 0);
+}
+
+fn corpus_row(line: &str) -> Option<String> {
+    let mut text = String::new();
+    for part in line.split(" [").skip(1) {
+        let Some((encoded, width)) = part.rsplit_once("]:") else {
+            continue;
+        };
+        if width.starts_with('2') || width.starts_with('3') {
+            continue;
+        }
+        if encoded.is_empty() {
+            text.push(' ');
+            continue;
+        }
+        let mut rest = encoded;
+        while !rest.is_empty() {
+            if let Some(escape) = rest.strip_prefix("\\u{") {
+                let end = escape.find('}')?;
+                let scalar = u32::from_str_radix(&escape[..end], 16).ok()?;
+                text.push(char::from_u32(scalar)?);
+                rest = &escape[end + 1..];
+            } else {
+                let c = rest.chars().next()?;
+                text.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    Some(text)
+}

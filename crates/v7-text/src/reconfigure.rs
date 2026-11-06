@@ -3,6 +3,7 @@ use alloc::sync::Arc;
 impl Engine {
     /// Bind generic monospace requests to the configured primary family.
     pub fn set_monospace_family(&mut self, family: &str) {
+        self.simple = None;
         self.fonts.db_mut().set_monospace_family(family);
     }
 
@@ -44,6 +45,8 @@ impl Engine {
             limits,
             font_bytes: bytes,
             cluster_families: alloc::vec::Vec::new(),
+            raster_hinting: crate::RasterHinting::default(),
+            simple: None,
         };
         Ok(engine)
     }
@@ -77,6 +80,7 @@ impl Engine {
         );
         let (locale, db) = old.into_locale_and_db();
         self.fonts = cosmic_text::FontSystem::new_with_locale_and_db(locale, db);
+        self.simple = None;
         self.font_bytes += bytes;
         Ok(())
     }
@@ -84,6 +88,7 @@ impl Engine {
     /// # Errors
     /// Returns a cap error when more than 4096 distinct clusters are configured.
     pub fn set_cluster_family(&mut self, cluster: &str, family: &str) -> Result<(), FontError> {
+        self.simple = None;
         if cluster.len() > self.limits.text_bytes as usize || family.len() > 1024 {
             return Err(FontError::ByteLimit);
         }
@@ -96,5 +101,16 @@ impl Engine {
         }
         self.cluster_families.push((cluster.into(), family.into()));
         Ok(())
+    }
+}
+
+impl Engine {
+    /// Set the raster policy. Existing glyph handles use this policy too.
+    pub const fn set_raster_hinting(&mut self, hinting: crate::RasterHinting) {
+        self.raster_hinting = hinting;
+    }
+    #[must_use]
+    pub const fn raster_hinting(&self) -> crate::RasterHinting {
+        self.raster_hinting
     }
 }

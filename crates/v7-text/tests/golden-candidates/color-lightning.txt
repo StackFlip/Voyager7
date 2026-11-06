@@ -3,7 +3,7 @@ Cell: 32x32 px; text: 19.2 px (14.4 pt), baseline 24px
 Font explicitly pinned for all three requests (not a fallback-policy test): tests/golden-fixtures/CosmicTestEmoji.ttf, Noto Color Emoji subset Version 2.047;GOOG;noto-emoji:20240827:6c211821b8442ab3683a502f9a79b2034293fced, SHA256 84a3852735e80ed0bb1b0730a324c883f4afa205b852dfbc35034bc8af659646
 Text selector requests are reported separately; this color-only fixture cannot prove text-font fallback.
 FG: ff00ffff (color artwork must not be tinted); BG: 14181eff
-Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; hinting disabled
+Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting enabled
 OS: linux
 Scale: 1.0 (dimensions already physical pixels); 96 DPI, pt = px * 0.75
 Alpha: straight RGBA8; blending: encoded sRGB source-over

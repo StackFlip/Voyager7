@@ -214,7 +214,16 @@ impl RowLayout {
         assert!(cell_width_px > 0);
         assert!(self.text.starts_with('\u{200e}'));
         assert!(self.text.len() <= self.bytes_limit as usize);
-        engine.shape(&self.text, attrs, size_px, &mut self.shaped);
+        let plain = self.text.get(3..).unwrap_or("");
+        if engine.simple_text_eligible(plain, attrs, size_px) {
+            engine.shape(plain, attrs, size_px, &mut self.shaped);
+            for glyph in &mut self.shaped.glyphs {
+                glyph.0.start += 3;
+                glyph.0.end += 3;
+            }
+        } else {
+            engine.shape(&self.text, attrs, size_px, &mut self.shaped);
+        }
         self.glyphs.clear();
         for source in self.shaped.glyphs() {
             let cluster = source.cluster();
@@ -229,29 +238,32 @@ impl RowLayout {
             else {
                 continue;
             };
-            let visual = self
+            let (start, end, origin, extent) = glyph_group(self.shaped.glyphs(), source);
+            let mut visual = u16::MAX;
+            let mut right = 0;
+            for covered in self
                 .entries
                 .iter()
-                .filter(|e| e.byte >= entry.byte && e.byte < cluster.end as usize)
-                .map(|e| {
-                    assert!(usize::from(e.column) < self.logical_to_visual.len());
-                    self.logical_to_visual
-                        .get(usize::from(e.column))
-                        .copied()
-                        .unwrap_or(e.column)
-                })
-                .min()
-                .unwrap_or(entry.column);
-            let origin = self
-                .shaped
-                .glyphs()
-                .iter()
-                .filter(|g| g.cluster().start == cluster.start)
-                .map(Glyph::x)
-                .min_by(f32::total_cmp)
-                .unwrap_or(source.x());
+                .filter(|e| e.byte >= start && e.byte < end)
+            {
+                let column = self
+                    .logical_to_visual
+                    .get(usize::from(covered.column))
+                    .copied()
+                    .unwrap_or(covered.column);
+                visual = visual.min(column);
+                right = right.max(column + u16::from(covered.width));
+            }
+            assert!(visual < right);
+            // RTL ligatures join on their right edge. Reserve unused columns on
+            // the left without changing any cursor/selection map or later anchor.
+            let spare = if source.direction() == Direction::RightToLeft {
+                (f32::from(right - visual) * f32::from(cell_width_px) - extent).max(0.0)
+            } else {
+                0.0
+            };
             let mut glyph = source.clone();
-            glyph.0.x -= origin;
+            glyph.0.x += spare - origin;
             assert!(self.glyphs.len() < self.glyphs_limit as usize);
             self.glyphs.push(AnchoredGlyph {
                 glyph,
@@ -304,4 +316,34 @@ fn ordered_level(entries: &[Entry], order: &[usize], index: usize) -> u8 {
     let entry_index = order.get(index).copied().unwrap_or(usize::MAX);
     assert!(entry_index < entries.len());
     entries.get(entry_index).map_or(0, |e| e.level.number())
+}
+
+// Shaped advances, rather than bitmap overhangs, define the connected artwork.
+// Touching ordinary cell advances do not group; overlapping advances and shared
+// origins do. Expand to a fixed point to include every glyph of each cluster.
+fn glyph_group(glyphs: &[Glyph], source: &Glyph) -> (usize, usize, f32, f32) {
+    let mut start = source.0.start;
+    let mut end = source.0.end;
+    let mut left = source.x();
+    let mut right = source.x() + source.advance();
+    for _ in 0..glyphs.len() {
+        let previous = (start, end);
+        for glyph in glyphs {
+            if glyph.direction() != source.direction() {
+                continue;
+            }
+            let overlaps = glyph.x() < right - 0.001 && glyph.x() + glyph.advance() > left + 0.001;
+            let same_cluster = glyph.0.start < end && glyph.0.end > start;
+            if same_cluster || overlaps || (glyph.x() - left).abs() < 0.001 {
+                start = start.min(glyph.0.start);
+                end = end.max(glyph.0.end);
+                left = left.min(glyph.x());
+                right = right.max(glyph.x() + glyph.advance());
+            }
+        }
+        if previous == (start, end) {
+            break;
+        }
+    }
+    (start, end, left, right - left)
 }

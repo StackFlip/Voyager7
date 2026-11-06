@@ -34,3 +34,30 @@ fn latin_coverage_placement_determinism_and_empty_space() {
     assert!(bitmap.data().is_empty());
     assert_eq!(bitmap.width() * bitmap.height(), 0);
 }
+
+#[test]
+fn raster_hinting_switch_is_keyed_even_for_existing_glyphs() {
+    use v7_text::RasterHinting;
+    let mut engine = Engine::new(
+        &[include_bytes!("fonts/CascadiaMono.ttf")],
+        Limits::default(),
+    )
+    .unwrap();
+    let mut run = GlyphRun::new(16);
+    let mut bitmap = Bitmap::new(4096);
+    engine.shape(
+        "م",
+        &Attrs::new().family(v7_text::Family::Name("Cascadia Mono")),
+        20.48,
+        &mut run,
+    );
+    assert_eq!(engine.raster_hinting(), RasterHinting::Enabled);
+    engine.rasterize(&run.glyphs()[0], 20.48, &mut bitmap);
+    let hinted = bitmap.data().to_vec();
+    engine.set_raster_hinting(RasterHinting::Disabled);
+    engine.rasterize(&run.glyphs()[0], 20.48, &mut bitmap);
+    assert_ne!(bitmap.data(), hinted);
+    engine.set_raster_hinting(RasterHinting::Enabled);
+    engine.rasterize(&run.glyphs()[0], 20.48, &mut bitmap);
+    assert_eq!(bitmap.data(), hinted);
+}

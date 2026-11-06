@@ -71,19 +71,26 @@ fn joining_and_cluster_placement() {
 #[ignore = "CPU golden candidates require owner approval"]
 fn owner_line_candidates() {
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
-    for (name, text, before) in [
+    for (name, text, hinting) in [
         (
-            "bidi-english",
-            "Whereas disregard and contempt for human rights have resulted",
-            false,
+            "bidi-arabic-hinted",
+            ARABIC,
+            v7_text::RasterHinting::Enabled,
         ),
-        ("bidi-arabic", ARABIC, false),
-        ("bidi-mixed", "File: مرحبا.txt", false),
-        ("bidi-bat", "│ 1 │ هذا ملف تجريبي │", false),
-        ("bidi-before", ARABIC, true),
+        (
+            "bidi-arabic-unhinted",
+            ARABIC,
+            v7_text::RasterHinting::Disabled,
+        ),
+        (
+            "bidi-ligature-border",
+            "│ علا مرحبا │",
+            v7_text::RasterHinting::Enabled,
+        ),
     ] {
-        let image = render(&mut engine, text, before);
-        write_candidate(name, text, before, &image);
+        engine.set_raster_hinting(hinting);
+        let image = render(&mut engine, text, false);
+        write_candidate(name, text, false, &image, hinting);
     }
 }
 
@@ -188,7 +195,13 @@ fn isolated(engine: &mut Engine, image: &mut Compositor, text: &str, y: i32) {
     }
 }
 
-fn write_candidate(name: &str, text: &str, before: bool, image: &Compositor) {
+fn write_candidate(
+    name: &str,
+    text: &str,
+    before: bool,
+    image: &Compositor,
+    hinting: v7_text::RasterHinting,
+) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden-candidates");
     fs::create_dir_all(&root).unwrap();
     let file = fs::File::create(root.join(format!("{name}.png"))).unwrap();
@@ -205,5 +218,61 @@ fn write_candidate(name: &str, text: &str, before: bool, image: &Compositor) {
         write!(hex, "{b:02x}").unwrap();
     }
     fs::write(root.join(format!("{name}.txt")), format!(
-        "Approval: PENDING; CPU candidate only; test stays ignored until owner approval.\nInput UTF-8: {text}\nInput hex: {hex}\nFont: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.\nFont SHA256: {FONT_HASH}\nSource SHA256: 06520d032ec274fa5040b22c6f4a1d829081b24ba40b2da56dae89bf10c7b481\nSize: 20.48 px (15.36 pt); 12x32 px cells; baseline 24px; image 960x{}.\nScale: 1.0; 96 DPI; all coordinates physical pixels.\nBackend: CPU reference, v7-text + cosmic-text 0.19.0/swash; hinting disabled; box borders use cell sprites.\nOS: Linux x86_64.\nFG: e6e6e6ff; BG: 14181eff; straight RGBA8; encoded-sRGB source-over.\nStrict LTR before: {before}; before shapes isolated graphemes in logical columns, with label on first row.\nAfter: UAX #9 at LTR base; whole-cell L2 reorder; shape logical runs with joining; cluster anchored to leftmost covered visual cell, preserving internal offsets.\nRegenerate: cargo test -p v7-text --test arabic_cells -- --ignored\n", image.height())).unwrap();
+        "Approval: PENDING; CPU candidate only; test stays ignored until owner approval.\nInput UTF-8: {text}\nInput hex: {hex}\nFont: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.\nFont SHA256: {FONT_HASH}\nSource SHA256: 06520d032ec274fa5040b22c6f4a1d829081b24ba40b2da56dae89bf10c7b481\nSize: 20.48 px (15.36 pt); 12x32 px cells; baseline 24px; image 960x{}.\nScale: 1.0; 96 DPI; all coordinates physical pixels.\nBackend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting {hinting:?}; box borders use cell sprites.\nOS: Linux x86_64.\nFG: e6e6e6ff; BG: 14181eff; straight RGBA8; encoded-sRGB source-over.\nStrict LTR before: {before}; before shapes isolated graphemes in logical columns, with label on first row.\nAfter: UAX #9 at LTR base; whole-cell L2 reorder; shape logical runs with joining; overlapping shaped clusters placed as a group; spare RTL columns on visual left; cell maps unchanged.\nRegenerate: cargo test -p v7-text --test arabic_cells -- --ignored\n", image.height())).unwrap();
+}
+
+#[test]
+fn lam_alef_group_preserves_offsets_columns_and_maps() {
+    let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
+    for text in ["لا", "علا", "الاعتراف", "│ لا │", "│ علا مرحبا │"]
+    {
+        let cells = logical_cells(text);
+        let mut row = RowLayout::new(80, 1024, 256);
+        row.resolve(&cells, true);
+        let maps = (
+            row.logical_to_visual().to_vec(),
+            row.visual_to_logical().to_vec(),
+        );
+        row.shape(&mut engine, &attrs(), GRID.size_px, GRID.cell_width);
+        let lam = cells
+            .windows(2)
+            .position(|p| p[0].text == "ل" && p[1].text == "ا")
+            .unwrap();
+        let halves: Vec<_> = row
+            .glyphs()
+            .iter()
+            .filter(|g| {
+                usize::from(g.logical_column) == lam || usize::from(g.logical_column) == lam + 1
+            })
+            .collect();
+        assert_eq!(halves.len(), 2);
+        let origins: Vec<_> = halves
+            .iter()
+            .map(|g| f32::from(g.visual_column) * 12.0 + g.glyph.x())
+            .collect();
+        assert!(
+            (origins[0] - origins[1]).abs() < 0.001,
+            "{text}: {origins:?}"
+        );
+        // The artwork occupies the right cell; the spare cell is visual left.
+        assert!((origins[0] - f32::from(maps.0[lam]) * 12.0).abs() < 0.001);
+        assert_eq!(row.logical_to_visual(), maps.0);
+        assert_eq!(row.visual_to_logical(), maps.1);
+        for glyph in row.glyphs() {
+            if cells[usize::from(glyph.logical_column)].text == "│" {
+                assert_eq!(glyph.visual_column, glyph.logical_column);
+                assert!(glyph.glyph.x().abs() < 0.001);
+            }
+        }
+        if text.contains("علا") {
+            let image = render(&mut engine, text, false);
+            let boundary = usize::from(maps.0[lam]) * 12 + 12;
+            assert!(
+                (0..32)
+                    .any(|y| (boundary - 1..=boundary)
+                        .all(|x| image.rgba()[(y * 960 + x) * 4] > 100)),
+                "ain must join lam"
+            );
+        }
+    }
 }

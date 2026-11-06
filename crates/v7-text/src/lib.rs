@@ -20,6 +20,7 @@ pub mod compose;
 pub mod discovery;
 pub mod metrics;
 mod reconfigure;
+mod simple;
 pub mod sprite;
 pub use bitmap::{Bitmap, BitmapFormat};
 
@@ -134,6 +135,14 @@ impl GlyphRun {
     }
 }
 
+/// Raster policy, independent of disabled layout hinting.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RasterHinting {
+    #[default]
+    Enabled,
+    Disabled,
+}
+
 /// Text Engine with no font discovery. Font bytes are copied only at construction.
 #[derive(Debug)]
 pub struct Engine {
@@ -143,6 +152,8 @@ pub struct Engine {
     limits: Limits,
     font_bytes: usize,
     cluster_families: Vec<(String, String)>,
+    raster_hinting: RasterHinting,
+    simple: Option<simple::SimpleText>,
 }
 
 impl Engine {
@@ -169,6 +180,8 @@ impl Engine {
             limits,
             font_bytes: fonts_bytes,
             cluster_families: Vec::new(),
+            raster_hinting: RasterHinting::default(),
+            simple: None,
         })
     }
 
@@ -187,6 +200,9 @@ impl Engine {
         assert!(size_px <= f32::from(self.limits.size_px));
         out.glyphs.clear();
         out.missing.clear();
+        if self.shape_simple(text, attrs, size_px, out) {
+            return;
+        }
         self.buffer
             .set_metrics(Metrics::new(size_px, size_px * 1.25));
         self.buffer.set_rich_text(

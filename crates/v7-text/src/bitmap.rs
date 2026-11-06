@@ -76,13 +76,18 @@ impl Engine {
         assert!(size_px > 0.0);
         assert!(size_px <= f32::from(self.limits.size_px));
         assert!(self.fonts.db().face(glyph.font_id()).is_some());
+        let mut flags = glyph.0.cache_key_flags;
+        flags.set(
+            cosmic_text::CacheKeyFlags::DISABLE_HINTING,
+            self.raster_hinting == crate::RasterHinting::Disabled,
+        );
         let (key, _, _) = CacheKey::new(
             glyph.font_id(),
             glyph.glyph_id(),
             size_px,
             (0.0, 0.0),
             glyph.0.font_weight,
-            glyph.0.cache_key_flags,
+            flags,
         );
         let evict = !self.cache.image_cache.contains_key(&key)
             && self.cache.image_cache.len() >= self.limits.raster_entries as usize;

@@ -1,7 +1,7 @@
 Input: 24 cells; U+E0B0 at col 8, U+E0B2 at col 16; other cells U+2588; labels Hello at x4, ABC at x90, xyz at x162
 Cell: 9x17 px; size: 10.2 px (7.65 pt); text Noto Sans 10.2px (7.65pt), baseline 12px
 Colors: green 238250ff, blue 1e2d5aff, gold dc9628ff
-Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; hinting disabled
+Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting enabled
 OS: linux
 Scale: 1.0 (dimensions already physical pixels); 96 DPI, pt = px * 0.75
 Alpha: straight RGBA8; blending: encoded sRGB source-over

@@ -76,3 +76,19 @@ static Regular + Bold pair (575,912 + 581,704 = 1,157,616 bytes). The ignored
 `cascadia_variable` integration probe verifies that cosmic-text/swash produces
 different regular and bold rasters from that one variable font; run it after
 `cargo xtask sidecar`. The weight axis covers 200 through 700.
+
+
+## W17 Latin fast-path fixtures
+
+The original golden subsets omit most ASCII and all Latin-1; they remain unchanged.
+`CascadiaMono-Latin.ttf` and `NotoSans-Latin.ttf` add U+0020 through U+00FF from
+the same static source fonts recorded above, with all layout features retained.
+These use the existing SIL OFL licenses and original family names for testing.
+Generated using FontTools 4.63.0 via `subset.Options()` with
+`layout_features=['*']`, `Subsetter.populate(unicodes=range(32,256))`, then
+`subset.load_font`, `subsetter.subset(font)`, and `subset.save_font`.
+
+| File | Bytes | SHA256 |
+|---|---:|---|
+| CascadiaMono-Latin.ttf | 32,644 | 9bf590fd65a3ddc9415187a0815d1273f9ccf7b8d58e39cbeb535aa33ce83f37 |
+| NotoSans-Latin.ttf | 49,904 | b5d03ec1ebb187ba365d76e4746507a5ff52c404fb5d6e78f8a4375f964785c8 |
