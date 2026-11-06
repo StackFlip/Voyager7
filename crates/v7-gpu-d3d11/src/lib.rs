@@ -1,0 +1,23 @@
+//! Fixed-cap D3D11 Renderer. Frame construction and uploads happen at configuration.
+//! Painting submits immutable instances without any CPU allocation.
+#![no_std]
+extern crate alloc;
+#[cfg(windows)]
+mod abi;
+#[cfg(windows)]
+mod renderer;
+#[cfg(windows)]
+pub use renderer::Renderer;
+
+/// One instanced quad: NDC edges, normalized atlas edges, premultiplied color.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Instance {
+    pub rect: [f32; 4],
+    pub uv: [f32; 4],
+    pub color: [f32; 4],
+}
+/// Maximum background plus glyph quads for the skeleton's bounded grid.
+pub const INSTANCE_CAP: usize = 32768;
+/// R8 mask atlas; texel (0,0) is solid white for backgrounds.
+pub const ATLAS_SIZE: u32 = 2048;
