@@ -55,6 +55,44 @@ pub enum Base {
     Rtl,
 }
 
+/// User override for paragraph base selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BaseSetting {
+    #[default]
+    Auto,
+    Ltr,
+    Rtl,
+}
+
+/// Select a base from the visible soft-wrap chain. Alternate-screen coordinates
+/// belong to the application and always retain an LTR base.
+#[must_use]
+pub fn paragraph_base(
+    rows: impl Iterator<Item = Classes>,
+    alternate: bool,
+    setting: BaseSetting,
+) -> Base {
+    if alternate {
+        return Base::Ltr;
+    }
+    match setting {
+        BaseSetting::Ltr => Base::Ltr,
+        BaseSetting::Rtl => Base::Rtl,
+        BaseSetting::Auto => {
+            let mut classes = Classes::default();
+            for row in rows {
+                classes.rtl |= row.rtl;
+                classes.ltr |= row.ltr;
+            }
+            if classes.rtl && !classes.ltr {
+                Base::Rtl
+            } else {
+                Base::Ltr
+            }
+        }
+    }
+}
+
 /// Display ordering, independent of shaping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {

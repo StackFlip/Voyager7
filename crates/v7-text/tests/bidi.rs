@@ -217,3 +217,59 @@ fn borders_are_strong_l_and_keep_columns_at_ltr_base() {
     }
     assert!(!v7_text::bidi::classify("123 .").ltr);
 }
+
+#[test]
+fn paragraph_policy() {
+    use v7_text::bidi::{Base, BaseSetting, classify, paragraph_base};
+    for (text, expected) in [
+        ("المادة 1", Base::Rtl),
+        ("مرحبا.", Base::Rtl),
+        ("1. كلُّ شخص", Base::Rtl),
+        ("│ 1 │ هذا ملف تجريبي │", Base::Ltr),
+        ("│ علا مرحبا │", Base::Ltr),
+        ("مرحبا.txt", Base::Ltr),
+        ("مرحبا.txt  foo.c", Base::Ltr),
+        ("مرحبا  اهلا  كتاب", Base::Rtl),
+        ("-rw مرحبا", Base::Ltr),
+        ("<DIR> مرحبا", Base::Ltr),
+        ("modified: مرحبا", Base::Ltr),
+        ("sal@host:~$ مرحبا", Base::Ltr),
+        ("PS C:\u{005c}> مرحبا", Base::Ltr),
+        ("$ مرحبا", Base::Rtl),
+        ("File: مرحبا.txt", Base::Ltr),
+        ("هذا نظام Linux جيد.", Base::Ltr),
+        ("| مرحبا | 12 |", Base::Rtl),
+        ("123 .", Base::Ltr),
+    ] {
+        let classes = classify(text);
+        assert_eq!(
+            paragraph_base([classes].into_iter(), false, BaseSetting::Auto),
+            expected,
+            "{text}"
+        );
+        assert_eq!(
+            paragraph_base([classes].into_iter(), true, BaseSetting::Rtl),
+            Base::Ltr
+        );
+        assert_eq!(
+            paragraph_base([classes].into_iter(), false, BaseSetting::Ltr),
+            Base::Ltr
+        );
+        assert_eq!(
+            paragraph_base(
+                [classes, classify("a")].into_iter(),
+                false,
+                BaseSetting::Auto
+            ),
+            Base::Ltr
+        );
+    }
+    assert_eq!(
+        paragraph_base(
+            [classify("مرحبا"), classify("123")].into_iter(),
+            false,
+            BaseSetting::Auto
+        ),
+        Base::Rtl
+    );
+}
