@@ -12,5 +12,7 @@ for t in $targets; do
   case "$t" in
     *-windows*) test -s "$root/build/out/$t/lib/ghostty-vt-static.lib" ;;
   esac
-  python3 "$root/scripts/check-win7-imports.py" "$root/build/out/$t/bin/ghostty-vt.dll"
+  case "$t" in
+    *-windows*) python3 "$root/scripts/check-win7-imports.py" "$root/build/out/$t/bin/ghostty-vt.dll" ;;
+  esac
 done
