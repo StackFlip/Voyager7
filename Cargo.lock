@@ -410,6 +410,8 @@ version = "0.0.0"
 dependencies = [
  "cosmic-text",
  "png",
+ "ttf-parser",
+ "unicode-segmentation",
 ]
 
 [[package]]

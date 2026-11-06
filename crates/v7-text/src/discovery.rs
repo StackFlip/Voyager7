@@ -1,0 +1,244 @@
+//! Bounded, portable font index and cluster fallback policy. Coverage is only a filter.
+use alloc::{format, string::String, vec::Vec};
+use core::fmt::Write;
+/// Maximum indexed faces, including collections (well above a stock installation).
+pub const FACE_CAP: usize = 4096;
+/// Cache version changes when the metadata or policy changes.
+const VERSION: &str = "V7F3";
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Face {
+    pub family: String,
+    pub path: String,
+    pub index: u32,
+    pub style: u16,
+    /// OS/2 Unicode range bits (first 128 bits); zero means unknown.
+    pub coverage: [u64; 4],
+    pub sidecar: bool,
+}
+impl Face {
+    #[must_use]
+    pub fn may_cover(&self, text: &str) -> bool {
+        if self.coverage == [0; 4] {
+            return true;
+        }
+        text.chars().filter(|c| !ignorable(*c)).all(|c| {
+            let bit = match c as u32 {
+                0..=0x7f => 0,
+                0x80..=0xff => 1,
+                0x300..=0x36f => 6,
+                0x370..=0x3ff => 7,
+                0x600..=0x6ff => 13,
+                0x4e00..=0x9fff => 59,
+                0xac00..=0xd7af => 56,
+                0x10000..=0x0010_ffff => 57,
+                _ => return true,
+            };
+            self.coverage
+                .get(bit / 64)
+                .is_some_and(|word| word & (1 << (bit % 64)) != 0)
+        })
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Index {
+    pub signature: u64,
+    pub faces: Vec<Face>,
+}
+impl Index {
+    #[must_use]
+    pub fn serialize(&self) -> Vec<u8> {
+        let mut text = format!("{VERSION}\t{}\n", self.signature);
+        for face in &self.faces {
+            let _ = writeln!(
+                text,
+                "{}\t{}\t{}\t{}\t{}\t{:x}\t{:x}\t{:x}\t{:x}",
+                face.family,
+                face.path,
+                face.index,
+                face.style,
+                u8::from(face.sidecar),
+                face.coverage[0],
+                face.coverage[1],
+                face.coverage[2],
+                face.coverage[3]
+            );
+        }
+        text.into_bytes()
+    }
+    #[must_use]
+    pub fn parse(bytes: &[u8], signature: u64) -> Option<Self> {
+        if bytes.len() > 4 * 1024 * 1024 || !bytes.ends_with(b"\n") {
+            return None;
+        }
+        let mut lines = core::str::from_utf8(bytes).ok()?.lines();
+        if lines.next()? != format!("{VERSION}\t{signature}") {
+            return None;
+        }
+        let mut faces = Vec::new();
+        for line in lines.take(FACE_CAP + 1) {
+            if faces.len() == FACE_CAP {
+                return None;
+            }
+            let mut fields = line.split('\t');
+            let family = fields.next()?.into();
+            let path = fields.next()?.into();
+            let index = fields.next()?.parse().ok()?;
+            let style = fields.next()?.parse().ok()?;
+            let sidecar = match fields.next()? {
+                "0" => false,
+                "1" => true,
+                _ => return None,
+            };
+            let mut coverage = [0; 4];
+            for word in &mut coverage {
+                *word = u64::from_str_radix(fields.next()?, 16).ok()?;
+            }
+            if fields.next().is_some() {
+                return None;
+            }
+            faces.push(Face {
+                family,
+                path,
+                index,
+                style,
+                coverage,
+                sidecar,
+            });
+        }
+        Some(Self { signature, faces })
+    }
+}
+#[must_use]
+pub fn platform_families(cluster: &str) -> &'static [&'static str] {
+    if cluster
+        .chars()
+        .any(|c| matches!(c as u32, 0x2e80..=0xd7ff | 0xf900..=0xfaff))
+    {
+        &["Microsoft YaHei", "SimSun", "MS Gothic", "Malgun Gothic"]
+    } else if cluster
+        .chars()
+        .any(|c| matches!(c as u32, 0x600..=0x8ff | 0xfb50..=0xfeff))
+    {
+        &["Segoe UI", "Tahoma"]
+    } else {
+        &["Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI"]
+    }
+}
+/// Candidate indices in policy order; sidecars always remain the last resort.
+/// # Panics
+/// Panics if index or user-family caps are exceeded.
+#[must_use]
+pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]) -> Vec<usize> {
+    assert!(index.faces.len() <= FACE_CAP);
+    assert!(users.len() <= 32);
+    let mut out = Vec::new();
+    for family in core::iter::once(configured)
+        .chain(users.iter().copied())
+        .chain(platform_families(cluster).iter().copied())
+    {
+        for (i, face) in index.faces.iter().enumerate() {
+            if !face.sidecar
+                && face.family.eq_ignore_ascii_case(family)
+                && face.may_cover(cluster)
+                && !out.contains(&i)
+            {
+                out.push(i);
+            }
+        }
+    }
+    for sidecar in [false, true] {
+        for (i, face) in index.faces.iter().enumerate() {
+            if face.sidecar == sidecar && face.may_cover(cluster) && !out.contains(&i) {
+                out.push(i);
+            }
+        }
+    }
+    out
+}
+#[must_use]
+pub fn ignorable(c: char) -> bool {
+    matches!(c, '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')
+}
+/// Inspect a mapped file without retaining or copying its bytes.
+#[must_use]
+pub fn inspect(data: &[u8], path: &str, sidecar: bool) -> Vec<Face> {
+    // fontdb's metadata API owns a Source, so parse names directly with ttf-parser.
+    let mut out = Vec::new();
+    for index in 0..ttf_parser::fonts_in_collection(data).unwrap_or(1).min(64) {
+        let Ok(face) = ttf_parser::RawFace::parse(data, index) else {
+            continue;
+        };
+        let Some(names) = face
+            .table(ttf_parser::Tag::from_bytes(b"name"))
+            .and_then(ttf_parser::name::Table::parse)
+        else {
+            continue;
+        };
+        let family = names
+            .names
+            .into_iter()
+            .find(|n| n.name_id == 16 && n.is_unicode())
+            .or_else(|| {
+                names
+                    .names
+                    .into_iter()
+                    .find(|n| n.name_id == 1 && n.is_unicode())
+            })
+            .and_then(|n| {
+                String::from_utf16(
+                    &n.name
+                        .chunks_exact(2)
+                        .filter_map(|b| <[u8; 2]>::try_from(b).ok())
+                        .map(u16::from_be_bytes)
+                        .collect::<Vec<_>>(),
+                )
+                .ok()
+            });
+        let Some(family) = family else {
+            continue;
+        };
+        let os2 = face
+            .table(ttf_parser::Tag::from_bytes(b"OS/2"))
+            .unwrap_or_default();
+        let mut coverage = [0_u64; 4];
+        for (i, word) in os2
+            .get(42..58)
+            .unwrap_or_default()
+            .chunks_exact(4)
+            .enumerate()
+        {
+            if let (Some(target), Ok(bytes)) = (coverage.get_mut(i / 2), <[u8; 4]>::try_from(word))
+            {
+                *target |= u64::from(u32::from_be_bytes(bytes)) << ((i % 2) * 32);
+            }
+        }
+        let weight = os2
+            .get(4..6)
+            .and_then(|b| <[u8; 2]>::try_from(b).ok())
+            .map_or(400, u16::from_be_bytes);
+        out.push(Face {
+            family,
+            path: path.into(),
+            index,
+            style: weight
+                | if os2.get(63).is_some_and(|b| b & 1 != 0) {
+                    0x8000
+                } else {
+                    0
+                },
+            coverage,
+            sidecar,
+        });
+    }
+    // Keep metadata inspection independent of the Text Engine's loaded database.
+    out
+}
+#[must_use]
+pub fn supports(data: &[u8], index: u32, cluster: &str) -> bool {
+    ttf_parser::Face::parse(data, index).is_ok_and(|face| {
+        cluster
+            .chars()
+            .filter(|c| !ignorable(*c))
+            .all(|c| face.glyph_index(c).is_some())
+    })
+}

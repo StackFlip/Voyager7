@@ -8,15 +8,17 @@
 
 extern crate alloc;
 
+use alloc::string::String;
 use alloc::vec::Vec;
-pub use cosmic_text::{Attrs, Family};
-use cosmic_text::{
-    Buffer, FontSystem, Hinting, LayoutGlyph, Metrics, Shaping, SwashCache, Wrap, fontdb,
-};
+pub use cosmic_text::{Attrs, Family, fontdb};
+use cosmic_text::{Buffer, FontSystem, Hinting, LayoutGlyph, Metrics, Shaping, SwashCache, Wrap};
+use unicode_segmentation::UnicodeSegmentation;
 
 mod bitmap;
 pub mod compose;
+pub mod discovery;
 pub mod metrics;
+mod reconfigure;
 pub mod sprite;
 pub use bitmap::{Bitmap, BitmapFormat};
 
@@ -106,6 +108,7 @@ impl Glyph {
 pub struct GlyphRun {
     glyphs: Vec<Glyph>,
     limit: u32,
+    missing: Vec<core::ops::Range<u32>>,
 }
 
 impl GlyphRun {
@@ -117,7 +120,12 @@ impl GlyphRun {
         Self {
             glyphs: Vec::with_capacity(glyph_count as usize),
             limit: glyph_count,
+            missing: Vec::with_capacity(glyph_count as usize),
         }
+    }
+    #[must_use]
+    pub fn missing_clusters(&self) -> &[core::ops::Range<u32>] {
+        &self.missing
     }
     #[must_use]
     pub fn glyphs(&self) -> &[Glyph] {
@@ -132,6 +140,8 @@ pub struct Engine {
     buffer: Buffer,
     cache: SwashCache,
     limits: Limits,
+    font_bytes: usize,
+    cluster_families: Vec<(String, String)>,
 }
 
 impl Engine {
@@ -146,6 +156,7 @@ impl Engine {
         assert!(limits.raster_entries > 0);
         assert!(limits.size_px > 0);
         let db = load_fonts(fonts, limits)?;
+        let fonts_bytes = fonts.iter().map(|b| b.len()).sum();
         let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);
         let mut buffer = Buffer::new(&mut fonts, Metrics::new(16.0, 20.0));
         buffer.set_wrap(Wrap::None);
@@ -155,6 +166,8 @@ impl Engine {
             buffer,
             cache: SwashCache::new(),
             limits,
+            font_bytes: fonts_bytes,
+            cluster_families: Vec::new(),
         })
     }
 
@@ -172,9 +185,24 @@ impl Engine {
         assert!(size_px > 0.0);
         assert!(size_px <= f32::from(self.limits.size_px));
         out.glyphs.clear();
+        out.missing.clear();
         self.buffer
             .set_metrics(Metrics::new(size_px, size_px * 1.25));
-        self.buffer.set_text(text, attrs, Shaping::Advanced, None);
+        self.buffer.set_rich_text(
+            text.graphemes(true).map(|cluster| {
+                let family = self.cluster_families.iter().find(|(c, _)| c == cluster);
+                (
+                    cluster,
+                    family.map_or_else(
+                        || attrs.clone(),
+                        |(_, f)| attrs.clone().family(Family::Name(f)),
+                    ),
+                )
+            }),
+            attrs,
+            Shaping::Advanced,
+            None,
+        );
         self.buffer.shape_until_scroll(&mut self.fonts, false);
         for line in self.buffer.layout_runs() {
             for glyph in line.glyphs {
@@ -186,6 +214,20 @@ impl Engine {
         }
         // cosmic-text's RTL layout traversal can run right to left. Present one
         // consistent visual ordering, including nested bidi embeddings.
+        for (offset, cluster) in text.grapheme_indices(true) {
+            let end = offset + cluster.len();
+            if out
+                .glyphs
+                .iter()
+                .any(|g| g.glyph_id() == 0 && g.0.start < end && g.0.end > offset)
+            {
+                assert!(out.missing.len() < out.limit as usize);
+                out.missing.push(
+                    u32::try_from(offset).unwrap_or(u32::MAX)
+                        ..u32::try_from(end).unwrap_or(u32::MAX),
+                );
+            }
+        }
         out.glyphs.sort_unstable_by(|a, b| a.0.x.total_cmp(&b.0.x));
     }
 }
