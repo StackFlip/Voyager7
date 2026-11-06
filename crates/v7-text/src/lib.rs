@@ -16,6 +16,7 @@ use cosmic_text::{
 
 mod bitmap;
 pub mod compose;
+pub mod metrics;
 pub mod sprite;
 pub use bitmap::{Bitmap, BitmapFormat};
 
