@@ -246,3 +246,45 @@ unsafe fn clipboard_copy(pointer: *const u16, output: &mut [u8]) -> Result<usize
     }
     Ok(count)
 }
+
+/// Publish bounded UTF-8 text as Windows 7 `CF_UNICODETEXT`.
+/// # Errors
+/// Returns clipboard unavailable or allocation failure.
+pub fn set_clipboard(window: &crate::Window, text: &str) -> Result<(), u32> {
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::{
+        DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
+        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+    };
+    if text.len() > 1_048_576 {
+        return Err(122);
+    }
+    let count = text.encode_utf16().count() + 1;
+    // SAFETY: Movable allocation is filled while locked, transferred only on successful publication.
+    unsafe {
+        let handle = GlobalAlloc(GMEM_MOVEABLE, count * 2);
+        if handle.is_null() {
+            return Err(8);
+        }
+        let pointer = GlobalLock(handle).cast::<u16>();
+        if pointer.is_null() {
+            GlobalFree(handle);
+            return Err(8);
+        }
+        for (index, unit) in text.encode_utf16().chain(core::iter::once(0)).enumerate() {
+            pointer.add(index).write(unit);
+        }
+        GlobalUnlock(handle);
+        if OpenClipboard(window.handle()) == 0 {
+            GlobalFree(handle);
+            return Err(5);
+        }
+        let success = EmptyClipboard() != 0 && !SetClipboardData(13, handle).is_null();
+        CloseClipboard();
+        if !success {
+            GlobalFree(handle);
+            return Err(5);
+        }
+    }
+    Ok(())
+}

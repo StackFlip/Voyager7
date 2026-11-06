@@ -1,0 +1,67 @@
+use v7_vt::{
+    Terminal,
+    mouse::{Encoder, Event},
+};
+#[test]
+fn public_mouse_encoder_modes_and_formats() {
+    for (mode, action, pressed, expected) in [
+        (9, 1, false, false),
+        (1000, 1, false, true),
+        (1000, 2, true, false),
+        (1002, 2, false, false),
+        (1002, 2, true, true),
+        (1003, 2, false, true),
+    ] {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        terminal.write(format!("\x1b[?{mode}h\x1b[?1006h").as_bytes());
+        let mut encoder = Encoder::new().unwrap();
+        let mut bytes = [0; 128];
+        let n = encoder
+            .encode(
+                &terminal,
+                Event {
+                    action,
+                    button: u32::from(pressed || action != 2),
+                    mods: 0,
+                    column: 7,
+                    row: 2,
+                    pressed,
+                },
+                (80, 24),
+                &mut bytes,
+            )
+            .unwrap();
+        assert_eq!(n > 0, expected, "mode {mode}");
+    }
+    for (format, expected) in [
+        (0, b"\x1b[M !(".as_slice()),
+        (1005, b"\x1b[M !(".as_slice()),
+        (1006, b"\x1b[<0;8;3M".as_slice()),
+        (1015, b"\x1b[32;8;3M".as_slice()),
+    ] {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        terminal.write(format!("\x1b[?1000h\x1b[?{format}h").as_bytes());
+        let mut encoder = Encoder::new().unwrap();
+        let mut bytes = [0; 128];
+        let n = encoder
+            .encode(
+                &terminal,
+                Event {
+                    action: 0,
+                    button: 1,
+                    mods: 0,
+                    column: 7,
+                    row: 2,
+                    pressed: true,
+                },
+                (80, 24),
+                &mut bytes,
+            )
+            .unwrap();
+        if format == 0 || format == 1005 {
+            assert_eq!(&bytes[..n], b"\x1b[M (#");
+        } else {
+            assert_eq!(&bytes[..n], expected);
+        }
+    }
+}

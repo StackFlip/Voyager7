@@ -548,3 +548,43 @@ fn maximum_metrics_scale_and_grid_fit_integer_coordinates() {
         Some(cell(4095, 4095))
     );
 }
+
+#[test]
+fn inverse_bidi_hit_includes_padding_and_rtl_erased_cells() {
+    let g = geometry(16.0, 1.0, 4.0, 4.0, 6, 2);
+    // Short RTL text sits at the right: erased logical tail maps to the left.
+    for map in [[0, 1, 2, 3, 4, 5], [5, 4, 3, 2, 1, 0]] {
+        for (visual, logical) in map.iter().enumerate() {
+            let point = PhysicalPoint {
+                x: PhysicalPx(4 + i32::try_from(visual).unwrap() * 10),
+                y: PhysicalPx(4),
+            };
+            assert_eq!(
+                v7_core::logical_hit(g, point, &map),
+                Some(cell(*logical, 0))
+            );
+        }
+        assert!(
+            v7_core::logical_hit(
+                g,
+                PhysicalPoint {
+                    x: PhysicalPx(3),
+                    y: PhysicalPx(4)
+                },
+                &map
+            )
+            .is_none()
+        );
+        assert!(
+            v7_core::logical_hit(
+                g,
+                PhysicalPoint {
+                    x: PhysicalPx(64),
+                    y: PhysicalPx(4)
+                },
+                &map
+            )
+            .is_none()
+        );
+    }
+}

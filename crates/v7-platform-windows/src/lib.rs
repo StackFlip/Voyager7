@@ -53,3 +53,10 @@ macro_rules! entry {
 
 #[cfg(windows)]
 pub mod fonts;
+
+#[cfg(windows)]
+mod mouse;
+#[cfg(windows)]
+pub use input::set_clipboard;
+#[cfg(windows)]
+pub use mouse::{Mouse, double_click_time};

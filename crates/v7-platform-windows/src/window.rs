@@ -69,6 +69,7 @@ pub struct Window {
     handle: HWND,
     input: crate::input::Input,
     backend_wake: bool,
+    pub mouse: Option<crate::Mouse>,
 }
 impl Window {
     #[must_use]
@@ -201,6 +202,7 @@ impl Window {
                 handle: window,
                 input: crate::input::Input::default(),
                 backend_wake: false,
+                mouse: None,
             })
         }
     }
@@ -264,6 +266,7 @@ impl Window {
                         DAMAGE.fetch_or(BACKEND_WAKE, Ordering::Relaxed);
                     }
                     self.input.resolve(&message);
+                    self.mouse = crate::mouse::resolve(&message);
                     DispatchMessageW(&raw const message);
                     Ok(Some(self.events()))
                 }

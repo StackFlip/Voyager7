@@ -146,6 +146,7 @@ impl Drop for Terminal {
 }
 
 pub mod key;
+pub mod mouse;
 pub mod paste;
 
 #[derive(Debug)]
@@ -178,5 +179,32 @@ unsafe extern "C" fn reply(
         replies.count += len;
     } else {
         replies.overflow = true;
+    }
+}
+
+#[repr(C)]
+struct Scroll {
+    tag: u32,
+    value: [i64; 2],
+}
+unsafe extern "C" {
+    fn ghostty_terminal_scroll_viewport(terminal: *mut c_void, scroll: Scroll);
+}
+impl Terminal {
+    /// Scroll rows (negative is up), or return to bottom with None.
+    pub fn scroll(&mut self, delta: Option<i32>) {
+        let scroll = Scroll {
+            tag: if delta.is_some() { 2 } else { 1 },
+            value: [i64::from(delta.unwrap_or(0)), 0],
+        };
+        // SAFETY: Tagged union layout matches terminal.h on supported 64-bit targets.
+        unsafe {
+            ghostty_terminal_scroll_viewport(self.raw, scroll);
+        }
+    }
+    /// Whether any application mouse tracking mode is active.
+    #[must_use]
+    pub fn mouse_tracking(&self) -> bool {
+        [9, 1000, 1002, 1003].iter().any(|&mode| self.mode(mode))
     }
 }

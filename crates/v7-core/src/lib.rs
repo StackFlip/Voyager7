@@ -424,3 +424,15 @@ fn round_physical(physical: f64) -> PhysicalPx {
 }
 
 pub mod input;
+
+/// Convert a hit-tested visual cell through that row's inverse bidi map.
+#[must_use]
+pub fn logical_hit(
+    geometry: Geometry,
+    point: PhysicalPoint,
+    visual_to_logical: &[u16],
+) -> Option<Cell> {
+    let mut cell = geometry.hit_test(point)?;
+    cell.column = Column(*visual_to_logical.get(usize::from(cell.column.0))?);
+    Some(cell)
+}
