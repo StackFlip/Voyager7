@@ -1,0 +1,208 @@
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+use v7_text::sprite::rasterize;
+
+#[test]
+fn horizontal_runs_have_constant_coverage_across_every_cell_boundary() {
+    for width in 6..=24 {
+        for height in 12..=48 {
+            let mut mask = vec![0; width * height];
+            assert!(rasterize(
+                '─',
+                u16::try_from(width).unwrap(),
+                u16::try_from(height).unwrap(),
+                &mut mask
+            ));
+            assert!(mask.contains(&255));
+            for row in mask.chunks_exact(width) {
+                let run = row.repeat(40);
+                assert!(run.iter().all(|&v| v == row[0]));
+            }
+        }
+    }
+}
+
+#[test]
+fn corners_weights_double_lines_and_half_lines_touch_only_named_edges() {
+    // Independent direction expectations: left, right, top, bottom.
+    let cases = [
+        ('┌', [false, true, false, true]),
+        ('┘', [true, false, true, false]),
+        ('╔', [false, true, false, true]),
+        ('╩', [true, true, true, false]),
+        ('╭', [false, true, false, true]),
+        ('╴', [true, false, false, false]),
+        ('╽', [false, false, true, true]),
+        ('╋', [true, true, true, true]),
+    ];
+    for width in 6..=24 {
+        for height in 12..=48 {
+            for (character, expected) in cases {
+                let mut mask = vec![0; width * height];
+                assert!(rasterize(
+                    character,
+                    u16::try_from(width).unwrap(),
+                    u16::try_from(height).unwrap(),
+                    &mut mask
+                ));
+                let edges = [
+                    mask.chunks_exact(width).any(|r| r[0] > 0),
+                    mask.chunks_exact(width).any(|r| r[width - 1] > 0),
+                    mask[..width].iter().any(|&v| v > 0),
+                    mask[width * (height - 1)..].iter().any(|&v| v > 0),
+                ];
+                assert_eq!(edges, expected, "{character} {width}x{height}");
+            }
+        }
+    }
+}
+
+#[test]
+fn powerline_covers_stem_and_leaves_opposite_corners_clear() {
+    for width in 6..=24 {
+        for height in 12..=48 {
+            let mut mask = vec![0; width * height];
+            assert!(rasterize(
+                '\u{e0b0}',
+                u16::try_from(width).unwrap(),
+                u16::try_from(height).unwrap(),
+                &mut mask
+            ));
+            assert!(mask.chunks_exact(width).all(|row| row[0] == 255));
+            assert_eq!(mask[width - 1], 0);
+            assert_eq!(mask[width * height - 1], 0);
+            assert!(mask.iter().any(|&v| v > 0 && v < 255));
+        }
+    }
+}
+
+#[test]
+fn blocks_shades_and_every_sprite_are_nonblank() {
+    for (width, height) in [(6, 12), (9, 17), (12, 24), (24, 48)] {
+        let mut mask = vec![0; width * height];
+        for cp in (0x2500..=0x259f).chain(0xe0b0..=0xe0b3) {
+            let character = char::from_u32(cp).unwrap();
+            assert!(rasterize(
+                character,
+                u16::try_from(width).unwrap(),
+                u16::try_from(height).unwrap(),
+                &mut mask
+            ));
+            assert!(mask.iter().any(|&v| v > 0), "{character}");
+        }
+        for (character, coverage) in [('░', 64), ('▒', 128), ('▓', 191), ('█', 255)] {
+            assert!(rasterize(
+                character,
+                u16::try_from(width).unwrap(),
+                u16::try_from(height).unwrap(),
+                &mut mask
+            ));
+            assert!(mask.iter().all(|&v| v == coverage));
+        }
+        mask.fill(255);
+        assert!(!rasterize(
+            'A',
+            u16::try_from(width).unwrap(),
+            u16::try_from(height).unwrap(),
+            &mut mask
+        ));
+        assert!(mask.iter().all(|&v| v == 0));
+    }
+}
+
+#[test]
+fn every_box_drawing_character_touches_exactly_its_unicode_named_edges() {
+    // Edge presence from Unicode character names, in U+2500..U+257F order.
+    // Hex bits: left=1, right=2, up=4, down=8; diagonals touch all four edges.
+    let expected = b"33cc33cc33ccaaaa999966665555eeeeeeeeddddddddbbbbbbbb77777777ffffffffffffffff33cc3caaa999666555eeedddbbb777fffa956fff142814283c3c";
+    for width in 6_usize..=24 {
+        for height in 12_usize..=48 {
+            let mut mask = vec![0; width * height];
+            for (offset, byte) in expected.iter().enumerate() {
+                let character = char::from_u32(0x2500 + u32::try_from(offset).unwrap()).unwrap();
+                assert!(rasterize(
+                    character,
+                    u16::try_from(width).unwrap(),
+                    u16::try_from(height).unwrap(),
+                    &mut mask
+                ));
+                let expected = char::from(*byte).to_digit(16).unwrap();
+                let edges = [
+                    mask.chunks_exact(width).any(|r| r[0] > 0),
+                    mask.chunks_exact(width).any(|r| r[width - 1] > 0),
+                    mask[..width].iter().any(|&v| v > 0),
+                    mask[width * (height - 1)..].iter().any(|&v| v > 0),
+                ];
+                for (edge, present) in edges.iter().enumerate() {
+                    assert_eq!(
+                        *present,
+                        expected & (1 << edge) != 0,
+                        "{character} {width}x{height}, edge {edge}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn double_corner_keeps_inner_rails_out_of_the_outer_elbow() {
+    let mut mask = vec![0; 9 * 17];
+    assert!(rasterize('╔', 9, 17, &mut mask));
+    // At 9x17, one-pixel rails: outer elbow at (3,7), inner at (5,9).
+    assert_eq!(
+        &mask[7 * 9..8 * 9],
+        &[0, 0, 0, 255, 255, 255, 255, 255, 255]
+    );
+    assert_eq!(&mask[8 * 9..9 * 9], &[0, 0, 0, 255, 0, 0, 0, 0, 0]);
+    assert_eq!(&mask[9 * 9..10 * 9], &[0, 0, 0, 255, 0, 255, 255, 255, 255]);
+}
+
+#[test]
+fn rounded_corners_join_light_lines_with_identical_edge_coverage() {
+    for width in 6_usize..=24 {
+        for height in 12_usize..=48 {
+            let mut horizontal = vec![0; width * height];
+            let mut vertical = horizontal.clone();
+            rasterize(
+                '─',
+                u16::try_from(width).unwrap(),
+                u16::try_from(height).unwrap(),
+                &mut horizontal,
+            );
+            rasterize(
+                '│',
+                u16::try_from(width).unwrap(),
+                u16::try_from(height).unwrap(),
+                &mut vertical,
+            );
+            for (corner, right, down) in [
+                ('╭', true, true),
+                ('╮', false, true),
+                ('╯', false, false),
+                ('╰', true, false),
+            ] {
+                let mut mask = vec![0; width * height];
+                rasterize(
+                    corner,
+                    u16::try_from(width).unwrap(),
+                    u16::try_from(height).unwrap(),
+                    &mut mask,
+                );
+                let column = if right { width - 1 } else { 0 };
+                for y in 0..height {
+                    assert_eq!(
+                        mask[y * width + column],
+                        horizontal[y * width + column],
+                        "{corner} {width}x{height}"
+                    );
+                }
+                let row = if down { height - 1 } else { 0 };
+                assert_eq!(
+                    &mask[row * width..(row + 1) * width],
+                    &vertical[row * width..(row + 1) * width],
+                    "{corner} {width}x{height}"
+                );
+            }
+        }
+    }
+}
