@@ -82,7 +82,7 @@ Sync interval 0 removes a measured 17.4 ms Win10 Present stall; QueryInterface-b
 IDXGIDevice1 queue limiting caps queued frames at one. Win7 retains blt/discard and
 immediate dirty-only rendering. No idle polling or normal compositor wait was added.
 
-Final isolated `vm-desktop` results: all 21 assertions pass on each VM. Win7 is
+Representative isolated `vm-desktop` results: all 21 assertions pass on each VM. Win7 is
 9.367 ms to submission; Win10 is 6.460 ms to submission and 21.086 ms through
 DwmFlush completion. Gates are 17 ms submission on both, plus 35 ms compositor
 completion on Win10. This does not claim the 17 ms visibility target is met:
@@ -93,3 +93,8 @@ results are in [the investigation](latency-2026-11-06.md).
 
 Final workspace lint and tests pass. `cargo xtask size`: **3,261,440 bytes**,
 below the 5,000,000-byte budget (includes concurrent memory/Surface changes).
+
+Last verification against the combined memory/Surface executable also passes all
+21 assertions on both VMs: Win7 submission 11.387 ms; Win10 submission 11.516 ms,
+compositor completion 19.234 ms. Windows 10 desktop pixels remain unobserved;
+Win7 capture observes a change by 27.198 ms after posting, an IPC/capture bound.
