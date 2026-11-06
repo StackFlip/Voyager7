@@ -9,6 +9,12 @@ use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
 // Physical padding remains fixed across display scales.
 const PADDING: u32 = 4;
 
+#[derive(Clone, Copy)]
+pub struct Session<'a> {
+    pub sprites: bool,
+    pub shell: Option<&'a str>,
+}
+
 pub fn render(
     terminal: &mut v7_vt::Terminal,
     font: &str,
@@ -16,8 +22,9 @@ pub fn render(
     warp: bool,
     smoke: bool,
     start: i64,
-    sprites: bool,
+    session: Session<'_>,
 ) -> Result<(), ()> {
+    let sprites = session.sprites;
     let mut state = v7_vt::render::RenderState::new().map_err(|_| ())?;
     state.update(terminal).map_err(|_| ())?;
     let screen = Screen::capture(&mut state)?;
@@ -66,7 +73,7 @@ pub fn render(
                 state,
                 engine,
             },
-            sprites,
+            session,
         )?;
     }
     Ok(())
@@ -119,8 +126,9 @@ fn window_loop(
     mut window: platform::Window,
     terminal: &mut v7_vt::Terminal,
     scene: Presentation,
-    sprites: bool,
+    session: Session<'_>,
 ) -> Result<(), ()> {
+    let Session { sprites, shell } = session;
     let Presentation {
         mut renderer,
         mut frame,
@@ -130,26 +138,36 @@ fn window_loop(
         mut engine,
     } = scene;
     let attrs = Attrs::new().family(Family::Monospace);
+    let mut input =
+        crate::backend::SurfaceInput::new(&window, terminal, screen.cols, screen.rows, shell)?;
     // Application-owned, intentionally unbounded event loop; each paint is fixed-cap.
     while window.dispatch().map_err(|_| ())? {
+        let (changed, exited) = input.tick(&window, terminal)?;
+        if exited {
+            return Ok(());
+        }
+        if changed {
+            state.update(terminal).map_err(|_| ())?;
+            screen.update(&mut state)?;
+            live_frame(
+                &mut renderer,
+                &mut frame,
+                &screen,
+                geometry,
+                &mut engine,
+                &attrs,
+                sprites,
+            )?;
+            state.clean().map_err(|_| ())?;
+        }
         let (new_width, new_height) = window.client_size().map_err(|_| ())?;
         if new_width == 0 || new_height == 0 {
             continue;
         }
         if (new_width, new_height) != (frame.width, frame.height) {
-            let cols = u16::try_from(
-                ((new_width.saturating_sub(PADDING * 2))
-                    / u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
-                .clamp(1, 256),
-            )
-            .map_err(|_| ())?;
-            let rows = u16::try_from(
-                ((new_height.saturating_sub(PADDING * 2))
-                    / u32::try_from(geometry.cell_height_px().0).map_err(|_| ())?)
-                .clamp(1, 64),
-            )
-            .map_err(|_| ())?;
+            let (cols, rows) = resized_grid(new_width, new_height, geometry)?;
             terminal.resize(cols, rows).map_err(|_| ())?;
+            input.resize(cols, rows, terminal)?;
             state.update(terminal).map_err(|_| ())?;
             screen = Screen::capture(&mut state)?;
             geometry = crate::render::geometry(&screen, &mut engine, &attrs)?;
@@ -161,11 +179,7 @@ fn window_loop(
                 .map_err(|_| ())?;
             state.clean().map_err(|_| ())?;
         }
-        let shape = if window.focused() {
-            state.cursor.shape
-        } else {
-            3
-        };
+        let shape = cursor_shape(window.focused(), state.cursor.shape);
         if screen.cursor.shape != shape {
             screen.cursor.shape = shape;
             screen.dirty.fill(false);
@@ -177,6 +191,43 @@ fn window_loop(
         renderer.paint().map_err(|_| ())?;
     }
     Ok(())
+}
+
+fn resized_grid(width: u32, height: u32, geometry: Geometry) -> Result<(u16, u16), ()> {
+    let cols = (width.saturating_sub(PADDING * 2)
+        / u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
+    .clamp(1, 256);
+    let rows = (height.saturating_sub(PADDING * 2)
+        / u32::try_from(geometry.cell_height_px().0).map_err(|_| ())?)
+    .clamp(1, 64);
+    Ok((
+        u16::try_from(cols).map_err(|_| ())?,
+        u16::try_from(rows).map_err(|_| ())?,
+    ))
+}
+
+fn live_frame(
+    renderer: &mut Renderer,
+    frame: &mut Frame,
+    screen: &Screen,
+    geometry: Geometry,
+    engine: &mut Engine,
+    attrs: &Attrs<'_>,
+    sprites: bool,
+) -> Result<(), ()> {
+    let position = (frame.x, frame.y, frame.row_height, frame.color_position);
+    frame.build(screen, geometry, engine, attrs, sprites)?;
+    if position == (frame.x, frame.y, frame.row_height, frame.color_position) {
+        renderer.update_instances(&frame.instances).map_err(|_| ())
+    } else {
+        renderer
+            .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
+            .map_err(|_| ())
+    }
+}
+
+fn cursor_shape(focused: bool, shape: u32) -> u32 {
+    if focused { shape } else { 3 }
 }
 
 fn geometry(screen: &Screen, engine: &mut Engine, attrs: &Attrs<'_>) -> Result<Geometry, ()> {

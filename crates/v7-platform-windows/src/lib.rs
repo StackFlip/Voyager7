@@ -2,12 +2,16 @@
 
 #[cfg(windows)]
 mod heap;
+#[cfg(windows)]
+mod input;
 #[cfg(any(windows, all(test, target_arch = "x86_64")))]
 mod memory;
 #[cfg(windows)]
 mod runtime;
 #[cfg(windows)]
 mod window;
+#[cfg(windows)]
+pub use input::clipboard;
 
 #[cfg(test)]
 extern crate std;
@@ -23,7 +27,7 @@ pub use files::{read_file, write_file};
 #[cfg(windows)]
 pub use heap::allocation_count;
 #[cfg(windows)]
-pub use runtime::{arguments, debug, exit};
+pub use runtime::{arguments, debug, exit, pause_ms, shell};
 #[cfg(windows)]
 pub use window::{Window, system_dpi};
 #[cfg(windows)]

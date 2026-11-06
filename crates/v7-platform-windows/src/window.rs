@@ -14,8 +14,20 @@ use windows_sys::core::w;
 #[derive(Debug)]
 pub struct Window {
     handle: HWND,
+    input: crate::input::Input,
+    backend_wake: bool,
 }
 impl Window {
+    #[must_use]
+    pub fn backend_wake(&self) -> bool {
+        self.backend_wake
+    }
+
+    #[must_use]
+    pub fn input(&self) -> Option<v7_core::input::WindowsKey<'_>> {
+        self.input.event()
+    }
+
     /// Native window handle; valid for the lifetime of this Window.
     #[must_use]
     pub fn handle(&self) -> HWND {
@@ -126,7 +138,11 @@ impl Window {
                 DestroyWindow(window);
                 return Err(4);
             }
-            Ok(Self { handle: window })
+            Ok(Self {
+                handle: window,
+                input: crate::input::Input::default(),
+                backend_wake: false,
+            })
         }
     }
 
@@ -145,6 +161,8 @@ impl Window {
                 0 => Ok(false),
                 _ => {
                     TranslateMessage(&raw const message);
+                    self.backend_wake = message.message == 0x8001;
+                    self.input.resolve(&message);
                     DispatchMessageW(&raw const message);
                     Ok(true)
                 }

@@ -2,6 +2,8 @@
 #![no_main]
 #![forbid(unsafe_code)]
 extern crate alloc;
+mod backend;
+mod conpty_smoke;
 mod fonts;
 mod render;
 mod screen;
@@ -27,13 +29,17 @@ fn run() -> u32 {
             1
         };
     }
+    if arguments.iter().any(|a| a == "--conpty-smoke") {
+        return u32::from(conpty_smoke::run().is_err());
+    }
     let smoke = arguments
         .iter()
         .skip(1)
         .any(|argument| argument == "--smoke");
-    if smoke {
-        platform::smoke_check();
+    if !smoke {
+        return interactive(&arguments, start);
     }
+    platform::smoke_check();
     let mut window = match platform::Window::open(smoke) {
         Ok(window) => window,
         Err(code) => return code,
@@ -47,6 +53,42 @@ fn run() -> u32 {
         }
     }
 }
+fn interactive(arguments: &[String], start: i64) -> u32 {
+    let shell = arguments
+        .iter()
+        .position(|a| a == "--shell")
+        .and_then(|i| arguments.get(i + 1))
+        .cloned()
+        .unwrap_or_else(platform::shell);
+    let font = arguments
+        .iter()
+        .position(|a| a == "--font")
+        .and_then(|i| arguments.get(i + 1))
+        .map_or("", String::as_str);
+    let Ok(mut terminal) = Terminal::new(80, 24) else {
+        return 1;
+    };
+    if !v7_backend_conpty::ConPty::available() {
+        terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
+    }
+    let session = render::Session {
+        sprites: !arguments.iter().any(|a| a == "--no-sprites"),
+        shell: Some(&shell),
+    };
+    u32::from(
+        render::render(
+            &mut terminal,
+            font,
+            None,
+            arguments.iter().any(|a| a == "--warp"),
+            false,
+            start,
+            session,
+        )
+        .is_err(),
+    )
+}
+
 fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let (mut input, mut expected, mut output) = (None, None, None);
     let mut font = "";
@@ -94,15 +136,29 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     terminal.write(&bytes);
     terminal.finish(&options).map_err(|_| ())?;
     let Some(expected) = expected else {
-        return render::render(&mut terminal, font, output, warp, smoke, start, sprites);
+        return render::render(
+            &mut terminal,
+            font,
+            output,
+            warp,
+            smoke,
+            start,
+            render::Session {
+                sprites,
+                shell: None,
+            },
+        );
     };
     let actual = terminal.dump().map_err(|_| ())?;
     let golden = platform::read_file(expected).map_err(|_| ())?;
+    compare(&actual, &golden, expected)
+}
+fn compare(actual: &str, golden: &[u8], expected: &str) -> Result<(), ()> {
     if actual.as_bytes() == golden {
         return Ok(());
     }
     platform::write_file(&format!("{expected}.actual.txt"), actual.as_bytes()).map_err(|_| ())?;
-    let golden = core::str::from_utf8(&golden).map_err(|_| ())?;
+    let golden = core::str::from_utf8(golden).map_err(|_| ())?;
     for (index, (wanted, got)) in golden
         .lines()
         .chain(core::iter::repeat(""))

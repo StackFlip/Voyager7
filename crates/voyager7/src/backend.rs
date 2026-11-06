@@ -1,0 +1,159 @@
+//! Surface Backend seam for `ConPTY` and the future Scraper and Hook.
+use v7_backend_conpty::ConPty;
+pub trait Backend {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), u32>;
+    fn drain(&mut self, bytes: &mut [u8]) -> usize;
+    fn resize(&mut self, cols: u16, rows: u16) -> Result<(), u32>;
+}
+impl Backend for ConPty {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), u32> {
+        self.write(bytes)
+    }
+    fn drain(&mut self, bytes: &mut [u8]) -> usize {
+        self.drain(bytes)
+    }
+    fn resize(&mut self, cols: u16, rows: u16) -> Result<(), u32> {
+        self.resize(cols, rows)
+    }
+}
+pub fn key(
+    backend: &mut dyn Backend,
+    encoder: &mut v7_vt::key::Encoder,
+    terminal: &v7_vt::Terminal,
+    input: v7_core::input::WindowsKey<'_>,
+) -> Result<(), ()> {
+    use v7_vt::key::{Action, Event, Key};
+    let input = v7_core::input::translate(input);
+    if input.action != v7_core::input::Action::Release
+        && ((input.key.code() == Key::V.code() && input.mods & 7 == 3)
+            || (input.key.code() == Key::INSERT.code() && input.mods & 7 == 1))
+    {
+        return paste(backend, terminal);
+    }
+    let mut fallback = [0; 4];
+    let text = if input.text.is_empty() && input.mods & 2 != 0 {
+        input
+            .unshifted
+            .filter(|c| !c.is_control())
+            .map_or("", |c| c.encode_utf8(&mut fallback))
+    } else {
+        input.text
+    };
+    let event = Event {
+        key: Key::from_code(input.key.code()).ok_or(())?,
+        action: match input.action {
+            v7_core::input::Action::Press => Action::Press,
+            v7_core::input::Action::Repeat => Action::Repeat,
+            v7_core::input::Action::Release => Action::Release,
+        },
+        mods: input.mods,
+        consumed_mods: input.consumed_mods,
+        text,
+        composing: input.composing,
+        unshifted: input.unshifted,
+    };
+    encoder.sync_terminal(terminal);
+    let mut bytes = [0; 1024];
+    let count = encoder.encode(event, &mut bytes).map_err(|_| ())?;
+    backend.write(bytes.get(..count).ok_or(())?).map_err(|_| ())
+}
+// Each UI tick consumes at most 32 KiB, then builds one frame.
+pub fn drain(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> bool {
+    let mut bytes = [0; 8192];
+    let mut changed = false;
+    for _ in 0..4 {
+        let count = backend.drain(&mut bytes);
+        if let Some(bytes) = bytes.get(..count) {
+            terminal.write(bytes);
+        }
+        changed |= count != 0;
+        if count < bytes.len() {
+            break;
+        }
+    }
+    changed
+}
+
+fn paste(backend: &mut dyn Backend, terminal: &v7_vt::Terminal) -> Result<(), ()> {
+    let mut text = [0; 16368];
+    let Ok(count) = platform_clipboard(&mut text) else {
+        return Ok(());
+    };
+    let mut bytes = [0; 16384];
+    let count = v7_vt::paste::encode(terminal, text.get_mut(..count).ok_or(())?, &mut bytes)
+        .map_err(|_| ())?;
+    backend.write(bytes.get(..count).ok_or(())?).map_err(|_| ())
+}
+fn platform_clipboard(output: &mut [u8]) -> Result<usize, u32> {
+    crate::platform::clipboard(output)
+}
+
+pub struct SurfaceInput {
+    backend: Option<ConPty>,
+    encoder: v7_vt::key::Encoder,
+    focused: bool,
+}
+impl SurfaceInput {
+    pub fn new(
+        window: &crate::platform::Window,
+        _terminal: &v7_vt::Terminal,
+        cols: u16,
+        rows: u16,
+        shell: Option<&str>,
+    ) -> Result<Self, ()> {
+        let backend = if let Some(shell) = shell.filter(|_| ConPty::available()) {
+            Some(ConPty::start(shell, cols, rows, window.handle()).map_err(|_| ())?)
+        } else {
+            None
+        };
+        Ok(Self {
+            backend,
+            encoder: v7_vt::key::Encoder::new().map_err(|_| ())?,
+            focused: window.focused(),
+        })
+    }
+    pub fn tick(
+        &mut self,
+        window: &crate::platform::Window,
+        terminal: &mut v7_vt::Terminal,
+    ) -> Result<(bool, bool), ()> {
+        let Some(backend) = &mut self.backend else {
+            return Ok((false, false));
+        };
+        if window.focused() != self.focused {
+            self.focused = window.focused();
+            if terminal.mode(1004) {
+                backend
+                    .write(if self.focused { b"\x1b[I" } else { b"\x1b[O" })
+                    .map_err(|_| ())?;
+            }
+        }
+        if let Some(input) = window.input() {
+            key(backend, &mut self.encoder, terminal, input)?;
+        }
+        let changed = drain(backend, terminal);
+        if window.backend_wake() {
+            backend.rearm();
+        }
+        replies(backend, terminal)?;
+        Ok((changed, backend.exit_code().is_some()))
+    }
+    pub fn resize(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        terminal: &mut v7_vt::Terminal,
+    ) -> Result<(), ()> {
+        if let Some(backend) = &mut self.backend {
+            Backend::resize(backend, cols, rows).map_err(|_| ())?;
+            replies(backend, terminal)?;
+        }
+        Ok(())
+    }
+}
+
+fn replies(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> Result<(), ()> {
+    let mut bytes = [0; 8192];
+    let count = terminal.replies(&mut bytes).map_err(|_| ())?;
+    backend.write(bytes.get(..count).ok_or(())?).map_err(|_| ())
+}

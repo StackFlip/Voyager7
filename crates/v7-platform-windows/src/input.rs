@@ -1,0 +1,248 @@
+//! Resolve keyboard messages on the UI thread, after `TranslateMessage`.
+use v7_core::input::{Action, Modifiers, Sides, Text, WindowsKey};
+use windows_sys::Win32::UI::{
+    Input::KeyboardAndMouse::{GetKeyState, GetKeyboardLayout, MAPVK_VK_TO_CHAR, MapVirtualKeyExW},
+    WindowsAndMessaging::{
+        MSG, PM_REMOVE, PeekMessageW, WM_CHAR, WM_DEADCHAR, WM_IME_COMPOSITION,
+        WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR,
+        WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    },
+};
+#[derive(Debug, Default)]
+pub(crate) struct Input {
+    key: u16,
+    scan: u8,
+    extended: bool,
+    action: Option<Action>,
+    text: [u8; 8],
+    len: usize,
+    dead: bool,
+    composing: bool,
+    modifiers: Modifiers,
+    unshifted: Option<char>,
+}
+fn sides(left: i32, right: i32) -> Sides {
+    // SAFETY: Reads this UI thread's keyboard state.
+    let (left, right) = unsafe { (GetKeyState(left) < 0, GetKeyState(right) < 0) };
+    match (left, right) {
+        (true, true) => Sides::Both,
+        (true, false) => Sides::Left,
+        (false, true) => Sides::Right,
+        _ => Sides::None,
+    }
+}
+impl Input {
+    pub(crate) fn resolve(&mut self, message: &MSG) {
+        let composing = self.composing;
+        *self = Self {
+            composing,
+            ..Self::default()
+        };
+        if message.message == WM_IME_ENDCOMPOSITION {
+            self.composing = false;
+            return;
+        }
+        if message.message == WM_IME_STARTCOMPOSITION {
+            self.composing = true;
+        }
+        if matches!(
+            message.message,
+            WM_CHAR
+                | WM_SYSCHAR
+                | WM_DEADCHAR
+                | WM_SYSDEADCHAR
+                | WM_IME_STARTCOMPOSITION
+                | WM_IME_COMPOSITION
+        ) {
+            self.action = Some(Action::Press);
+            self.dead = !matches!(message.message, WM_CHAR | WM_SYSCHAR);
+            if !self.dead {
+                self.translated(
+                    message.hwnd,
+                    Some(u16::try_from(message.wParam).unwrap_or(0)),
+                );
+            }
+            return;
+        }
+        if !matches!(
+            message.message,
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP
+        ) {
+            return;
+        }
+        self.key = u16::try_from(message.wParam).unwrap_or(0);
+        self.scan = u8::try_from((message.lParam >> 16) & 255).unwrap_or(0);
+        self.extended = message.lParam & (1 << 24) != 0;
+        self.action = Some(if matches!(message.message, WM_KEYUP | WM_SYSKEYUP) {
+            Action::Release
+        } else if message.lParam & (1 << 30) != 0 {
+            Action::Repeat
+        } else {
+            Action::Press
+        });
+        // SAFETY: Keyboard APIs read the current thread's state and layout.
+        unsafe {
+            self.modifiers = Modifiers {
+                shift: sides(0xa0, 0xa1),
+                ctrl: sides(0xa2, 0xa3),
+                alt: sides(0xa4, 0xa5),
+                win: sides(0x5b, 0x5c),
+                caps_lock: GetKeyState(0x14) & 1 != 0,
+                num_lock: GetKeyState(0x90) & 1 != 0,
+                altgr: false,
+            };
+            self.unshifted = char::from_u32(
+                MapVirtualKeyExW(u32::from(self.key), MAPVK_VK_TO_CHAR, GetKeyboardLayout(0))
+                    & 0x7fff_ffff,
+            )
+            .map(|c| c.to_ascii_lowercase());
+            if self.action == Some(Action::Release) {
+                return;
+            }
+            self.translated(message.hwnd, None);
+        }
+    }
+    fn translated(&mut self, window: windows_sys::Win32::Foundation::HWND, first: Option<u16>) {
+        let mut units = [0_u16; 2];
+        let mut count = 0;
+        if let Some(first) = first
+            && let Some(unit) = units.first_mut()
+        {
+            *unit = first;
+            count = 1;
+        }
+        for unit in units.iter_mut().skip(count) {
+            let mut translated = MSG::default();
+            // SAFETY: Only remove character messages for this thread's live window.
+            unsafe {
+                if PeekMessageW(&raw mut translated, window, WM_CHAR, WM_DEADCHAR, PM_REMOVE) == 0
+                    && PeekMessageW(
+                        &raw mut translated,
+                        window,
+                        WM_SYSCHAR,
+                        WM_SYSDEADCHAR,
+                        PM_REMOVE,
+                    ) == 0
+                {
+                    break;
+                }
+            }
+            if matches!(translated.message, WM_DEADCHAR | WM_SYSDEADCHAR) {
+                self.dead = true;
+                break;
+            }
+            *unit = u16::try_from(translated.wParam).unwrap_or(0);
+            count += 1;
+        }
+        self.set_text(units.get(..count).unwrap_or(&[]));
+    }
+    fn set_text(&mut self, units: &[u16]) {
+        for character in char::decode_utf16(units.iter().copied()).flatten() {
+            let mut bytes = [0; 4];
+            let text = character.encode_utf8(&mut bytes);
+            if let Some(target) = self.text.get_mut(self.len..self.len + text.len()) {
+                target.copy_from_slice(text.as_bytes());
+                self.len += text.len();
+            }
+        }
+        if self.modifiers.ctrl != Sides::None
+            && matches!(self.modifiers.alt, Sides::Right | Sides::Both)
+            && let Some(character) = units.first()
+        {
+            // SAFETY: Reads the active layout's character mapping without changing dead-key state.
+            let mapping = unsafe {
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::VkKeyScanExW(
+                    *character,
+                    GetKeyboardLayout(0),
+                )
+            };
+            self.modifiers.altgr = mapping != -1 && (mapping >> 8) & 6 == 6;
+        }
+    }
+
+    pub(crate) fn event(&self) -> Option<WindowsKey<'_>> {
+        let action = self.action?;
+        let text = core::str::from_utf8(self.text.get(..self.len)?).ok()?;
+        // Ctrl text is encoded from the layout's unmodified character, never WM_CHAR's C0.
+        let text = if text.chars().any(char::is_control) {
+            ""
+        } else {
+            text
+        };
+        Some(WindowsKey {
+            virtual_key: self.key,
+            scan_code: self.scan,
+            extended: self.extended,
+            action,
+            modifiers: self.modifiers,
+            text: if self.dead || (self.composing && self.key != 0) {
+                Text::Preedit
+            } else {
+                Text::Committed(text)
+            },
+            unshifted: self.unshifted,
+        })
+    }
+}
+
+/// Copy at most 16 KiB UTF-8 of Unicode clipboard text into caller storage.
+/// # Errors
+/// Returns clipboard unavailable, malformed Unicode or capacity exceeded.
+pub fn clipboard(output: &mut [u8]) -> Result<usize, u32> {
+    use windows_sys::Win32::System::{
+        DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard},
+        Memory::{GlobalLock, GlobalUnlock},
+    };
+    // SAFETY: Clipboard stays open while the Unicode allocation is locked and read.
+    unsafe {
+        if OpenClipboard(core::ptr::null_mut()) == 0 {
+            return Err(5);
+        }
+        let handle = GetClipboardData(13);
+        let pointer = GlobalLock(handle).cast::<u16>();
+        let result = if pointer.is_null() {
+            Err(5)
+        } else {
+            clipboard_copy(pointer, output)
+        };
+        if !pointer.is_null() {
+            GlobalUnlock(handle);
+        }
+        CloseClipboard();
+        result
+    }
+}
+unsafe fn clipboard_copy(pointer: *const u16, output: &mut [u8]) -> Result<usize, u32> {
+    // SAFETY: The caller holds the clipboard allocation locked. GlobalSize bounds reads.
+    let bytes = unsafe {
+        windows_sys::Win32::System::Memory::GlobalSize(
+            windows_sys::Win32::System::DataExchange::GetClipboardData(13),
+        )
+    };
+    let mut length = 0;
+    let bound = (bytes / 2).min(16384);
+    for index in 0..bound {
+        // SAFETY: Index is bounded by the locked allocation's size.
+        if unsafe { *pointer.add(index) } == 0 {
+            length = index;
+            break;
+        }
+        if index + 1 == bound {
+            return Err(122);
+        }
+    }
+    // SAFETY: length was bounded by allocation size above.
+    let units = unsafe { core::slice::from_raw_parts(pointer, length) };
+    let mut count = 0;
+    for character in char::decode_utf16(units.iter().copied()) {
+        let character = character.map_err(|_| 13_u32)?;
+        let mut bytes = [0; 4];
+        let text = character.encode_utf8(&mut bytes);
+        output
+            .get_mut(count..count + text.len())
+            .ok_or(122_u32)?
+            .copy_from_slice(text.as_bytes());
+        count += text.len();
+    }
+    Ok(count)
+}

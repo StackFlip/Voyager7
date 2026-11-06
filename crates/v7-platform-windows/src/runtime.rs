@@ -66,3 +66,32 @@ extern "C" fn rust_eh_personality() {
 extern "C" fn _Unwind_Resume() -> ! {
     exit(103)
 }
+
+/// Resolve COMSPEC at startup, falling back to the in-box shell.
+#[must_use]
+pub fn shell() -> alloc::string::String {
+    let mut buffer = alloc::vec![0_u16; 32768];
+    // SAFETY: Environment API writes at most the provided capacity.
+    let count = unsafe {
+        windows_sys::Win32::System::Environment::GetEnvironmentVariableW(
+            windows_sys::core::w!("COMSPEC"),
+            buffer.as_mut_ptr(),
+            32768,
+        )
+    };
+    if let Some(units) = usize::try_from(count)
+        .ok()
+        .filter(|n| *n > 0)
+        .and_then(|n| buffer.get(..n))
+    {
+        return alloc::format!("\"{}\"", alloc::string::String::from_utf16_lossy(units));
+    }
+    alloc::string::String::from("cmd.exe")
+}
+/// Yield used only by bounded headless verification loops.
+pub fn pause_ms(milliseconds: u32) {
+    // SAFETY: Sleep has no pointer arguments.
+    unsafe {
+        windows_sys::Win32::System::Threading::Sleep(milliseconds);
+    }
+}
