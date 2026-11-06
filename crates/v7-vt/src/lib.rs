@@ -6,6 +6,7 @@ mod allocator;
 mod dump;
 mod ffi;
 mod options;
+pub mod render;
 use alloc::string::String;
 use core::{ffi::c_void, ptr};
 pub use options::Options;
