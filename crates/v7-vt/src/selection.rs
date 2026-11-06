@@ -1,0 +1,216 @@
+//! Terminal-owned selection pins. Snapshots never escape a terminal borrow.
+use crate::{Error, Terminal, check, ffi};
+use core::{ffi::c_void, ptr};
+#[repr(C)]
+#[derive(Default)]
+struct Selection {
+    size: usize,
+    start: ffi::GridRef,
+    end: ffi::GridRef,
+    rectangle: bool,
+}
+fn selection() -> Selection {
+    Selection {
+        size: size_of::<Selection>(),
+        ..Selection::default()
+    }
+}
+impl Terminal {
+    /// Install inclusive viewport cell endpoints, or clear the active selection.
+    /// # Errors
+    /// Returns invalid coordinates or allocation failure.
+    pub fn select(&mut self, range: Option<(u32, u32)>, cols: u16) -> Result<(), Error> {
+        if cols == 0 {
+            return Err(Error(-1));
+        }
+        self.clear_selection_pins();
+        let Some((start, end)) = range else {
+            // SAFETY: Option 21 accepts NULL to clear terminal-owned pins.
+            return unsafe { check(ffi::ghostty_terminal_set(self.raw, 21, ptr::null())) };
+        };
+        let mut selection = selection();
+        for (slot, (index, reference)) in [(start, &mut selection.start), (end, &mut selection.end)]
+            .into_iter()
+            .enumerate()
+        {
+            let point = ffi::Point {
+                tag: 1,
+                value: ffi::Coordinate {
+                    coordinate: ffi::Position {
+                        x: u16::try_from(index % u32::from(cols)).map_err(|_| Error(-1))?,
+                        y: index / u32::from(cols),
+                    },
+                },
+            };
+            reference.size = size_of::<ffi::GridRef>();
+            // SAFETY: Viewport coordinate and sized reference match the public ABI.
+            unsafe {
+                check(ghostty_terminal_grid_ref_track(
+                    self.raw,
+                    point,
+                    self.selection_pins.get_mut(slot).ok_or(Error(-1))?,
+                ))?;
+                check(ffi::ghostty_terminal_grid_ref(self.raw, point, reference))?;
+            }
+        }
+        // SAFETY: Both refs are fresh snapshots; set copies them into owned tracked pins.
+        unsafe {
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                21,
+                ptr::from_ref(&selection).cast(),
+            ))
+        }
+    }
+    /// Visible intersection of terminal-owned selection, clipped to the viewport.
+    /// # Errors
+    /// Returns terminal query errors.
+    pub fn selected_visible(&self, cols: u16, rows: u16) -> Result<Option<(u32, u32)>, Error> {
+        if !self.selection_pins_valid() {
+            return Ok(None);
+        }
+        let mut selected = selection();
+        // SAFETY: Data key 31 fills the sized selection snapshot.
+        if unsafe { self.get(31, &mut selected) }.is_err() {
+            return Ok(None);
+        }
+        let mut first = ffi::GridRef {
+            size: size_of::<ffi::GridRef>(),
+            ..ffi::GridRef::default()
+        };
+        let origin = ffi::Point {
+            tag: 1,
+            value: ffi::Coordinate {
+                coordinate: ffi::Position { x: 0, y: 0 },
+            },
+        };
+        let mut points = [ffi::Position { x: 0, y: 0 }; 3];
+        // SAFETY: All refs are used before any mutation, outputs match point coordinates.
+        unsafe {
+            check(ffi::ghostty_terminal_grid_ref(
+                self.raw,
+                origin,
+                &raw mut first,
+            ))?;
+            for (reference, output) in [&first, &selected.start, &selected.end]
+                .into_iter()
+                .zip(points.iter_mut())
+            {
+                check(ghostty_terminal_point_from_grid_ref(
+                    self.raw, reference, 2, output,
+                ))?;
+            }
+        }
+        let [origin, start, end] = points;
+        let index = |p: ffi::Position| i64::from(p.y) * i64::from(cols) + i64::from(p.x);
+        let (a, b, offset) = (index(start), index(end), index(origin));
+        let limit = i64::from(cols) * i64::from(rows);
+        let (a, b) = (
+            (a.min(b) - offset).max(0),
+            (a.max(b) - offset).min(limit - 1),
+        );
+        if a > b {
+            return Ok(None);
+        }
+        Ok(Some((
+            u32::try_from(a).map_err(|_| Error(-1))?,
+            u32::try_from(b).map_err(|_| Error(-1))?,
+        )))
+    }
+}
+unsafe extern "C" {
+    fn ghostty_terminal_point_from_grid_ref(
+        terminal: *mut c_void,
+        reference: *const ffi::GridRef,
+        tag: u32,
+        output: *mut ffi::Position,
+    ) -> i32;
+}
+
+#[repr(C)]
+struct Format {
+    size: usize,
+    emit: u32,
+    unwrap: bool,
+    trim: bool,
+    selection: *const Selection,
+}
+impl Terminal {
+    /// Explicit clipboard transaction allocation, sized to the selected content.
+    /// # Errors
+    /// Returns a formatting, UTF-8 or allocation error.
+    pub fn selected_text(&self, trim: bool) -> Result<alloc::string::String, Error> {
+        if !self.selection_pins_valid() {
+            return Err(Error(-1));
+        }
+        let options = || Format {
+            size: size_of::<Format>(),
+            emit: 0,
+            unwrap: true,
+            trim,
+            selection: ptr::null(),
+        };
+        let mut count = 0;
+        // SAFETY: NULL queries capacity; terminal and options match the public ABI.
+        unsafe {
+            ghostty_terminal_selection_format_buf(
+                self.raw,
+                options(),
+                ptr::null_mut(),
+                0,
+                &raw mut count,
+            );
+        }
+        let mut bytes = alloc::vec::Vec::new();
+        bytes.try_reserve_exact(count).map_err(|_| Error(-1))?;
+        bytes.resize(count, 0);
+        // SAFETY: Output has the queried capacity and no mutation occurred since query.
+        unsafe {
+            check(ghostty_terminal_selection_format_buf(
+                self.raw,
+                options(),
+                bytes.as_mut_ptr(),
+                bytes.len(),
+                &raw mut count,
+            ))?;
+        }
+        bytes.truncate(count);
+        alloc::string::String::from_utf8(bytes).map_err(|_| Error(-1))
+    }
+}
+unsafe extern "C" {
+    fn ghostty_terminal_selection_format_buf(
+        terminal: *mut c_void,
+        options: Format,
+        buffer: *mut u8,
+        capacity: usize,
+        written: *mut usize,
+    ) -> i32;
+}
+
+impl Terminal {
+    fn selection_pins_valid(&self) -> bool {
+        // SAFETY: Each non-NULL handle is owned until clear_selection_pins or Drop.
+        self.selection_pins
+            .iter()
+            .all(|pin| !pin.is_null() && unsafe { ghostty_tracked_grid_ref_has_value(*pin) })
+    }
+    pub(crate) fn clear_selection_pins(&mut self) {
+        for pin in &mut self.selection_pins {
+            // SAFETY: NULL accepted; each owned handle is freed exactly once.
+            unsafe {
+                ghostty_tracked_grid_ref_free(*pin);
+            }
+            *pin = ptr::null_mut();
+        }
+    }
+}
+unsafe extern "C" {
+    fn ghostty_terminal_grid_ref_track(
+        terminal: *mut c_void,
+        point: ffi::Point,
+        reference: *mut *mut c_void,
+    ) -> i32;
+    fn ghostty_tracked_grid_ref_has_value(reference: *mut c_void) -> bool;
+    fn ghostty_tracked_grid_ref_free(reference: *mut c_void);
+}

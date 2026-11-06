@@ -54,3 +54,46 @@ fn word_and_line_expand_through_wraps() {
     assert_eq!(selection.anchor, Some(0));
     assert_eq!(selection.end, 7);
 }
+
+use v7_vt::Terminal;
+#[test]
+fn selection_tracks_output_and_viewport() {
+    let mut terminal = Terminal::new(20, 3).unwrap();
+    terminal.write(b"first\r\nselected\r\nlast");
+    terminal.select(Some((20, 27)), 20).unwrap();
+    assert_eq!(terminal.selected_text(true).unwrap(), "selected");
+    terminal.write(b"\r\nnew");
+    assert_eq!(terminal.selected_visible(20, 3).unwrap(), Some((0, 7)));
+    assert_eq!(terminal.selected_text(true).unwrap(), "selected");
+    terminal.scroll(Some(-1));
+    assert_eq!(terminal.selected_visible(20, 3).unwrap(), Some((20, 27)));
+    terminal.select(None, 20).unwrap();
+    assert_eq!(terminal.selected_visible(20, 3).unwrap(), None);
+}
+#[test]
+fn selection_survives_reflow_and_reset_clears() {
+    let mut terminal = Terminal::new(20, 3).unwrap();
+    terminal.write(b"a selected line");
+    terminal.select(Some((2, 9)), 20).unwrap();
+    terminal.resize(10, 3).unwrap();
+    assert_eq!(terminal.selected_text(true).unwrap(), "selected");
+    terminal.write(b"\x1bc");
+    assert_eq!(terminal.selected_visible(10, 3).unwrap(), None);
+}
+#[test]
+fn pruning_invalidates_and_erase_keeps_row_anchors() {
+    let mut terminal = Terminal::new(20, 3).unwrap();
+    terminal
+        .configure(&v7_vt::Options::parse("scrollback-max-lines 3").unwrap())
+        .unwrap();
+    terminal.write(b"selected");
+    terminal.select(Some((0, 7)), 20).unwrap();
+    for _ in 0..10000 {
+        terminal.write(b"\r\nreplacement");
+    }
+    assert_eq!(terminal.selected_visible(20, 3).unwrap(), None);
+    assert!(terminal.selected_text(true).is_err());
+    terminal.select(Some((40, 47)), 20).unwrap();
+    terminal.write(b"\x1b[2J");
+    assert_eq!(terminal.selected_text(true).unwrap(), "");
+}

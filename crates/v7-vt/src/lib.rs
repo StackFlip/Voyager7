@@ -27,6 +27,7 @@ fn check(code: i32) -> Result<(), Error> {
 #[derive(Debug)]
 pub struct Terminal {
     raw: *mut c_void,
+    selection_pins: [*mut c_void; 2],
     _allocator: alloc::boxed::Box<ffi::Allocator>,
     replies: alloc::boxed::Box<Replies>,
 }
@@ -54,6 +55,7 @@ impl Terminal {
         assert!(!raw.is_null());
         let mut terminal = Self {
             raw,
+            selection_pins: [ptr::null_mut(); 2],
             _allocator: allocator,
             replies: alloc::boxed::Box::new(Replies {
                 bytes: [0; 8192],
@@ -138,6 +140,7 @@ impl Terminal {
 }
 impl Drop for Terminal {
     fn drop(&mut self) {
+        self.clear_selection_pins();
         // SAFETY: This is the sole owning handle and no references escape it.
         unsafe {
             ffi::ghostty_terminal_free(self.raw);
@@ -208,3 +211,4 @@ impl Terminal {
         [9, 1000, 1002, 1003].iter().any(|&mode| self.mode(mode))
     }
 }
+pub mod selection;

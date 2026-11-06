@@ -200,3 +200,25 @@ empty resets. Host tests cover deferred includes, optional missing includes,
 cycles, repeats, color hashes, unknown/unsupported diagnostics and CLI forms.
 Selection/mouse/clipboard runtime migration and new desktop assertions remain
 pending; the prior mouse outcome remains the runtime behavior until migrated.
+
+The runtime migration now implements 11 Ghostty interaction keys:
+`selection-clear-on-typing`, `selection-clear-on-copy`, `selection-word-chars`,
+`mouse-reporting`, `mouse-shift-capture`, `mouse-scroll-multiplier`,
+`copy-on-select`, `clipboard-trim-trailing-spaces`, `clipboard-paste-protection`,
+`clipboard-paste-bracketed-safe`, `right-click-action`. Together with
+`config-file`, 12 of the 219 inventory keys have an implementation; 207 remain
+accepted with unsupported diagnostics. The two Voyager7 bidi keys are additional.
+`context-menu` reports its fallback. XTSHIFTESCAPE state is internal upstream
+but is not exposed by the pinned terminal C getters; the four config values
+work without application overrides. Application clipboard callbacks for OSC 52
+and OSC 5522 ARE exposed by the C API but remain unwired in Voyager7; their three
+config keys are honestly diagnosed as unsupported, not described as a C API gap.
+
+Selection uses terminal-owned tracked pins plus independent validity refs to
+reject copy when pruning discards either endpoint. Host tests cover output,
+viewport motion, reflow, pruning and reset. Erasing cells preserves row anchors
+and copies current (empty) contents. Copy and paste allocate explicitly using
+queried source/output sizes and checked reserves, replacing the 1 MiB/16 KiB
+caps. Copy shortcuts are Ctrl+Shift+C/Ctrl+Insert; Ctrl+C reaches the application.
+Right-click retains selection by default. Paste protection uses MessageBoxW,
+with bracket-end injection still unsafe even in bracketed mode.

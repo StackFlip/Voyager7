@@ -220,7 +220,7 @@ unsafe fn clipboard_copy(pointer: *const u16, output: &mut [u8]) -> Result<usize
         )
     };
     let mut length = 0;
-    let bound = (bytes / 2).min(16384);
+    let bound = bytes / 2;
     for index in 0..bound {
         // SAFETY: Index is bounded by the locked allocation's size.
         if unsafe { *pointer.add(index) } == 0 {
@@ -256,9 +256,6 @@ pub fn set_clipboard(window: &crate::Window, text: &str) -> Result<(), u32> {
         DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
     };
-    if text.len() > 1_048_576 {
-        return Err(122);
-    }
     let count = text.encode_utf16().count() + 1;
     // SAFETY: Movable allocation is filled while locked, transferred only on successful publication.
     unsafe {
@@ -287,4 +284,61 @@ pub fn set_clipboard(window: &crate::Window, text: &str) -> Result<(), u32> {
         }
     }
     Ok(())
+}
+
+/// Confirm a potentially command-executing paste with a Windows 7 dialog.
+#[must_use]
+pub fn confirm_paste() -> bool {
+    let title: alloc::vec::Vec<u16> = "Voyager7 paste confirmation\0".encode_utf16().collect();
+    let message: alloc::vec::Vec<u16> =
+        "This paste contains line breaks and may execute commands. Paste anyway?\0"
+            .encode_utf16()
+            .collect();
+    // SAFETY: Both strings are NUL terminated and live for the modal call.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+            core::ptr::null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            windows_sys::Win32::UI::WindowsAndMessaging::MB_YESNO
+                | windows_sys::Win32::UI::WindowsAndMessaging::MB_DEFBUTTON2
+                | windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONWARNING,
+        ) == windows_sys::Win32::UI::WindowsAndMessaging::IDYES
+    }
+}
+
+/// Read clipboard with an explicit allocation bounded by its Win32 allocation size.
+/// # Errors
+/// Returns clipboard, Unicode or allocation errors.
+pub fn clipboard_bytes() -> Result<alloc::vec::Vec<u8>, u32> {
+    use windows_sys::Win32::System::{
+        DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard},
+        Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+    };
+    // SAFETY: Clipboard is held open while size, lock and decoding are performed.
+    unsafe {
+        if OpenClipboard(core::ptr::null_mut()) == 0 {
+            return Err(5);
+        }
+        let handle = GetClipboardData(13);
+        let pointer = GlobalLock(handle).cast::<u16>();
+        let result = if pointer.is_null() {
+            Err(5)
+        } else {
+            let capacity = GlobalSize(handle).checked_mul(2).ok_or(8_u32);
+            capacity.and_then(|capacity| {
+                let mut bytes = alloc::vec::Vec::new();
+                bytes.try_reserve_exact(capacity).map_err(|_| 8_u32)?;
+                bytes.resize(capacity, 0);
+                let count = clipboard_copy(pointer, &mut bytes)?;
+                bytes.truncate(count);
+                Ok(bytes)
+            })
+        };
+        if !pointer.is_null() {
+            GlobalUnlock(handle);
+        }
+        CloseClipboard();
+        result
+    }
 }

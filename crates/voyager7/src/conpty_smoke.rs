@@ -37,6 +37,7 @@ pub fn run() -> Result<(), ()> {
                 text: Text::Committed(character.encode_utf8(&mut text)),
                 unshifted: None,
             },
+            &v7_core::interaction::Interaction::default(),
         )?;
     }
     wait(&mut child, &mut terminal, "typed-ok", false)?;

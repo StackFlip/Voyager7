@@ -41,8 +41,9 @@ with Ghostty equivalents.
 This decision supersedes ADR 0008's defaults and clearing policy. Selection is
 anchored to content through terminal mutations; typing data or starting IME
 composition clears it by default, output alone does not. Pruned content must
-never silently select replacement text. Clearing/resetting a screen clears its
-selection. Selection clear on copy defaults false. Copy uses Ghostty's trim
+never silently select replacement text. Reset clears selection. Erasing cells in place preserves row anchors and
+copy returns their current contents (empty after a full erase). Pruning either
+endpoint invalidates the whole selection, including copy. Selection clear on copy defaults false. Copy uses Ghostty's trim
 policy and word boundaries (including U+0000). Note that the pinned default
 boundary set contains `:`, so a complete Windows drive path is not a single
 word under that exact default; the requested whole-drive-path example conflicts
@@ -63,9 +64,12 @@ as copy-or-paste. Other supported actions are copy, paste and ignore.
 
 ## Implementation status
 
-The syntax/inventory/report foundation and bidi adapters are implemented first.
-The selection/mouse/clipboard policy above is the accepted target; runtime
-migration and desktop acceptance are tracked in the status document until done.
+The syntax/inventory/report foundation, bidi adapters, local interaction settings,
+tracked selection anchors and protected paste are implemented. Clipboard actions
+allocate explicitly per transaction, bounded by queried source/output sizes and
+checked allocation failure, replacing the former 1 MiB/16 KiB caps. This is an
+explicit allocation-policy exception for user clipboard transactions. Desktop
+acceptance and application clipboard protocols are tracked in the status document.
 The C API does expose terminal-owned tracked selections, grid refs and selection
 formatting, so anchoring does not require a vendor patch. The 64 MiB upstream
 clipboard-write limit applies to Kitty OSC 5522, not OSC 52 (which has a separate

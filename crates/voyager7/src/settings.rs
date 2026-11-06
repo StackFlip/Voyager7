@@ -3,6 +3,7 @@ use alloc::{format, string::String};
 use core::fmt::Write;
 use v7_text::bidi::BaseSetting;
 pub struct Settings {
+    pub interaction: v7_core::interaction::Interaction,
     pub implicit: bool,
     pub base: BaseSetting,
 }
@@ -43,8 +44,20 @@ impl Settings {
             }
         }
         config.includes(crate::platform::read_file);
-        config.classify(&["bidi", "bidi-base"]);
+        let mut implemented = alloc::vec!["bidi", "bidi-base"];
+        implemented.extend_from_slice(v7_core::interaction::KEYS);
+        config.classify(&implemented);
+        if config
+            .entries
+            .iter()
+            .any(|(k, v)| k == "right-click-action" && v == "context-menu")
+        {
+            config.diagnostic(String::from(
+                "right-click-action=context-menu: not supported yet",
+            ));
+        }
         let mut settings = Self {
+            interaction: v7_core::interaction::Interaction::default(),
             implicit: crate::render::IMPLICIT_BIDI,
             base: BaseSetting::Auto,
         };
@@ -56,23 +69,20 @@ impl Settings {
         for diagnostic in &config.diagnostics {
             crate::platform::debug(&format!("Voyager7 config: {diagnostic}\n"));
         }
-        if let Some(i) = arguments.iter().position(|a| a == "+show-config") {
-            let path = arguments.get(i + 1).ok_or(())?;
-            let mut report = String::new();
-            for (key, value) in &config.entries {
-                writeln!(report, "{key} = {value}").map_err(|_| ())?;
-            }
-            for diagnostic in &config.diagnostics {
-                writeln!(report, "# {diagnostic}").map_err(|_| ())?;
-            }
-            crate::platform::write_file(path, report.as_bytes()).map_err(|_| ())?;
-        }
+        report(&config, arguments)?;
         if arguments.iter().any(|a| a == "--no-bidi") {
             settings.implicit = false;
         }
         Ok(settings)
     }
     fn set(&mut self, key: &str, value: &str) -> Result<(), ()> {
+        if v7_core::interaction::KEYS.contains(&key) {
+            return if self.interaction.set(key, value) {
+                Ok(())
+            } else {
+                Err(())
+            };
+        }
         match (key, value) {
             ("bidi", "implicit" | "") => self.implicit = crate::render::IMPLICIT_BIDI,
             ("bidi", "off") => self.implicit = false,
@@ -84,4 +94,19 @@ impl Settings {
         }
         Ok(())
     }
+}
+
+fn report(config: &v7_core::config::Config, arguments: &[String]) -> Result<(), ()> {
+    if let Some(i) = arguments.iter().position(|a| a == "+show-config") {
+        let path = arguments.get(i + 1).ok_or(())?;
+        let mut report = String::new();
+        for (key, value) in &config.entries {
+            writeln!(report, "{key} = {value}").map_err(|_| ())?;
+        }
+        for diagnostic in &config.diagnostics {
+            writeln!(report, "# {diagnostic}").map_err(|_| ())?;
+        }
+        crate::platform::write_file(path, report.as_bytes()).map_err(|_| ())?;
+    }
+    Ok(())
 }

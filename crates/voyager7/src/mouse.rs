@@ -1,59 +1,70 @@
 //! Surface mouse routing and alpha clipboard shortcuts.
 use crate::{backend::SurfaceInput, platform, screen::Screen, selection::Selection};
-use alloc::string::String;
 #[derive(Debug)]
 pub struct Input {
+    pub settings: v7_core::interaction::Interaction,
     encoder: v7_vt::mouse::Encoder,
     pub selection: Selection,
-    text: String,
     last_click: Option<(u32, u32)>,
     clicks: u8,
-    wheel: i32,
+    wheel: f64,
     copied_key: bool,
 }
 impl Input {
-    pub fn new() -> Result<Self, ()> {
+    pub fn new(settings: v7_core::interaction::Interaction) -> Result<Self, ()> {
         Ok(Self {
+            settings,
             encoder: v7_vt::mouse::Encoder::new().map_err(|_| ())?,
             selection: Selection::default(),
-            text: String::with_capacity(1_048_576),
             last_click: None,
             clicks: 0,
-            wheel: 0,
+            wheel: 0.0,
             copied_key: false,
         })
     }
-    fn copy(&mut self, window: &platform::Window, screen: &Screen) {
-        if self.selection.anchor.is_none() {
-            return;
+    pub fn refresh(&mut self, terminal: &v7_vt::Terminal, screen: &Screen) -> Result<(), ()> {
+        let visible = terminal
+            .selected_visible(screen.cols, screen.rows)
+            .map_err(|_| ())?;
+        let reversed = self
+            .selection
+            .anchor
+            .is_some_and(|a| a > self.selection.end);
+        self.selection.anchor = visible.map(|(a, b)| if reversed { b } else { a });
+        self.selection.end = visible.map_or(0, |(a, b)| if reversed { a } else { b });
+        Ok(())
+    }
+    fn copy(&mut self, window: &platform::Window, terminal: &v7_vt::Terminal, automatic: bool) {
+        let result = terminal
+            .selected_text(self.settings.trim)
+            .map_err(|_| ())
+            .and_then(|text| platform::set_clipboard(window, &text).map_err(|_| ()));
+        if result.is_err() {
+            platform::debug("Voyager7: selection copy failed\n");
         }
-        if self.selection.text(screen, &mut self.text).is_err()
-            || platform::set_clipboard(window, &self.text).is_err()
-        {
-            platform::debug("Voyager7: selection copy failed or exceeded 1 MiB\n");
+        if !automatic && self.settings.clear_copy {
+            self.selection.clear();
         }
     }
-    pub fn key(&mut self, window: &platform::Window, screen: &Screen) -> bool {
+    pub fn key(&mut self, window: &platform::Window, terminal: &v7_vt::Terminal) -> bool {
         let Some(key) = window.input() else {
             return false;
         };
         let key = v7_core::input::translate(key);
-        if key.key.code() == v7_vt::key::Key::C.code()
-            && key.action == v7_core::input::Action::Release
-            && self.copied_key
-        {
+        if self.copied_key && key.action == v7_core::input::Action::Release {
             self.copied_key = false;
             return true;
         }
-        let copy = key.key.code() == v7_vt::key::Key::C.code()
-            && key.mods & 2 != 0
-            && (key.mods & 1 != 0 || self.selection.anchor.is_some());
+        if key.key.code() == v7_vt::key::Key::ESCAPE.code()
+            && key.action != v7_core::input::Action::Release
+        {
+            self.selection.clear();
+        }
+        let copy = (key.key.code() == v7_vt::key::Key::C.code() && key.mods & 7 == 3)
+            || (key.key.code() == v7_vt::key::Key::INSERT.code() && key.mods & 7 == 2);
         if copy && key.action != v7_core::input::Action::Release {
             self.copied_key = true;
-            self.copy(window, screen);
-            if key.mods & 1 == 0 {
-                self.selection.clear();
-            }
+            self.copy(window, terminal, false);
         }
         copy
     }
@@ -66,7 +77,9 @@ impl Input {
         terminal: &mut v7_vt::Terminal,
         input: &mut SurfaceInput,
     ) -> Result<bool, ()> {
-        let reporting = terminal.mouse_tracking() && event.mods & 1 == 0;
+        let reporting = self.settings.reporting
+            && terminal.mouse_tracking()
+            && (event.mods & 1 == 0 || self.settings.capture_shift(false));
         if event.wheel != 0 {
             return self.scroll(event, cell, screen, terminal, input);
         }
@@ -92,18 +105,37 @@ impl Input {
             self.last_click = Some((event.time, index));
             self.selection.start(index);
             if self.clicks > 1 {
-                self.selection.expand(screen, self.clicks == 3);
+                self.selection.expand_with_boundaries(
+                    screen,
+                    self.clicks == 3,
+                    &self.settings.boundaries,
+                );
             }
         } else if event.action == 2 && event.pressed && self.selection.dragging {
             self.selection.end = index;
         } else if event.action == 1 {
             self.selection.dragging = false;
+            if self.settings.copy_select {
+                terminal
+                    .select(
+                        self.selection.anchor.map(|a| (a, self.selection.end)),
+                        screen.cols,
+                    )
+                    .map_err(|_| ())?;
+                self.copy(window, terminal, true);
+            }
         } else if event.button == 2 && event.action == 0 {
-            if self.selection.anchor.is_some() {
-                self.copy(window, screen);
-                self.selection.clear();
-            } else if let Some(backend) = &mut input.backend {
-                crate::backend::paste(backend, terminal)?;
+            let action = self.settings.right_click.as_str();
+            let copy = action == "copy"
+                || ((action == "copy-or-paste" || action == "context-menu")
+                    && self.selection.anchor.is_some());
+            if copy {
+                self.copy(window, terminal, false);
+            } else if action != "ignore"
+                && action != "copy"
+                && let Some(backend) = &mut input.backend
+            {
+                crate::backend::paste(backend, terminal, &self.settings)?;
             }
         }
         Ok(false)
@@ -116,10 +148,19 @@ impl Input {
         terminal: &mut v7_vt::Terminal,
         input: &mut SurfaceInput,
     ) -> Result<bool, ()> {
-        let reporting = terminal.mouse_tracking() && event.mods & 1 == 0;
-        self.wheel += event.wheel;
-        let ticks = self.wheel / 120;
-        self.wheel %= 120;
+        let reporting = self.settings.reporting
+            && terminal.mouse_tracking()
+            && (event.mods & 1 == 0 || self.settings.capture_shift(false));
+        let multiplier = if event.wheel % 120 == 0 {
+            self.settings.discrete
+        } else {
+            self.settings.precision
+        };
+        self.wheel += f64::from(event.wheel) / 120.0 * multiplier;
+        // Accumulator bounded by a Win32 wheel delta and the clamped config multiplier.
+        #[allow(clippy::cast_possible_truncation)]
+        let ticks = self.wheel.clamp(-32768.0, 32768.0) as i32;
+        self.wheel -= f64::from(ticks);
         if reporting {
             if let Some(cell) = cell {
                 for _ in 0..ticks.unsigned_abs().min(32) {
@@ -135,13 +176,12 @@ impl Input {
             }
         } else if screen.alternate {
             if terminal.mode(1007) {
-                for _ in 0..ticks.unsigned_abs().min(32) * 3 {
+                for _ in 0..ticks.unsigned_abs().min(96) {
                     input.arrow(terminal, ticks > 0)?;
                 }
             }
         } else if ticks != 0 {
-            self.selection.clear();
-            terminal.scroll(Some(-ticks * 3));
+            terminal.scroll(Some(-ticks));
             return Ok(true);
         }
         Ok(false)

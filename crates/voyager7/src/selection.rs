@@ -1,5 +1,6 @@
 //! Logical inclusive cell selection; invalidated by output, scrolling and resize.
 use crate::screen::Screen;
+#[cfg(test)]
 use alloc::string::String;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Selection {
@@ -20,7 +21,11 @@ impl Selection {
         self.end = index;
         self.dragging = true;
     }
+    #[cfg(test)]
     pub fn expand(&mut self, screen: &Screen, line: bool) {
+        self.expand_with_boundaries(screen, line, "\t '\"│`|:;,()[]{}<>$");
+    }
+    pub fn expand_with_boundaries(&mut self, screen: &Screen, line: bool, boundaries: &str) {
         let Some(anchor) = self.anchor else {
             return;
         };
@@ -55,7 +60,7 @@ impl Selection {
                         || c.text
                             .chars()
                             .next()
-                            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                            .is_some_and(|c| c != '\0' && !boundaries.contains(c))
                 })
             };
             if word(anchor) {
@@ -85,7 +90,17 @@ impl Selection {
         self.anchor = Some(start);
         self.end = end;
     }
+    #[cfg(test)]
     pub fn text(self, screen: &Screen, output: &mut String) -> Result<(), ()> {
+        self.text_with_trim(screen, output, true)
+    }
+    #[cfg(test)]
+    pub fn text_with_trim(
+        self,
+        screen: &Screen,
+        output: &mut String,
+        trim: bool,
+    ) -> Result<(), ()> {
         output.clear();
         let Some(anchor) = self.anchor else {
             return Ok(());
@@ -112,7 +127,9 @@ impl Selection {
                     .get((index / cols) as usize)
                     .is_some_and(|f| f & 1 != 0);
                 if !wrapped || index == end {
-                    output.truncate(output.trim_end_matches(' ').len());
+                    if trim || output.trim().is_empty() {
+                        output.truncate(output.trim_end_matches(' ').len());
+                    }
                     if index != end {
                         output.push_str("\r\n");
                     }

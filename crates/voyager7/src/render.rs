@@ -13,6 +13,7 @@ pub const IMPLICIT_BIDI: bool = true;
 
 #[derive(Clone, Copy)]
 pub struct Session<'a> {
+    pub interaction: &'a v7_core::interaction::Interaction,
     pub sprites: bool,
     pub bidi: bool,
     pub bidi_base: BaseSetting,
@@ -197,16 +198,15 @@ fn window_loop(
         scene.screen.rows,
         session.shell,
     )?;
-    let mut mouse = crate::mouse::Input::new()?;
+    input.settings = session.interaction.clone();
+    let mut mouse = crate::mouse::Input::new(session.interaction.clone())?;
     let arguments = platform::arguments();
     let diagnostic: Option<Vec<u16>> = arguments
         .iter()
         .position(|a| a == "--diag-file")
         .and_then(|i| arguments.get(i + 1))
         .map(|path| path.encode_utf16().chain(core::iter::once(0)).collect());
-    let mut dispatches = 0_u64;
-    let mut builds = 1_u64;
-    let mut changed = false;
+    let (mut dispatches, mut builds, mut changed) = (0_u64, 1_u64, false);
     // Application-owned blocking loop; at most 256 messages and one frame per batch.
     loop {
         let mut events = platform::Events::default();
@@ -231,13 +231,15 @@ fn window_loop(
         }
         if diagnostic.is_some() && events.surface() {
             diagnostic_write(terminal, &arguments)?;
+            mouse.refresh(terminal, &scene.screen)?;
+            scene.frame.selection = mouse.selection;
             changed = true;
         }
         let size = window.client_size().map_err(|_| ())?;
         if size.0 > 0 && size.1 > 0 && !window.sizing() {
             let resized = scene.resize(size, terminal, &mut input, session)?;
             if resized {
-                mouse.selection.clear();
+                mouse.refresh(terminal, &scene.screen)?;
                 scene.frame.selection = mouse.selection;
                 builds += 1;
             }
@@ -270,11 +272,10 @@ impl Presentation {
         input: &mut crate::backend::SurfaceInput,
     ) -> Result<(bool, bool), ()> {
         let previous = mouse.selection;
-        let skip_key = mouse.key(window, &self.screen);
+        let skip_key = mouse.key(window, terminal);
         let mut scrolled = window.input().is_some() && !skip_key;
         if scrolled {
             terminal.scroll(None);
-            mouse.selection.clear();
         }
         if let Some(event) = window.mouse {
             let bounds = self.geometry.grid_rect();
@@ -300,10 +301,19 @@ impl Presentation {
             });
             scrolled |= mouse.event(event, cell, window, &self.screen, terminal, input)?;
         }
-        let (updated, exited) = input.tick(window, terminal, skip_key)?;
-        if updated {
-            mouse.selection.clear();
+        if previous != mouse.selection {
+            terminal
+                .select(
+                    mouse.selection.anchor.map(|a| (a, mouse.selection.end)),
+                    self.screen.cols,
+                )
+                .map_err(|_| ())?;
         }
+        let (updated, exited) = input.tick(window, terminal, skip_key)?;
+        if input.typed && mouse.settings.clear_typing {
+            terminal.select(None, self.screen.cols).map_err(|_| ())?;
+        }
+        mouse.refresh(terminal, &self.screen)?;
         if previous != mouse.selection {
             self.frame.selection = mouse.selection;
             self.frame.selection_dirty = true;

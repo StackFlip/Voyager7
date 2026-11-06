@@ -22,6 +22,7 @@ pub struct GridRef {
     pub y: u16,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub union Coordinate {
     pub coordinate: Position,
     pub padding: [u64; 2],
@@ -33,6 +34,7 @@ pub struct Position {
     pub y: u32,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Point {
     pub tag: u32,
     pub value: Coordinate,

@@ -21,14 +21,16 @@ pub fn key(
     encoder: &mut v7_vt::key::Encoder,
     terminal: &v7_vt::Terminal,
     input: v7_core::input::WindowsKey<'_>,
-) -> Result<(), ()> {
+    settings: &v7_core::interaction::Interaction,
+) -> Result<bool, ()> {
     use v7_vt::key::{Action, Event, Key};
     let input = v7_core::input::translate(input);
     if input.action != v7_core::input::Action::Release
         && ((input.key.code() == Key::V.code() && input.mods & 7 == 3)
             || (input.key.code() == Key::INSERT.code() && input.mods & 7 == 1))
     {
-        return paste(backend, terminal);
+        paste(backend, terminal, settings)?;
+        return Ok(true);
     }
     let mut fallback = [0; 4];
     let text = if input.text.is_empty() && input.mods & 2 != 0 {
@@ -55,7 +57,10 @@ pub fn key(
     encoder.sync_terminal(terminal);
     let mut bytes = [0; 1024];
     let count = encoder.encode(event, &mut bytes).map_err(|_| ())?;
-    backend.write(bytes.get(..count).ok_or(())?).map_err(|_| ())
+    backend
+        .write(bytes.get(..count).ok_or(())?)
+        .map_err(|_| ())?;
+    Ok((count != 0 && input.action != v7_core::input::Action::Release) || input.composing)
 }
 // Each UI tick consumes at most 32 KiB, then builds one frame.
 pub fn drain(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> bool {
@@ -72,27 +77,33 @@ pub fn drain(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> bool 
         }
     }
     if changed {
-        terminal.scroll(None);
         crate::platform::desktop::trace_mark(6);
     }
     changed
 }
 
-pub fn paste(backend: &mut dyn Backend, terminal: &v7_vt::Terminal) -> Result<(), ()> {
-    let mut text = [0; 16368];
-    let Ok(count) = platform_clipboard(&mut text) else {
+pub fn paste(
+    backend: &mut dyn Backend,
+    terminal: &v7_vt::Terminal,
+    settings: &v7_core::interaction::Interaction,
+) -> Result<(), ()> {
+    let Ok(mut text) = crate::platform::clipboard_bytes() else {
         return Ok(());
     };
-    let mut bytes = [0; 16384];
-    let count = v7_vt::paste::encode(terminal, text.get_mut(..count).ok_or(())?, &mut bytes)
-        .map_err(|_| ())?;
+    if settings.unsafe_paste(&text, terminal.mode(2004)) && !crate::platform::confirm_paste() {
+        return Ok(());
+    }
+    let capacity = text.len().checked_add(16).ok_or(())?;
+    let mut bytes = alloc::vec::Vec::new();
+    bytes.try_reserve_exact(capacity).map_err(|_| ())?;
+    bytes.resize(capacity, 0);
+    let count = v7_vt::paste::encode(terminal, &mut text, &mut bytes).map_err(|_| ())?;
     backend.write(bytes.get(..count).ok_or(())?).map_err(|_| ())
-}
-fn platform_clipboard(output: &mut [u8]) -> Result<usize, u32> {
-    crate::platform::clipboard(output)
 }
 
 pub struct SurfaceInput {
+    pub settings: v7_core::interaction::Interaction,
+    pub typed: bool,
     pub backend: Option<ConPty>,
     encoder: v7_vt::key::Encoder,
     focused: bool,
@@ -111,6 +122,8 @@ impl SurfaceInput {
             None
         };
         Ok(Self {
+            settings: v7_core::interaction::Interaction::default(),
+            typed: false,
             backend,
             encoder: v7_vt::key::Encoder::new().map_err(|_| ())?,
             focused: window.focused(),
@@ -122,6 +135,9 @@ impl SurfaceInput {
         terminal: &mut v7_vt::Terminal,
         skip_key: bool,
     ) -> Result<(bool, bool), ()> {
+        self.typed = window
+            .input()
+            .is_some_and(|key| v7_core::input::translate(key).composing);
         let Some(backend) = &mut self.backend else {
             return Ok((false, false));
         };
@@ -137,7 +153,7 @@ impl SurfaceInput {
         }
         if let Some(input) = window.input().filter(|_| !skip_key) {
             terminal.scroll(None);
-            key(backend, &mut self.encoder, terminal, input)?;
+            self.typed = key(backend, &mut self.encoder, terminal, input, &self.settings)?;
         }
         let changed = drain(backend, terminal) || (window.input().is_some() && !skip_key);
         if window.backend_wake() {

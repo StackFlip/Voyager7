@@ -85,6 +85,7 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
         return 1;
     };
     let session = render::Session {
+        interaction: &settings.interaction,
         sprites: !arguments.iter().any(|a| a == "--no-sprites"),
         bidi: settings.implicit,
         bidi_base: settings.base,
@@ -164,6 +165,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
             smoke,
             start,
             render::Session {
+                interaction: &settings.interaction,
                 sprites,
                 bidi: settings.implicit,
                 bidi_base: settings.base,

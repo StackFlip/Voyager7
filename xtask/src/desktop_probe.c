@@ -248,7 +248,7 @@ static void copy_row(int row) {
     PostMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(4+79*cw,y));
     PostMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(4+79*cw,y));
     Sleep(150);
-    // Right click copies and clears without synthesizing keyboard modifier state.
+    // Right click copies and preserves selection by default.
     PostMessageW(window, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(4,y));
     PostMessageW(window, WM_RBUTTONUP, 0, MAKELPARAM(4,y));
     Sleep(150);
@@ -260,6 +260,45 @@ static void close_child(void) {
 }
 static int contains(const char *bytes, DWORD n, const char *needle, DWORD count) {
     for (DWORD i=0; i+count<=n; ++i) { DWORD j=0; while(j<count && bytes[i+j]==needle[j]) ++j; if(j==count) return 1; } return 0;
+}
+static void chord(WORD modifier, WORD key) {
+    SetForegroundWindow(window); Sleep(50);
+    keybd_event((BYTE)modifier,0,0,0); keybd_event((BYTE)key,0,0,0);
+    keybd_event((BYTE)key,0,KEYEVENTF_KEYUP,0); keybd_event((BYTE)modifier,0,KEYEVENTF_KEYUP,0);
+    Sleep(200);
+}
+static void clipboard_put(const WCHAR *value) {
+    unsigned n=0; while(value[n]) ++n;
+    HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE,(n+1)*2); WCHAR *p=GlobalLock(h);
+    for(unsigned i=0;i<=n;++i) p[i]=value[i]; GlobalUnlock(h);
+    OpenClipboard(window); EmptyClipboard(); SetClipboardData(CF_UNICODETEXT,h); CloseClipboard();
+}
+static void set_modes(const char *value, DWORD n) {
+    HANDLE f=CreateFileW(L"C:\\v7\\w18\\mouse-modes.vt",GENERIC_WRITE,FILE_SHARE_READ,0,CREATE_ALWAYS,0,0);
+    DWORD written; WriteFile(f,value,n,&written,0); CloseHandle(f);
+    PostMessageW(window,WM_APP+3,0,0); Sleep(150);
+}
+static void clipboard_policy_checks(void) {
+    set_modes("\x1b[?1000l\x1b[?2004h",16);
+    copy_row(0);
+    clipboard_put(L"sentinel"); chord(VK_CONTROL,VK_INSERT);
+    check(clipboard_equals(L"mouse selection"),"Ctrl+Insert copies selection");
+    chord(VK_SHIFT,VK_INSERT);
+    clipboard_put(L"sentinel"); chord(VK_CONTROL,'C');
+    check(clipboard_equals(L"sentinel"),"Ctrl+C with selection does not copy");
+    PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
+    PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(200);
+    HANDLE f=CreateFileW(L"C:\\v7\\w18\\sent.bin",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);
+    char bytes[8192]; DWORD n=0; if(f!=INVALID_HANDLE_VALUE) { ReadFile(f,bytes,sizeof(bytes),&n,0); CloseHandle(f); }
+    check(contains(bytes,n,"\x03",1),"Ctrl+C sends interrupt byte to application");
+    check(contains(bytes,n,"sentinel",8),"typing clears selection and right click pastes");
+    clipboard_put(L"first\nsecond"); set_modes("\x1b[?2004l",8);
+    chord(VK_SHIFT,VK_INSERT);
+    HWND dialog=0; for(unsigned i=0;i<100 && !dialog;++i) { dialog=FindWindowW(L"#32770",L"Voyager7 paste confirmation"); Sleep(10); }
+    check(dialog!=0,"unsafe multiline paste asks for confirmation");
+    if(dialog) { PostMessageW(GetDlgItem(dialog,IDNO),BM_CLICK,0,0); Sleep(200); }
+    set_modes("\x1b[?2004h",8); chord(VK_SHIFT,VK_INSERT);
+    check(FindWindowW(L"#32770",L"Voyager7 paste confirmation")==0,"bracketed multiline paste bypasses confirmation");
 }
 static void mouse_checks(void) {
     int live=GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"CreatePseudoConsole")!=0;
@@ -279,7 +318,14 @@ static void mouse_checks(void) {
     copy_row(0); check(clipboard_equals(L"mouse selection"),"wheel returns to bottom");
     if(live) {
         PostMessageW(window, WM_APP + 3, 0, 0); Sleep(150);
-        // With selection cleared, right click pastes via the bracketed-paste path.
+        PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
+        PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(150);
+        check(clipboard_equals(L"mouse selection"),"selection survives new output");
+        PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(10,10));
+        PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(10,10)); Sleep(150);
+        // Click creates a one-cell selection, so Escape explicitly clears it.
+        PostMessageW(window,WM_KEYDOWN,VK_ESCAPE,1); PostMessageW(window,WM_KEYUP,VK_ESCAPE,1); Sleep(150);
+        // With selection cleared by application input, right click pastes.
         PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
         PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(300);
         HANDLE modes=CreateFileW(L"C:\\v7\\w18\\mouse-modes.vt",GENERIC_WRITE,FILE_SHARE_READ,0,CREATE_ALWAYS,0,0);
@@ -303,6 +349,7 @@ static void mouse_checks(void) {
         check(contains(bytes,n,"\x1b[200~mouse selection\x1b[201~",27),"bracketed paste submitted to ConPTY");
         check(contains(bytes,n,"\x1b[<0;1;1M",9),"SGR press submitted with logical coordinates");
         check(contains(bytes,n,"\x1b[<0;1;1m",9),"SGR release submitted to ConPTY");
+        clipboard_policy_checks();
     }
     close_child();
 }

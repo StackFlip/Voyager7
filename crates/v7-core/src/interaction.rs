@@ -1,0 +1,182 @@
+//! Ghostty-compatible local selection and pointer preferences.
+extern crate alloc;
+use alloc::string::{String, ToString};
+pub const KEYS: &[&str] = &[
+    "selection-clear-on-typing",
+    "selection-clear-on-copy",
+    "selection-word-chars",
+    "mouse-reporting",
+    "mouse-shift-capture",
+    "mouse-scroll-multiplier",
+    "copy-on-select",
+    "clipboard-trim-trailing-spaces",
+    "clipboard-paste-protection",
+    "clipboard-paste-bracketed-safe",
+    "right-click-action",
+];
+// Independent user preferences, not mutually exclusive states.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone)]
+pub struct Interaction {
+    pub clear_typing: bool,
+    pub clear_copy: bool,
+    pub boundaries: String,
+    pub reporting: bool,
+    pub shift_capture: String,
+    pub discrete: f64,
+    pub precision: f64,
+    pub copy_select: bool,
+    pub trim: bool,
+    pub paste_protection: bool,
+    pub bracketed_safe: bool,
+    pub right_click: String,
+}
+impl Default for Interaction {
+    fn default() -> Self {
+        Self {
+            clear_typing: true,
+            clear_copy: false,
+            boundaries: "\t '\"│`|:;,()[]{}<>$".into(),
+            reporting: true,
+            shift_capture: "false".into(),
+            discrete: 3.0,
+            precision: 1.0,
+            copy_select: false,
+            trim: true,
+            paste_protection: true,
+            bracketed_safe: true,
+            right_click: "copy-or-paste".into(),
+        }
+    }
+}
+impl Interaction {
+    /// Returns false for an invalid value, preserving the previous value.
+    pub fn set(&mut self, key: &str, value: &str) -> bool {
+        if key == "selection-word-chars" {
+            self.boundaries = if value.is_empty() {
+                Self::default().boundaries
+            } else {
+                value.into()
+            };
+            return true;
+        }
+        self.set_other(key, value)
+    }
+    fn set_other(&mut self, key: &str, value: &str) -> bool {
+        if key == "mouse-scroll-multiplier" {
+            return self.multiplier(value);
+        }
+        let defaults = Self::default();
+        let boolean = match value {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        };
+        macro_rules! boolean {
+            ($field:ident) => {{
+                let Some(value) = (if value.is_empty() {
+                    Some(defaults.$field)
+                } else {
+                    boolean
+                }) else {
+                    return false;
+                };
+                self.$field = value;
+            }};
+        }
+        match key {
+            "selection-clear-on-typing" => boolean!(clear_typing),
+            "selection-clear-on-copy" => boolean!(clear_copy),
+            "mouse-reporting" => boolean!(reporting),
+            "clipboard-trim-trailing-spaces" => boolean!(trim),
+            "clipboard-paste-protection" => boolean!(paste_protection),
+            "clipboard-paste-bracketed-safe" => boolean!(bracketed_safe),
+            "mouse-shift-capture" => {
+                if !["", "false", "true", "always", "never"].contains(&value) {
+                    return false;
+                }
+                self.shift_capture = if value.is_empty() {
+                    defaults.shift_capture
+                } else {
+                    value.to_string()
+                };
+            }
+            "copy-on-select" => {
+                self.copy_select = match value {
+                    "clipboard" | "true" | "both" => true,
+                    "" | "none" | "false" | "primary" => false,
+                    _ => return false,
+                }
+            }
+            "right-click-action" => {
+                if ![
+                    "",
+                    "copy",
+                    "paste",
+                    "copy-or-paste",
+                    "ignore",
+                    "context-menu",
+                ]
+                .contains(&value)
+                {
+                    return false;
+                }
+                self.right_click = if value.is_empty() {
+                    defaults.right_click
+                } else {
+                    value.to_string()
+                };
+            }
+            _ => return false,
+        }
+        true
+    }
+    fn multiplier(&mut self, value: &str) -> bool {
+        if value.is_empty() {
+            self.precision = 1.0;
+            self.discrete = 3.0;
+            return true;
+        }
+        let (mut precision, mut discrete) = (self.precision, self.discrete);
+        for item in value.split(',') {
+            let (key, value) = item.split_once(':').unwrap_or(("both", item));
+            let Ok(number) = value.trim().parse::<f64>() else {
+                return false;
+            };
+            if !number.is_finite() {
+                return false;
+            }
+            let number = number.clamp(0.01, 10_000.0);
+            match key.trim() {
+                "precision" => precision = number,
+                "discrete" => discrete = number,
+                "both" => {
+                    precision = number;
+                    discrete = number;
+                }
+                _ => return false,
+            }
+        }
+        self.precision = precision;
+        self.discrete = discrete;
+        true
+    }
+    #[must_use]
+    pub fn capture_shift(&self, requested: bool) -> bool {
+        match self.shift_capture.as_str() {
+            "always" => true,
+            "never" => false,
+            "true" => !requested,
+            _ => requested,
+        }
+    }
+    #[must_use]
+    pub fn unsafe_paste(&self, text: &[u8], bracketed: bool) -> bool {
+        if self.paste_protection && text.windows(6).any(|w| w == b"\x1b[201~") {
+            return true;
+        }
+        self.paste_protection
+            && !(bracketed && self.bracketed_safe)
+            && text.iter().any(|b| *b == b'\n' || *b == b'\r')
+    }
+}
