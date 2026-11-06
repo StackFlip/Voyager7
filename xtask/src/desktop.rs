@@ -4,7 +4,16 @@ use std::{fs, process::Command};
 const DIRECTORY: &str = "build/vm-desktop";
 
 pub fn vm_desktop() -> TaskResult {
+    run_probe("xtask/src/desktop_probe.c", false)
+}
+pub fn vm_memory() -> TaskResult {
+    run_probe("xtask/src/memory_probe.c", true)
+}
+fn run_probe(source: &str, memory: bool) -> TaskResult {
     fs::create_dir_all(DIRECTORY)?;
+    if memory {
+        crate::sidecar::sidecar()?;
+    }
     run(Command::new("cargo").args(["build", "--release", "--target", TARGET, "-p", "voyager7"]))?;
     run(Command::new("zig")
         .args(["cc", "-isystem", &zig_headers()?])
@@ -15,7 +24,7 @@ pub fn vm_desktop() -> TaskResult {
             "-nostdlib",
             "-Wl,--entry,mainCRTStartup",
             "-Wl,--subsystem,windows",
-            "xtask/src/desktop_probe.c",
+            source,
             "-lkernel32",
             "-luser32",
             "-lgdi32",
@@ -32,6 +41,9 @@ pub fn vm_desktop() -> TaskResult {
     for domain in ["win7", "win10"] {
         run(vm_command(domain).args(["exec", r"if not exist C:\v7\w18 mkdir C:\v7\w18"]))?;
         run(vm_command(domain).args(["push", EXE, r"C:\v7\w18\voyager7.exe"]))?;
+        if memory {
+            run(vm_command(domain).args(["push-dir", "build/sidecar/fonts", r"C:\v7\w18\fonts"]))?;
+        }
         for name in ["probe.exe", "task.xml", "run.cmd"] {
             run(vm_command(domain).args([
                 "push",
@@ -50,6 +62,15 @@ pub fn vm_desktop() -> TaskResult {
             r"C:\v7\w18\desktop.log",
             &format!("{DIRECTORY}/{domain}.log"),
         ]))?;
+        if memory {
+            for name in ["memory-idle.txt", "memory-tall.txt"] {
+                run(vm_command(domain).args([
+                    "pull",
+                    &format!(r"C:\v7\w18\{name}"),
+                    &format!("{DIRECTORY}/{domain}-{name}"),
+                ]))?;
+            }
+        }
         let report = fs::read_to_string(format!("{DIRECTORY}/{domain}.log"))?;
         println!("{domain}:\n{report}");
         if !report.contains("RESULT PASS") || report.contains("FAIL") {

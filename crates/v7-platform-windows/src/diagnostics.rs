@@ -6,8 +6,8 @@ use windows_sys::Win32::System::Memory::{
 /// Requested Rust bytes, heap busy/free bytes, committed private/mapped/image regions.
 /// Heap busy includes runtime allocations on the process heap, not just Rust.
 #[must_use]
-pub fn census() -> [u64; 6] {
-    let mut result = [crate::allocation_bytes(), 0, 0, 0, 0, 0];
+pub fn census() -> [u64; 7] {
+    let mut result = [crate::allocation_bytes(), 0, 0, 0, 0, 0, 0];
     // SAFETY: No allocations occur while the process heap is locked. HeapWalk owns
     // no pointers after unlock; VirtualQuery only reads initialized descriptors.
     unsafe {
@@ -15,6 +15,7 @@ pub fn census() -> [u64; 6] {
         if HeapLock(heap) != 0 {
             let mut entry = PROCESS_HEAP_ENTRY::default();
             while HeapWalk(heap, &raw mut entry) != 0 {
+                result[6] += u64::from(entry.cbOverhead);
                 if entry.wFlags & 4 != 0 {
                     result[1] += u64::from(entry.cbData);
                 } else if entry.wFlags == 0 {

@@ -278,7 +278,23 @@ impl Presentation {
                 platform::desktop::trace_snapshot()[11],
             ],
         )
-        .map_err(|_| ())
+        .map_err(|_| ())?;
+        crate::memory::snapshot(
+            path,
+            &self.engine,
+            &self.screen,
+            [
+                self.frame.row_cache.storage_bytes(),
+                self.frame
+                    .rows
+                    .iter()
+                    .map(|row| row.capacity() * size_of::<Instance>())
+                    .sum(),
+                self.frame.instances.capacity() * size_of::<Instance>(),
+                self.frame.atlas.capacity(),
+                self.frame.color_atlas.capacity(),
+            ],
+        )
     }
 
     fn update(
@@ -596,6 +612,7 @@ impl Frame {
         attrs: &Attrs<'_>,
         sprites: bool,
     ) -> Result<(), ()> {
+        let memory_before = platform::allocation_bytes();
         self.paragraphs(screen)?;
         let mut scratch = self.scratch.take().ok_or(())?;
         let size = if let Some(size) = self.shape_size {
@@ -657,7 +674,9 @@ impl Frame {
             cached.extend_from_slice(&self.instances);
         }
         self.scratch = Some(scratch);
-        self.assemble(screen, geometry)
+        self.assemble(screen, geometry)?;
+        crate::memory::text_growth(memory_before);
+        Ok(())
     }
     fn paragraphs(&mut self, screen: &Screen) -> Result<(), ()> {
         let dirty = &mut self.dirty;

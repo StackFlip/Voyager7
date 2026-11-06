@@ -114,3 +114,19 @@ impl Engine {
         self.raster_hinting
     }
 }
+
+impl Engine {
+    /// Source bytes shared with fontdb/cosmic-text, plus retained Swash bitmap payload.
+    /// Shared source bytes are mapped by the application; they are not heap copies.
+    #[must_use]
+    pub fn memory_bytes(&self) -> (usize, usize) {
+        let images = self
+            .cache
+            .image_cache
+            .values()
+            .filter_map(Option::as_ref)
+            .map(|image| image.data.capacity())
+            .sum();
+        (self.font_bytes, images)
+    }
+}

@@ -5,6 +5,7 @@ extern crate alloc;
 mod backend;
 mod conpty_smoke;
 mod fonts;
+mod memory;
 mod render;
 mod screen;
 mod settings;

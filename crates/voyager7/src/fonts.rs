@@ -18,6 +18,12 @@ pub fn list(path: &str) -> Result<(), ()> {
     platform::write_file(path, report.as_bytes()).map_err(|_| ())
 }
 pub fn configure(screen: &Screen, path: &str) -> Result<Engine, ()> {
+    let before = platform::allocation_bytes();
+    let result = configure_inner(screen, path);
+    crate::memory::font_bytes(platform::allocation_bytes().saturating_sub(before));
+    result
+}
+fn configure_inner(screen: &Screen, path: &str) -> Result<Engine, ()> {
     let selected = if path.is_empty() {
         default_path()?
     } else {

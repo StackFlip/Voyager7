@@ -58,6 +58,7 @@ fn dispatch() -> TaskResult {
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),
         Some("vm-desktop") => desktop::vm_desktop(),
+        Some("vm-memory") => desktop::vm_memory(),
         Some("shaders") => shaders(),
         Some("vm-render") => fonts::vm_render(),
         _ => Err(
