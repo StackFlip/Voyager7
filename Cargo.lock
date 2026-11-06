@@ -418,6 +418,9 @@ dependencies = [
 [[package]]
 name = "v7-vt"
 version = "0.0.0"
+dependencies = [
+ "v7-platform-windows",
+]
 
 [[package]]
 name = "version_check"
