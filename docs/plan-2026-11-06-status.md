@@ -37,9 +37,11 @@ in `crates/v7-text/tests/golden/` and `approved_paragraph_goldens` checks them.
 
 ## Open engineering items
 
-1. Memory: idle private bytes are 36 MiB (Windows 7) and 42 MiB (Windows 10); the
-   row cache alone is 6.7 MiB at 80x24. Needs a breakdown and a budget.
-2. The Surface is capped at 64 rows; a 240x67 window is clamped. Lift the cap.
+1. Memory: census and budgets are in [memory.md](memory.md). Idle now measures
+   26.91 MiB (Win7) / 37.47 MiB (Win10); row cache is 871,296 bytes at 80x24.
+   Internal Ghostty/cache and foreign graphics/heap residual splits remain open.
+2. Surface row cap removed. Last-row tests pass at 240x67 and 240x128; real
+   desktop checks pass at 212x74 on both guests, with grid-proportional storage.
 3. Latency: app submission is now below 17 ms on both VMs. Win10 DWM/WARP
    compositor completion is about 21 ms; physical visibility remains unverified.
    See [the latency investigation](latency-2026-11-06.md).
@@ -98,3 +100,29 @@ Last verification against the combined memory/Surface executable also passes all
 21 assertions on both VMs: Win7 submission 11.387 ms; Win10 submission 11.516 ms,
 compositor completion 19.234 ms. Windows 10 desktop pixels remain unobserved;
 Win7 capture observes a change by 27.198 ms after posting, an IPC/capture bound.
+
+
+## Memory and Surface outcome
+
+The row cache uses bounded shared circular payload storage: 7,040,928 -> 871,296
+bytes at 80x24, with full key comparison and no cache-miss allocation. Dense rows
+can evict history sooner. CPU instance reservations track visible grid dimensions;
+GPU instance storage grows with submitted demand. Dirty/bidi arrays now scale with
+visible rows, and the 64-row resize clamp is gone.
+
+`cargo xtask vm-memory` adds an opt-in live-allocation/HeapWalk/VirtualQuery census
+and an interactive tall-window check under the VM lock. Both guests passed at
+212x74; the probe temporarily used an advertised taller display mode and restored
+the original mode. Idle PrivateUsage was 28,213,248 / 39,292,928 bytes (Win7/Win10).
+The original 36/42 MiB figures were owner-supplied; no controlled census baseline
+was captured. Exact counters, budgets, source mapping behavior and unseparated
+foreign-memory costs are documented in [memory.md](memory.md).
+
+Workspace lint and tests pass, including all approved text goldens; none changed.
+The release exe is 3,261,440 bytes. Remaining limits: foreign D3D/WARP/heap costs
+are measured as residuals, not individually attributed; Ghostty pages/scrollback
+and individual cosmic-text internal caches are not independently tagged.
+
+`cargo xtask vm-render` passes on both guests: WARP baseline images, bidi style,
+ADR 0007 UDHR/mixed/prompt/wrap joining, and CJK/emoji foreground coverage. All
+VM work held the shared lock; no guest-agent outage or reboot occurred.
