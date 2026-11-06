@@ -2,6 +2,7 @@
 
 mod desktop;
 mod fonts;
+mod policy_gpu;
 mod render;
 mod sidecar;
 mod size;

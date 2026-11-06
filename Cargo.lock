@@ -471,6 +471,7 @@ version = "0.0.0"
 dependencies = [
  "v7-core",
  "v7-text",
+ "v7-vt",
 ]
 
 [[package]]

@@ -11,3 +11,4 @@ workspace = true
 [dependencies]
 v7-core = { path = "../crates/v7-core" }
 v7-text = { path = "../crates/v7-text" }
+v7-vt = { path = "../crates/v7-vt" }

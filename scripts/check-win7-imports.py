@@ -36,9 +36,10 @@ def imports(path):
         m = re.match(r"\s*DLL Name: (\S+)", line)
         if m:
             dll = m.group(1).lower(); res.setdefault(dll, set()); continue
+        # Small executables have four-digit RVAs.
         # "vma  hint  name" (older objdump) or "vma  <none>|ordinal  hint  name" (binutils 2.4x)
-        m = re.match(r"\s+[0-9a-f]{6,}\s+(?:<none>\s+|\d+\s+)?[0-9a-f]+\s+(\S+)\s*$", line) \
-            or re.match(r"\s+[0-9a-f]{6,}\s+\d+\s+(\S+)\s*$", line)
+        m = re.match(r"\s+[0-9a-f]{4,}\s+(?:<none>\s+|\d+\s+)?[0-9a-f]+\s+(\S+)\s*$", line) \
+            or re.match(r"\s+[0-9a-f]{4,}\s+\d+\s+(\S+)\s*$", line)
         if dll and m:
             res[dll].add(m.group(1))
     return res

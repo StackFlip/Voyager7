@@ -51,79 +51,9 @@ retained memory is not claimed to satisfy the final steady-state allocation budg
 Font fixtures, hashes, license, reproduction commands, hmtx expectations, and the
 HarfBuzz cross-check are recorded in [tests/fonts/README.md](tests/fonts/README.md).
 Tests cover shaping, bidi, raster determinism and coverage, caps, invalid font
-input, and allocations. Color output is supported but has no color font fixture
-in this task. No PNG goldens, Windows executable, or VM test is included here.
-
-## Row bidi layout (ADR 0006)
-
-`bidi::RowLayout::new(columns, text_bytes, glyphs)` allocates caller-owned reusable
-scratch and output. Feed `resolve(&[bidi::Cell { text, width }], implicit)` logical
-extended graphemes, each width 1 or 2; omit wide continuation entries. Empty cells
-act as spaces. `logical_to_visual()` and `visual_to_logical()` map **columns**, so
-both columns of a wide cell stay adjacent and retain their internal order.
-`directions()` is indexed by logical column. `used_bidi()` exposes the fast path.
-Selection copies the original cells in logical order; hit-testing uses the inverse
-map. The original row remains owned by the caller and unchanged.
-
-Resolution uses unicode-bidi 0.3.18 at an explicit LTR base, applies line-end level
-reset, then UAX #9 L2 to whole cells. The LTR path validates/copies capped input,
-scans scalar bidi classes, and writes identity maps: O(bytes + columns), zero
-allocations and no paragraph resolver. Explicit mode (`implicit = false`) also
-returns identity. Directional controls without any strong RTL scalar intentionally
-take this fast path, following ADR 0006's rule. Paragraph separators and tabs are
-rejected; tabs must already have been expanded by the VT engine.
-
-`shape(engine, attrs, size_px, cell_width_px)` shapes the logical row through
-cosmic-text's directional/script runs, then returns `AnchoredGlyph`s in visual cell
-order. Glyph x is relative to `visual_column * cell_width_px`; offsets within a
-multi-glyph cluster survive. Consecutive overlapping shaped clusters form one ligature group. Internal shaped
-offsets survive; spare RTL columns sit on the visual left, preserving the joining
-right edge. Glyph anchors can differ from the per-cell cursor/selection maps. No proportional advance chooses a terminal column.
-A synthetic LTR mark forces cosmic-text's otherwise auto-detected paragraph base;
-glyph byte clusters refer to this internal UTF-8 string (three-byte prefix and
-spaces for empty cells). Use `logical_column` for VT attributes. The byte cap must
-include the prefix, and the Engine text cap must cover the same bytes. The glyph
-cap also includes any synthetic control glyphs emitted by cosmic-text. Explicit
-mode keeps columns logical but still shapes contextually; the strict-LTR before
-candidate separately shapes isolated graphemes to show the old rendering.
-
-All wrapper pushes are capped and reused. **The zero-allocation acceptance gate
-is not met for RTL resolution or shaping:** unicode-bidi's public API allocates
-owned scratch vectors and exposes no reuse interface. Measured warm calls on
-Linux with the Cascadia fixture (`cargo test -p v7-text --test allocations --
---nocapture`), counting alloc and realloc calls, not frees:
-
-| Owner line | Resolve | Shape after resolve |
-|---|---:|---:|
-| English | 0 | 30 |
-| Arabic | 14 | 52 |
-| Mixed filename | 10 | 41 |
-| bat table | 14 | 51 |
-
-The existing Engine probes currently measure 31 / 44 / 52 allocations for Hello /
-lam-alef / mixed Noto text; the older counts above are historical. Cached raster
-lookup remains zero and warm raster-cache miss one. Resolving this budget requires
-an upstream reusable bidi scratch interface (or an approved dependency patch), plus
-the already-needed cosmic-text shaping allocation work. Dirty-row caching avoids
-repeating work for unchanged rows but does not satisfy zero allocations on changed
-rows.
-
-Unapproved Cascadia CPU images and provenance are in `tests/golden-candidates/`:
-`bidi-english`, `bidi-arabic`, `bidi-mixed`, `bidi-bat`, and labeled `bidi-before`.
-Generate with `cargo test -p v7-text --test arabic_cells -- --ignored`. No approved
-PNG was replaced. The old unapproved repeated-beh candidate was superseded; the
-joining test now exercises nonignored pixel coverage across both beh boundaries
-and the shadda/base cell anchor. The subset includes every owner's requested line.
-
-ADR qualifications: UAX #9 keeps the requested bat borders and filename suffix
-aligned, but does not pin every neutral column: a neutral surrounded by RTL text
-resolves RTL and can move. CJK is strong LTR; the wide-cell RTL-run test uses an
-explicit RTL override. This is display-only per-row policy, not full terminal-wg
-paragraph/escape-sequence support. Prior art read: local COSMIC Terminal and
-cosmic-text shaping, [VTE's bidi cell maps](https://github.com/GNOME/vte/blob/master/src/bidi.cc),
-and the [terminal-wg recommendation](https://terminal-wg.pages.freedesktop.org/bidi/).
-No code was copied.
-
+input, and allocations. Owner-approved PNGs live in `tests/golden/`; pending
+images live in `tests/golden-candidates/`. `cargo xtask vm-render` compares the
+Windows renderer with the CPU reference on Windows 7 and Windows 10.
 
 ## Simple Latin shaping and raster policy
 
@@ -160,3 +90,33 @@ configuration option. Approved PNGs remain byte-for-byte unchanged; records now
 state the actual enabled raster mode. Pending hinted/unhinted Arabic and border
 images are generated by the ignored `owner_line_candidates` test. Enlargements
 are inspection artifacts under `build/w17/`; approval remains the owner's choice.
+
+## Paragraph bidi policy (ADR 0007)
+
+`RowLayout::resolve(cells, Mode, Context)` resolves whole-cell maps. `Mode` is
+`Explicit` or `Implicit(Base::Ltr | Base::Rtl)`. `classify` and `paragraph_base`
+select RTL only for paragraphs containing strong RTL and no strong L; U+2500–259F
+counts as L. Callers fold Ghostty soft-wrap chains, force alternate screens and
+OSC 133 prompt rows LTR, and include erased cells for RTL right alignment. Levels
+remain row-local. Empty `Context` preserves the plain-text fast path; soft-wrap
+neighbours supply one edge grapheme each for shaping only. Context glyphs are
+removed and lam/alef across a wrap cannot ligate. Maps include erased cells and
+remain inverse permutations for cursor, backgrounds and eventual hit testing.
+
+Voyager7 accepts `bidi = implicit | off`, `bidi-base = auto | ltr | rtl` through
+`--config PATH`, with corresponding `--bidi`/`--bidi-base` overrides;
+`--no-bidi` still disables reordering. Defaults are implicit and auto. Explicit
+mode still shapes Arabic. Mixed Arabic/Latin prose stays LTR in auto mode; ASCII
+borders are not detected, and paragraph heads above the viewport are unavailable.
+
+Approved goldens remain byte-for-byte untouched; `bidi-arabic-rtl` is separately
+proved to be the approved Arabic image shifted right 38 cells. UDHR, mixed-prompt
+and wrap-joining images in `tests/golden-candidates/` await owner review; their
+image tests stay ignored. `render_text` uses a page compositor with margin rows.
+
+`RowLayout::new(columns, bytes, glyphs)` caps all reusable wrapper storage. The
+byte cap includes the direction mark and up to two context graphemes (256 bytes
+each), plus shaping-only join controls. Unicode-bidi and cosmic-text still
+allocate internally on RTL/shaping paths; no strong RTL in an LTR paragraph keeps
+the zero-allocation fast path. The grid remains logical; wide-cell continuations
+are omitted from layout input and both columns remain adjacent in the maps.

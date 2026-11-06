@@ -159,7 +159,7 @@ pub struct RowLayout {
 }
 
 impl RowLayout {
-    /// Allocate all wrapper buffers. Byte cap includes a three-byte LTR mark
+    /// Allocate all wrapper buffers. Byte cap includes a three-byte direction mark
     /// used to force cosmic-text's paragraph base without changing the VT text.
     /// # Panics
     /// Panics for zero caps or a byte cap below four.
@@ -211,8 +211,8 @@ impl RowLayout {
         self.used_bidi
     }
 
-    /// Resolve one row at an LTR base, or retain identity in explicit mode.
-    /// No strong RTL scalar: no unicode-bidi resolver invocation or allocation.
+    /// Resolve one row at the supplied base, or retain identity in explicit mode.
+    /// No strong RTL scalar at LTR base: no resolver invocation or allocation.
     /// This invalidates prior shaped output. Input contains no paragraph breaks.
     /// # Panics
     /// Panics on cap violations, widths other than 1/2, or paragraph separators.
@@ -371,7 +371,7 @@ impl RowLayout {
     /// Shape the resolved logical row across cell boundaries. cosmic-text shapes
     /// each directional/script run, retaining Arabic joining and cluster offsets.
     /// Output glyph x is relative to `visual_column * cell_width_px`; byte clusters
-    /// refer to internal shaping text (three-byte LTR prefix, erased cells spaces).
+    /// refer to internal shaping text (direction prefix and optional context).
     /// Call resolve before each changed row. Explicit mode changes placement only.
     /// # Panics
     /// Panics on invalid engine size/attributes/caps or nonpositive cell width.

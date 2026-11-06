@@ -1,5 +1,10 @@
 use crate::{EXE, TARGET, TaskResult, check_imports, run, vm_command};
 use std::{fs, path::Path, process::Command};
+use v7_text::{
+    Attrs, Family,
+    bidi::{Cell, Context, Mode, RowLayout},
+    compose::{Compositor, Grid},
+};
 const FIXTURES: [&str; 5] = [
     "08-sgr-16",
     "09-sgr-256",
@@ -61,6 +66,7 @@ pub fn vm_render() -> TaskResult {
         }
         bidi_fixtures(domain, Path::new(&directory))?;
         bidi_styles(domain, Path::new(&directory))?;
+        crate::policy_gpu::gate(domain, Path::new(&directory))?;
         if domain == "win10" {
             render_bursts(domain, Path::new(&directory))?;
         }
@@ -286,18 +292,16 @@ fn bidi_fixtures(domain: &str, directory: &Path) -> TaskResult {
     }
     Ok(())
 }
-fn report_value<'a>(report: &'a str, key: &str) -> Result<&'a str, Box<dyn std::error::Error>> {
+pub(crate) fn report_value<'a>(
+    report: &'a str,
+    key: &str,
+) -> Result<&'a str, Box<dyn std::error::Error>> {
     report
         .split_whitespace()
         .find_map(|v| v.strip_prefix(key))
         .ok_or_else(|| format!("missing {key}").into())
 }
 fn compare_bidi(directory: &Path, name: &str) -> TaskResult {
-    use v7_text::{
-        Attrs, Family,
-        bidi::{Base, Cell, Context, Mode, RowLayout},
-        compose::{Compositor, Grid},
-    };
     let report = fs::read_to_string(directory.join(format!("{name}.bmp.txt")))?;
     let (cw, ch) = report_value(&report, "cell=")?
         .split_once('x')
@@ -315,7 +319,11 @@ fn compare_bidi(directory: &Path, name: &str) -> TaskResult {
         .map(|text| Cell { text, width: 1 })
         .collect();
     let mut layout = RowLayout::new(80, 16384, 4096);
-    layout.resolve(&cells, Mode::Implicit(Base::Ltr), Context::default());
+    layout.resolve(
+        &cells,
+        Mode::Implicit(owner_base(&clusters)),
+        Context::default(),
+    );
     layout.shape(
         &mut engine,
         &Attrs::new().family(Family::Name("Cascadia Mono")),
@@ -536,4 +544,13 @@ fn render_bursts(domain: &str, directory: &Path) -> TaskResult {
         println!("{name}: {report}");
     }
     Ok(())
+}
+
+fn owner_base(clusters: &[String]) -> v7_text::bidi::Base {
+    use v7_text::bidi::{BaseSetting, classify, paragraph_base};
+    paragraph_base(
+        [classify(&clusters.concat())].into_iter(),
+        false,
+        BaseSetting::Auto,
+    )
 }

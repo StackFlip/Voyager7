@@ -369,6 +369,10 @@ fn arabic_rtl_is_only_a_whole_cell_translation() {
 fn create_arabic_rtl_translation() {
     let image = translated_arabic();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    if root.join("bidi-arabic-rtl.png").exists() {
+        assert!(golden_matches(&root.join("bidi-arabic-rtl.png"), &image));
+        return;
+    }
     let file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -390,7 +394,13 @@ fn create_arabic_rtl_translation() {
 fn paragraph_candidates() {
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
     for (name, text) in [
-        ("udhr-head", include_str!("golden-fixtures/udhr-arabic.txt")),
+        (
+            "udhr-head",
+            concat!(
+                include_str!("golden-fixtures/udhr-arabic.txt"),
+                "\n1. كلُّ شخص"
+            ),
+        ),
         ("bidi-prompt-mixed", "sal@host:~$ مرحبا"),
     ] {
         let (image, missing) = page::render(&mut engine, &attrs(), text, GRID);
