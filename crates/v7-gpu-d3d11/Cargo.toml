@@ -8,6 +8,6 @@ publish.workspace = true
 [dev-dependencies]
 v7-vt = { path = "../v7-vt" }
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Performance"] }
 [lints]
 workspace = true

@@ -1,4 +1,7 @@
-use core::ptr;
+use core::{
+    ptr,
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, COLOR_WINDOW, EndPaint, HBRUSH, PAINTSTRUCT, UpdateWindow,
@@ -6,11 +9,61 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    IDC_ARROW, LoadCursorW, MSG, PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, ShowWindow,
-    TranslateMessage, WM_DESTROY, WM_PAINT, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    IDC_ARROW, LoadCursorW, MSG, PostQuitMessage, RegisterClassW, SIZE_MINIMIZED, SW_SHOW,
+    SetTimer, ShowWindow, TranslateMessage, WM_DESTROY, WM_DWMCOMPOSITIONCHANGED, WM_ENTERSIZEMOVE,
+    WM_EXITSIZEMOVE, WM_KILLFOCUS, WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSW,
+    WS_OVERLAPPEDWINDOW,
 };
 use windows_sys::core::w;
 
+// One Surface/window per UI thread. WndProc also sees sent/reentrant modal messages.
+static DAMAGE: AtomicU32 = AtomicU32::new(0);
+static SIZING: AtomicBool = AtomicBool::new(false);
+static SMOKE: AtomicBool = AtomicBool::new(false);
+const EXPOSED: u32 = 1;
+const COMPOSITION: u32 = 2;
+const DIAGNOSTIC: u32 = 4;
+const SURFACE: u32 = 8;
+const CLIENT_RESIZE: u32 = 16;
+const FOCUS: u32 = 32;
+const BACKEND_WAKE: u32 = 64;
+static MINIMIZED: AtomicBool = AtomicBool::new(false);
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Events(u32);
+impl Events {
+    /// Merge damage from a bounded message batch, including sent modal messages.
+    pub fn merge(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+    #[must_use]
+    pub fn backend_wake(&self) -> bool {
+        self.0 & BACKEND_WAKE != 0
+    }
+    #[must_use]
+    pub fn exposed(&self) -> bool {
+        self.0 & EXPOSED != 0
+    }
+    #[must_use]
+    pub fn composition(&self) -> bool {
+        self.0 & COMPOSITION != 0
+    }
+    #[must_use]
+    pub fn diagnostic(&self) -> bool {
+        self.0 & DIAGNOSTIC != 0
+    }
+    #[must_use]
+    pub fn client_resize(&self) -> bool {
+        self.0 & CLIENT_RESIZE != 0
+    }
+    #[must_use]
+    pub fn focus_change(&self) -> bool {
+        self.0 & FOCUS != 0
+    }
+    #[must_use]
+    pub fn surface(&self) -> bool {
+        self.0 & SURFACE != 0
+    }
+}
 #[derive(Debug)]
 pub struct Window {
     handle: HWND,
@@ -39,6 +92,10 @@ impl Window {
     /// Returns a Win32 query failure.
     pub fn client_size(&self) -> Result<(u32, u32), u32> {
         let mut rect = windows_sys::Win32::Foundation::RECT::default();
+        // SAFETY: Querying minimization does not mutate the live window.
+        if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(self.handle) } != 0 {
+            return Ok((0, 0));
+        }
         // SAFETY: The handle is live and rect is writable on this window's thread.
         unsafe {
             if windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(
@@ -100,6 +157,8 @@ impl Window {
         // SAFETY: Class strings are static; the callback follows the Win32 ABI. Window
         // ownership and message dispatch stay on this thread for the entire lifetime.
         unsafe {
+            SMOKE.store(smoke, Ordering::Relaxed);
+            DAMAGE.store(0, Ordering::Relaxed);
             let instance = GetModuleHandleW(ptr::null());
             if instance.is_null() {
                 return Err(1);
@@ -151,20 +210,59 @@ impl Window {
     /// Returns an error when `GetMessage` fails.
     /// # Panics
     /// Panics if the owned window handle has been corrupted.
-    pub fn dispatch(&mut self) -> Result<bool, u32> {
+    pub fn dispatch(&mut self) -> Result<Option<Events>, u32> {
+        self.dispatch_next()
+    }
+    /// The initial frame covers pending exposure accumulated during window setup.
+    pub fn presented(&self) {
+        // SAFETY: The owned window has just been successfully painted.
+        unsafe {
+            windows_sys::Win32::Graphics::Gdi::ValidateRect(self.handle, ptr::null());
+        }
+        DAMAGE.fetch_and(!EXPOSED, Ordering::Relaxed);
+    }
+    /// Whether another queued message can be drained without blocking.
+    #[must_use]
+    pub fn pending(&self) -> bool {
+        let mut message = MSG::default();
+        // SAFETY: This only peeks at the owning thread's queue.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::PeekMessageW(
+                &raw mut message,
+                ptr::null_mut(),
+                0,
+                0,
+                0,
+            ) != 0
+        }
+    }
+    /// Consume damage recorded by both queued and synchronous window messages.
+    #[must_use]
+    pub fn events(&self) -> Events {
+        let flags = DAMAGE.swap(0, Ordering::Relaxed);
+        Events(flags)
+    }
+    #[must_use]
+    pub fn sizing(&self) -> bool {
+        SIZING.load(Ordering::Relaxed)
+    }
+    fn dispatch_next(&mut self) -> Result<Option<Events>, u32> {
         assert!(!self.handle.is_null());
         // SAFETY: The window and message dispatch remain on their creating thread.
         unsafe {
             let mut message: MSG = core::mem::zeroed();
             match GetMessageW(&raw mut message, ptr::null_mut(), 0, 0) {
                 -1 => Err(5),
-                0 => Ok(false),
+                0 => Ok(None),
                 _ => {
                     TranslateMessage(&raw const message);
                     self.backend_wake = message.message == 0x8001;
+                    if self.backend_wake {
+                        DAMAGE.fetch_or(BACKEND_WAKE, Ordering::Relaxed);
+                    }
                     self.input.resolve(&message);
                     DispatchMessageW(&raw const message);
-                    Ok(true)
+                    Ok(Some(self.events()))
                 }
             }
         }
@@ -185,9 +283,47 @@ unsafe extern "system" fn window_proc(
                 let mut paint: PAINTSTRUCT = core::mem::zeroed();
                 BeginPaint(window, &raw mut paint);
                 EndPaint(window, &raw const paint);
+                if paint.rcPaint.right > paint.rcPaint.left
+                    && paint.rcPaint.bottom > paint.rcPaint.top
+                {
+                    DAMAGE.fetch_or(EXPOSED, Ordering::Relaxed);
+                }
                 0
             }
-            WM_TIMER => {
+            WM_SIZE => {
+                let minimized = word == SIZE_MINIMIZED as usize;
+                let restored = MINIMIZED.swap(minimized, Ordering::Relaxed) && !minimized;
+                DAMAGE.fetch_or(
+                    CLIENT_RESIZE | if restored { EXPOSED } else { 0 },
+                    Ordering::Relaxed,
+                );
+                DefWindowProcW(window, message, word, long)
+            }
+            WM_SETFOCUS | WM_KILLFOCUS => {
+                DAMAGE.fetch_or(FOCUS, Ordering::Relaxed);
+                DefWindowProcW(window, message, word, long)
+            }
+            WM_ENTERSIZEMOVE => {
+                SIZING.store(true, Ordering::Relaxed);
+                0
+            }
+            WM_EXITSIZEMOVE => {
+                SIZING.store(false, Ordering::Relaxed);
+                0
+            }
+            WM_DWMCOMPOSITIONCHANGED => {
+                DAMAGE.fetch_or(COMPOSITION | EXPOSED, Ordering::Relaxed);
+                0
+            }
+            0x8002 => {
+                DAMAGE.fetch_or(DIAGNOSTIC, Ordering::Relaxed);
+                0
+            }
+            0x8003 => {
+                DAMAGE.fetch_or(SURFACE, Ordering::Relaxed);
+                0
+            }
+            WM_TIMER if word == 1 && SMOKE.load(Ordering::Relaxed) => {
                 DestroyWindow(window);
                 0
             }

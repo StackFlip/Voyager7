@@ -53,7 +53,8 @@ pub fn render(
         warp,
     )
     .map_err(|code| platform::debug(&format!("D3D create {code:08x}\n")))?;
-    let mut frame = Frame::new(width, height, session.bidi);
+    renderer.sync_interval = u32::from(platform::desktop::composition_enabled());
+    let mut frame = Frame::new(width, height, session.bidi, &screen);
     frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
     renderer
         .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
@@ -63,15 +64,18 @@ pub fn render(
         .paint()
         .map_err(|code| platform::debug(&format!("D3D paint {code:08x}\n")))?;
     export(&renderer, &frame, geometry, output, start)?;
-    verify_cached_frames(
-        &mut frame,
-        &mut screen,
-        geometry,
-        &mut engine,
-        &attrs,
-        sprites,
-    )?;
+    if smoke || output.is_some() {
+        verify_cached_frames(
+            &mut frame,
+            &mut screen,
+            geometry,
+            &mut engine,
+            &attrs,
+            sprites,
+        )?;
+    }
     if let Some(window) = window {
+        window.presented();
         window_loop(
             window,
             terminal,
@@ -146,12 +150,12 @@ fn export(
     );
     let report = format!("{report}{}", frame.statistics());
     platform::debug(&report);
-    let allocations = platform::allocation_count();
-    for _ in 0..8 {
-        renderer.paint().map_err(|_| ())?;
-    }
-    assert_eq!(platform::allocation_count(), allocations);
     if let Some(output) = output {
+        let allocations = platform::allocation_count();
+        for _ in 0..8 {
+            renderer.paint().map_err(|_| ())?;
+        }
+        assert_eq!(platform::allocation_count(), allocations);
         platform::write_file(output, &renderer.bitmap().map_err(|_| ())?).map_err(|_| ())?;
         platform::write_file(&format!("{output}.txt"), report.as_bytes()).map_err(|_| ())?;
     }
@@ -168,76 +172,177 @@ struct Presentation {
 fn window_loop(
     mut window: platform::Window,
     terminal: &mut v7_vt::Terminal,
-    scene: Presentation,
+    mut scene: Presentation,
     session: Session<'_>,
 ) -> Result<(), ()> {
-    let Session {
-        sprites,
-        shell,
-        bidi,
-    } = session;
-    let Presentation {
-        mut renderer,
-        mut frame,
-        mut screen,
-        mut geometry,
-        mut state,
-        mut engine,
-    } = scene;
-    let attrs = Attrs::new().family(Family::Monospace);
-    let mut input =
-        crate::backend::SurfaceInput::new(&window, terminal, screen.cols, screen.rows, shell)?;
-    // Application-owned, intentionally unbounded event loop; each paint is fixed-cap.
-    while window.dispatch().map_err(|_| ())? {
-        let (changed, exited) = input.tick(&window, terminal)?;
-        if exited {
-            return Ok(());
+    let mut input = crate::backend::SurfaceInput::new(
+        &window,
+        terminal,
+        scene.screen.cols,
+        scene.screen.rows,
+        session.shell,
+    )?;
+    let arguments = platform::arguments();
+    let diagnostic: Option<Vec<u16>> = arguments
+        .iter()
+        .position(|a| a == "--diag-file")
+        .and_then(|i| arguments.get(i + 1))
+        .map(|path| path.encode_utf16().chain(core::iter::once(0)).collect());
+    let mut dispatches = 0_u64;
+    let mut builds = 1_u64;
+    let mut changed = false;
+    // Application-owned blocking loop; at most 256 messages and one frame per batch.
+    loop {
+        let mut events = platform::Events::default();
+        for index in 0..256 {
+            if index > 0 && !window.pending() {
+                break;
+            }
+            let Some(event) = window.dispatch().map_err(|_| ())? else {
+                return Ok(());
+            };
+            events.merge(event);
+            dispatches += 1;
+            let (updated, exited) = input.tick(&window, terminal)?;
+            changed |= updated;
+            if exited {
+                return Ok(());
+            }
         }
-        if changed {
-            state.update(terminal).map_err(|_| ())?;
-            screen.update(&mut state)?;
-            live_frame(
-                &mut renderer,
-                &mut frame,
-                &screen,
-                geometry,
-                &mut engine,
-                &attrs,
-                sprites,
-            )?;
-            state.clean().map_err(|_| ())?;
+        events.merge(window.events());
+        if events.composition() {
+            scene.renderer.sync_interval = u32::from(platform::desktop::composition_enabled());
         }
-        let (new_width, new_height) = window.client_size().map_err(|_| ())?;
-        if new_width == 0 || new_height == 0 {
-            continue;
+        if diagnostic.is_some() && events.surface() {
+            terminal.write(b"diagnostic Surface change\r\n");
+            changed = true;
         }
-        if (new_width, new_height) != (frame.width, frame.height) {
-            let (cols, rows) = resized_grid(new_width, new_height, geometry)?;
-            terminal.resize(cols, rows).map_err(|_| ())?;
-            input.resize(cols, rows, terminal)?;
-            state.update(terminal).map_err(|_| ())?;
-            screen = Screen::capture(&mut state)?;
-            geometry = crate::render::geometry(&screen, &mut engine, &attrs)?;
-            renderer.resize(new_width, new_height).map_err(|_| ())?;
-            frame = Frame::new(new_width, new_height, bidi);
-            frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
-            renderer
-                .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
-                .map_err(|_| ())?;
-            state.clean().map_err(|_| ())?;
+        let size = window.client_size().map_err(|_| ())?;
+        if size.0 > 0 && size.1 > 0 && !window.sizing() {
+            let resized = scene.resize(size, terminal, &mut input, session)?;
+            if resized {
+                builds += 1;
+            }
+            let dirty = scene.update(terminal, changed, window.focused(), session)?;
+            if dirty {
+                builds += 1;
+            }
+            if dirty || events.exposed() || resized {
+                scene.renderer.paint().map_err(|_| ())?;
+            }
+            changed = false;
         }
-        let shape = cursor_shape(window.focused(), state.cursor.shape);
-        if screen.cursor.shape != shape {
-            screen.cursor.shape = shape;
-            screen.dirty.fill(false);
-            frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
-            renderer
-                .update_instances(&frame.instances)
-                .map_err(|_| ())?;
+        if events.diagnostic()
+            && let Some(path) = &diagnostic
+        {
+            scene.snapshot(path, dispatches, builds)?;
         }
-        renderer.paint().map_err(|_| ())?;
     }
-    Ok(())
+}
+impl Presentation {
+    fn snapshot(&self, path: &[u16], dispatches: u64, builds: u64) -> Result<(), ()> {
+        let [frames, last, max, resizes, uploads, updates] = self.renderer.metrics.get();
+        platform::desktop::snapshot(
+            path,
+            &[
+                dispatches,
+                frames,
+                last,
+                max,
+                platform::desktop::cpu_time(),
+                resizes,
+                builds,
+                uploads,
+                updates,
+                u64::from(self.renderer.sync_interval),
+                u64::from(self.screen.cols),
+                u64::from(self.screen.rows),
+            ],
+        )
+        .map_err(|_| ())
+    }
+
+    fn update(
+        &mut self,
+        terminal: &mut v7_vt::Terminal,
+        changed: bool,
+        focused: bool,
+        session: Session<'_>,
+    ) -> Result<bool, ()> {
+        let previous_cursor = cursor_appearance(self.screen.cursor);
+        if changed {
+            self.state.update(terminal).map_err(|_| ())?;
+            self.screen.update(&mut self.state)?;
+        }
+        let shape = cursor_shape(focused, self.state.cursor.shape);
+        self.screen.cursor.shape = shape;
+        let cursor_changed = previous_cursor != cursor_appearance(self.screen.cursor);
+        let rows_changed = changed && self.screen.dirty.iter().any(|row| *row);
+        if !rows_changed && !cursor_changed {
+            return Ok(false);
+        }
+        if !changed {
+            self.screen.dirty.fill(false);
+        }
+        let attrs = Attrs::new().family(Family::Monospace);
+        live_frame(
+            &mut self.renderer,
+            &mut self.frame,
+            &self.screen,
+            self.geometry,
+            &mut self.engine,
+            &attrs,
+            session.sprites,
+        )?;
+        self.state.clean().map_err(|_| ())?;
+        Ok(true)
+    }
+    fn resize(
+        &mut self,
+        size: (u32, u32),
+        terminal: &mut v7_vt::Terminal,
+        input: &mut crate::backend::SurfaceInput,
+        session: Session<'_>,
+    ) -> Result<bool, ()> {
+        if size == (self.frame.width, self.frame.height) {
+            return Ok(false);
+        }
+        let grid = resized_grid(size.0, size.1, self.geometry)?;
+        let attrs = Attrs::new().family(Family::Monospace);
+        if grid == (self.screen.cols, self.screen.rows) {
+            self.renderer.resize(size.0, size.1).map_err(|_| ())?;
+            self.frame.viewport(size)?;
+            self.frame.assemble(&self.screen, self.geometry)?;
+            self.renderer
+                .update_instances(&self.frame.instances)
+                .map_err(|_| ())?;
+            return Ok(true);
+        }
+        terminal.resize(grid.0, grid.1).map_err(|_| ())?;
+        input.resize(grid.0, grid.1, terminal)?;
+        self.state.update(terminal).map_err(|_| ())?;
+        self.screen = Screen::capture(&mut self.state)?;
+        self.geometry = geometry(&self.screen, &mut self.engine, &attrs)?;
+        self.renderer.resize(size.0, size.1).map_err(|_| ())?;
+        self.frame
+            .resize(size.0, size.1, &mut self.screen, session.bidi);
+        self.frame.build(
+            &self.screen,
+            self.geometry,
+            &mut self.engine,
+            &attrs,
+            session.sprites,
+        )?;
+        self.renderer
+            .configure(
+                &self.frame.atlas,
+                &self.frame.color_atlas,
+                &self.frame.instances,
+            )
+            .map_err(|_| ())?;
+        self.state.clean().map_err(|_| ())?;
+        Ok(true)
+    }
 }
 
 fn resized_grid(width: u32, height: u32, geometry: Geometry) -> Result<(u16, u16), ()> {
@@ -271,6 +376,16 @@ fn live_frame(
             .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
             .map_err(|_| ())
     }
+}
+
+fn cursor_appearance(cursor: v7_vt::render::Cursor) -> (bool, bool, u16, u16, u32) {
+    (
+        cursor.positioned,
+        cursor.visible,
+        cursor.column,
+        cursor.row,
+        cursor.shape,
+    )
 }
 
 fn cursor_shape(focused: bool, shape: u32) -> u32 {
@@ -335,7 +450,7 @@ struct Frame {
     weight: u16,
     rows: Vec<Vec<Instance>>,
     scratch: Option<Scratch>,
-    cache: Vec<(Glyph, u16, Raster)>,
+    cache: Vec<(Glyph, u16, v7_text::RasterHinting, Raster)>,
     atlas: Vec<u8>,
     color_atlas: Vec<u8>,
     color_position: [u32; 3],
@@ -349,7 +464,8 @@ struct Frame {
     color_glyphs: usize,
 }
 impl Frame {
-    fn new(width: u32, height: u32, implicit_bidi: bool) -> Self {
+    fn new(width: u32, height: u32, implicit_bidi: bool, screen: &Screen) -> Self {
+        let layout = v7_gpu_d3d11::row_cache::Layout::for_grid(screen.cols, screen.rows);
         let mut atlas = vec![0; (ATLAS_SIZE * ATLAS_SIZE) as usize];
         if let Some(pixel) = atlas.get_mut(..1) {
             pixel.fill(255);
@@ -360,16 +476,25 @@ impl Frame {
             row_cost: [[0; 3]; 2],
             shape_size: None,
             implicit_bidi,
-            row_cache: v7_gpu_d3d11::row_cache::RowCache::new(64, 73728, 8192, 256),
-            maps: (0..64).map(|_| (0..256).collect()).collect(),
+            row_cache: v7_gpu_d3d11::row_cache::RowCache::new(
+                layout.entries,
+                layout.key_bytes,
+                layout.row_instances,
+                screen.cols,
+            ),
+            maps: (0..screen.rows)
+                .map(|_| (0..screen.cols).collect())
+                .collect(),
             sprite_uv: Vec::with_capacity(164),
             decoration_uv: [None; 6],
             sprite_mask: vec![0; 65536],
             weight: 400,
-            rows: (0..64).map(|_| Vec::with_capacity(8192)).collect(),
+            rows: (0..screen.rows)
+                .map(|_| Vec::with_capacity(layout.row_instances as usize))
+                .collect(),
             scratch: Some(Scratch {
                 layout: v7_text::bidi::RowLayout::new(256, 16384, 4096),
-                key: Vec::with_capacity(73728),
+                key: Vec::with_capacity(layout.key_bytes as usize),
                 text: String::with_capacity(16384),
                 mapping: Vec::with_capacity(256),
                 run: GlyphRun::new(4096),
@@ -388,6 +513,23 @@ impl Frame {
             missing_clusters: 0,
             color_glyphs: 0,
         }
+    }
+    fn viewport(&mut self, size: (u32, u32)) -> Result<(), ()> {
+        let x = f32::from(u16::try_from(self.width).map_err(|_| ())?)
+            / f32::from(u16::try_from(size.0).map_err(|_| ())?);
+        let y = f32::from(u16::try_from(self.height).map_err(|_| ())?)
+            / f32::from(u16::try_from(size.1).map_err(|_| ())?);
+        self.row_cache.rescale(x, y);
+        for row in &mut self.rows {
+            v7_gpu_d3d11::row_cache::rescale_instances(row, x, y);
+        }
+        self.width = size.0;
+        self.height = size.1;
+        Ok(())
+    }
+    fn resize(&mut self, width: u32, height: u32, screen: &mut Screen, bidi: bool) {
+        *self = Self::new(width, height, bidi, screen);
+        screen.dirty.fill(true);
     }
     fn quad(&mut self, rect: [i32; 4], uv: [f32; 4], color: [u8; 3]) {
         assert!(self.instances.len() < INSTANCE_CAP);
@@ -429,6 +571,7 @@ impl Frame {
             let metrics = engine.font_metrics(attrs, 16.0).ok_or(())?;
             let size = 16.0 * f32::from(u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
                 / metrics.advance;
+            engine.configure_simple_text(attrs, size);
             self.shape_size = Some(size);
             size
         };
@@ -438,6 +581,10 @@ impl Frame {
             }
             self.instances.clear();
             screen.row_key(row, &mut scratch.key)?;
+            assert!(scratch.key.len() < scratch.key.capacity());
+            scratch.key.push(u8::from(
+                engine.raster_hinting() == v7_text::RasterHinting::Enabled,
+            ));
             let origin = -2.0
                 * f32::from(row)
                 * f32::from(u16::try_from(geometry.cell_height_px().0).map_err(|_| ())?)
@@ -511,9 +658,11 @@ impl Frame {
     }
     fn statistics(&self) -> String {
         format!(
-            "shape-calls={} shape-allocations={} cache-capacity=64 cache-hits={} cache-misses={} LTR-rows-us-allocs={:?} RTL-rows-us-allocs={:?}\n",
+            "shape-calls={} shape-allocations={} cache-capacity={} cache-bytes={} cache-hits={} cache-misses={} LTR-rows-us-allocs={:?} RTL-rows-us-allocs={:?}\n",
             self.shape_calls,
             self.shape_allocations,
+            self.row_cache.capacity(),
+            self.row_cache.storage_bytes(),
             self.row_cache.hits,
             self.row_cache.misses,
             self.row_cost[0],
@@ -854,8 +1003,9 @@ impl Frame {
         size: f32,
         bitmap: &mut Bitmap,
     ) -> Result<Raster, ()> {
-        if let Some((_, _, raster)) = self.cache.iter().find(|(key, weight, _)| {
+        if let Some((_, _, _, raster)) = self.cache.iter().find(|(key, weight, hinting, _)| {
             *weight == self.weight
+                && *hinting == engine.raster_hinting()
                 && key.font_id() == glyph.font_id()
                 && key.glyph_id() == glyph.glyph_id()
         }) {
@@ -878,7 +1028,8 @@ impl Frame {
             height: i32::try_from(bitmap.height()).map_err(|_| ())?,
             color: bitmap.format() == BitmapFormat::Rgba,
         };
-        self.cache.push((glyph.clone(), self.weight, raster));
+        self.cache
+            .push((glyph.clone(), self.weight, engine.raster_hinting(), raster));
         Ok(raster)
     }
     fn backgrounds(&mut self, screen: &Screen, geometry: Geometry, row: u16) -> Result<(), ()> {
@@ -1220,7 +1371,7 @@ pub fn burst(arguments: &[String]) -> Result<(), ()> {
     let width = u32::try_from(geometry.grid_rect().right.0 + 4).map_err(|_| ())?;
     let height = u32::try_from(geometry.grid_rect().bottom.0 + 4).map_err(|_| ())?;
     let mut renderer = Renderer::new(None, width, height, true).map_err(|_| ())?;
-    let mut frame = Frame::new(width, height, true);
+    let mut frame = Frame::new(width, height, true, &screen);
     frame.build(&screen, geometry, &mut engine, &attrs, true)?;
     renderer
         .configure(&frame.atlas, &frame.color_atlas, &frame.instances)

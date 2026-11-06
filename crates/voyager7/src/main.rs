@@ -50,8 +50,8 @@ fn run() -> u32 {
     // The application owns the intentionally unbounded OS message loop.
     loop {
         match window.dispatch() {
-            Ok(true) => {}
-            Ok(false) => return 0,
+            Ok(Some(_)) => {}
+            Ok(None) => return 0,
             Err(code) => return code,
         }
     }

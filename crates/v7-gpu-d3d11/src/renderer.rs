@@ -6,7 +6,8 @@ use crate::{
     },
 };
 use alloc::vec::Vec;
-use core::{ffi::c_void, ptr};
+use core::{cell::Cell, ffi::c_void, ptr};
+use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::{Win32::Foundation::HWND, core::GUID};
 const VS: &[u8] = include_bytes!("../shaders/vs.dxbc");
 const PS: &[u8] = include_bytes!("../shaders/ps.dxbc");
@@ -35,6 +36,8 @@ pub struct Renderer {
     count: u32,
     pub feature_level: u32,
     pub warp: bool,
+    pub sync_interval: u32,
+    pub metrics: Cell<[u64; 6]>,
 }
 impl Renderer {
     /// Create a Windows 7 blt/discard swap chain or an offscreen Surface.
@@ -67,6 +70,8 @@ impl Renderer {
             width,
             height,
             count: 0,
+            sync_interval: 1,
+            metrics: Cell::new([0; 6]),
             feature_level: 0,
             warp,
         };
@@ -95,6 +100,9 @@ impl Renderer {
                 check(com!(self.swap.0,13,fn(u32,u32,u32,u32,u32)->i32;1,width,height,87,0))?;
             }
         }
+        let mut metrics = self.metrics.get();
+        metrics[3] += 1;
+        self.metrics.set(metrics);
         self.width = width;
         self.height = height;
         self.create_target()
@@ -334,6 +342,9 @@ impl Renderer {
             )?;
         }
         self.resource = resource;
+        let mut metrics = self.metrics.get();
+        metrics[4] += 1;
+        self.metrics.set(metrics);
         self.update_instances(instances)
     }
     /// Upload a prepared instance prefix without allocating or recreating textures.
@@ -351,6 +362,9 @@ impl Renderer {
                 com!(self.context.0,48,fn(Raw,u32,*const c_void,*const c_void,u32,u32)->();self.instances.0,0,region.as_ptr().cast(),instances.as_ptr().cast(),0,0);
             }
         }
+        let mut metrics = self.metrics.get();
+        metrics[5] += 1;
+        self.metrics.set(metrics);
         self.count = u32::try_from(instances.len()).map_err(|_| -1)?;
         Ok(())
     }
@@ -383,7 +397,19 @@ impl Renderer {
             com!(self.context.0,35,fn(Raw,*const f32,u32)->();self.blend.0,ptr::null(),u32::MAX);
             com!(self.context.0,21,fn(u32,u32,u32,u32)->();4,self.count,0,0);
             if !self.swap.0.is_null() {
-                check(com!(self.swap.0,8,fn(u32,u32)->i32;1,0))?;
+                let mut start = 0;
+                let mut end = 0;
+                let mut frequency = 0;
+                QueryPerformanceCounter(&raw mut start);
+                let result = com!(self.swap.0,8,fn(u32,u32)->i32;self.sync_interval,0);
+                QueryPerformanceCounter(&raw mut end);
+                QueryPerformanceFrequency(&raw mut frequency);
+                check(result)?;
+                let mut metrics = self.metrics.get();
+                metrics[0] += 1;
+                metrics[1] = u64::try_from((end - start) * 1_000_000 / frequency).unwrap_or(0);
+                metrics[2] = metrics[2].max(metrics[1]);
+                self.metrics.set(metrics);
             }
         }
         Ok(())
