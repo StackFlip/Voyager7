@@ -11,64 +11,76 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::w;
 
-pub(crate) fn run(smoke: bool) -> u32 {
-    // SAFETY: Class strings are static; the callback follows the Win32 ABI. Window
-    // ownership and message dispatch stay on this thread for the entire lifetime.
-    unsafe {
-        let instance = GetModuleHandleW(ptr::null());
-        if instance.is_null() {
-            return 1;
-        }
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(window_proc),
-            hInstance: instance,
-            lpszClassName: w!("Voyager7Window"),
-            hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
-            hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
-            ..core::mem::zeroed()
-        };
-        if RegisterClassW(&raw const class) == 0 {
-            return 2;
-        }
-        let window = CreateWindowExW(
-            0,
-            class.lpszClassName,
-            w!("Voyager7"),
-            WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            800,
-            600,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            instance,
-            ptr::null(),
-        );
-        if window.is_null() {
-            return 3;
-        }
-        ShowWindow(window, SW_SHOW);
-        UpdateWindow(window);
-        if smoke && SetTimer(window, 1, 50, None) == 0 {
-            DestroyWindow(window);
-            return 4;
-        }
-        message_loop(window)
-    }
+#[derive(Debug)]
+pub struct Window {
+    handle: HWND,
 }
+impl Window {
+    /// # Errors
+    /// Returns the failed window setup stage.
+    pub fn open(smoke: bool) -> Result<Self, u32> {
+        // SAFETY: Class strings are static; the callback follows the Win32 ABI. Window
+        // ownership and message dispatch stay on this thread for the entire lifetime.
+        unsafe {
+            let instance = GetModuleHandleW(ptr::null());
+            if instance.is_null() {
+                return Err(1);
+            }
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance,
+                lpszClassName: w!("Voyager7Window"),
+                hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
+                hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
+                ..core::mem::zeroed()
+            };
+            if RegisterClassW(&raw const class) == 0 {
+                return Err(2);
+            }
+            let window = CreateWindowExW(
+                0,
+                class.lpszClassName,
+                w!("Voyager7"),
+                WS_OVERLAPPEDWINDOW,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                800,
+                600,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                instance,
+                ptr::null(),
+            );
+            if window.is_null() {
+                return Err(3);
+            }
+            ShowWindow(window, SW_SHOW);
+            UpdateWindow(window);
+            if smoke && SetTimer(window, 1, 50, None) == 0 {
+                DestroyWindow(window);
+                return Err(4);
+            }
+            Ok(Self { handle: window })
+        }
+    }
 
-unsafe fn message_loop(window: HWND) -> u32 {
-    // SAFETY: MSG is a plain Win32 output struct and the window is live on this thread.
-    unsafe {
-        let mut message: MSG = core::mem::zeroed();
-        loop {
-            assert!(!window.is_null());
+    /// Dispatch one message; None signals that the application loop has finished.
+    /// # Errors
+    /// Returns an error when `GetMessage` fails.
+    /// # Panics
+    /// Panics if the owned window handle has been corrupted.
+    pub fn dispatch(&mut self) -> Result<bool, u32> {
+        assert!(!self.handle.is_null());
+        // SAFETY: The window and message dispatch remain on their creating thread.
+        unsafe {
+            let mut message: MSG = core::mem::zeroed();
             match GetMessageW(&raw mut message, ptr::null_mut(), 0, 0) {
-                -1 => return 5,
-                0 => return 0,
+                -1 => Err(5),
+                0 => Ok(false),
                 _ => {
                     TranslateMessage(&raw const message);
                     DispatchMessageW(&raw const message);
+                    Ok(true)
                 }
             }
         }

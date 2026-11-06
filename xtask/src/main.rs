@@ -2,6 +2,7 @@
 
 use std::env;
 use std::error::Error;
+use std::fmt::Write;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
@@ -38,9 +39,20 @@ fn dispatch() -> TaskResult {
             }
             check_imports(&paths)
         }
+        Some("build-vt") => {
+            let targets = args
+                .next()
+                .unwrap_or_else(|| "x86_64-linux-gnu x86_64-windows.win7-gnu".into());
+            run(Command::new("bash")
+                .arg("scripts/build-vt.sh")
+                .env("TARGETS", targets))
+        }
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),
-        _ => Err("usage: cargo xtask {check-imports [paths...]|lint|vm-smoke}".into()),
+        _ => Err(
+            "usage: cargo xtask {build-vt [zig-targets]|check-imports [paths...]|lint|vm-smoke}"
+                .into(),
+        ),
     }
 }
 
@@ -96,22 +108,60 @@ fn vm_command(domain: &str) -> Command {
 fn vm_smoke() -> TaskResult {
     run(Command::new("cargo").args(["build", "--release", "--target", TARGET, "-p", "voyager7"]))?;
     check_imports(&[EXE.into()])?;
+    let script = replay_script()?;
+    let script_path = env::temp_dir().join("voyager7-w7-replays.cmd");
+    std::fs::write(&script_path, script)?;
     for domain in ["win7", "win10"] {
         run(vm_command(domain).arg("ping"))?;
         // `if not exist` is idempotent and returns success when the directory exists.
-        run(vm_command(domain).args(["exec", r"if not exist C:\v7\t2 mkdir C:\v7\t2"]))?;
-        run(vm_command(domain).args(["push", EXE, r"C:\v7\t2\voyager7.exe"]))?;
+        run(vm_command(domain).args(["exec", r"if not exist C:\v7\w7 mkdir C:\v7\w7"]))?;
+        run(vm_command(domain).args(["push", EXE, r"C:\v7\w7\voyager7.exe"]))?;
+        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\w7\corpus"]))?;
+        run(vm_command(domain)
+            .arg("push")
+            .arg(&script_path)
+            .arg(r"C:\v7\w7\replays.cmd"))?;
         let start = Instant::now();
         run(vm_command(domain).args([
             "exec",
-            r"C:\v7\t2\voyager7.exe --smoke",
+            r"C:\v7\w7\voyager7.exe --smoke",
             "--timeout",
             "30",
         ]))?;
+        run(vm_command(domain).args(["exec", r"C:\v7\w7\replays.cmd", "--timeout", "180"]))?;
         println!(
-            "{domain}: --smoke exited 0 (guest-agent round trip: {:?})",
+            "{domain}: 46 replay fixtures and --smoke exited 0 (guest-agent round trip: {:?})",
             start.elapsed()
         );
     }
     Ok(())
+}
+
+fn replay_script() -> Result<String, Box<dyn Error>> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir("tests/corpus")? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|extension| extension == "vt") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    if files.len() != 46 {
+        return Err("expected 46 replay fixtures".into());
+    }
+    let mut script = String::from("@echo off\r\n");
+    for path in files {
+        let name = path
+            .file_stem()
+            .ok_or("fixture name")?
+            .to_str()
+            .ok_or("fixture name encoding")?;
+        write!(
+            script,
+            r"C:\v7\w7\voyager7.exe --replay C:\v7\w7\corpus\{name}.vt --expect C:\v7\w7\corpus\expected\{name}.txt"
+        )?;
+        script.push_str("\r\nif errorlevel 1 exit /b 1\r\n");
+    }
+    script.push_str("echo 46 replay fixtures passed\r\nexit /b 0\r\n");
+    Ok(script)
 }

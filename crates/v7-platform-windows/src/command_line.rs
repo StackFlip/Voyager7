@@ -1,39 +1,48 @@
-// Windows command lines are capped at 32,767 UTF-16 units. Only quote grouping is
-// needed for the exact ASCII flag; backslash escapes cannot create that token.
-pub(crate) fn smoke_requested(command: &[u16]) -> bool {
-    let mut quoted = false;
-    let mut argument_index = 0;
-    let mut argument = [0_u16; 7];
-    let mut length = 0_usize;
+// Windows quoting: a run of backslashes before a quote is halved; an odd
+// remainder escapes that quote. Other backslashes are literal path separators.
+pub(crate) fn arguments(command: &[u16]) -> alloc::vec::Vec<alloc::string::String> {
+    let mut result = alloc::vec::Vec::new();
+    let mut argument = alloc::vec::Vec::new();
+    let (mut quoted, mut active, mut slashes) = (false, false, 0);
     for unit in command.iter().copied().chain(core::iter::once(0)) {
-        if unit == u16::from(b'"') {
-            quoted = !quoted;
+        if unit == 92 {
+            slashes += 1;
+            active = true;
             continue;
         }
-        if unit == 0 || (!quoted && (unit == 32 || unit == 9)) {
-            if length > 0 {
-                if argument_index > 0
-                    && length == 7
-                    && argument == [45, 45, 115, 109, 111, 107, 101]
-                {
-                    return true;
-                }
-                argument_index += 1;
-                length = 0;
+        let quote = unit == 34;
+        let count = if quote { slashes / 2 } else { slashes };
+        argument.extend(core::iter::repeat_n(92, count));
+        if quote {
+            if slashes % 2 == 1 {
+                argument.push(34);
+            } else {
+                quoted = !quoted;
+            }
+            active = true;
+        } else if unit == 0 || (!quoted && (unit == 32 || unit == 9)) {
+            if active {
+                result.push(alloc::string::String::from_utf16_lossy(&argument));
+                argument.clear();
+                active = false;
             }
         } else {
-            if let Some(slot) = argument.get_mut(length) {
-                *slot = unit;
-            }
-            length += 1;
+            argument.push(unit);
+            active = true;
         }
+        slashes = 0;
     }
-    false
+    result
 }
 
 #[cfg(test)]
 mod tests {
-    use super::smoke_requested;
+    fn smoke_requested(command: &[u16]) -> bool {
+        super::arguments(command)
+            .iter()
+            .skip(1)
+            .any(|arg| arg == "--smoke")
+    }
 
     #[test]
     fn recognizes_only_a_complete_argument() {
@@ -55,6 +64,26 @@ mod tests {
             assert!(!smoke_requested(
                 &command.encode_utf16().collect::<std::vec::Vec<_>>()
             ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod argument_tests {
+    #[test]
+    fn groups_paths_and_preserves_escaped_quotes() {
+        for (command, expected) in [
+            (
+                r#"v7.exe --replay "C:\some folder\a.vt""#,
+                alloc::vec!["v7.exe", "--replay", "C:\\some folder\\a.vt"],
+            ),
+            (r#"v7.exe "a\"b""#, alloc::vec!["v7.exe", "a\"b"]),
+            ("v7.exe \"\" café", alloc::vec!["v7.exe", "", "café"]),
+        ] {
+            assert_eq!(
+                super::arguments(&command.encode_utf16().collect::<alloc::vec::Vec<_>>()),
+                expected
+            );
         }
     }
 }

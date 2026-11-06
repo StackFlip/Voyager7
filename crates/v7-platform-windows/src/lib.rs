@@ -2,7 +2,7 @@
 
 #[cfg(windows)]
 mod heap;
-#[cfg(windows)]
+#[cfg(any(windows, all(test, target_arch = "x86_64")))]
 mod memory;
 #[cfg(windows)]
 mod runtime;
@@ -14,3 +14,29 @@ extern crate std;
 
 #[cfg(any(windows, test))]
 mod command_line;
+
+extern crate alloc;
+#[cfg(windows)]
+mod files;
+#[cfg(windows)]
+pub use files::{read_file, write_file};
+#[cfg(windows)]
+pub use runtime::{arguments, debug, exit};
+#[cfg(windows)]
+pub use window::Window;
+#[cfg(windows)]
+pub fn smoke_check() {
+    heap::smoke_check();
+    memory::smoke_check();
+}
+
+/// Own the raw OS entry while the supplied safe application function owns policy.
+#[macro_export]
+macro_rules! entry {
+    ($main:path) => {
+        #[unsafe(no_mangle)]
+        extern "system" fn mainCRTStartup() -> ! {
+            $crate::exit($main())
+        }
+    };
+}

@@ -1,6 +1,89 @@
 #![no_std]
 #![no_main]
 #![forbid(unsafe_code)]
-
-// The platform owns the CRT-free entry and runs the initial Voyager7 window.
-use v7_platform_windows as _;
+extern crate alloc;
+use alloc::{format, string::String};
+use v7_platform_windows as platform;
+use v7_vt::{Options, Terminal};
+platform::entry!(run);
+fn run() -> u32 {
+    let arguments = platform::arguments();
+    if arguments.iter().any(|argument| argument == "--replay") {
+        return if replay(&arguments).is_ok() {
+            0
+        } else {
+            platform::debug("Voyager7: replay failed\n");
+            1
+        };
+    }
+    let smoke = arguments
+        .iter()
+        .skip(1)
+        .any(|argument| argument == "--smoke");
+    if smoke {
+        platform::smoke_check();
+    }
+    let mut window = match platform::Window::open(smoke) {
+        Ok(window) => window,
+        Err(code) => return code,
+    };
+    // The application owns the intentionally unbounded OS message loop.
+    loop {
+        match window.dispatch() {
+            Ok(true) => {}
+            Ok(false) => return 0,
+            Err(code) => return code,
+        }
+    }
+}
+fn replay(arguments: &[String]) -> Result<(), ()> {
+    let (mut input, mut expected) = (None, None);
+    let (mut cols, mut rows) = (40, 12);
+    let mut args = arguments.iter().skip(1);
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or(())?;
+        match flag.as_str() {
+            "--replay" => input = Some(value),
+            "--expect" => expected = Some(value),
+            "--cols" => cols = value.parse().map_err(|_| ())?,
+            "--rows" => rows = value.parse().map_err(|_| ())?,
+            _ => return Err(()),
+        }
+    }
+    let (input, expected) = (input.ok_or(())?, expected.ok_or(())?);
+    let bytes = platform::read_file(input).map_err(|_| ())?;
+    let golden = platform::read_file(expected).map_err(|_| ())?;
+    let options = match platform::read_file(&format!("{input}.options")) {
+        Ok(bytes) => {
+            Options::parse(core::str::from_utf8(&bytes).map_err(|_| ())?).map_err(|_| ())?
+        }
+        Err(2 | 3) => Options::default(),
+        Err(_) => return Err(()),
+    };
+    let mut terminal = Terminal::new(cols, rows).map_err(|_| ())?;
+    terminal.configure(&options).map_err(|_| ())?;
+    terminal.write(&bytes);
+    terminal.finish(&options).map_err(|_| ())?;
+    let actual = terminal.dump().map_err(|_| ())?;
+    if actual.as_bytes() == golden {
+        return Ok(());
+    }
+    platform::write_file(&format!("{expected}.actual.txt"), actual.as_bytes()).map_err(|_| ())?;
+    let golden = core::str::from_utf8(&golden).map_err(|_| ())?;
+    for (index, (wanted, got)) in golden
+        .lines()
+        .chain(core::iter::repeat(""))
+        .zip(actual.lines().chain(core::iter::repeat("")))
+        .take(golden.lines().count().max(actual.lines().count()))
+        .enumerate()
+    {
+        if wanted != got {
+            platform::debug(&format!(
+                "Voyager7: line {} expected: {wanted}\nactual: {got}\n",
+                index + 1
+            ));
+            break;
+        }
+    }
+    Err(())
+}

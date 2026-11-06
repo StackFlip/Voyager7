@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+v7-vt = { path = "../v7-vt" }
 v7-platform-windows = { path = "../v7-platform-windows" }
 
 [[bin]]
