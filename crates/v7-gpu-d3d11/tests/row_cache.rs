@@ -24,3 +24,23 @@ fn reuse_relocates_rows_and_clock_evicts() {
     assert!(cache.restore(b"c", 0.5, &mut output, &mut map));
     assert_eq!((cache.hits, cache.misses), (2, 2));
 }
+
+#[test]
+fn payload_wrap_invalidates_overlapping_entries() {
+    let mut cache = RowCache::new(64, 512, 128, 1);
+    let quad = Instance {
+        rect: [0.0; 4],
+        uv: [0.0; 4],
+        color: [1.0; 4],
+    };
+    let mut output = Vec::with_capacity(128);
+    let mut map = [0];
+    for key in 1..=40_u8 {
+        cache.insert(&[key; 512], 0.0, &[quad; 128], &[0]);
+        assert!(cache.restore(&[key; 512], 0.0, &mut output, &mut map));
+        assert_eq!(output.len(), 128);
+        if key > 2 {
+            assert!(!cache.restore(&[key - 2; 512], 0.0, &mut output, &mut map));
+        }
+    }
+}
