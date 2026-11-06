@@ -85,7 +85,7 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 | cosmic-text everywhere, about 1.4 MB | One Text Engine with one set of metrics on all platforms, Arabic handled well, our emoji fixes carried over, and color glyphs rasterized by swash where Windows 7's DirectWrite cannot. |
 | D3D11 on Windows, wgpu elsewhere | wgpu has no D3D11 backend and D3D12 and Vulkan do not fit Windows 7 hardware. D3D11 with WARP covers old Intel GPUs, VMs and Remote Desktop. |
 | Patches stay local | Windows 7 patches to Ghostty and Zig, and any C API additions we need, are carried in `patches/` and not upstreamed. |
-| Emoji font as a sidecar file | No emoji font is embedded. A `fonts` folder beside the exe is loaded if present, so Windows 7 users can add a color emoji font without the binary carrying 10 MB. |
+| Fonts ship as sidecar files | No font is embedded in the exe. A `fonts` folder beside it is loaded if present. The release ships Cascadia Mono there as the default family (the same face on Windows 7 and 10, monospace Arabic designed by Mohamad Dakak since release 2106.17, SIL OFL) and may ship a color emoji font, so Windows 7 gets both without the binary carrying them. Without the folder, Voyager7 falls back to Consolas and installed fonts. |
 
 ## Roadmap
 
@@ -109,8 +109,9 @@ Each step is test-first per [docs/testing.md](docs/testing.md).
    PNG goldens (seams 5 and 6): the
    [renderer acceptance checks](docs/terminal-rendering.md#renderer-acceptance-checks) for
    borders, Powerline, emoji presentation and fallback, sizes and scales. Discovery walks the
-   font folders and the registry Fonts key; fallback order is configured family, user
-   fallback list, platform per-script list, any installed font, sidecar last resort.
+   font folders, the registry Fonts key and the `fonts` sidecar folder; fallback order is
+   configured family (default Cascadia Mono from the sidecar, then Consolas), user
+   fallback list, platform per-script list, any installed font, other sidecar fonts last.
 
 4. **Renderer.** Win32 window, D3D11 backend with the feature-level chain and WARP, the frame
    builder, fed from a `.vt` file. One instanced draw per pass. WARP offscreen goldens on the
