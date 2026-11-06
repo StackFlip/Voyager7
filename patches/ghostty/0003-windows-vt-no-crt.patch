@@ -1,0 +1,96 @@
+# Windows lib-vt: default to scalar Zig paths and VirtualAlloc allocation
+# without a CRT or TLS startup dependency. Wuffs already has no-libc headers
+# and stubs; use those on Windows too. -Dsimd=true opts back into libc.
+
+--- a/src/build/Config.zig
++++ b/src/build/Config.zig
+@@ -249,6 +249,10 @@
+         // targets. Note that we may still use SIMD features in the Wasm-builds.
+         if (target.result.cpu.arch.isWasm() or
+             target.result.os.tag == .freestanding) break :simd false;
++
++        // Voyager7 embeds Windows lib-vt without a C runtime. The scalar
++        // Zig paths avoid the SIMD helpers' libc dependency.
++        if (target.result.os.tag == .windows) break :simd false;
+ 
+         break :simd true;
+     };
+
+--- a/pkg/wuffs/build.zig
++++ b/pkg/wuffs/build.zig
+@@ -30,21 +30,14 @@
+         .root_module = module,
+     });
+ 
+-    // Windows always has a libc available.
++    // Windows still needs the sanitizer flags below, but no libc.
+     const windows = target.result.os.tag == .windows;
+ 
+     translate: {
+         const wuffs_dep = b.lazyDependency("wuffs", .{}) orelse break :translate;
+-        const include_paths: []const std.Build.LazyPath = switch (windows) {
+-            true => &.{wuffs_dep.path("release/c")},
+-
+-            // Wuffs only needs stdlib.h and string.h from libc, and only for
+-            // a handful of declarations. We provide minimal versions of these
+-            // headers so that wuffs can be translated and compiled without
+-            // libc, notably for freestanding targets (wasm32) but this also
+-            // avoids requiring an Apple SDK for translate-c on macOS.
+-            false => &.{ b.path("include"), wuffs_dep.path("release/c") },
+-        };
++        // The minimal headers and existing no-libc stubs work on Windows too.
++        const include_paths: []const std.Build.LazyPath =
++            &.{ b.path("include"), wuffs_dep.path("release/c") };
+ 
+         // Split up macro flags so that we can add them to translation
+         const macro_flags = macro_flags: {
+@@ -86,7 +79,7 @@
+             .target = target,
+             .optimize = optimize,
+             .include_paths = include_paths,
+-            .link_libc = windows,
++            .link_libc = false,
+             .extra_args = macro_flags,
+         });
+ 
+
+--- /dev/null
++++ b/pkg/wuffs/include/malloc.h
+@@ -0,0 +1,10 @@
++// Clang's x86 intrinsic headers declare aligned allocation on Windows.
++// Wuffs never calls these helpers; declarations suffice without a CRT SDK.
++#ifndef GHOSTTY_WUFFS_MALLOC_H
++#define GHOSTTY_WUFFS_MALLOC_H
++#include <stddef.h>
++void *__mingw_aligned_malloc(size_t size, size_t alignment);
++void __mingw_aligned_free(void *ptr);
++void *_aligned_malloc(size_t size, size_t alignment);
++void _aligned_free(void *ptr);
++#endif
+
+--- a/src/lib/allocator.zig
++++ b/src/lib/allocator.zig
+@@ -25,6 +25,10 @@
+ 
+     // Tests always use the test allocator so we can detect leaks.
+     if (comptime builtin.is_test) return testing.allocator;
++
++    // The Windows static library must not require CRT or TLS startup glue.
++    // VirtualAlloc supports arbitrary alignment through Zig's page allocator.
++    if (comptime builtin.target.os.tag == .windows) return std.heap.page_allocator;
+ 
+     // If we have libc, use that. We prefer libc if we have it because
+     // its generally fast but also lets the embedder easily override
+
+--- a/include/ghostty/vt/allocator.h
++++ b/include/ghostty/vt/allocator.h
+@@ -29,7 +29,8 @@
+  *
+  * **For the common case, you can pass NULL as the allocator for any
+  * function that accepts one,** and libghostty will use a default allocator.
+- * The default allocator will be libc malloc/free if libc is linked. 
++ * On Windows the default allocator uses VirtualAlloc. On other platforms,
++ * the default allocator will be libc malloc/free if libc is linked. 
+  * Otherwise, a custom allocator is used (currently Zig's SMP allocator)
+  * that doesn't require any external dependencies. On native freestanding
+  * targets, the default allocator always fails instead.
