@@ -1,7 +1,6 @@
 //! Win7-compatible font enumeration and read-only mapping. All work is reconfiguration.
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 use core::ptr::{null, null_mut};
-use v7_text::discovery::{FACE_CAP, Index, inspect};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GENERIC_READ, INVALID_HANDLE_VALUE},
     Storage::FileSystem::{
@@ -133,9 +132,9 @@ pub fn map(path: &str) -> Result<Arc<Mapping>, u32> {
     }))
 }
 #[derive(Debug)]
-struct Catalog {
-    files: Vec<(String, bool)>,
-    signature: u64,
+pub struct Catalog {
+    pub files: Vec<(String, bool)>,
+    pub signature: u64,
 }
 impl Catalog {
     fn hash(&mut self, bytes: &[u8]) {
@@ -268,17 +267,9 @@ impl Catalog {
         }
     }
 }
-#[derive(Debug)]
-pub struct Discovery {
-    pub index: Index,
-    pub cached: bool,
-    pub time_us: i64,
-    pub cache_bytes: usize,
-}
-/// # Errors
-/// Returns an error only if the bounded index cannot be built.
-pub fn discover() -> Result<Discovery, u32> {
-    let start = ticks();
+/// Enumerate font paths and a metadata signature; no font parsing or cache policy.
+#[must_use]
+pub fn catalog() -> Catalog {
     let system = format!("{}\\Fonts", environment("WINDIR"));
     let local = environment("LOCALAPPDATA");
     let mut module = vec![0_u16; 32768];
@@ -297,43 +288,14 @@ pub fn discover() -> Result<Discovery, u32> {
     catalog.folder(&format!("{directory}\\fonts"), true);
     catalog.registry(HKEY_LOCAL_MACHINE, &system);
     catalog.registry(HKEY_CURRENT_USER, &system);
-    let cache_directory = format!("{local}\\Voyager7");
-    let cache = format!("{cache_directory}\\fonts-v3.cache");
-    if let Ok(bytes) = crate::read_file(&cache)
-        && let Some(index) = Index::parse(&bytes, catalog.signature)
-    {
-        return Ok(Discovery {
-            index,
-            cached: true,
-            time_us: elapsed_us(start),
-            cache_bytes: bytes.len(),
-        });
-    }
-    let mut index = Index {
-        signature: catalog.signature,
-        faces: Vec::new(),
-    };
-    for (path, sidecar) in catalog.files {
-        if let Ok(data) = map(&path) {
-            for face in inspect(data.as_ref().as_ref(), &path, sidecar) {
-                if index.faces.len() < FACE_CAP {
-                    index.faces.push(face);
-                }
-            }
-        }
-    }
-    let bytes = index.serialize();
+    catalog
+}
+/// Create a directory for application-owned caches (best effort).
+pub fn create_directory(path: &str) {
     // SAFETY: Directory path is terminated; security attributes optional.
     unsafe {
-        CreateDirectoryW(wide(&cache_directory).as_ptr(), null());
+        CreateDirectoryW(wide(path).as_ptr(), null());
     }
-    let _ = crate::write_file(&cache, &bytes);
-    Ok(Discovery {
-        index,
-        cached: false,
-        time_us: elapsed_us(start),
-        cache_bytes: bytes.len(),
-    })
 }
 
 impl core::fmt::Debug for Mapping {

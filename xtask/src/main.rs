@@ -2,6 +2,7 @@
 
 mod fonts;
 mod render;
+mod sidecar;
 mod size;
 use std::env;
 use std::error::Error;
@@ -51,6 +52,7 @@ fn dispatch() -> TaskResult {
                 .env("TARGETS", targets))
         }
         Some("size") => size::size(),
+        Some("sidecar") => sidecar::sidecar(),
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),
         Some("shaders") => shaders(),

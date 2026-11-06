@@ -188,3 +188,9 @@ them.
 - [ConEmuHk](https://conemu.github.io/en/ConEmuHk.html)
 - [Ghostty on Windows discussion](https://github.com/ghostty-org/ghostty/discussions/2563)
 - [Paneflow's libghostty-vt integration on Windows](https://paneflow.dev/blog/libghostty-windows)
+
+Fetch the pinned, SHA-256-verified Cascadia Mono sidecar with `cargo xtask sidecar`
+(requires `curl` and Python 3). Copy `build/sidecar/fonts/` beside `voyager7.exe` as
+`fonts/`, including `LICENSE`. The default family is Cascadia Mono, then Consolas,
+then the fallback chain; `--font PATH` explicitly selects a different primary.
+The full font and downloaded archive stay in ignored `build/` storage.

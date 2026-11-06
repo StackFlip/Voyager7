@@ -45,3 +45,34 @@ The two contextual forms differ from isolated beh (17). Lam-alef has one glyph
 at byte cluster 0, covering the complete four-byte UTF-8 input. Mixed bidi visual
 clusters for `AB بب C` are worked out from UAX #9: 0,1,2,5,3,7,8.
 No PNG goldens were generated or accepted.
+
+## Cascadia Mono terminal-cell candidate
+
+Official release v2407.24:
+https://github.com/microsoft/cascadia-code/releases/tag/v2407.24
+Archive `CascadiaCode-2407.24.zip` SHA256:
+`e67a68ee3386db63f48b9054bd196ea752bc6a4ebb4df35adce6733da50c8474`.
+Subset source `ttf/static/CascadiaMono-Regular.ttf` (575,912 bytes), SHA256:
+`06520d032ec274fa5040b22c6f4a1d829081b24ba40b2da56dae89bf10c7b481`.
+SIL OFL 1.1 and copyright: `LICENSE-Cascadia.txt`, fetched from the release tag
+(the binary release archive contains no license), SHA256:
+`51882cd3cdba4e16f220f44ddb08a635c38c44ea6e0975db2574f4be6f958238`.
+
+Extract `ttf/static/CascadiaMono-Regular.ttf` from the cached release ZIP into
+`build/cascadia-probe/` first. Generated using FontTools 4.63.0, retaining
+contextual substitution closure:
+
+```sh
+nix shell nixpkgs#python3Packages.fonttools -c pyftsubset build/cascadia-probe/CascadiaMono-Regular.ttf --text='ABC XYZ ببب' --layout-features='*' --output-file=crates/v7-text/tests/fonts/CascadiaMono.ttf
+```
+
+`CascadiaMono.ttf`: 7,148 bytes, SHA256
+`d569c07f8ac7ff797dd9544a8cf03965e87bbb45944635d6a02a25141522cc34`.
+This fixture is test-only and uses the original family name as allowed by its OFL
+(no reserved font names in the license). It never becomes an exe resource.
+
+Shipping uses the variable `ttf/CascadiaMono.ttf` (714,804 bytes) rather than the
+static Regular + Bold pair (575,912 + 581,704 = 1,157,616 bytes). The ignored
+`cascadia_variable` integration probe verifies that cosmic-text/swash produces
+different regular and bold rasters from that one variable font; run it after
+`cargo xtask sidecar`. The weight axis covers 200 through 700.

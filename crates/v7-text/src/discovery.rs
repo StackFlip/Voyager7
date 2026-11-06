@@ -124,7 +124,8 @@ pub fn platform_families(cluster: &str) -> &'static [&'static str] {
         &["Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI"]
     }
 }
-/// Candidate indices in policy order; sidecars always remain the last resort.
+/// Configured family (including sidecars), Consolas, user and platform fallbacks,
+/// installed faces, then other sidecars.
 /// # Panics
 /// Panics if index or user-family caps are exceeded.
 #[must_use]
@@ -133,16 +134,23 @@ pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]
     assert!(users.len() <= 32);
     let mut out = Vec::new();
     for family in core::iter::once(configured)
+        .chain(core::iter::once("Consolas"))
         .chain(users.iter().copied())
         .chain(platform_families(cluster).iter().copied())
     {
-        for (i, face) in index.faces.iter().enumerate() {
-            if !face.sidecar
-                && face.family.eq_ignore_ascii_case(family)
-                && face.may_cover(cluster)
-                && !out.contains(&i)
-            {
-                out.push(i);
+        // A configured sidecar wins over an installed copy of the same family.
+        for sidecar in [true, false] {
+            if sidecar && !family.eq_ignore_ascii_case(configured) {
+                continue;
+            }
+            for (i, face) in index.faces.iter().enumerate() {
+                if face.sidecar == sidecar
+                    && face.family.eq_ignore_ascii_case(family)
+                    && face.may_cover(cluster)
+                    && !out.contains(&i)
+                {
+                    out.push(i);
+                }
             }
         }
     }

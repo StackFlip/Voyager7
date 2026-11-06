@@ -103,3 +103,36 @@ fn shared_primary_can_shape_and_rasterize() {
     engine.rasterize(run.glyphs().first().unwrap(), 16.0, &mut bitmap);
     assert!(bitmap.data().iter().any(|b| *b != 0));
 }
+
+#[test]
+fn configured_sidecar_precedes_consolas_and_user_fallbacks() {
+    let index = Index {
+        signature: 0,
+        faces: [
+            ("Other sidecar", true),
+            ("User", false),
+            ("Consolas", false),
+            ("Cascadia Mono", true),
+            ("Other installed", false),
+            ("Cascadia Mono", false),
+        ]
+        .into_iter()
+        .map(|(family, sidecar)| Face {
+            family: family.into(),
+            path: family.into(),
+            index: 0,
+            style: 400,
+            coverage: [u64::MAX; 4],
+            sidecar,
+        })
+        .collect(),
+    };
+    assert_eq!(
+        candidates(&index, "A", "Cascadia Mono", &["User"]),
+        [3, 5, 2, 1, 4, 0]
+    );
+    assert_eq!(
+        candidates(&index, "A", "Missing", &["User"]),
+        [2, 1, 4, 5, 0, 3]
+    );
+}

@@ -1,6 +1,11 @@
 use crate::{Engine, FontError, fontdb};
 use alloc::sync::Arc;
 impl Engine {
+    /// Bind generic monospace requests to the configured primary family.
+    pub fn set_monospace_family(&mut self, family: &str) {
+        self.fonts.db_mut().set_monospace_family(family);
+    }
+
     /// Construct from shared, potentially memory-mapped bytes without a copy.
     /// # Errors
     /// Returns the same font and resource errors as `Engine::new`.

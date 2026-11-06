@@ -7,8 +7,8 @@ its FE0E case draws in color because only the color font is loaded.
 
 These PNGs are candidates, not approved goldens. Each adjacent `.txt`
 contains its input, fonts and SHA256 hashes, pixel size, scale, backend, OS and
-color/alpha policy. `compose_goldens.rs` keeps all five golden tests ignored
-until a person reviews the images and records approval in the adding commit.
+color/alpha policy. Pending candidates keep their tests ignored until a person reviews the images
+and records approval in the adding commit. Approved images continue to run.
 
 - `sprites-6x12.png`, `sprites-9x17.png`, `sprites-24x48.png`: all 164 sprites.
 - `powerline-prompt.png`: opposing arrows between contrasting prompt segments.
@@ -32,3 +32,11 @@ are already physical pixels; logical-to-physical snapping belongs to seam 5.
 The task explicitly requests sprites. This overrides terminal-rendering.md's
 font-shape-preservation guidance for these selected code points; that document
 needs owner reconciliation. No Engine API was changed.
+
+`arabic-terminal-cells.png` is a separate pending Cascadia Mono candidate with
+its complete record in `arabic-terminal-cells.txt`. Its ignored test reads actual
+libghostty-vt cells and verifies both joining boundaries before writing the PNG.
+Run `cargo test -p v7-text --test arabic_cells -- --ignored` to regenerate. Arabic
+runs are assembled by reading physical cells right-to-left; cluster anchors map
+back to those cells. This three-beh fixture isolates joining; arbitrary mixed bidi
+text and multi-cell ligatures remain outside this candidate's coverage.

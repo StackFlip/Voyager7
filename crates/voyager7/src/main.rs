@@ -49,7 +49,7 @@ fn run() -> u32 {
 }
 fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let (mut input, mut expected, mut output) = (None, None, None);
-    let mut font = "C:\\Windows\\Fonts\\consola.ttf";
+    let mut font = "";
     let mut warp = false;
     let mut smoke = false;
     let (mut cols, mut rows) = (40, 12);

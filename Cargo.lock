@@ -401,7 +401,6 @@ dependencies = [
 name = "v7-platform-windows"
 version = "0.0.0"
 dependencies = [
- "v7-text",
  "windows-sys",
 ]
 
@@ -413,6 +412,7 @@ dependencies = [
  "png",
  "ttf-parser",
  "unicode-segmentation",
+ "v7-vt",
 ]
 
 [[package]]
