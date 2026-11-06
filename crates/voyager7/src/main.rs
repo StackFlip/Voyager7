@@ -7,6 +7,7 @@ mod conpty_smoke;
 mod fonts;
 mod render;
 mod screen;
+mod settings;
 use alloc::{format, string::String};
 use v7_platform_windows as platform;
 use v7_vt::{Options, Terminal};
@@ -74,9 +75,13 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
     if !v7_backend_conpty::ConPty::available() {
         terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
     }
+    let Ok(settings) = settings::Settings::load(arguments) else {
+        return 1;
+    };
     let session = render::Session {
         sprites: !arguments.iter().any(|a| a == "--no-sprites"),
-        bidi: render::IMPLICIT_BIDI && !arguments.iter().any(|a| a == "--no-bidi"),
+        bidi: settings.implicit,
+        bidi_base: settings.base,
         shell: Some(&shell),
     };
     u32::from(
@@ -99,12 +104,11 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let mut warp = false;
     let mut smoke = false;
     let mut sprites = true;
-    let mut bidi = render::IMPLICIT_BIDI;
+    let settings = settings::Settings::load(arguments)?;
     let (mut cols, mut rows) = (40, 12);
     let mut args = arguments.iter().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--no-bidi" {
-            bidi = false;
             continue;
         }
         if flag == "--no-sprites" {
@@ -121,6 +125,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
         }
         let value = args.next().ok_or(())?;
         match flag.as_str() {
+            "--bidi" | "--bidi-base" | "--config" => {}
             "--replay" => input = Some(value),
             "--expect" => expected = Some(value),
             "--render" => output = Some(value),
@@ -154,7 +159,8 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
             start,
             render::Session {
                 sprites,
-                bidi,
+                bidi: settings.implicit,
+                bidi_base: settings.base,
                 shell: None,
             },
         );

@@ -5,6 +5,7 @@ use v7_core::{
     ViewportOrigin,
 };
 use v7_gpu_d3d11::{ATLAS_SIZE, INSTANCE_CAP, Instance, Renderer};
+use v7_text::bidi::{Base, BaseSetting, Classes, classify, paragraph_base};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
 // Physical padding remains fixed across display scales.
 const PADDING: u32 = 4;
@@ -14,6 +15,7 @@ pub const IMPLICIT_BIDI: bool = true;
 pub struct Session<'a> {
     pub sprites: bool,
     pub bidi: bool,
+    pub bidi_base: BaseSetting,
     pub shell: Option<&'a str>,
 }
 
@@ -55,6 +57,7 @@ pub fn render(
     .map_err(|code| platform::debug(&format!("D3D create {code:08x}\n")))?;
     renderer.sync_interval = u32::from(platform::desktop::composition_enabled());
     let mut frame = Frame::new(width, height, session.bidi, &screen);
+    frame.base_setting = session.bidi_base;
     frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
     renderer
         .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
@@ -440,6 +443,9 @@ struct Frame {
     row_cost: [[u64; 3]; 2],
     shape_size: Option<f32>,
     implicit_bidi: bool,
+    base_setting: BaseSetting,
+    classes: [Classes; 64],
+    bases: [Base; 64],
     // A Frame owns one immutable font-set/size/bidi/sprite generation. Reconfiguration
     // replaces Frame and its atlas together, so cache entries never cross generations.
     row_cache: v7_gpu_d3d11::row_cache::RowCache,
@@ -476,6 +482,9 @@ impl Frame {
             row_cost: [[0; 3]; 2],
             shape_size: None,
             implicit_bidi,
+            base_setting: BaseSetting::Auto,
+            classes: [Classes::default(); 64],
+            bases: [Base::Ltr; 64],
             row_cache: v7_gpu_d3d11::row_cache::RowCache::new(
                 layout.entries,
                 layout.key_bytes,
@@ -528,7 +537,9 @@ impl Frame {
         Ok(())
     }
     fn resize(&mut self, width: u32, height: u32, screen: &mut Screen, bidi: bool) {
+        let setting = self.base_setting;
         *self = Self::new(width, height, bidi, screen);
+        self.base_setting = setting;
         screen.dirty.fill(true);
     }
     fn quad(&mut self, rect: [i32; 4], uv: [f32; 4], color: [u8; 3]) {
@@ -564,6 +575,7 @@ impl Frame {
         attrs: &Attrs<'_>,
         sprites: bool,
     ) -> Result<(), ()> {
+        let dirty = self.paragraphs(screen)?;
         let mut scratch = self.scratch.take().ok_or(())?;
         let size = if let Some(size) = self.shape_size {
             size
@@ -576,11 +588,14 @@ impl Frame {
             size
         };
         for row in 0..screen.rows {
-            if !screen.dirty.get(usize::from(row)).copied().ok_or(())? {
+            if !dirty.get(usize::from(row)).copied().ok_or(())? {
                 continue;
             }
             self.instances.clear();
             screen.row_key(row, &mut scratch.key)?;
+            scratch.key.push(u8::from(
+                *self.bases.get(usize::from(row)).ok_or(())? == Base::Rtl,
+            ));
             assert!(scratch.key.len() < scratch.key.capacity());
             scratch.key.push(u8::from(
                 engine.raster_hinting() == v7_text::RasterHinting::Enabled,
@@ -615,6 +630,53 @@ impl Frame {
         }
         self.scratch = Some(scratch);
         self.assemble(screen, geometry)
+    }
+    fn paragraphs(&mut self, screen: &Screen) -> Result<[bool; 64], ()> {
+        let mut dirty = screen.dirty;
+        for (row, cells) in screen
+            .cells
+            .chunks_exact(usize::from(screen.cols))
+            .enumerate()
+        {
+            if *dirty.get(row).ok_or(())? {
+                let classes = self.classes.get_mut(row).ok_or(())?;
+                *classes = Classes::default();
+                for cell in cells {
+                    let value = classify(&cell.text);
+                    classes.ltr |= value.ltr;
+                    classes.rtl |= value.rtl;
+                }
+            }
+        }
+        let mut start = 0;
+        while start < usize::from(screen.rows) {
+            let mut end = start + 1;
+            while end < usize::from(screen.rows) {
+                if screen.row_flags.get(end - 1).copied().ok_or(())? & 1 == 0
+                    || screen.row_flags.get(end).copied().ok_or(())? & 2 == 0
+                {
+                    break;
+                }
+                end += 1;
+            }
+            let base = paragraph_base(
+                self.classes.get(start..end).ok_or(())?.iter().copied(),
+                screen.alternate,
+                self.base_setting,
+            );
+            for row in start..end {
+                let target = if screen.row_flags.get(row).copied().ok_or(())? & 4 != 0 {
+                    Base::Ltr
+                } else {
+                    base
+                };
+                let old = self.bases.get_mut(row).ok_or(())?;
+                *dirty.get_mut(row).ok_or(())? |= *old != target;
+                *old = target;
+            }
+            start = end;
+        }
+        Ok(dirty)
     }
     fn row_miss(
         &mut self,
@@ -658,13 +720,14 @@ impl Frame {
     }
     fn statistics(&self) -> String {
         format!(
-            "shape-calls={} shape-allocations={} cache-capacity={} cache-bytes={} cache-hits={} cache-misses={} LTR-rows-us-allocs={:?} RTL-rows-us-allocs={:?}\n",
+            "shape-calls={} shape-allocations={} cache-capacity={} cache-bytes={} cache-hits={} cache-misses={} RTL-base-rows={} LTR-rows-us-allocs={:?} RTL-rows-us-allocs={:?}\n",
             self.shape_calls,
             self.shape_allocations,
             self.row_cache.capacity(),
             self.row_cache.storage_bytes(),
             self.row_cache.hits,
             self.row_cache.misses,
+            self.bases.iter().filter(|&&b| b == Base::Rtl).count(),
             self.row_cost[0],
             self.row_cost[1]
         )
@@ -715,8 +778,9 @@ impl Frame {
             .chunks_exact(usize::from(screen.cols))
             .nth(usize::from(row))
             .ok_or(())?;
-        let rtl =
-            self.implicit_bidi && sources.iter().any(|c| v7_text::bidi::contains_rtl(&c.text));
+        let base = *self.bases.get(usize::from(row)).ok_or(())?;
+        let rtl = self.implicit_bidi
+            && (base == Base::Rtl || sources.iter().any(|c| v7_text::bidi::contains_rtl(&c.text)));
         if !rtl {
             for (column, visual) in self
                 .maps
@@ -749,7 +813,7 @@ impl Frame {
         layout.resolve(
             cells.get(..count).ok_or(())?,
             if self.implicit_bidi {
-                v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr)
+                v7_text::bidi::Mode::Implicit(base)
             } else {
                 v7_text::bidi::Mode::Explicit
             },
