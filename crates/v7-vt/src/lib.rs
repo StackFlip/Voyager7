@@ -27,6 +27,7 @@ fn check(code: i32) -> Result<(), Error> {
 pub struct Terminal {
     raw: *mut c_void,
     _allocator: alloc::boxed::Box<ffi::Allocator>,
+    replies: alloc::boxed::Box<Replies>,
 }
 impl Terminal {
     /// Create a terminal using Rust's global allocator.
@@ -50,10 +51,45 @@ impl Terminal {
             ))?;
         }
         assert!(!raw.is_null());
-        Ok(Self {
+        let mut terminal = Self {
             raw,
             _allocator: allocator,
-        })
+            replies: alloc::boxed::Box::new(Replies {
+                bytes: [0; 8192],
+                count: 0,
+                overflow: false,
+            }),
+        };
+        let userdata = ptr::from_mut(terminal.replies.as_mut()).cast();
+        // SAFETY: Userdata stays boxed until terminal destruction; callback only runs synchronously.
+        unsafe {
+            check(ffi::ghostty_terminal_set(raw, 0, userdata))?;
+            check(ffi::ghostty_terminal_set(raw, 1, reply as *const c_void))?;
+        }
+        Ok(terminal)
+    }
+    /// Copy bounded VT query replies. Call after each write batch and resize.
+    /// # Errors
+    /// Returns an error if responses exceeded the fixed 8 KiB cap.
+    pub fn replies(&mut self, output: &mut [u8]) -> Result<usize, Error> {
+        if self.replies.overflow || output.len() < self.replies.count {
+            return Err(Error(-1));
+        }
+        let count = self.replies.count;
+        if let (Some(target), Some(source)) =
+            (output.get_mut(..count), self.replies.bytes.get(..count))
+        {
+            target.copy_from_slice(source);
+        }
+        self.replies.count = 0;
+        Ok(count)
+    }
+    /// Read a DEC private mode using the pinned public C API.
+    #[must_use]
+    pub fn mode(&self, mode: u16) -> bool {
+        let mut value = ffi::Mode { mode, value: false };
+        // SAFETY: Data tag 37 takes GhosttyTerminalModeConfig.
+        unsafe { self.get(37, &mut value).is_ok() && value.value }
     }
     pub fn write(&mut self, bytes: &[u8]) {
         // SAFETY: The terminal is uniquely borrowed and the input lives through the call.
@@ -98,3 +134,37 @@ impl Drop for Terminal {
 }
 
 pub mod key;
+pub mod paste;
+
+#[derive(Debug)]
+struct Replies {
+    bytes: [u8; 8192],
+    count: usize,
+    overflow: bool,
+}
+unsafe extern "C" fn reply(
+    _terminal: *mut c_void,
+    userdata: *mut c_void,
+    bytes: *const u8,
+    len: usize,
+) {
+    if len == 0 {
+        return;
+    }
+    // SAFETY: Terminal owns boxed Replies; Ghostty supplies valid bytes for this synchronous callback.
+    let (replies, bytes) = unsafe {
+        (
+            &mut *userdata.cast::<Replies>(),
+            core::slice::from_raw_parts(bytes, len),
+        )
+    };
+    if let Some(target) = replies
+        .bytes
+        .get_mut(replies.count..replies.count.saturating_add(len))
+    {
+        target.copy_from_slice(bytes);
+        replies.count += len;
+    } else {
+        replies.overflow = true;
+    }
+}

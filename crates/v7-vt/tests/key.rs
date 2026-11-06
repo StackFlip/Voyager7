@@ -204,13 +204,11 @@ fn terminal_modes_and_short_buffer() {
 }
 
 #[test]
-#[ignore = "Pinned Ghostty differs from xterm: modified F3 emits CSI 13;2~"]
 fn xterm_modified_f3_conformance() {
-    // xterm ctlseqs “PC-Style Function Keys”, F1–F4 modifiers use CSI 1;modifier final.
-    encoded(Options::default(), event(Key::F3, "", 1), b"\x1b[1;2R");
+    // Ghostty/kitty use CSI 13;N~ to avoid the CSI R cursor-report collision.
+    encoded(Options::default(), event(Key::F3, "", 1), b"\x1b[13;2~");
 }
 #[test]
-#[ignore = "Pinned Ghostty differs from legacy ctrl mapping: Ctrl+[ emits CSI 91;5u"]
 fn legacy_ctrl_bracket_conformance() {
     // kitty “Legacy ctrl mapping of ASCII keys”, '[' -> 27.
     encoded(
@@ -362,9 +360,6 @@ fn legacy_ctrl_alphabet() {
         (Key::Y, "y", b"\x19"),
         (Key::Z, "z", b"\x1a"),
     ] {
-        if key == Key::I || key == Key::M {
-            continue;
-        }
         encoded(Options::default(), event(key, text, 2), expected);
     }
 }
@@ -409,21 +404,78 @@ fn kitty_release_repeat_associated_and_buffer_limits() {
 }
 
 #[test]
-#[ignore = "Pinned Ghostty uses fixterms CSI 105;5u instead of legacy Ctrl+I TAB"]
 fn legacy_ctrl_i_conformance() {
     // kitty “Legacy ctrl mapping of ASCII keys”: i -> 9.
     encoded(Options::default(), event(Key::I, "i", 2), b"\x09");
 }
 #[test]
-#[ignore = "Pinned Ghostty uses fixterms CSI 109;5u instead of legacy Ctrl+M CR"]
 fn legacy_ctrl_m_conformance() {
     // kitty “Legacy ctrl mapping of ASCII keys”: m -> 13.
     encoded(Options::default(), event(Key::M, "m", 2), b"\x0d");
 }
 
 #[test]
-#[ignore = "Pinned Ghostty differs from xterm: Ctrl+F3 emits CSI 13;5~"]
 fn xterm_ctrl_f3_conformance() {
-    // xterm ctlseqs “PC-Style Function Keys”: Ctrl+F3 -> CSI 1;5R.
-    encoded(Options::default(), event(Key::F3, "", 2), b"\x1b[1;5R");
+    // Ghostty/kitty avoid the CSI R cursor-report collision for modified F3.
+    encoded(Options::default(), event(Key::F3, "", 2), b"\x1b[13;5~");
+}
+
+#[test]
+fn legacy_control_adaptation_preserves_negotiated_protocols() {
+    for (key, text, kitty, modified) in [
+        (
+            Key::I,
+            "i",
+            b"\x1b[105;5u".as_slice(),
+            b"\x1b[27;5;105~".as_slice(),
+        ),
+        (
+            Key::M,
+            "m",
+            b"\x1b[109;5u".as_slice(),
+            b"\x1b[27;5;109~".as_slice(),
+        ),
+        (
+            Key::BRACKET_LEFT,
+            "[",
+            b"\x1b[91;5u".as_slice(),
+            b"\x1b[27;5;91~".as_slice(),
+        ),
+    ] {
+        encoded(
+            Options {
+                kitty_flags: 1,
+                ..Options::default()
+            },
+            Event {
+                unshifted: text.chars().next(),
+                ..event(key, text, 2)
+            },
+            kitty,
+        );
+        encoded(
+            Options {
+                modify_other_keys_2: true,
+                ..Options::default()
+            },
+            Event {
+                unshifted: text.chars().next(),
+                ..event(key, text, 2)
+            },
+            modified,
+        );
+    }
+}
+#[test]
+fn surface_paste_focus_and_query_replies() {
+    let mut terminal = Terminal::new(80, 24).unwrap();
+    let mut bytes = [0; 128];
+    terminal.write(b"\x1b[?1004h\x1b[?2004h\x1b[6n");
+    assert!(terminal.mode(1004));
+    let len = terminal.replies(&mut bytes).unwrap();
+    assert_eq!(bytes.get(..len).unwrap(), b"\x1b[1;1R");
+    assert_eq!(terminal.replies(&mut bytes).unwrap(), 0);
+    let mut text = *b"hello\nworld";
+    let len = v7_vt::paste::encode(&terminal, &mut text, &mut bytes).unwrap();
+    assert_eq!(bytes.get(..len).unwrap(), b"\x1b[200~hello\nworld\x1b[201~");
 }

@@ -254,6 +254,7 @@ impl Default for Options {
 }
 #[derive(Debug)]
 pub struct Encoder {
+    kitty_flags: u8,
     raw: *mut c_void,
     event: *mut c_void,
     _allocator: Box<Allocator>,
@@ -285,6 +286,7 @@ impl Encoder {
         assert!(!raw.is_null());
         assert!(!event.is_null());
         let mut encoder = Self {
+            kitty_flags: 0,
             raw,
             event,
             _allocator: allocator,
@@ -293,6 +295,7 @@ impl Encoder {
         Ok(encoder)
     }
     pub fn configure(&mut self, options: Options) {
+        self.kitty_flags = options.kitty_flags;
         for (option, value) in [
             (0, options.cursor_application.enabled()),
             (1, options.keypad_application.enabled()),
@@ -315,6 +318,11 @@ impl Encoder {
         // SAFETY: Both handles are live; Ghostty reads terminal modes without retaining it.
         unsafe {
             ghostty_key_encoder_setopt_from_terminal(self.raw, terminal.raw);
+            crate::ffi::ghostty_terminal_get(
+                terminal.raw,
+                8,
+                ptr::from_mut(&mut self.kitty_flags).cast(),
+            );
         }
     }
     /// Encode into bounded caller storage. On error no bytes may be consumed.
@@ -355,7 +363,27 @@ impl Encoder {
         };
         check(result)?;
         assert!(written <= output.len());
-        Ok(written)
+        Ok(self.legacy_control(event, output, written))
+    }
+    fn legacy_control(&self, event: Event<'_>, output: &mut [u8], written: usize) -> usize {
+        // Ghostty key_encode.zig ctrlSeq deliberately uses fixterms for I/M/[.
+        // Preserve negotiated kitty and modifyOtherKeys encodings; adapt only legacy CSI u.
+        if self.kitty_flags != 0 || event.mods & 15 != 2 || event.action == Action::Release {
+            return written;
+        }
+        let (sequence, byte): (&[u8], u8) = match event.key {
+            Key::I => (b"\x1b[105;5u", 9),
+            Key::M => (b"\x1b[109;5u", 13),
+            Key::BRACKET_LEFT => (b"\x1b[91;5u", 27),
+            _ => return written,
+        };
+        if output.get(..written) == Some(sequence)
+            && let Some(first) = output.first_mut()
+        {
+            *first = byte;
+            return 1;
+        }
+        written
     }
 }
 impl Drop for Encoder {
