@@ -58,7 +58,6 @@ fn compare(name: &str, image: &Compositor, record: &str) -> bool {
 }
 
 #[test]
-#[ignore = "CPU candidate PNGs require owner approval before becoming goldens"]
 fn all_sprite_sheets() {
     let mut matches = true;
     for (width, height) in [(6, 12), (9, 17), (24, 48)] {
@@ -137,7 +136,6 @@ fn powerline_prompt() {
 }
 
 #[test]
-#[ignore = "CPU candidate PNG requires owner approval before becoming a golden"]
 fn box_table() {
     let text = "┌────┬────┐│    │    │├────┼────┤│    │    │└────┴────┘";
     let cells: Vec<_> = text
@@ -168,7 +166,6 @@ fn box_table() {
 }
 
 #[test]
-#[ignore = "CPU candidate PNG requires owner approval before becoming a golden"]
 fn latin_arabic_line() {
     let mut engine = engine();
     let mut image = Compositor::new(384, 32);

@@ -1,6 +1,11 @@
 # Pending CPU reference images
 
-These seven PNGs are candidates, not approved goldens. Each adjacent `.txt`
+On 2026-11-06 the owner approved the three sprite sheets, `box-table` and
+`latin-arabic` (as a shaped-run reference); they moved to `tests/golden/` and their
+tests run. `powerline-prompt` is still pending and `color-lightning` is not approved:
+its FE0E case draws in color because only the color font is loaded.
+
+These PNGs are candidates, not approved goldens. Each adjacent `.txt`
 contains its input, fonts and SHA256 hashes, pixel size, scale, backend, OS and
 color/alpha policy. `compose_goldens.rs` keeps all five golden tests ignored
 until a person reviews the images and records approval in the adding commit.

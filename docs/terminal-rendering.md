@@ -5,11 +5,16 @@ fallback in local COSMIC Terminal and cosmic-text checkouts. This is guidance fo
 Voyager7's planned D3D11/DirectWrite renderer, not a claim that Voyager7 already
 implements or passes these checks.
 
-**Preserve the selected font's glyph shapes, including borders and Powerline
-symbols.** Fix metrics, shaping, placement, and compositing at the shared rendering
-layer. Do not replace selected Unicode characters with hand-drawn substitutes to
-hide a problem in that layer. Rectangles for cell backgrounds, selections, cursors,
-and text decorations are a separate concern.
+**Voyager7 draws box drawing, block elements, shades and Powerline arrows itself**
+(U+2500 to U+259F, U+E0B0 to U+E0B3) as cell-sized sprites by default, like Ghostty,
+Windows Terminal, Alacritty and kitty, so they join at every font, size and scale.
+A config switch turns this off to use the font's own shapes (owner decision,
+2026-11-06). Every other character keeps the selected font's glyph shape: fix
+metrics, shaping, placement, and compositing at the shared rendering layer rather
+than hiding a problem there with hand-drawn substitutes. The COSMIC fix removed its
+custom box-drawing replacement because it masked a placement bug; with the uniform
+integer cell grid in `v7-core`, sprites no longer hide such bugs. Rectangles for cell
+backgrounds, selections, cursors, and text decorations are a separate concern.
 
 ## Keep the layers separate
 
