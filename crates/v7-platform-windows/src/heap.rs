@@ -1,6 +1,10 @@
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering};
+static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
+pub fn allocation_bytes() -> u64 {
+    LIVE_BYTES.load(Ordering::Relaxed)
+}
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 pub fn allocation_count() -> u64 {
     ALLOCATIONS.load(Ordering::Relaxed)
@@ -19,6 +23,32 @@ static HEAP: ProcessHeap = ProcessHeap;
 // their heap base, and deallocation/reallocation recover it with the same layout.
 unsafe impl GlobalAlloc for ProcessHeap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: Forward the GlobalAlloc contract unchanged.
+        let result = unsafe { Self::raw_alloc(layout) };
+        if !result.is_null() {
+            LIVE_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
+        }
+        result
+    }
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        LIVE_BYTES.fetch_sub(layout.size() as u64, Ordering::Relaxed);
+        // SAFETY: Forward the GlobalAlloc contract unchanged.
+        unsafe {
+            Self::raw_dealloc(pointer, layout);
+        }
+    }
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        // SAFETY: Forward the GlobalAlloc contract unchanged.
+        let result = unsafe { Self::raw_realloc(pointer, layout, size) };
+        if !result.is_null() {
+            LIVE_BYTES.fetch_add(size as u64, Ordering::Relaxed);
+            LIVE_BYTES.fetch_sub(layout.size() as u64, Ordering::Relaxed);
+        }
+        result
+    }
+}
+impl ProcessHeap {
+    unsafe fn raw_alloc(layout: Layout) -> *mut u8 {
         ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
         if layout.align() <= HEAP_ALIGNMENT {
             // SAFETY: The process heap is valid for the process lifetime.
@@ -46,7 +76,7 @@ unsafe impl GlobalAlloc for ProcessHeap {
         }
     }
 
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+    unsafe fn raw_dealloc(pointer: *mut u8, layout: Layout) {
         let base = if layout.align() <= HEAP_ALIGNMENT {
             pointer
         } else {
@@ -65,7 +95,7 @@ unsafe impl GlobalAlloc for ProcessHeap {
         unsafe { HeapFree(GetProcessHeap(), 0, base.cast()) };
     }
 
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+    unsafe fn raw_realloc(pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
         if layout.align() <= HEAP_ALIGNMENT {
             // SAFETY: pointer is a live allocation on the process heap, aligned to 16.
@@ -75,12 +105,12 @@ unsafe impl GlobalAlloc for ProcessHeap {
             return ptr::null_mut();
         };
         // SAFETY: next_layout is valid; failure must leave the original allocation live.
-        let next = unsafe { self.alloc(next_layout) };
+        let next = unsafe { Self::raw_alloc(next_layout) };
         if !next.is_null() {
             // SAFETY: Both allocations are live, disjoint, and cover the copy length.
             unsafe {
                 ptr::copy_nonoverlapping(pointer, next, layout.size().min(size));
-                self.dealloc(pointer, layout);
+                Self::raw_dealloc(pointer, layout);
             }
         }
         next

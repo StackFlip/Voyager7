@@ -1,3 +1,8 @@
+use core::sync::atomic::{AtomicU64, Ordering};
+static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
+pub fn allocation_bytes() -> u64 {
+    LIVE_BYTES.load(Ordering::Relaxed)
+}
 use crate::ffi::{Allocator, Vtable};
 use core::{alloc::Layout, ffi::c_void, ptr};
 
@@ -21,7 +26,11 @@ unsafe extern "C" fn allocate(_: *mut c_void, len: usize, alignment: u8, _: usiz
         return ptr::null_mut();
     };
     // SAFETY: The checked layout is nonzero and the Rust allocator owns the result.
-    unsafe { alloc::alloc::alloc(layout) }
+    let result = unsafe { alloc::alloc::alloc(layout) };
+    if !result.is_null() {
+        LIVE_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
+    }
+    result
 }
 unsafe extern "C" fn resize(
     _: *mut c_void,
@@ -49,10 +58,16 @@ unsafe extern "C" fn remap(
         return ptr::null_mut();
     }
     // SAFETY: Ghostty supplies the pointer and exact layout from its last allocation.
-    unsafe { alloc::alloc::realloc(memory, layout, next) }
+    let result = unsafe { alloc::alloc::realloc(memory, layout, next) };
+    if !result.is_null() {
+        LIVE_BYTES.fetch_add(next as u64, Ordering::Relaxed);
+        LIVE_BYTES.fetch_sub(layout.size() as u64, Ordering::Relaxed);
+    }
+    result
 }
 unsafe extern "C" fn free(_: *mut c_void, memory: *mut u8, len: usize, alignment: u8, _: usize) {
     if let Some(layout) = layout(len, alignment) {
+        LIVE_BYTES.fetch_sub(layout.size() as u64, Ordering::Relaxed);
         // SAFETY: Ghostty returns a live pointer with its most recent size and alignment.
         unsafe {
             alloc::alloc::dealloc(memory, layout);

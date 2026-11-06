@@ -3,6 +3,7 @@
 //! see README.md in this crate. Grid references never escape an immutable borrow.
 extern crate alloc;
 mod allocator;
+pub use allocator::allocation_bytes;
 mod dump;
 mod ffi;
 mod options;

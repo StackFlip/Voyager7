@@ -25,13 +25,15 @@ mod files;
 #[cfg(windows)]
 pub use files::{read_file, write_file};
 #[cfg(windows)]
-pub use heap::allocation_count;
+pub use heap::{allocation_bytes, allocation_count};
 #[cfg(windows)]
 pub use runtime::{arguments, debug, exit, pause_ms, shell};
 #[cfg(windows)]
 pub use window::{Events, Window, system_dpi};
 #[cfg(windows)]
 pub mod desktop;
+#[cfg(windows)]
+pub mod diagnostics;
 #[cfg(windows)]
 pub fn smoke_check() {
     heap::smoke_check();
