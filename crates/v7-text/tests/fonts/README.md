@@ -63,11 +63,11 @@ Extract `ttf/static/CascadiaMono-Regular.ttf` from the cached release ZIP into
 contextual substitution closure:
 
 ```sh
-nix shell nixpkgs#python3Packages.fonttools -c pyftsubset build/cascadia-probe/CascadiaMono-Regular.ttf --text='ABC XYZ ببب' --layout-features='*' --output-file=crates/v7-text/tests/fonts/CascadiaMono.ttf
+nix shell nixpkgs#python3Packages.fonttools -c pyftsubset build/cascadia-probe/CascadiaMono-Regular.ttf --text='ABC XYZ ببب Whereas disregard and contempt for human rights have resulted لمّا كان الاعتراف بالكرامة المتأصلة في جميع File: مرحبا.txt │ 1 │ هذا ملف تجريبي │ Before: strict LTR cells' --layout-features='*' --output-file=crates/v7-text/tests/fonts/CascadiaMono.ttf
 ```
 
-`CascadiaMono.ttf`: 7,148 bytes, SHA256
-`d569c07f8ac7ff797dd9544a8cf03965e87bbb45944635d6a02a25141522cc34`.
+`CascadiaMono.ttf`: 24,320 bytes, SHA256
+`0289c67964112d03f84f743eef9b2f51efd790270dfb01d22ebf4e16d5501511`.
 This fixture is test-only and uses the original family name as allowed by its OFL
 (no reserved font names in the license). It never becomes an exe resource.
 

@@ -12,6 +12,7 @@ on Windows, which must be `no_std` ([ADR 0004](adr/0004-no-std-on-windows.md)).
 | windows-sys | `v7-platform-windows`, `v7-gpu-d3d11`, `v7-backend-*`, `v7-hook` | Raw Win32 and D3D11 bindings with no runtime of its own. | Yes |
 | hashbrown | `v7-core`, `v7-text` | Hash maps without the standard library. | Yes |
 | ttf-parser `=0.25.1` (already a cosmic-text dependency) | `v7-text` | Reads name, OS/2 and style tables for the font discovery index without a full cmap scan. | Yes |
+| unicode-bidi `=0.3.18` (already a cosmic-text dependency) | `v7-text` | UAX #9 row levels at a fixed LTR base, with whole-cell reordering. `no_std`, hardcoded Unicode data. | Yes |
 | unicode-segmentation (already a cosmic-text dependency) | `v7-text` | Splits text into extended grapheme clusters for per-cluster fallback. | Yes |
 | wgpu | `v7-gpu-wgpu` (Linux and macOS only) | GPU backend selecting Vulkan, Metal or OpenGL. [ADR 0003](adr/0003-gpu-backends.md). | No |
 

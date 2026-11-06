@@ -107,3 +107,37 @@ fn warm_scaler_cache_miss_allocation_counts() {
     println!("warm scaler, raster cache miss H (cap=1): {misses:?} allocations/call");
     assert!(misses.windows(2).all(|pair| pair[0] == pair[1]));
 }
+
+#[test]
+fn row_layout_allocation_counts() {
+    use unicode_segmentation::UnicodeSegmentation;
+    use v7_text::bidi::{Cell as RowCell, RowLayout};
+    let mut engine = Engine::new(
+        &[include_bytes!("fonts/CascadiaMono.ttf")],
+        Limits::default(),
+    )
+    .unwrap();
+    let attrs = Attrs::new().family(Family::Name("Cascadia Mono"));
+    let mut row = RowLayout::new(128, 2048, 256);
+    for text in [
+        "Whereas disregard and contempt for human rights have resulted",
+        "لمّا كان الاعتراف بالكرامة المتأصلة في جميع",
+        "File: مرحبا.txt",
+        "│ 1 │ هذا ملف تجريبي │",
+    ] {
+        let cells: Vec<_> = text
+            .graphemes(true)
+            .map(|text| RowCell { text, width: 1 })
+            .collect();
+        for _ in 0..8 {
+            row.resolve(&cells, true);
+            row.shape(&mut engine, &attrs, 20.48, 12);
+        }
+        let resolve = count(|| row.resolve(&cells, true));
+        let shape = count(|| row.shape(&mut engine, &attrs, 20.48, 12));
+        println!("row {text:?}: resolve={resolve}, shape={shape} allocations/call");
+        if text.is_ascii() {
+            assert_eq!(resolve, 0);
+        }
+    }
+}

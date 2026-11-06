@@ -1,0 +1,166 @@
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+use unicode_segmentation::UnicodeSegmentation;
+use v7_text::bidi::{Cell, RowLayout};
+
+fn cells(text: &str) -> Vec<Cell<'_>> {
+    text.graphemes(true)
+        .map(|text| Cell { text, width: 1 })
+        .collect()
+}
+
+#[test]
+fn cursor_combining_and_selection() {
+    let input = cells("AB لمّا C");
+    let mut row = RowLayout::new(64, 512, 128);
+    row.resolve(&input, true);
+    assert_eq!(row.logical_to_visual(), &[0, 1, 2, 5, 4, 3, 6, 7]);
+    assert_eq!(row.visual_to_logical()[5], 3);
+    let copied: String = input
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| (3..6).contains(i))
+        .map(|(i, cell)| {
+            let visual = row.logical_to_visual()[i];
+            assert_eq!(usize::from(row.visual_to_logical()[usize::from(visual)]), i);
+            cell.text
+        })
+        .collect();
+    assert_eq!(copied, "لمّا");
+}
+
+#[test]
+fn borders_and_suffix_keep_columns() {
+    for text in ["│ 1 │ هذا ملف تجريبي │", "File: مرحبا.txt"] {
+        let input = cells(text);
+        let mut row = RowLayout::new(64, 512, 128);
+        row.resolve(&input, true);
+        for (i, cell) in input.iter().enumerate() {
+            if cell.text == "│" || cell.text == "." {
+                assert_eq!(usize::from(row.logical_to_visual()[i]), i);
+            }
+        }
+    }
+}
+
+#[test]
+fn wide_cell_is_an_indivisible_unit() {
+    let mut input = cells("\u{202e}اب中ج\u{202c}");
+    input[3].width = 2;
+    let mut row = RowLayout::new(16, 128, 64);
+    row.resolve(&input, true);
+    assert_eq!(row.logical_to_visual(), &[0, 5, 4, 2, 3, 1, 6]);
+}
+
+// Exhaustive bounded property test: every length <= 5 over these bidi/width classes.
+#[test]
+fn maps_are_inverse_permutations() {
+    let alphabet = [
+        Cell {
+            text: "a",
+            width: 1,
+        },
+        Cell {
+            text: "ب",
+            width: 1,
+        },
+        Cell {
+            text: "中",
+            width: 2,
+        },
+        Cell {
+            text: " ",
+            width: 1,
+        },
+        Cell {
+            text: "مّ",
+            width: 1,
+        },
+        Cell { text: "", width: 1 },
+    ];
+    let mut row = RowLayout::new(16, 128, 64);
+    for length in 0..=5 {
+        for mut code in 0..6_usize.pow(length) {
+            let mut input = Vec::new();
+            for _ in 0..length {
+                input.push(alphabet[code % 6]);
+                code /= 6;
+            }
+            row.resolve(&input, true);
+            let columns: usize = input.iter().map(|c| usize::from(c.width)).sum();
+            assert_eq!(row.logical_to_visual().len(), columns);
+            for (logical, &visual) in row.logical_to_visual().iter().enumerate() {
+                assert_eq!(
+                    usize::from(row.visual_to_logical()[usize::from(visual)]),
+                    logical
+                );
+            }
+            if !input.iter().any(|c| c.text.contains(['ب', 'م'])) {
+                assert!(!row.used_bidi());
+                assert!(
+                    row.logical_to_visual()
+                        .iter()
+                        .enumerate()
+                        .all(|(i, &v)| i == usize::from(v))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_mode_is_identity() {
+    let mut row = RowLayout::new(16, 128, 64);
+    row.resolve(&cells("مرحبا"), false);
+    assert!(!row.used_bidi());
+    assert_eq!(row.logical_to_visual(), &[0, 1, 2, 3, 4]);
+}
+
+#[test]
+#[should_panic(expected = "u32::from(column)")]
+fn column_cap_is_asserted_before_growth() {
+    let mut row = RowLayout::new(1, 128, 64);
+    row.resolve(
+        &[Cell {
+            text: "中",
+            width: 2,
+        }],
+        true,
+    );
+}
+
+#[test]
+#[should_panic(expected = "self.text.len() + text.len()")]
+fn byte_cap_is_asserted_before_growth() {
+    let mut row = RowLayout::new(8, 4, 64);
+    row.resolve(&cells("ب"), true);
+}
+
+#[test]
+#[should_panic(expected = "cell.text.graphemes(true)")]
+fn cells_must_be_single_graphemes() {
+    let mut row = RowLayout::new(8, 64, 64);
+    row.resolve(
+        &[Cell {
+            text: "ab",
+            width: 1,
+        }],
+        true,
+    );
+}
+
+#[test]
+fn trailing_empty_cells_reset_to_ltr() {
+    let mut input = cells("اب");
+    input.extend([Cell { text: "", width: 1 }; 3]);
+    let mut row = RowLayout::new(8, 64, 64);
+    row.resolve(&input, true);
+    assert_eq!(row.logical_to_visual(), &[1, 0, 2, 3, 4]);
+    row.resolve(&cells("abc"), true);
+    assert!(!row.used_bidi());
+    assert_eq!(row.logical_to_visual(), &[0, 1, 2]);
+    assert!(
+        row.directions()
+            .iter()
+            .all(|&d| d == v7_text::Direction::LeftToRight)
+    );
+}

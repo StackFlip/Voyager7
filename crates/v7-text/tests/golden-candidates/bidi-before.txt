@@ -1,0 +1,14 @@
+Approval: PENDING; CPU candidate only; test stays ignored until owner approval.
+Input UTF-8: لمّا كان الاعتراف بالكرامة المتأصلة في جميع
+Input hex: d984d985d991d8a720d983d8a7d98620d8a7d984d8a7d8b9d8aad8b1d8a7d98120d8a8d8a7d984d983d8b1d8a7d985d8a920d8a7d984d985d8aad8a3d8b5d984d8a920d981d98a20d8acd985d98ad8b9
+Font: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.
+Font SHA256: 0289c67964112d03f84f743eef9b2f51efd790270dfb01d22ebf4e16d5501511
+Source SHA256: 06520d032ec274fa5040b22c6f4a1d829081b24ba40b2da56dae89bf10c7b481
+Size: 20.48 px (15.36 pt); 12x32 px cells; baseline 24px; image 960x64.
+Scale: 1.0; 96 DPI; all coordinates physical pixels.
+Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; hinting disabled; box borders use cell sprites.
+OS: Linux x86_64.
+FG: e6e6e6ff; BG: 14181eff; straight RGBA8; encoded-sRGB source-over.
+Strict LTR before: true; before shapes isolated graphemes in logical columns, with label on first row.
+After: UAX #9 at LTR base; whole-cell L2 reorder; shape logical runs with joining; cluster anchored to leftmost covered visual cell, preserving internal offsets.
+Regenerate: cargo test -p v7-text --test arabic_cells -- --ignored

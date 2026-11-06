@@ -412,8 +412,8 @@ dependencies = [
  "cosmic-text",
  "png",
  "ttf-parser",
+ "unicode-bidi",
  "unicode-segmentation",
- "v7-vt",
 ]
 
 [[package]]

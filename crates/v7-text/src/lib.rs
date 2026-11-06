@@ -14,6 +14,7 @@ pub use cosmic_text::{Attrs, Family, fontdb};
 use cosmic_text::{Buffer, FontSystem, Hinting, LayoutGlyph, Metrics, Shaping, SwashCache, Wrap};
 use unicode_segmentation::UnicodeSegmentation;
 
+pub mod bidi;
 mod bitmap;
 pub mod compose;
 pub mod discovery;
