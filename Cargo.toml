@@ -34,3 +34,6 @@ panic = "abort"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+[workspace.dependencies]
+windows-sys = { version = "=0.61.2", default-features = false }
