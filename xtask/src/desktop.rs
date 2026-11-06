@@ -85,6 +85,7 @@ fn push_probe(domain: &str) -> TaskResult {
         "run.cmd",
         "mouse-fixture.exe",
         "mouse.vt",
+        "mouse.conf",
         "mouse-modes.vt",
     ] {
         run(vm_command(domain).args([
@@ -111,7 +112,11 @@ fn mouse_fixture() -> TaskResult {
         "build/vm-desktop/mouse-fixture.exe",
     ]))?;
     let mut replay = "history\r\n".repeat(60);
-    replay.push_str("\x1b[2J\x1b[Hmouse selection\r\nمرحبا");
+    replay.push_str("\x1b[2J\x1b[Hmouse selection\r\nمرحبا\r\nC:\\Users\\sal\\file.txt");
+    fs::write(
+        format!("{DIRECTORY}/mouse.conf"),
+        b"selection-word-chars = \" \"\n",
+    )?;
     fs::write(format!("{DIRECTORY}/mouse.vt"), replay)?;
     fs::write(format!("{DIRECTORY}/mouse-modes.vt"), b"\x1b[?2004h")?;
     Ok(())

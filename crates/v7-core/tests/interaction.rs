@@ -35,3 +35,54 @@ fn boundary_escapes_and_clipboard_policy() {
     assert!(c.set("clipboard-write-limit-bytes", ""));
     assert_eq!(c.clipboard_limit, 64 * 1024 * 1024);
 }
+#[test]
+fn modifiers_do_not_clear_selection_even_when_key_protocol_reports_them() {
+    use v7_core::input::{Action, Event, Key};
+    let mut event = Event {
+        key: Key::CONTROL_LEFT,
+        action: Action::Press,
+        mods: 2,
+        consumed_mods: 0,
+        text: "",
+        composing: false,
+        unshifted: None,
+    };
+    assert!(!event.is_typing(true));
+    event.key = Key::C;
+    assert!(event.is_typing(true));
+    event.action = Action::Release;
+    assert!(!event.is_typing(true));
+    event.composing = true;
+    assert!(event.is_typing(false));
+}
+#[test]
+fn ghostty_boolean_aliases_and_integer_limit_radices() {
+    let mut c = Interaction::default();
+    for v in ["1", "t", "T", "true"] {
+        assert!(c.set("mouse-reporting", v));
+        assert!(c.reporting);
+    }
+    for v in ["0", "f", "F", "false"] {
+        assert!(c.set("mouse-reporting", v));
+        assert!(!c.reporting);
+    }
+    for (v, expected) in [
+        ("0x400_0000", 64 * 1024 * 1024),
+        ("+0B100", 4),
+        ("0o10", 8),
+        ("-0", 0),
+    ] {
+        assert!(c.set("clipboard-write-limit-bytes", v));
+        assert_eq!(c.clipboard_limit, expected);
+    }
+    for v in ["-1", "_1", "1_", "0x"] {
+        assert!(!c.set("clipboard-write-limit-bytes", v));
+    }
+}
+#[test]
+fn quoted_scroll_struct_values_and_invalid_unicode_escape() {
+    let mut c = Interaction::default();
+    assert!(c.set("mouse-scroll-multiplier", r#"precision:"\x32",discrete:4"#));
+    assert_eq!((c.precision, c.discrete), (2.0, 4.0));
+    assert!(!c.set("selection-word-chars", r"\u{}"));
+}

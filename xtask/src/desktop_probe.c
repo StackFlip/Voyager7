@@ -262,9 +262,22 @@ static int contains(const char *bytes, DWORD n, const char *needle, DWORD count)
     for (DWORD i=0; i+count<=n; ++i) { DWORD j=0; while(j<count && bytes[i+j]==needle[j]) ++j; if(j==count) return 1; } return 0;
 }
 static void chord(WORD modifier, WORD key) {
-    SetForegroundWindow(window); Sleep(50);
-    keybd_event((BYTE)modifier,0,0,0); keybd_event((BYTE)key,0,0,0);
-    keybd_event((BYTE)key,0,KEYEVENTF_KEYUP,0); keybd_event((BYTE)modifier,0,KEYEVENTF_KEYUP,0);
+    MSG queued; PeekMessageW(&queued,0,0,0,PM_NOREMOVE);
+    for(unsigned attempt=0;attempt<30 && GetForegroundWindow()!=window;++attempt) {
+        DWORD current=GetCurrentThreadId(), foreground=GetWindowThreadProcessId(GetForegroundWindow(),0), target=GetWindowThreadProcessId(window,0);
+        BOOL attach_foreground=foreground && foreground!=current && AttachThreadInput(current,foreground,TRUE);
+        BOOL attach_target=target!=current && target!=foreground && AttachThreadInput(current,target,TRUE);
+        ShowWindow(window,SW_RESTORE); BringWindowToTop(window); SetForegroundWindow(window); SetFocus(window);
+        if(attach_target) AttachThreadInput(current,target,FALSE);
+        if(attach_foreground) AttachThreadInput(current,foreground,FALSE);
+        Sleep(50);
+    }
+    int focused=GetForegroundWindow()==window;
+    check(focused,"keyboard target is foreground"); if(!focused) {
+        text("foreground pid/thread="); DWORD pid=0; number(GetWindowThreadProcessId(GetForegroundWindow(),&pid)); text("/"); number(pid); text(" target-thread="); number(GetWindowThreadProcessId(window,0)); text("\r\n"); return;
+    }
+    keybd_event((BYTE)modifier,(BYTE)MapVirtualKeyW(modifier,0),0,0); Sleep(50); keybd_event((BYTE)key,(BYTE)MapVirtualKeyW(key,0),key==VK_INSERT?KEYEVENTF_EXTENDEDKEY:0,0);
+    keybd_event((BYTE)key,(BYTE)MapVirtualKeyW(key,0),KEYEVENTF_KEYUP|(key==VK_INSERT?KEYEVENTF_EXTENDEDKEY:0),0); keybd_event((BYTE)modifier,(BYTE)MapVirtualKeyW(modifier,0),KEYEVENTF_KEYUP,0);
     Sleep(200);
 }
 static void clipboard_put(const WCHAR *value) {
@@ -281,15 +294,31 @@ static void set_modes(const char *value, DWORD n) {
 static void clipboard_policy_checks(void) {
     set_modes("\x1b[?1000l\x1b[?2004h",16);
     copy_row(0);
+    check(clipboard_equals(L"mouse selection"),"selection prepared before Ctrl+Insert");
     clipboard_put(L"sentinel"); chord(VK_CONTROL,VK_INSERT);
     check(clipboard_equals(L"mouse selection"),"Ctrl+Insert copies selection");
+    if (!clipboard_equals(L"mouse selection") && OpenClipboard(window)) {
+        HANDLE h=GetClipboardData(CF_UNICODETEXT); const WCHAR *p=GlobalLock(h);
+        text("clipboard units:"); if(p) { for(unsigned i=0;i<40 && p[i];++i) { text(" "); number(p[i]); } GlobalUnlock(h); }
+        text("\r\n"); CloseClipboard();
+    }
+    HANDLE keys_file=CreateFileW(L"C:\\v7\\w18\\keys.bin",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);
+    BYTE keys_bytes[1024]; DWORD keys_count=0;
+    if(keys_file!=INVALID_HANDLE_VALUE) { ReadFile(keys_file,keys_bytes,sizeof(keys_bytes),&keys_count,0); CloseHandle(keys_file); }
+    for(DWORD i=0;i+10<=keys_count;i+=10) {
+        text("key code/mod/action/selected="); number(keys_bytes[i]); text("/"); number(keys_bytes[i+4]); text("/"); number(keys_bytes[i+8]); text("/"); number(keys_bytes[i+9]); text("\r\n");
+    }
     chord(VK_SHIFT,VK_INSERT);
+    copy_row(0);
     clipboard_put(L"sentinel"); chord(VK_CONTROL,'C');
     check(clipboard_equals(L"sentinel"),"Ctrl+C with selection does not copy");
     PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
     PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(200);
     HANDLE f=CreateFileW(L"C:\\v7\\w18\\sent.bin",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);
     static char bytes[8192]; DWORD n=0; if(f!=INVALID_HANDLE_VALUE) { ReadFile(f,bytes,sizeof(bytes),&n,0); CloseHandle(f); }
+    unsigned pastes=0;
+    for(DWORD i=0;i+27<=n;++i) if(contains(bytes+i,27,"\x1b[200~mouse selection\x1b[201~",27)) ++pastes;
+    check(pastes>=2,"Shift+Insert pastes selected text");
     check(contains(bytes,n,"\x03",1),"Ctrl+C sends interrupt byte to application");
     check(contains(bytes,n,"sentinel",8),"typing clears selection and right click pastes");
     clipboard_put(L"first\nsecond"); set_modes("\x1b[?2004l",8);
@@ -297,25 +326,55 @@ static void clipboard_policy_checks(void) {
     HWND dialog=0; for(unsigned i=0;i<100 && !dialog;++i) { dialog=FindWindowW(L"#32770",L"Voyager7 paste confirmation"); Sleep(10); }
     check(dialog!=0,"unsafe multiline paste asks for confirmation");
     if(dialog) { PostMessageW(GetDlgItem(dialog,IDNO),BM_CLICK,0,0); Sleep(200); }
+    f=CreateFileW(L"C:\\v7\\w18\\sent.bin",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);
+    n=0; if(f!=INVALID_HANDLE_VALUE) { ReadFile(f,bytes,sizeof(bytes),&n,0); CloseHandle(f); }
+    check(!contains(bytes,n,"first\nsecond",12),"declining unsafe paste sends no clipboard text");
     set_modes("\x1b[?2004h",8); chord(VK_SHIFT,VK_INSERT);
     check(FindWindowW(L"#32770",L"Voyager7 paste confirmation")==0,"bracketed multiline paste bypasses confirmation");
+    f=CreateFileW(L"C:\\v7\\w18\\sent.bin",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);
+    n=0; if(f!=INVALID_HANDLE_VALUE) { ReadFile(f,bytes,sizeof(bytes),&n,0); CloseHandle(f); }
+    check(contains(bytes,n,"\x1b[200~first\nsecond\x1b[201~",24),"safe multiline paste is bracketed on the pipe");
 }
 static void mouse_checks(void) {
     int live=GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"CreatePseudoConsole")!=0;
     STARTUPINFOW startup={0}; startup.cb=sizeof(startup);
-    WCHAR replay[]=L"C:\\v7\\w18\\voyager7.exe --warp --replay C:\\v7\\w18\\mouse.vt --cols 80 --rows 24";
-    WCHAR interactive[]=L"C:\\v7\\w18\\voyager7.exe --warp --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --diag-input C:\\v7\\w18\\sent.bin --shell C:\\v7\\w18\\mouse-fixture.exe";
+    WCHAR replay[]=L"C:\\v7\\w18\\voyager7.exe --warp --config C:\\v7\\w18\\mouse.conf --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --replay C:\\v7\\w18\\mouse.vt --cols 80 --rows 24";
+    WCHAR interactive[]=L"C:\\v7\\w18\\voyager7.exe --warp --config C:\\v7\\w18\\mouse.conf --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --diag-input C:\\v7\\w18\\sent.bin --diag-keys C:\\v7\\w18\\keys.bin --shell C:\\v7\\w18\\mouse-fixture.exe";
     DeleteFileW(L"C:\\v7\\w18\\receipt.bin");
     if (!CreateProcessW(0,live?interactive:replay,0,0,FALSE,0,0,L"C:\\v7\\w18",&startup,&child)) { check(0,"mouse fixture launch"); return; }
     for(unsigned i=0; i<1000 && !window; ++i) { EnumWindows(find_window,0); Sleep(10); }
     Sleep(2000);
     copy_row(0); check(clipboard_equals(L"mouse selection"),"drag select and copy ASCII");
     copy_row(1); check(clipboard_equals(L"\x645\x631\x62d\x628\x627"),"drag select and copy Arabic logical order");
+    RECT path_rect; GetClientRect(window,&path_rect);
+    int path_cw=(path_rect.right-8)/80, path_ch=(path_rect.bottom-8)/24;
+    int path_x=4+8*path_cw, path_y=4+2*path_ch+path_ch/2;
+    for(unsigned i=0;i<2;++i) {
+        PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(path_x,path_y));
+        PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(path_x,path_y)); Sleep(50);
+    }
+    PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(path_x,path_y));
+    PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(path_x,path_y)); Sleep(150);
+    check(clipboard_equals(L"C:\\Users\\sal\\file.txt"),"double click selects whole path with configured boundaries");
+    copy_row(0);
     POINT point={10,10}; ClientToScreen(window,&point);
     PostMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,120),MAKELPARAM(point.x,point.y)); Sleep(150);
+    PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
+    PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(150);
+    check(clipboard_equals(L"mouse selection"),"selection scrolls with content and still copies");
     copy_row(0); check(clipboard_equals(L"history"),"wheel scrolls into history");
     PostMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,-120),MAKELPARAM(point.x,point.y)); Sleep(150);
     copy_row(0); check(clipboard_equals(L"mouse selection"),"wheel returns to bottom");
+    set_modes("\x1b[10;1Hnew output",sizeof("\x1b[10;1Hnew output")-1);
+    PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
+    PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(150);
+    check(clipboard_equals(L"mouse selection"),"selection survives unrelated new output");
+    clipboard_put(L"sentinel"); chord(VK_CONTROL,VK_INSERT);
+    check(clipboard_equals(L"mouse selection"),"Ctrl+Insert copies without requiring a Backend");
+    PostMessageW(window,WM_IME_STARTCOMPOSITION,0,0); PostMessageW(window,WM_IME_ENDCOMPOSITION,0,0); Sleep(150);
+    clipboard_put(L"sentinel"); chord(VK_CONTROL,VK_INSERT);
+    check(clipboard_equals(L"sentinel"),"IME composition clears selection on both platforms");
+    copy_row(0);
     if(live) {
         PostMessageW(window, WM_APP + 3, 0, 0); Sleep(150);
         PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
@@ -323,8 +382,8 @@ static void mouse_checks(void) {
         check(clipboard_equals(L"mouse selection"),"selection survives new output");
         PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(10,10));
         PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(10,10)); Sleep(150);
-        // Click creates a one-cell selection, so Escape explicitly clears it.
-        PostMessageW(window,WM_KEYDOWN,VK_ESCAPE,1); PostMessageW(window,WM_KEYUP,VK_ESCAPE,1); Sleep(150);
+        // Starting IME composition clears selection without feeding bytes to the fixture.
+        PostMessageW(window,WM_IME_STARTCOMPOSITION,0,0); PostMessageW(window,WM_IME_ENDCOMPOSITION,0,0); Sleep(150);
         // With selection cleared by application input, right click pastes.
         PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
         PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(300);

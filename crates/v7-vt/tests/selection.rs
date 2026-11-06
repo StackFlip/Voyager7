@@ -122,3 +122,25 @@ fn path_words_follow_configured_ghostty_boundaries() {
     assert_eq!(selected.anchor, Some(0));
     assert_eq!(selected.end, u32::try_from(path.len() - 1).unwrap());
 }
+#[test]
+fn an_offscreen_selection_still_counts_for_copy_or_paste() {
+    let mut terminal = Terminal::new(20, 3).unwrap();
+    terminal.write(b"selected\r\nnext\r\nlast");
+    terminal.select(Some((0, 7)), 20).unwrap();
+    terminal.write(b"\r\noutput");
+    assert_eq!(terminal.selected_visible(20, 3).unwrap(), None);
+    assert!(terminal.has_selection());
+    assert_eq!(terminal.selected_text(true).unwrap(), "selected");
+}
+#[test]
+fn screen_switches_clear_selection_like_the_vt_engine() {
+    let mut terminal = Terminal::new(20, 3).unwrap();
+    terminal.write(b"primary");
+    terminal.select(Some((0, 6)), 20).unwrap();
+    terminal.write(b"\x1b[?1049h\x1b[Halternate");
+    assert!(!terminal.has_selection());
+    terminal.select(Some((0, 8)), 20).unwrap();
+    assert_eq!(terminal.selected_text(true).unwrap(), "alternate");
+    terminal.write(b"\x1b[?1049l");
+    assert!(!terminal.has_selection());
+}

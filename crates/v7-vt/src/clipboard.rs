@@ -136,6 +136,13 @@ unsafe extern "C" fn read(
     else {
         return;
     };
+    // SAFETY: Boxed userdata is live; this borrow ends before the synchronous reply.
+    if !reserve_response(
+        unsafe { &mut *userdata.cast::<crate::Replies>() },
+        bytes.len(),
+    ) {
+        return;
+    }
     let mime = ffi::StringView {
         pointer: b"text/plain".as_ptr(),
         len: 10,
@@ -158,7 +165,9 @@ unsafe extern "C" fn read(
     };
     // SAFETY: All borrowed response data lives until the synchronous reply returns.
     unsafe {
+        (*userdata.cast::<crate::Replies>()).clipboard_response = true;
         (request.reply)(request, &raw const reply);
+        (*userdata.cast::<crate::Replies>()).clipboard_response = false;
     }
 }
 unsafe fn view(value: &ffi::StringView) -> &[u8] {
@@ -167,4 +176,27 @@ unsafe fn view(value: &ffi::StringView) -> &[u8] {
     }
     // SAFETY: Caller supplies a borrowed C string view valid for its advertised length.
     unsafe { core::slice::from_raw_parts(value.pointer, value.len) }
+}
+
+// Base64 expands by 4/3; two bytes per input byte leave room for chunk framing.
+// The extra 256 bytes cover the pinned text/plain protocol headers and MIME list.
+fn reserve_response(replies: &mut crate::Replies, text_bytes: usize) -> bool {
+    let Some(required) = text_bytes
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(256))
+        .and_then(|n| n.checked_add(replies.count))
+    else {
+        return false;
+    };
+    if required > replies.bytes.len() {
+        if replies
+            .bytes
+            .try_reserve_exact(required - replies.bytes.len())
+            .is_err()
+        {
+            return false;
+        }
+        replies.bytes.resize(required, 0);
+    }
+    true
 }

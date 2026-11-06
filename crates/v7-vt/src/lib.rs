@@ -61,6 +61,7 @@ impl Terminal {
                 bytes: alloc::vec![0; 8192],
                 count: 0,
                 overflow: false,
+                clipboard_response: false,
                 clipboard: None,
             }),
         };
@@ -70,6 +71,7 @@ impl Terminal {
             check(ffi::ghostty_terminal_set(raw, 0, userdata))?;
             check(ffi::ghostty_terminal_set(raw, 1, reply as *const c_void))?;
         }
+        terminal.init_selection_pins()?;
         Ok(terminal)
     }
     /// Copy bounded VT query replies. Call after each write batch and resize.
@@ -163,6 +165,7 @@ struct Replies {
     bytes: alloc::vec::Vec<u8>,
     count: usize,
     overflow: bool,
+    clipboard_response: bool,
     clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
 }
 unsafe extern "C" fn reply(
@@ -186,9 +189,13 @@ unsafe extern "C" fn reply(
         return;
     };
     if required > replies.bytes.len() {
+        if !replies.clipboard_response {
+            replies.overflow = true;
+            return;
+        }
         if replies
             .bytes
-            .try_reserve_exact(required - replies.bytes.len())
+            .try_reserve(required - replies.bytes.len())
             .is_err()
         {
             replies.overflow = true;

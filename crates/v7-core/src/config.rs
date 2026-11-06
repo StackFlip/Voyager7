@@ -17,8 +17,13 @@ pub struct Config {
     pub entries: Vec<(String, String)>,
     pub diagnostics: Vec<String>,
     includes: Vec<(String, bool)>,
+    home: String,
 }
 impl Config {
+    /// Configure the platform home used by tilde-prefixed includes.
+    pub fn home(&mut self, path: &str) {
+        self.home = path.to_string();
+    }
     pub fn diagnostic(&mut self, message: String) {
         if self.diagnostics.len() < ENTRIES_MAX && !self.diagnostics.contains(&message) {
             self.diagnostics.push(message);
@@ -30,11 +35,6 @@ impl Config {
         }
         let (key, value) = entry.split_once('=').unwrap_or((entry, "true"));
         let key = key.trim();
-        let value = value.trim();
-        let value = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .unwrap_or(value);
         if key == "config-file" {
             if value.is_empty() {
                 self.includes.clear();
@@ -44,7 +44,15 @@ impl Config {
                 .strip_prefix('?')
                 .map_or((value, false), |p| (p, true));
             if self.includes.len() < FILES_MAX {
-                self.includes.push((resolve(directory, path), optional));
+                let path = path
+                    .strip_prefix('"')
+                    .and_then(|p| p.strip_suffix('"'))
+                    .unwrap_or(path);
+                if path.is_empty() {
+                    return;
+                }
+                self.includes
+                    .push((resolve(directory, path, &self.home), optional));
             }
         } else {
             self.entries.push((key.to_string(), value.to_string()));
@@ -66,7 +74,16 @@ impl Config {
         for line in text.lines().take(ENTRIES_MAX) {
             let line = line.trim();
             if !line.is_empty() && !line.starts_with('#') {
-                self.entry(line, directory);
+                if let Some((key, value)) = line.split_once('=') {
+                    let value = value.trim();
+                    let value = value
+                        .strip_prefix('"')
+                        .and_then(|v| v.strip_suffix('"'))
+                        .unwrap_or(value);
+                    self.entry(&format!("{key}={value}"), directory);
+                } else {
+                    self.entry(line, directory);
+                }
             }
         }
     }
@@ -109,7 +126,15 @@ impl Config {
         }
     }
 }
-fn resolve(directory: &str, path: &str) -> String {
+fn resolve(directory: &str, path: &str, home: &str) -> String {
+    if !home.is_empty() {
+        if path == "~" {
+            return home.to_string();
+        }
+        if path.starts_with("~/") || path.starts_with("~\\") {
+            return format!("{home}{}", path.get(1..).unwrap_or(""));
+        }
+    }
     if path.starts_with(['/', '\\']) || path.as_bytes().get(1) == Some(&b':') {
         path.to_string()
     } else {

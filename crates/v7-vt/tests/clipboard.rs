@@ -35,3 +35,11 @@ fn large_osc52_read_grows_only_explicit_response_storage() {
     let mut output = vec![0; terminal.reply_len()];
     assert_eq!(terminal.replies(&mut output).unwrap(), output.len());
 }
+#[test]
+fn ordinary_query_flood_does_not_grow_clipboard_response_storage() {
+    let mut terminal = Terminal::new(20, 3).unwrap();
+    terminal.write(b"\x1b[6n".repeat(4096).as_slice());
+    assert!(terminal.reply_len() <= 8192);
+    let mut output = vec![0; 32768];
+    assert!(terminal.replies(&mut output).is_err());
+}

@@ -1,4 +1,4 @@
-//! Logical inclusive cell selection; invalidated by output, scrolling and resize.
+//! Visible logical cell projection of the terminal-owned tracked selection.
 use crate::screen::Screen;
 #[cfg(test)]
 use alloc::string::String;

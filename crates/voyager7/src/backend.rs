@@ -29,8 +29,7 @@ pub fn key(
         && ((input.key.code() == Key::V.code() && input.mods & 7 == 3)
             || (input.key.code() == Key::INSERT.code() && input.mods & 7 == 1))
     {
-        paste(backend, terminal, settings)?;
-        return Ok(true);
+        return paste(backend, terminal, settings);
     }
     let mut fallback = [0; 4];
     let text = if input.text.is_empty() && input.mods & 2 != 0 {
@@ -60,7 +59,7 @@ pub fn key(
     backend
         .write(bytes.get(..count).ok_or(())?)
         .map_err(|_| ())?;
-    Ok((count != 0 && input.action != v7_core::input::Action::Release) || input.composing)
+    Ok(input.is_typing(count != 0))
 }
 // Each UI tick consumes at most 32 KiB, then builds one frame.
 pub fn drain(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> bool {
@@ -86,19 +85,22 @@ pub fn paste(
     backend: &mut dyn Backend,
     terminal: &v7_vt::Terminal,
     settings: &v7_core::interaction::Interaction,
-) -> Result<(), ()> {
+) -> Result<bool, ()> {
     let Ok(mut text) = crate::platform::clipboard_bytes() else {
-        return Ok(());
+        return Ok(false);
     };
     if settings.unsafe_paste(&text, terminal.mode(2004)) && !crate::platform::confirm_paste() {
-        return Ok(());
+        return Ok(false);
     }
     let capacity = text.len().checked_add(16).ok_or(())?;
     let mut bytes = alloc::vec::Vec::new();
     bytes.try_reserve_exact(capacity).map_err(|_| ())?;
     bytes.resize(capacity, 0);
     let count = v7_vt::paste::encode(terminal, &mut text, &mut bytes).map_err(|_| ())?;
-    backend.write(bytes.get(..count).ok_or(())?).map_err(|_| ())
+    backend
+        .write(bytes.get(..count).ok_or(())?)
+        .map_err(|_| ())?;
+    Ok(count != 0)
 }
 
 pub struct SurfaceInput {

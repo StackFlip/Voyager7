@@ -10,10 +10,12 @@ pub struct Settings {
 impl Settings {
     pub fn load(arguments: &[String]) -> Result<Self, ()> {
         let mut config = v7_core::config::Config::default();
+        config.home(&crate::platform::fonts::environment("USERPROFILE"));
         let explicit = arguments
             .iter()
             .position(|a| a == "--config")
-            .and_then(|i| arguments.get(i + 1));
+            .map(|i| arguments.get(i + 1).ok_or(()))
+            .transpose()?;
         if let Some(path) = explicit {
             let bytes = crate::platform::read_file(path).map_err(|_| ())?;
             config.file(path, &bytes);

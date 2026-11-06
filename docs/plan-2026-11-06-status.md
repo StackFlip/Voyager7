@@ -11,8 +11,8 @@ Backend with keyboard input. Windows 7 starts and shows "ConPTY unavailable".
 `cargo xtask lint`, `check-imports`, `size` (5 MB), `vm-smoke` (46 replays, window
 smoke, ConPTY smoke on Windows 10), `vm-render` (WARP images checked on both VMs,
 GPU output equal to the CPU reference for the owner's bidi lines), `vm-desktop`
-(responsiveness on the real desktops). Every VM call is serialized with
-`flock build/vm.lock`.
+(responsiveness on the real desktops). `cargo xtask vm-*` takes the shared VM lock itself; never wrap it in an outer
+flock. Only direct `python3 scripts/win7vm.py` calls need the explicit lock.
 
 ## Owner decisions
 
@@ -221,8 +221,9 @@ The C API exposes OSC 52/OSC 5522 clipboard effects. Voyager7 now mediates these
 synchronously with allow/ask/deny policies and Win7 dialogs. Text/plain system
 clipboard content is supported; primary/selection and non-text representations
 are declined. The OSC 5522 decoded transaction limit is set through the C API;
-OSC 52 retains upstream's escape-sequence limit. Response storage can grow for
-explicit clipboard reads; ordinary responses retain preallocated 8 KiB storage.
+OSC 52 retains upstream's escape-sequence limit. Response storage is pre-sized for explicit clipboard reads; ordinary query
+replies never grow it themselves (storage starts at 8 KiB). A flood regression
+test verifies the default bound.
 Host tests cover OSC 52 write/read and a read larger than 16 KiB.
 
 XTSHIFTESCAPE state is internal upstream but is not exposed by the pinned terminal
@@ -234,4 +235,37 @@ example under the exact default and remains an owner decision.
 
 The desktop helper now checks output-preserved selection, Ctrl+Insert, Ctrl+C
 forwarding, typing-clear/right-click paste, unsafe-paste confirmation and
-bracketed-paste bypass. Final VM results and executable size follow below.
+bracketed-paste bypass. Final verification: `cargo xtask lint` and `cargo test --workspace` pass, including
+all approved golden tests; approved files remain untouched. `cargo xtask vm-render`
+passes on both guests. `cargo xtask size` reports **3,330,560 bytes** against the
+5,000,000-byte budget; the application and desktop helpers pass Win7 imports.
+
+The final unmodified `cargo xtask vm-desktop` run passes **win7 32 PASS / 0 FAIL**
+and **win10 52 PASS / 0 FAIL**. Submission was 12.224 ms on Win7 and 12.190 ms on
+Win10; Win10 compositor completion was 25.174 ms. Logs are in
+`build/vm-desktop/win7.log` and `win10.log`. The probe initializes its Win32 message
+queue and verifies foreground activation before injecting keyboard chords; it
+never sends them to another foreground window. IME clearing is tested through
+copy attempts rather than pastes, so it cannot consume the native fixture's
+first ReadFile. Ctrl+C is tested with a freshly restored selection after paste.
+Unsafe paste cancellation and bracketed multiline pipe bytes are both checked.
+Paste delivery and dialog automation require ConPTY and run on Win10; Win7
+covers local copy, anchored selection, scrolling and IME clearing.
+
+Earlier isolated runs exceeded the unchanged timing limits, including 58.099 ms
+and 85.273 ms compositor completion. A temporary reduced probe in
+`build/vm-latency-debug/` reproduced this without mouse tests. Alternating the
+starting revision (`ededa1e`, exactly 3,274,752 bytes) and the new build showed
+similar submission times but different compositor waits; the config-only commit
+also produced both a pass and a failure. Shifting only the reduced probe's trigger
+by 8 ms yielded 25–28 ms compositor completion. These samples do not establish a
+rendering regression or guarantee repeatability; the diagnostic DWM bound remains
+phase-sensitive. No rendering policy, gate, or threshold was changed to obtain
+the final pass. There were no guest-agent outages or reboots.
+
+Remaining decisions/limits: the exact Ghostty colon boundary conflicts with
+whole drive paths and URL schemes; XTSHIFTESCAPE lacks a C getter; explicit
+clipboard transactions are an allocation-policy exception documented in ADR
+0009. Large pastes still use the existing synchronous ConPTY write path. The
+native ConPTY fixture still does not deliver mouse reports as console records;
+encoded mouse bytes are verified at the pipe boundary, as before.

@@ -20,7 +20,8 @@ uses the Windows roaming application data directory and its own product name.
 `--config PATH` selects an explicit file instead. Relative `config-file` paths
 are relative to their containing file; CLI include paths use the working
 directory. Includes are deferred until after the defining configuration, in
-insertion order, with duplicate/cycle detection. `?` suppresses missing-file
+insertion order, with duplicate/cycle detection. Tilde-prefixed include paths
+use `%USERPROFILE%` on Windows. `?` suppresses missing-file
 diagnostics. Empty values reset implemented scalar settings; repeatable entries
 are preserved in order. Comments occupy whole lines, so `#RRGGBB` is a value.
 CLI `--key=value` uses the same keys. Legacy bidi CLI forms remain supported.
@@ -41,7 +42,7 @@ with Ghostty equivalents.
 This decision supersedes ADR 0008's defaults and clearing policy. Selection is
 anchored to content through terminal mutations; typing data or starting IME
 composition clears it by default, output alone does not. Pruned content must
-never silently select replacement text. Reset clears selection. Erasing cells in place preserves row anchors and
+never silently select replacement text. Reset and screen switches clear selection, following the VT engine. Erasing cells in place preserves row anchors and
 copy returns their current contents (empty after a full erase). Pruning either
 endpoint invalidates the whole selection, including copy. Selection clear on copy defaults false. Copy uses Ghostty's trim
 policy and word boundaries (including U+0000). Note that the pinned default
@@ -61,6 +62,29 @@ Ctrl+Shift+C/Ctrl+Insert copy and Ctrl+Shift+V/Shift+Insert paste.
 The deliberate default exception is `right-click-action = copy-or-paste`.
 `context-menu` is accepted with a not-supported diagnostic and temporarily acts
 as copy-or-paste. Other supported actions are copy, paste and ignore.
+
+## Implemented interaction defaults
+
+| Key | Default |
+| --- | --- |
+| `selection-clear-on-typing` | `true` |
+| `selection-clear-on-copy` | `false` |
+| `selection-word-chars` | Pinned Ghostty delimiter set described above, plus U+0000 |
+| `mouse-scroll-multiplier` | `discrete:3,precision:1` |
+| `mouse-shift-capture` | `false` |
+| `mouse-reporting` | `true` |
+| `copy-on-select` | `none` |
+| `clipboard-trim-trailing-spaces` | `true` |
+| `clipboard-paste-protection` | `true` |
+| `clipboard-paste-bracketed-safe` | `true` |
+| `clipboard-write` | `allow` |
+| `clipboard-read` | `ask` |
+| `clipboard-write-limit-bytes` | `67108864` (OSC 5522 only; `unlimited` accepted) |
+| `right-click-action` | `copy-or-paste` (deliberate deviation) |
+
+The existing packaged font choice remains Cascadia Mono, then Consolas (README
+and ADR 0001). Font configuration keys remain accepted but unsupported in this
+migration; this does not change that existing application default.
 
 ## Implementation status
 

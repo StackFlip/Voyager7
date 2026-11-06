@@ -47,3 +47,24 @@ fn comments_are_whole_lines_and_quotes_preserve_hashes() {
     assert_eq!(c.entries[0].1, "#abcdef");
     assert_eq!(c.entries[1].1, "hello # world");
 }
+#[test]
+fn cli_quoted_question_mark_path_is_required() {
+    let mut c = Config::default();
+    c.entry("config-file=\"?literal\"", "");
+    c.includes(|path| {
+        assert_eq!(path, "?literal");
+        Err(2)
+    });
+    assert!(c.diagnostics.iter().any(|d| d.contains("cannot read")));
+}
+#[test]
+fn includes_expand_the_platform_home() {
+    let mut c = Config::default();
+    c.home("C:\\Users\\sal");
+    c.file("C:\\config", b"config-file=~/next\n");
+    c.includes(|path| {
+        assert_eq!(path, "C:\\Users\\sal/next");
+        Ok(b"bidi=off\n".to_vec())
+    });
+    assert_eq!(c.entries.last().unwrap().1, "off");
+}

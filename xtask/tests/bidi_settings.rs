@@ -22,6 +22,7 @@ mod platform {
 #[test]
 fn display_configuration_and_cli_precedence() -> Result<(), Box<dyn std::error::Error>> {
     use v7_text::bidi::BaseSetting;
+    assert!(settings::Settings::load(&["--config".into()]).is_err());
     let defaults = settings::Settings::load(&[]).map_err(|()| "defaults")?;
     assert!(defaults.implicit);
     assert_eq!(defaults.base, BaseSetting::Auto);

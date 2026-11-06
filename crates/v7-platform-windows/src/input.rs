@@ -185,7 +185,7 @@ impl Input {
     }
 }
 
-/// Copy at most 16 KiB UTF-8 of Unicode clipboard text into caller storage.
+/// Copy Unicode clipboard text into caller-provided bounded UTF-8 storage.
 /// # Errors
 /// Returns clipboard unavailable, malformed Unicode or capacity exceeded.
 pub fn clipboard(output: &mut [u8]) -> Result<usize, u32> {
@@ -267,10 +267,11 @@ pub fn set_clipboard_owner(
         DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
     };
-    let count = text.encode_utf16().count() + 1;
+    let count = text.encode_utf16().count().checked_add(1).ok_or(8_u32)?;
+    let size = count.checked_mul(2).ok_or(8_u32)?;
     // SAFETY: Movable allocation is filled while locked, transferred only on successful publication.
     unsafe {
-        let handle = GlobalAlloc(GMEM_MOVEABLE, count * 2);
+        let handle = GlobalAlloc(GMEM_MOVEABLE, size);
         if handle.is_null() {
             return Err(8);
         }

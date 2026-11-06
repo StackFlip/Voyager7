@@ -23,7 +23,6 @@ impl Terminal {
         if cols == 0 {
             return Err(Error(-1));
         }
-        self.clear_selection_pins();
         let Some((start, end)) = range else {
             // SAFETY: Option 21 accepts NULL to clear terminal-owned pins.
             return unsafe { check(ffi::ghostty_terminal_set(self.raw, 21, ptr::null())) };
@@ -45,10 +44,10 @@ impl Terminal {
             reference.size = size_of::<ffi::GridRef>();
             // SAFETY: Viewport coordinate and sized reference match the public ABI.
             unsafe {
-                check(ghostty_terminal_grid_ref_track(
+                check(ghostty_tracked_grid_ref_set(
+                    *self.selection_pins.get(slot).ok_or(Error(-1))?,
                     self.raw,
                     point,
-                    self.selection_pins.get_mut(slot).ok_or(Error(-1))?,
                 ))?;
                 check(ffi::ghostty_terminal_grid_ref(self.raw, point, reference))?;
             }
@@ -61,6 +60,13 @@ impl Terminal {
                 ptr::from_ref(&selection).cast(),
             ))
         }
+    }
+    /// Whether the active screen has a valid selection, including offscreen text.
+    #[must_use]
+    pub fn has_selection(&self) -> bool {
+        let mut selected = selection();
+        // SAFETY: Data key 31 fills the sized selection snapshot.
+        self.selection_pins_valid() && unsafe { self.get(31, &mut selected) }.is_ok()
     }
     /// Visible intersection of terminal-owned selection, clipped to the viewport.
     /// # Errors
@@ -189,6 +195,21 @@ unsafe extern "C" {
 }
 
 impl Terminal {
+    pub(crate) fn init_selection_pins(&mut self) -> Result<(), Error> {
+        for pin in &mut self.selection_pins {
+            let point = ffi::Point {
+                tag: 1,
+                value: ffi::Coordinate {
+                    coordinate: ffi::Position { x: 0, y: 0 },
+                },
+            };
+            // SAFETY: Startup allocates exactly two reusable refs at valid viewport origin.
+            unsafe {
+                check(ghostty_terminal_grid_ref_track(self.raw, point, pin))?;
+            }
+        }
+        Ok(())
+    }
     fn selection_pins_valid(&self) -> bool {
         // SAFETY: Each non-NULL handle is owned until clear_selection_pins or Drop.
         self.selection_pins
@@ -210,6 +231,11 @@ unsafe extern "C" {
         terminal: *mut c_void,
         point: ffi::Point,
         reference: *mut *mut c_void,
+    ) -> i32;
+    fn ghostty_tracked_grid_ref_set(
+        reference: *mut c_void,
+        terminal: *mut c_void,
+        point: ffi::Point,
     ) -> i32;
     fn ghostty_tracked_grid_ref_has_value(reference: *mut c_void) -> bool;
     fn ghostty_tracked_grid_ref_free(reference: *mut c_void);

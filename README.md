@@ -194,3 +194,10 @@ Fetch the pinned, SHA-256-verified Cascadia Mono sidecar with `cargo xtask sidec
 `fonts/`, including `LICENSE`. The default family is Cascadia Mono, then Consolas,
 then the fallback chain; `--font PATH` explicitly selects a different primary.
 The full font and downloaded archive stay in ignored `build/` storage.
+
+Configuration loads `%APPDATA%\Voyager7\config`, then `config.ghostty`.
+Use `--config PATH` to select another file and `--key=value` for Ghostty-style
+overrides. All pinned Ghostty keys are accepted; unsupported settings warn.
+`voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
+report and exits. See [ADR 0009](docs/adr/0009-config-superset-of-ghostty.md) for
+implemented selection, mouse and clipboard settings and Voyager7 extensions.

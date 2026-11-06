@@ -90,8 +90,8 @@ impl Interaction {
         }
         let defaults = Self::default();
         let boolean = match value {
-            "true" => Some(true),
-            "false" => Some(false),
+            "1" | "t" | "T" | "true" => Some(true),
+            "0" | "f" | "F" | "false" => Some(false),
             _ => None,
         };
         macro_rules! boolean {
@@ -158,9 +158,9 @@ impl Interaction {
             self.clipboard_limit = match value {
                 "" => 64 * 1024 * 1024,
                 "unlimited" => usize::MAX,
-                _ => match value.parse() {
-                    Ok(v) => v,
-                    Err(_) => return false,
+                _ => match integer_limit(value) {
+                    Some(v) => v,
+                    None => return false,
                 },
             };
         } else {
@@ -193,7 +193,16 @@ impl Interaction {
         let (mut precision, mut discrete) = (self.precision, self.discrete);
         for item in value.split(',') {
             let (key, value) = item.split_once(':').unwrap_or(("both", item));
-            let Ok(number) = value.trim().parse::<f64>() else {
+            let value = value.trim();
+            let quoted = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
+            let decoded = match quoted {
+                Some(v) => match boundaries(v) {
+                    Some(v) => Some(v),
+                    None => return false,
+                },
+                None => None,
+            };
+            let Ok(number) = decoded.as_deref().unwrap_or(value).parse::<f64>() else {
                 return false;
             };
             if !number.is_finite() {
@@ -260,6 +269,7 @@ fn boundaries(value: &str) -> Option<String> {
                 }
                 let mut value = 0_u32;
                 let mut ended = false;
+                let mut digits = 0;
                 for _ in 0..7 {
                     let next = chars.next()?;
                     if next == '}' {
@@ -267,8 +277,9 @@ fn boundaries(value: &str) -> Option<String> {
                         break;
                     }
                     value = value.checked_mul(16)?.checked_add(next.to_digit(16)?)?;
+                    digits += 1;
                 }
-                if !ended {
+                if !ended || digits == 0 {
                     return None;
                 }
                 char::from_u32(value)?
@@ -277,4 +288,29 @@ fn boundaries(value: &str) -> Option<String> {
         });
     }
     Some(output)
+}
+
+fn integer_limit(input: &str) -> Option<usize> {
+    let negative = input.starts_with('-');
+    let input = input.strip_prefix(['+', '-']).unwrap_or(input);
+    let (radix, digits) = match input.get(..2) {
+        Some("0x" | "0X") => (16, input.get(2..)?),
+        Some("0o" | "0O") => (8, input.get(2..)?),
+        Some("0b" | "0B") => (2, input.get(2..)?),
+        _ => (10, input),
+    };
+    if digits.is_empty() || digits.starts_with('_') || digits.ends_with('_') {
+        return None;
+    }
+    let mut value = 0_usize;
+    for digit in digits.chars().filter(|c| *c != '_') {
+        value = value
+            .checked_mul(usize::try_from(radix).ok()?)?
+            .checked_add(usize::try_from(digit.to_digit(radix)?).ok()?)?;
+    }
+    if negative && value != 0 {
+        None
+    } else {
+        Some(value)
+    }
 }

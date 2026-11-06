@@ -601,3 +601,27 @@ const VK_KEYS: &[(u16, Key)] = &[
     (0xde, Key::QUOTE),
     (0xe2, Key::INTL_BACKSLASH),
 ];
+
+impl Event<'_> {
+    /// Selection clearing follows composition or a non-modifier press that sends data.
+    #[must_use]
+    pub fn is_typing(self, data_sent: bool) -> bool {
+        if self.composing {
+            return true;
+        }
+        let modifier = matches!(
+            self.key,
+            Key::ALT_LEFT
+                | Key::ALT_RIGHT
+                | Key::CONTROL_LEFT
+                | Key::CONTROL_RIGHT
+                | Key::META_LEFT
+                | Key::META_RIGHT
+                | Key::SHIFT_LEFT
+                | Key::SHIFT_RIGHT
+                | Key::CAPS_LOCK
+                | Key::NUM_LOCK
+        );
+        data_sent && self.action != Action::Release && !modifier
+    }
+}

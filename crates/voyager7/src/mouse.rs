@@ -3,6 +3,7 @@ use crate::{backend::SurfaceInput, platform, screen::Screen, selection::Selectio
 #[derive(Debug)]
 pub struct Input {
     pub settings: v7_core::interaction::Interaction,
+    keys: Option<platform::Trace>,
     encoder: v7_vt::mouse::Encoder,
     pub selection: Selection,
     last_click: Option<(u32, u32)>,
@@ -14,6 +15,7 @@ impl Input {
     pub fn new(settings: v7_core::interaction::Interaction) -> Result<Self, ()> {
         Ok(Self {
             settings,
+            keys: platform::Trace::argument("--diag-keys").map_err(|_| ())?,
             encoder: v7_vt::mouse::Encoder::new().map_err(|_| ())?,
             selection: Selection::default(),
             last_click: None,
@@ -51,6 +53,30 @@ impl Input {
             return false;
         };
         let key = v7_core::input::translate(key);
+        if let Some(trace) = &mut self.keys {
+            let mut bytes = [0; 10];
+            bytes
+                .get_mut(..4)
+                .unwrap_or_else(|| unreachable!())
+                .copy_from_slice(&key.key.code().to_le_bytes());
+            bytes
+                .get_mut(4..8)
+                .unwrap_or_else(|| unreachable!())
+                .copy_from_slice(&u32::from(key.mods).to_le_bytes());
+            if let Some(action) = bytes.get_mut(8) {
+                *action = match key.action {
+                    v7_core::input::Action::Press => 0,
+                    v7_core::input::Action::Repeat => 1,
+                    v7_core::input::Action::Release => 2,
+                };
+            }
+            if let Some(selected) = bytes.get_mut(9) {
+                *selected = u8::from(terminal.has_selection());
+            }
+            if trace.record(&bytes).is_err() {
+                platform::debug("Voyager7: key trace failed\n");
+            }
+        }
         if self.copied_key == Some(key.key.code()) && key.action == v7_core::input::Action::Release
         {
             self.copied_key = None;
@@ -129,7 +155,7 @@ impl Input {
             let action = self.settings.right_click.as_str();
             let copy = action == "copy"
                 || ((action == "copy-or-paste" || action == "context-menu")
-                    && self.selection.anchor.is_some());
+                    && terminal.has_selection());
             if copy {
                 self.copy(window, terminal, false);
             } else if action != "ignore"
