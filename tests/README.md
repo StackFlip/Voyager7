@@ -44,7 +44,7 @@ See the [rendering acceptance checks](../docs/terminal-rendering.md#renderer-acc
 
 ## VT corpus harness
 
-From the repository root, initialize the pinned submodule and build all three
+From the repository root, initialize the pinned submodule and build both
 static executables (first builds can take several minutes):
 
 ```sh
@@ -61,7 +61,7 @@ The compiler comes from the existing dev shell, including its Zig patches.
 Win7 compatibility still depends on the separate library compatibility work;
 cross-compilation alone does not prove the executable loads on Win7.
 
-Build just one target, or optionally a DLL variant:
+Build just one target, or optionally a DLL variant (after preparing the source):
 
 ```sh
 nix develop -c bash -c 'cd tests/harness && zig build -Doptimize=ReleaseFast --prefix "$PWD/../../build/harness/native"'
@@ -70,9 +70,10 @@ nix develop -c bash -c 'cd tests/harness && zig build -Doptimize=ReleaseFast -Dt
 ```
 
 The DLL variant installs the library alongside the executable; the default
-static executable needs no Ghostty DLL. The generated Windows PE still imports
-KERNEL32, ntdll, and `api-ms-win-crt-*` DLLs: the VM needs the Universal CRT
-runtime. Static here refers to libghostty-vt, not a bundled Windows CRT.
+static executable needs no Ghostty DLL. The Windows harness imports the in-box `msvcrt.dll` for test file I/O and uses
+its own startup stub. The build generates an import library with `llvm-dlltool`
+(from the dev shell) using the explicit test-only exports in `msvcrt.def`. Check it with `scripts/check-win7-imports.py --allow-msvcrt`.
+The standalone libghostty-vt archive and its smoke executable need no CRT.
 Use separate prefixes for these builds.
 
 Run a file with `vt_harness file.vt [--cols N --rows N]`. Defaults are 40 columns
@@ -194,3 +195,40 @@ diff -ru tests/corpus/expected /path/to/copied/output
 
 The patched build and packaged runner have been verified on the real Win7 VM;
 see `docs/test-results.md` and the scrollback results recorded with this change.
+
+## CRT-free Windows library smoke test
+
+Run inside the dev shell:
+
+```sh
+nix develop -c bash scripts/build-vt.sh
+nix develop -c bash tests/no-crt/build.sh
+python3 tests/test_check_win7_imports.py
+```
+
+The Windows outputs include `build/out/x86_64-windows.win7-gnu/lib/ghostty-vt-static.lib`
+and `build/no-crt/vt-no-crt.exe`. The smoke test supplies its own entry point,
+creates a terminal through the public C API, writes VT bytes, verifies the first
+cell is `H`, frees the terminal and exits with a status. It links only kernel32
+and ntdll, with no C runtime or CRT startup. Run the import checker before copying
+it into a VM; an exit status of zero is the runtime pass condition.
+
+Patch 0003 disables the Windows SIMD helpers by default and builds Wuffs with
+its existing minimal headers and no-libc support. Ghostty's default allocator
+uses Zig's page allocator backed by VirtualAlloc, avoiding the SMP
+allocator's dependency on host TLS startup glue. The compiler runtime
+supplies memory and math helpers. Explicit `-Dsimd=true` opts back into libc and
+will fail the no-UCRT gate. Linux retains its upstream SIMD default.
+
+The corpus harness deliberately uses msvcrt for file I/O; it is not a shipped
+application. Its startup and compatibility macros belong only to the harness,
+and are never added to the libghostty-vt archive.
+
+Cases 41–46 add long titles and graphemes, capped page churn, shrinking wide
+text, growing styled text, and disabled-history churn. Regenerate their inputs
+with `python3 tests/corpus/gen_no_crt.py`. Their text goldens were captured with
+the pinned native Linux harness; the complete corpus now contains 46 fixtures.
+
+The Windows page allocator favors a small standalone integration over allocation
+density: small allocations each reserve virtual address space at OS granularity.
+An embedder can supply a `GhosttyAllocator` backed by its own capped heap.

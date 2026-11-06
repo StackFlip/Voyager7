@@ -11,5 +11,5 @@ for target in native x86_64-windows.win7-gnu; do
     zig build -Doptimize=ReleaseFast "${args[@]}" --prefix "$root/build/harness/$target"
 done
 for target in x86_64-windows.win7-gnu; do
-    python3 "$root/scripts/check-win7-imports.py" "$root/build/harness/$target/bin/vt_harness.exe"
+    python3 "$root/scripts/check-win7-imports.py" --allow-msvcrt "$root/build/harness/$target/bin/vt_harness.exe"
 done

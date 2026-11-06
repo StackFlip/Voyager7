@@ -4,5 +4,5 @@
     .fingerprint = 0x998c0080707a09ca,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{ .ghostty = .{ .path = "../../build/ghostty-src" } },
-    .paths = .{ "build.zig", "build.zig.zon", "vt_harness.c", "modes.inc" },
+    .paths = .{ "build.zig", "build.zig.zon", "vt_harness.c", "msvcrt_start.c", "msvcrt.def", "modes.inc" },
 }

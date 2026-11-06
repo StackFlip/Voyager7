@@ -7,6 +7,14 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+/* MinGW routes standard streams through a UCRT helper even with legacy headers. */
+__declspec(dllimport) FILE *__cdecl __iob_func(void);
+#undef stdin
+#undef stdout
+#undef stderr
+#define stdin (__iob_func() + 0)
+#define stdout (__iob_func() + 1)
+#define stderr (__iob_func() + 2)
 #endif
 
 static void fail(const char *message) {
@@ -137,7 +145,7 @@ static void dump(GhosttyTerminal t, FILE *out) {
     size_t history;
     GET(SCROLLBACK_ROWS, history);
     if (history > UINT32_MAX) fail("history exceeds public coordinate range");
-    fprintf(out, "scrollback rows=%zu\n", history);
+    fprintf(out, "scrollback rows=%u\n", (unsigned)history);
     dump_rows(t, out, GHOSTTY_POINT_TAG_HISTORY, cols, (uint32_t)history);
     fputs("inactive-screen unavailable public-api\n"
           "saved-cursor unavailable public-api\n", out);

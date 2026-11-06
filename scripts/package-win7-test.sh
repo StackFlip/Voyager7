@@ -3,6 +3,8 @@
 # Run after tests/harness/build.sh.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+python3 "$root/scripts/check-win7-imports.py" --allow-msvcrt \
+  "$root/build/harness/x86_64-windows.win7-gnu/bin/vt_harness.exe"
 stage=$root/build/voyager7-win7-test
 rm -rf "$stage" "$stage.zip"; mkdir -p "$stage/x64" "$stage/corpus/expected"
 cp "$root/build/harness/x86_64-windows.win7-gnu/bin/vt_harness.exe" "$stage/x64/"

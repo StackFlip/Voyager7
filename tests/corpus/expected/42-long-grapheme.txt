@@ -1,0 +1,76 @@
+VT-HARNESS 2
+size 40 12
+screen 0
+cursor 5 0 pending-wrap=0 visible=1
+cursor-style fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+title ""
+mode GHOSTTY_MODE_KAM 0
+mode GHOSTTY_MODE_INSERT 0
+mode GHOSTTY_MODE_SRM 1
+mode GHOSTTY_MODE_LINEFEED 0
+mode GHOSTTY_MODE_DECCKM 0
+mode GHOSTTY_MODE_132_COLUMN 0
+mode GHOSTTY_MODE_SLOW_SCROLL 0
+mode GHOSTTY_MODE_REVERSE_COLORS 0
+mode GHOSTTY_MODE_ORIGIN 0
+mode GHOSTTY_MODE_WRAPAROUND 1
+mode GHOSTTY_MODE_AUTOREPEAT 0
+mode GHOSTTY_MODE_X10_MOUSE 0
+mode GHOSTTY_MODE_CURSOR_BLINKING 0
+mode GHOSTTY_MODE_CURSOR_VISIBLE 1
+mode GHOSTTY_MODE_ENABLE_MODE_3 0
+mode GHOSTTY_MODE_REVERSE_WRAP 0
+mode GHOSTTY_MODE_ALT_SCREEN_LEGACY 0
+mode GHOSTTY_MODE_KEYPAD_KEYS 0
+mode GHOSTTY_MODE_BACKARROW_KEY_MODE 0
+mode GHOSTTY_MODE_LEFT_RIGHT_MARGIN 0
+mode GHOSTTY_MODE_NORMAL_MOUSE 0
+mode GHOSTTY_MODE_BUTTON_MOUSE 0
+mode GHOSTTY_MODE_ANY_MOUSE 0
+mode GHOSTTY_MODE_FOCUS_EVENT 0
+mode GHOSTTY_MODE_UTF8_MOUSE 0
+mode GHOSTTY_MODE_SGR_MOUSE 0
+mode GHOSTTY_MODE_ALT_SCROLL 1
+mode GHOSTTY_MODE_URXVT_MOUSE 0
+mode GHOSTTY_MODE_SGR_PIXELS_MOUSE 0
+mode GHOSTTY_MODE_NUMLOCK_KEYPAD 1
+mode GHOSTTY_MODE_ALT_ESC_PREFIX 1
+mode GHOSTTY_MODE_ALT_SENDS_ESC 0
+mode GHOSTTY_MODE_REVERSE_WRAP_EXT 0
+mode GHOSTTY_MODE_ALT_SCREEN 0
+mode GHOSTTY_MODE_SAVE_CURSOR 0
+mode GHOSTTY_MODE_ALT_SCREEN_SAVE 0
+mode GHOSTTY_MODE_BRACKETED_PASTE 0
+mode GHOSTTY_MODE_SYNC_OUTPUT 0
+mode GHOSTTY_MODE_GRAPHEME_CLUSTER 0
+mode GHOSTTY_MODE_COLOR_SCHEME_REPORT 0
+mode GHOSTTY_MODE_VISIBILITY_REPORT 0
+mode GHOSTTY_MODE_IN_BAND_RESIZE 0
+mode GHOSTTY_MODE_PASTE_EVENTS 0
+row 0 wrap=0 [a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}]:0 [ ]:0 [e]:0 [n]:0 [d]:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 0 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 1 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 1 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 2 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 2 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 3 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 3 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 4 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 4 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 5 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 5 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 6 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 6 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 7 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 7 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 8 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 8 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 9 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 9 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 10 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 10 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+row 11 wrap=0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0 []:0
+style 11 0..39 fg=default bg=default ul-color=default bold=0 italic=0 faint=0 blink=0 reverse=0 invisible=0 strike=0 overline=0 underline=0
+scrollback rows=0
+inactive-screen unavailable public-api
+saved-cursor unavailable public-api
