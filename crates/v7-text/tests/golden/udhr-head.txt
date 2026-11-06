@@ -1,4 +1,4 @@
-Approval: PENDING owner review; CPU candidate; copy to tests/golden only after approval.
+Approval: APPROVED by the owner on 2026-11-06 (ADR 0007 policy, viewed natively at 100%); pixels must match exactly.
 Input UTF-8: المادة 1
 يولد جميع الناس أحراراً ومتساوين في الكرامة والحقوق. وهم قد وهبوا العقل والوجدان وعليهم أن يعاملوا بعضهم بعضاً بروح الإخاء.
 

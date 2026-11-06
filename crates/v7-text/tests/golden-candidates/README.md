@@ -71,4 +71,7 @@ joined side is filled with kashida, stretching the join (`علا` draws as `عـ
 `bidi-ligature-border` was re-approved with that look. A font without kashida
 falls back to moving the artwork against the joined side.
 
+ADR 0007 page images `udhr-head`, `bidi-prompt-mixed` and `bidi-wrap-join` were
+approved by the owner the same day and moved to `tests/golden/`.
+
 Generate review candidates: `cargo test -p v7-text --test arabic_cells -- --ignored`.

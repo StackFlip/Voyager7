@@ -390,7 +390,7 @@ fn create_arabic_rtl_translation() {
 }
 
 #[test]
-#[ignore = "new policy images pending owner review"]
+#[ignore = "writes review candidates; approved copies live in tests/golden"]
 fn paragraph_candidates() {
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
     for (name, text) in [
@@ -411,6 +411,34 @@ fn paragraph_candidates() {
         let provenance = fs::read_to_string(&path).unwrap().replace("After: UAX #9 at LTR base;", "After: ADR 0007 auto base per hard line, erased cells to 80 columns, page composited with margin rows; UAX #9 row levels;");
         fs::write(path, provenance).unwrap();
     }
+}
+
+/// Owner-approved ADR 0007 page images (2026-11-06). Pixels must match exactly.
+#[test]
+fn approved_paragraph_goldens() {
+    let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let udhr = concat!(
+        include_str!("golden-fixtures/udhr-arabic.txt"),
+        "\n1. كلُّ شخص"
+    );
+    let mut differing = Vec::new();
+    for (name, text, columns) in [
+        ("udhr-head", udhr, GRID.columns),
+        ("bidi-prompt-mixed", "sal@host:~$ مرحبا", GRID.columns),
+        ("bidi-wrap-join", "خلال", 2),
+    ] {
+        let grid = Grid { columns, ..GRID };
+        let (image, missing) = page::render(&mut engine, &attrs(), text, grid);
+        assert_eq!(missing, 0);
+        if !golden_matches(&root.join(format!("{name}.png")), &image) {
+            differing.push(name);
+        }
+    }
+    assert!(
+        differing.is_empty(),
+        "{differing:?} differ from their approved goldens; regenerate candidates with --ignored"
+    );
 }
 
 #[test]
@@ -459,7 +487,7 @@ fn wrap_context_changes_forms_without_cross_row_ligatures_or_maps() {
 }
 
 #[test]
-#[ignore = "split-word joining candidate pending owner review"]
+#[ignore = "writes a review candidate; the approved copy lives in tests/golden"]
 fn wrap_join_candidate() {
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
     let grid = Grid { columns: 2, ..GRID };

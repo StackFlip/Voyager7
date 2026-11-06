@@ -32,8 +32,8 @@ strong-L Unicode borders, alternate-screen/prompt exceptions, configuration and
 joining context. Paragraph-wide levels remain deferred. The approved goldens
 remain exact; the right-aligned Arabic golden is proved to be a 38-cell shift.
 
-Owner review is pending for `udhr-head`, `bidi-prompt-mixed` and `bidi-wrap-join`
-in `crates/v7-text/tests/golden-candidates/`. Image tests stay ignored.
+The owner approved `udhr-head`, `bidi-prompt-mixed` and `bidi-wrap-join`; they live
+in `crates/v7-text/tests/golden/` and `approved_paragraph_goldens` checks them.
 
 ## Open engineering items
 

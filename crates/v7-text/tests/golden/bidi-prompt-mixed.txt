@@ -1,14 +1,14 @@
-Approval: PENDING owner review; CPU candidate; copy to tests/golden only after approval.
-Input UTF-8: خلال
-Input hex: d8aed984d8a7d984
+Approval: APPROVED by the owner on 2026-11-06 (ADR 0007 policy, viewed natively at 100%); pixels must match exactly.
+Input UTF-8: sal@host:~$ مرحبا
+Input hex: 73616c40686f73743a7e2420d985d8b1d8add8a8d8a7
 Font: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.
 Font SHA256: 515b844e0d138f42e5891764d9ba8a029496049271fc93c909cc21dab3e5c64f
 Source SHA256: 06520d032ec274fa5040b22c6f4a1d829081b24ba40b2da56dae89bf10c7b481
-Size: 20.48 px (15.36 pt); 12x32 px cells; baseline 24px; image 24x128.
+Size: 20.48 px (15.36 pt); 12x32 px cells; baseline 24px; image 960x96.
 Scale: 1.0; 96 DPI; all coordinates physical pixels.
 Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting Enabled; box borders use cell sprites.
 OS: Linux x86_64.
 FG: e6e6e6ff; BG: 14181eff; straight RGBA8; encoded-sRGB source-over.
 Strict LTR before: false; before shapes isolated graphemes in logical columns, with label on first row.
-After: ADR 0007 RTL base, two columns, soft wrap خل / ال, neighbouring edge graphemes with ZWJ preventing cross-row lam-alef ligation; page margins; UAX #9 row levels; whole-cell L2 reorder; shape logical runs with joining; overlapping shaped clusters placed as a group; spare RTL width filled with kashida on a joined side, split evenly when neither side joins; cell maps unchanged.
+After: ADR 0007 auto base per hard line, erased cells to 80 columns, page composited with margin rows; UAX #9 row levels; whole-cell L2 reorder; shape logical runs with joining; overlapping shaped clusters placed as a group; spare RTL width filled with kashida on a joined side, split evenly when neither side joins; cell maps unchanged.
 Regenerate: cargo test -p v7-text --test arabic_cells -- --ignored
