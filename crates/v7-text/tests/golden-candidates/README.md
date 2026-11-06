@@ -40,3 +40,12 @@ Run `cargo test -p v7-text --test arabic_cells -- --ignored` to regenerate. Arab
 runs are assembled by reading physical cells right-to-left; cluster anchors map
 back to those cells. This three-beh fixture isolates joining; arbitrary mixed bidi
 text and multi-cell ligatures remain outside this candidate's coverage.
+
+## Bidi candidates (2026-11-06)
+
+The owner viewed the bidi candidates natively at 100%: `bidi-english`, `bidi-mixed`
+and `bidi-bat` are approved and live in `tests/golden/`. `bidi-arabic` is not:
+letters do not join cleanly; joined baseline strokes dip to about 65% coverage
+mid-cell (x = 17, 149, 219, 353 on row 22), the pattern of two separately
+antialiased edges meeting inside a pixel and composited source-over.
+`bidi-before` is a comparison image only and is never a golden.

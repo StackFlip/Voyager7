@@ -1,6 +1,6 @@
-Approval: PENDING; CPU candidate only; test stays ignored until owner approval.
-Input UTF-8: │ 1 │ هذا ملف تجريبي │
-Input hex: e29482203120e2948220d987d8b0d8a720d985d984d98120d8aad8acd8b1d98ad8a8d98a20e29482
+Approval: approved by the owner (MrPancakes39), 2026-11-06, viewed natively at 100%.
+Input UTF-8: File: مرحبا.txt
+Input hex: 46696c653a20d985d8b1d8add8a8d8a72e747874
 Font: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.
 Font SHA256: 0289c67964112d03f84f743eef9b2f51efd790270dfb01d22ebf4e16d5501511
 Source SHA256: 06520d032ec274fa5040b22c6f4a1d829081b24ba40b2da56dae89bf10c7b481

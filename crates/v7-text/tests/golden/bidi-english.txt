@@ -1,4 +1,4 @@
-Approval: PENDING; CPU candidate only; test stays ignored until owner approval.
+Approval: approved by the owner (MrPancakes39), 2026-11-06, viewed natively at 100%.
 Input UTF-8: Whereas disregard and contempt for human rights have resulted
 Input hex: 576865726561732064697372656761726420616e6420636f6e74656d707420666f722068756d616e20726967687473206861766520726573756c746564
 Font: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.

@@ -87,6 +87,40 @@ fn owner_line_candidates() {
     }
 }
 
+/// Owner-approved per-cell bidi lines (2026-11-06). Pixels must match exactly.
+#[test]
+fn approved_bidi_goldens() {
+    let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    for (name, text) in [
+        (
+            "bidi-english",
+            "Whereas disregard and contempt for human rights have resulted",
+        ),
+        ("bidi-mixed", "File: مرحبا.txt"),
+        ("bidi-bat", "│ 1 │ هذا ملف تجريبي │"),
+    ] {
+        let image = render(&mut engine, text, false);
+        assert!(
+            golden_matches(&root.join(format!("{name}.png")), &image),
+            "{name} differs from its approved golden; regenerate candidates with --ignored"
+        );
+    }
+}
+
+fn golden_matches(path: &std::path::Path, image: &Compositor) -> bool {
+    let file = fs::File::open(path).unwrap();
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .unwrap();
+    let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut bytes).unwrap();
+    info.width == u32::from(image.width())
+        && info.height == u32::from(image.height())
+        && info.color_type == png::ColorType::Rgba
+        && &bytes[..info.buffer_size()] == image.rgba()
+}
+
 fn render(engine: &mut Engine, text: &str, before: bool) -> Compositor {
     let height = if before { 64 } else { 32 };
     let mut image = Compositor::new(960, height);
