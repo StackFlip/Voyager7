@@ -255,6 +255,9 @@ impl Window {
                 -1 => Err(5),
                 0 => Ok(None),
                 _ => {
+                    if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
+                        crate::desktop::trace_mark(0);
+                    }
                     TranslateMessage(&raw const message);
                     self.backend_wake = message.message == 0x8001;
                     if self.backend_wake {
@@ -313,6 +316,10 @@ unsafe extern "system" fn window_proc(
             }
             WM_DWMCOMPOSITIONCHANGED => {
                 DAMAGE.fetch_or(COMPOSITION | EXPOSED, Ordering::Relaxed);
+                0
+            }
+            0x8004 => {
+                crate::desktop::trace_arm();
                 0
             }
             0x8002 => {

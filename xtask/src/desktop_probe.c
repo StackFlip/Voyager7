@@ -7,7 +7,7 @@ static const WCHAR stats_path[] = L"C:\\v7\\w18\\stats.bin";
 static HANDLE log_file;
 static PROCESS_INFORMATION child;
 static HWND window;
-static uint64_t stats[12];
+static uint64_t stats[23];
 static int failures;
 static void text(const char *s) {
     DWORD n = 0, len = 0;
@@ -89,13 +89,26 @@ static void idle_and_burst(void) {
     check(stats[1] == frames && stats[7] == uploads && stats[6] == builds, "mouse/null burst: zero frames/builds/uploads");
     check(GetTickCount() - start < 100, "mouse/null acknowledgement < 100 ms");
 }
+static void stages(void) {
+    LARGE_INTEGER frequency; QueryPerformanceFrequency(&frequency);
+    const char *names[] = {"receive", "write-start", "write-end", "read-end", "publish", "drain", "parse-end", "build-end", "paint-start", "present-return", "compositor-complete"};
+    uint64_t origin = stats[12];
+    text("stage-offset-us:");
+    for (unsigned i = 0; i < 11; ++i) {
+        text(" "); text(names[i]); text("=");
+        if (stats[12+i] >= origin && stats[12+i]) number((stats[12+i]-origin)*1000000/frequency.QuadPart);
+        else text("n/a");
+    }
+    text(" (compositor completion is a bound, not physical scanout)\r\n");
+}
 static void surface_change(void) {
     if (!query()) return;
     uint64_t frames = stats[1];
     int live = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreatePseudoConsole") != 0;
+    SendMessageW(window, WM_APP + 4, 0, 0);
     DWORD start = GetTickCount();
     if (live) {
-        const char *command = "echo x\r";
+        const char *command = "x";
         for (unsigned i = 0; command[i]; ++i) PostMessageW(window, WM_CHAR, command[i], 1);
     } else PostMessageW(window, WM_APP + 3, 0, 0);
     for (unsigned i = 0; i < 50; ++i) {
@@ -104,6 +117,7 @@ static void surface_change(void) {
         Sleep(2);
     }
     report("surface-end");
+    stages();
     text("surface-to-frame-ms="); number(GetTickCount() - start); text("\r\n");
     check(stats[1] > frames, "Surface change produces a frame through real input on ConPTY");
     check(GetTickCount() - start < 50, "Surface-to-frame < 50 ms");

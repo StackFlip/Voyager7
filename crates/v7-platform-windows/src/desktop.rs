@@ -92,3 +92,54 @@ pub fn snapshot(path: &[u16], counters: &[u64]) -> Result<(), u32> {
     }
     Ok(())
 }
+
+// Diagnostic transaction: first timestamp at each boundary, shared QPC clock on both threads.
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+static TRACING: AtomicBool = AtomicBool::new(false);
+static TRACE: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
+/// Arm one diagnostic input-to-compositor transaction. No sampling timer is installed.
+pub fn trace_arm() {
+    TRACING.store(false, Ordering::Release);
+    for stamp in &TRACE {
+        stamp.store(0, Ordering::Relaxed);
+    }
+    TRACING.store(true, Ordering::Release);
+}
+/// Record the first crossing of a boundary in the armed transaction.
+pub fn trace_mark(stage: usize) {
+    if TRACING.load(Ordering::Acquire)
+        && let Some(stamp) = TRACE.get(stage)
+    {
+        let ticks = u64::try_from(crate::fonts::ticks()).unwrap_or(0);
+        let _ = stamp.compare_exchange(0, ticks, Ordering::AcqRel, Ordering::Relaxed);
+    }
+}
+/// Raw QPC timestamps; zero means the boundary was not crossed (e.g. no Win7 Backend).
+#[must_use]
+pub fn trace_snapshot() -> [u64; 11] {
+    core::array::from_fn(|i| TRACE.get(i).map_or(0, |s| s.load(Ordering::Acquire)))
+}
+/// Diagnostic-only compositor completion bound, never a normal rendering wait.
+pub fn trace_finish() {
+    if !TRACING.load(Ordering::Acquire)
+        || TRACE.get(8).map_or(0, |s| s.load(Ordering::Acquire)) == 0
+    {
+        return;
+    }
+    if composition_enabled() {
+        // SAFETY: Optional function uses the system ABI and runs while the DLL is loaded.
+        unsafe {
+            let library = LoadLibraryW(w!("dwmapi.dll"));
+            if !library.is_null() {
+                if let Some(address) = GetProcAddress(library, c"DwmFlush".as_ptr().cast()) {
+                    let flush: unsafe extern "system" fn() -> i32 = core::mem::transmute(address);
+                    if flush() >= 0 {
+                        trace_mark(10);
+                    }
+                }
+                FreeLibrary(library);
+            }
+        }
+    }
+    TRACING.store(false, Ordering::Release);
+}

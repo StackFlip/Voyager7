@@ -194,6 +194,9 @@ impl ConPty {
     /// # Errors
     /// Returns a Win32 error for a broken input channel.
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), u32> {
+        if !bytes.is_empty() {
+            v7_platform_windows::desktop::trace_mark(1);
+        }
         for chunk in bytes.chunks(4096) {
             let mut count = 0;
             // SAFETY: Borrowed input lives through synchronous WriteFile.
@@ -213,6 +216,9 @@ impl ConPty {
                 return Err(29);
             }
         }
+        if !bytes.is_empty() {
+            v7_platform_windows::desktop::trace_mark(2);
+        }
         Ok(())
     }
     /// Drain at most the caller's capacity. Acknowledge the wake once per UI tick.
@@ -220,6 +226,9 @@ impl ConPty {
         let mut read = self.shared.read.load(Ordering::Relaxed);
         let write = self.shared.write.load(Ordering::Acquire);
         let count = output.len().min(write.wrapping_sub(read));
+        if count != 0 {
+            v7_platform_windows::desktop::trace_mark(5);
+        }
         for byte in output.iter_mut().take(count) {
             *byte = self
                 .shared
@@ -369,6 +378,7 @@ unsafe extern "system" fn reader(context: *mut core::ffi::c_void) -> u32 {
         {
             break;
         }
+        v7_platform_windows::desktop::trace_mark(3);
         for byte in buffer.iter().take(usize::try_from(count).unwrap_or(0)) {
             let write = shared.write.load(Ordering::Relaxed);
             while write.wrapping_sub(shared.read.load(Ordering::Acquire)) == CAP {
@@ -388,6 +398,7 @@ unsafe extern "system" fn reader(context: *mut core::ffi::c_void) -> u32 {
             }
             shared.write.store(write.wrapping_add(1), Ordering::Release);
         }
+        v7_platform_windows::desktop::trace_mark(4);
         shared.wake();
     }
     shared.done.store(true, Ordering::Release);

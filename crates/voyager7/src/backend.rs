@@ -71,6 +71,9 @@ pub fn drain(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> bool 
             break;
         }
     }
+    if changed {
+        crate::platform::desktop::trace_mark(6);
+    }
     changed
 }
 
