@@ -96,3 +96,5 @@ impl Drop for Terminal {
         }
     }
 }
+
+pub mod key;
