@@ -51,7 +51,10 @@ fn main() {
                 .iter()
                 .map(|text| LogicalCell { text, width: 1 })
                 .collect();
-            layout.resolve(&cells, true);
+            layout.resolve(
+                &cells,
+                v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+            );
             rtl_rows += usize::from(v7_text::bidi::contains_rtl(&row.concat()));
             layout.shape(&mut engine, &attrs, grid.size_px, grid.cell_width);
             for anchored in layout.glyphs() {

@@ -130,10 +130,18 @@ fn row_layout_allocation_counts() {
             .map(|text| RowCell { text, width: 1 })
             .collect();
         for _ in 0..8 {
-            row.resolve(&cells, true);
+            row.resolve(
+                &cells,
+                v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+            );
             row.shape(&mut engine, &attrs, 20.48, 12);
         }
-        let resolve = count(|| row.resolve(&cells, true));
+        let resolve = count(|| {
+            row.resolve(
+                &cells,
+                v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+            );
+        });
         let shape = count(|| row.shape(&mut engine, &attrs, 20.48, 12));
         println!("row {text:?}: resolve={resolve}, shape={shape} allocations/call");
         if text.is_ascii() {
@@ -198,7 +206,10 @@ fn simple_stream_and_corpus_measurements() {
     let mut row = RowLayout::new(256, 2048, 256);
     assert_eq!(
         count(|| {
-            row.resolve(&cells, true);
+            row.resolve(
+                &cells,
+                v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+            );
             row.shape(&mut engine, &attrs, 20.48, 12);
         }),
         0

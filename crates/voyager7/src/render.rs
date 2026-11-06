@@ -746,7 +746,14 @@ impl Frame {
             };
             count += 1;
         }
-        layout.resolve(cells.get(..count).ok_or(())?, self.implicit_bidi);
+        layout.resolve(
+            cells.get(..count).ok_or(())?,
+            if self.implicit_bidi {
+                v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr)
+            } else {
+                v7_text::bidi::Mode::Explicit
+            },
+        );
         let map = self.maps.get_mut(usize::from(row)).ok_or(())?;
         for (logical, target) in map.iter_mut().enumerate() {
             *target = layout

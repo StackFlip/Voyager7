@@ -12,7 +12,10 @@ fn cells(text: &str) -> Vec<Cell<'_>> {
 fn cursor_combining_and_selection() {
     let input = cells("AB لمّا C");
     let mut row = RowLayout::new(64, 512, 128);
-    row.resolve(&input, true);
+    row.resolve(
+        &input,
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+    );
     assert_eq!(row.logical_to_visual(), &[0, 1, 2, 5, 4, 3, 6, 7]);
     assert_eq!(row.visual_to_logical()[5], 3);
     let copied: String = input
@@ -33,7 +36,10 @@ fn borders_and_suffix_keep_columns() {
     for text in ["│ 1 │ هذا ملف تجريبي │", "File: مرحبا.txt"] {
         let input = cells(text);
         let mut row = RowLayout::new(64, 512, 128);
-        row.resolve(&input, true);
+        row.resolve(
+            &input,
+            v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        );
         for (i, cell) in input.iter().enumerate() {
             if cell.text == "│" || cell.text == "." {
                 assert_eq!(usize::from(row.logical_to_visual()[i]), i);
@@ -47,7 +53,10 @@ fn wide_cell_is_an_indivisible_unit() {
     let mut input = cells("\u{202e}اب中ج\u{202c}");
     input[3].width = 2;
     let mut row = RowLayout::new(16, 128, 64);
-    row.resolve(&input, true);
+    row.resolve(
+        &input,
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+    );
     assert_eq!(row.logical_to_visual(), &[0, 5, 4, 2, 3, 1, 6]);
 }
 
@@ -78,30 +87,34 @@ fn maps_are_inverse_permutations() {
         Cell { text: "", width: 1 },
     ];
     let mut row = RowLayout::new(16, 128, 64);
-    for length in 0..=5 {
-        for mut code in 0..6_usize.pow(length) {
-            let mut input = Vec::new();
-            for _ in 0..length {
-                input.push(alphabet[code % 6]);
-                code /= 6;
-            }
-            row.resolve(&input, true);
-            let columns: usize = input.iter().map(|c| usize::from(c.width)).sum();
-            assert_eq!(row.logical_to_visual().len(), columns);
-            for (logical, &visual) in row.logical_to_visual().iter().enumerate() {
-                assert_eq!(
-                    usize::from(row.visual_to_logical()[usize::from(visual)]),
-                    logical
-                );
-            }
-            if !input.iter().any(|c| c.text.contains(['ب', 'م'])) {
-                assert!(!row.used_bidi());
-                assert!(
-                    row.logical_to_visual()
-                        .iter()
-                        .enumerate()
-                        .all(|(i, &v)| i == usize::from(v))
-                );
+    for base in [v7_text::bidi::Base::Ltr, v7_text::bidi::Base::Rtl] {
+        for length in 0..=5 {
+            for mut code in 0..6_usize.pow(length) {
+                let mut input = Vec::new();
+                for _ in 0..length {
+                    input.push(alphabet[code % 6]);
+                    code /= 6;
+                }
+                row.resolve(&input, v7_text::bidi::Mode::Implicit(base));
+                let columns: usize = input.iter().map(|c| usize::from(c.width)).sum();
+                assert_eq!(row.logical_to_visual().len(), columns);
+                for (logical, &visual) in row.logical_to_visual().iter().enumerate() {
+                    assert_eq!(
+                        usize::from(row.visual_to_logical()[usize::from(visual)]),
+                        logical
+                    );
+                }
+                if base == v7_text::bidi::Base::Ltr
+                    && !input.iter().any(|c| c.text.contains(['ب', 'م']))
+                {
+                    assert!(!row.used_bidi());
+                    assert!(
+                        row.logical_to_visual()
+                            .iter()
+                            .enumerate()
+                            .all(|(i, &v)| i == usize::from(v))
+                    );
+                }
             }
         }
     }
@@ -110,7 +123,7 @@ fn maps_are_inverse_permutations() {
 #[test]
 fn explicit_mode_is_identity() {
     let mut row = RowLayout::new(16, 128, 64);
-    row.resolve(&cells("مرحبا"), false);
+    row.resolve(&cells("مرحبا"), v7_text::bidi::Mode::Explicit);
     assert!(!row.used_bidi());
     assert_eq!(row.logical_to_visual(), &[0, 1, 2, 3, 4]);
 }
@@ -124,7 +137,7 @@ fn column_cap_is_asserted_before_growth() {
             text: "中",
             width: 2,
         }],
-        true,
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
     );
 }
 
@@ -132,7 +145,10 @@ fn column_cap_is_asserted_before_growth() {
 #[should_panic(expected = "self.text.len() + text.len()")]
 fn byte_cap_is_asserted_before_growth() {
     let mut row = RowLayout::new(8, 4, 64);
-    row.resolve(&cells("ب"), true);
+    row.resolve(
+        &cells("ب"),
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+    );
 }
 
 #[test]
@@ -144,7 +160,7 @@ fn cells_must_be_single_graphemes() {
             text: "ab",
             width: 1,
         }],
-        true,
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
     );
 }
 
@@ -153,9 +169,15 @@ fn trailing_empty_cells_reset_to_ltr() {
     let mut input = cells("اب");
     input.extend([Cell { text: "", width: 1 }; 3]);
     let mut row = RowLayout::new(8, 64, 64);
-    row.resolve(&input, true);
+    row.resolve(
+        &input,
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+    );
     assert_eq!(row.logical_to_visual(), &[1, 0, 2, 3, 4]);
-    row.resolve(&cells("abc"), true);
+    row.resolve(
+        &cells("abc"),
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+    );
     assert!(!row.used_bidi());
     assert_eq!(row.logical_to_visual(), &[0, 1, 2]);
     assert!(
@@ -163,4 +185,16 @@ fn trailing_empty_cells_reset_to_ltr() {
             .iter()
             .all(|&d| d == v7_text::Direction::LeftToRight)
     );
+}
+
+#[test]
+fn trailing_empty_cells_reset_to_rtl() {
+    let mut input = cells("اب");
+    input.extend([Cell { text: "", width: 1 }; 3]);
+    let mut row = RowLayout::new(8, 64, 64);
+    row.resolve(
+        &input,
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Rtl),
+    );
+    assert_eq!(row.logical_to_visual(), &[4, 3, 2, 1, 0]);
 }

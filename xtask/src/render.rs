@@ -315,7 +315,10 @@ fn compare_bidi(directory: &Path, name: &str) -> TaskResult {
         .map(|text| Cell { text, width: 1 })
         .collect();
     let mut layout = RowLayout::new(80, 16384, 4096);
-    layout.resolve(&cells, true);
+    layout.resolve(
+        &cells,
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+    );
     layout.shape(
         &mut engine,
         &Attrs::new().family(Family::Name("Cascadia Mono")),

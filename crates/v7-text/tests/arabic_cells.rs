@@ -32,7 +32,10 @@ fn attrs() -> Attrs<'static> {
 fn joining_and_cluster_placement() {
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
     let mut row = RowLayout::new(80, 1024, 256);
-    row.resolve(&logical_cells("ABC ببب XYZ"), true);
+    row.resolve(
+        &logical_cells("ABC ببب XYZ"),
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+    );
     row.shape(&mut engine, &attrs(), GRID.size_px, GRID.cell_width);
     let forms: Vec<_> = row
         .glyphs()
@@ -50,7 +53,10 @@ fn joining_and_cluster_placement() {
             "broken join at {boundary}"
         );
     }
-    row.resolve(&logical_cells(ARABIC), true);
+    row.resolve(
+        &logical_cells(ARABIC),
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+    );
     row.shape(&mut engine, &attrs(), GRID.size_px, GRID.cell_width);
     assert!(row.glyphs().iter().all(|g| g.glyph.glyph_id() != 0));
     // The shadda and its base share a visual cell; relative offsets survive.
@@ -142,7 +148,10 @@ fn render(engine: &mut Engine, text: &str, before: bool) -> Compositor {
         isolated(engine, &mut image, text, 32);
     } else {
         let mut row = RowLayout::new(80, 1024, 256);
-        row.resolve(&logical_cells(text), true);
+        row.resolve(
+            &logical_cells(text),
+            v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        );
         row.shape(engine, &attrs(), GRID.size_px, GRID.cell_width);
         let logical = logical_cells(text);
         for anchored in row.glyphs() {
@@ -224,7 +233,10 @@ fn lam_alef_group_preserves_offsets_columns_and_maps() {
     {
         let cells = logical_cells(text);
         let mut row = RowLayout::new(80, 1024, 256);
-        row.resolve(&cells, true);
+        row.resolve(
+            &cells,
+            v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        );
         let maps = (
             row.logical_to_visual().to_vec(),
             row.visual_to_logical().to_vec(),

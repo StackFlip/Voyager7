@@ -14,6 +14,21 @@ pub fn contains_rtl(text: &str) -> bool {
         .any(|c| matches!(bidi_class(c), BidiClass::R | BidiClass::AL))
 }
 
+/// Paragraph direction supplied by the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Base {
+    #[default]
+    Ltr,
+    Rtl,
+}
+
+/// Display ordering, independent of shaping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Explicit,
+    Implicit(Base),
+}
+
 /// One extended grapheme cluster (or erased cell), occupying one or two columns.
 #[derive(Clone, Copy, Debug)]
 pub struct Cell<'a> {
@@ -113,16 +128,23 @@ impl RowLayout {
     /// This invalidates prior shaped output. Input contains no paragraph breaks.
     /// # Panics
     /// Panics on cap violations, widths other than 1/2, or paragraph separators.
-    pub fn resolve(&mut self, cells: &[Cell<'_>], implicit: bool) {
-        self.prepare(cells);
-        self.used_bidi = implicit
-            && cells.iter().any(|cell| {
-                cell.text
-                    .chars()
-                    .any(|c| matches!(bidi_class(c), BidiClass::R | BidiClass::AL))
-            });
+    pub fn resolve(&mut self, cells: &[Cell<'_>], mode: Mode) {
+        let base = match mode {
+            Mode::Implicit(base) => base,
+            Mode::Explicit => Base::Ltr,
+        };
+        self.prepare(cells, base);
+        self.used_bidi = matches!(mode, Mode::Implicit(_))
+            && (base == Base::Rtl || cells.iter().any(|cell| contains_rtl(cell.text)));
         if self.used_bidi {
-            let bidi = ParagraphBidiInfo::new(&self.text, Some(Level::ltr()));
+            let bidi = ParagraphBidiInfo::new(
+                &self.text,
+                Some(if base == Base::Rtl {
+                    Level::rtl()
+                } else {
+                    Level::ltr()
+                }),
+            );
             let levels = bidi.reordered_levels(0..self.text.len());
             for entry in &mut self.entries {
                 assert!(entry.byte < levels.len());
@@ -133,10 +155,14 @@ impl RowLayout {
         self.write_maps();
     }
 
-    fn prepare(&mut self, cells: &[Cell<'_>]) {
+    fn prepare(&mut self, cells: &[Cell<'_>], base: Base) {
         assert!(cells.len() <= usize::from(self.columns_limit));
         self.text.clear();
-        self.text.push('\u{200e}');
+        self.text.push(if base == Base::Rtl {
+            '\u{200f}'
+        } else {
+            '\u{200e}'
+        });
         self.entries.clear();
         self.order.clear();
         self.glyphs.clear();
@@ -216,7 +242,7 @@ impl RowLayout {
         cell_width_px: u16,
     ) {
         assert!(cell_width_px > 0);
-        assert!(self.text.starts_with('\u{200e}'));
+        assert!(self.text.starts_with(['\u{200e}', '\u{200f}']));
         assert!(self.text.len() <= self.bytes_limit as usize);
         let plain = self.text.get(3..).unwrap_or("");
         if engine.simple_text_eligible(plain, attrs, size_px) {
