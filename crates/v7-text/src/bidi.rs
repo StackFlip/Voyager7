@@ -2,7 +2,7 @@
 //! no separate continuation entry. Empty cells resolve as spaces. All wrapper
 //! storage is allocated at construction; unicode-bidi and cosmic-text still
 //! allocate internally (see the crate README and allocation measurements).
-use crate::{Attrs, Direction, Engine, Glyph, GlyphRun};
+use crate::{Attrs, Direction, Engine, Glyph, GlyphRun, joining};
 use alloc::{string::String, vec::Vec};
 use unicode_bidi::{BidiClass, Level, ParagraphBidiInfo, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
@@ -255,10 +255,11 @@ impl RowLayout {
                 right = right.max(column + u16::from(covered.width));
             }
             assert!(visual < right);
-            // RTL ligatures join on their right edge. Reserve unused columns on
-            // the left without changing any cursor/selection map or later anchor.
+            // A right-to-left ligature narrower than its cells (lam-alef) leaves
+            // spare width. Placement never changes a cursor/selection map.
             let spare = if source.direction() == Direction::RightToLeft {
-                (f32::from(right - visual) * f32::from(cell_width_px) - extent).max(0.0)
+                let free = f32::from(right - visual) * f32::from(cell_width_px) - extent;
+                self.rtl_spare_offset(start, end, free.max(0.0))
             } else {
                 0.0
             };
@@ -277,6 +278,40 @@ impl RowLayout {
             });
         }
         self.glyphs.sort_unstable_by_key(|g| g.visual_column);
+    }
+}
+
+impl RowLayout {
+    // Put a right-to-left group's spare width on the side that does not join, so
+    // a gap never reads as a word break: visual left when it connects to the
+    // letter before it (on its right), visual right when it connects only to the
+    // letter after it, and split in whole pixels when it connects to neither.
+    // When both sides join, the left join breaks, as before.
+    fn rtl_spare_offset(&self, start: usize, end: usize, free: f32) -> f32 {
+        let base = |entry: &Entry| self.text.get(entry.byte..).and_then(|t| t.chars().next());
+        let mut covered = self
+            .entries
+            .iter()
+            .filter(|e| e.byte >= start && e.byte < end);
+        let first = covered.next();
+        let last = covered.next_back().or(first).and_then(base);
+        let first = first.and_then(base);
+        let previous = self
+            .entries
+            .iter()
+            .rev()
+            .find(|e| e.byte < start)
+            .and_then(base);
+        let next = self.entries.iter().find(|e| e.byte >= end).and_then(base);
+        let joins = |a: Option<char>, b: Option<char>| matches!((a, b), (Some(a), Some(b)) if joining::joins_forward(a) && joining::joins_backward(b));
+        match (joins(previous, first), joins(last, next)) {
+            (false, true) => 0.0,
+            (false, false) => {
+                let half = free * 0.5;
+                half - half % 1.0
+            }
+            _ => free,
+        }
     }
 }
 

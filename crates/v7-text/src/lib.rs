@@ -18,6 +18,7 @@ pub mod bidi;
 mod bitmap;
 pub mod compose;
 pub mod discovery;
+mod joining;
 pub mod metrics;
 mod reconfigure;
 mod simple;

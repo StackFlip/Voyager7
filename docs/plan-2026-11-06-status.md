@@ -14,13 +14,19 @@ GPU output equal to the CPU reference for the owner's bidi lines), `vm-desktop`
 (responsiveness on the real desktops). Every VM call is serialized with
 `flock build/vm.lock`.
 
+## Owner decisions
+
+- The Windows 7 lag fix (W18) is confirmed on the real desktop by the owner.
+- Raster hinting stays enabled by default. The owner saw no meaningful difference
+  between hinted and unhinted Arabic.
+- `bidi-ligature-border` is approved and lives in `tests/golden/`.
+- A right-to-left ligature's spare width goes on the side that does not join, and
+  splits evenly when neither side joins. This is implemented using Unicode
+  `Joining_Type` (`crates/v7-text/src/joining.rs`).
+
 ## Waiting on the owner
 
-1. Hinted or unhinted Arabic (`bidi-arabic-hinted.png` / `-unhinted.png`).
-2. Where a ligature's spare cell goes. Current rule: visual left of the group, which
-   makes الاعتراف read like "الا عتراف". Proposed: the side that does not join,
-   split in half when neither side joins.
-3. `bidi-ligature-border.png` approval.
+1. `bidi-arabic.png`, the owner's Arabic line regenerated with the new spare rule.
 
 ## Open engineering items
 

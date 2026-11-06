@@ -71,27 +71,10 @@ fn joining_and_cluster_placement() {
 #[ignore = "CPU golden candidates require owner approval"]
 fn owner_line_candidates() {
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
-    for (name, text, hinting) in [
-        (
-            "bidi-arabic-hinted",
-            ARABIC,
-            v7_text::RasterHinting::Enabled,
-        ),
-        (
-            "bidi-arabic-unhinted",
-            ARABIC,
-            v7_text::RasterHinting::Disabled,
-        ),
-        (
-            "bidi-ligature-border",
-            "│ علا مرحبا │",
-            v7_text::RasterHinting::Enabled,
-        ),
-    ] {
-        engine.set_raster_hinting(hinting);
-        let image = render(&mut engine, text, false);
-        write_candidate(name, text, false, &image, hinting);
-    }
+    let hinting = v7_text::RasterHinting::Enabled;
+    engine.set_raster_hinting(hinting);
+    let image = render(&mut engine, ARABIC, false);
+    write_candidate("bidi-arabic", ARABIC, false, &image, hinting);
 }
 
 /// Owner-approved per-cell bidi lines (2026-11-06). Pixels must match exactly.
@@ -106,6 +89,7 @@ fn approved_bidi_goldens() {
         ),
         ("bidi-mixed", "File: مرحبا.txt"),
         ("bidi-bat", "│ 1 │ هذا ملف تجريبي │"),
+        ("bidi-ligature-border", "│ علا مرحبا │"),
     ] {
         let image = render(&mut engine, text, false);
         assert!(
@@ -218,7 +202,7 @@ fn write_candidate(
         write!(hex, "{b:02x}").unwrap();
     }
     fs::write(root.join(format!("{name}.txt")), format!(
-        "Approval: PENDING; CPU candidate only; test stays ignored until owner approval.\nInput UTF-8: {text}\nInput hex: {hex}\nFont: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.\nFont SHA256: {FONT_HASH}\nSource SHA256: 06520d032ec274fa5040b22c6f4a1d829081b24ba40b2da56dae89bf10c7b481\nSize: 20.48 px (15.36 pt); 12x32 px cells; baseline 24px; image 960x{}.\nScale: 1.0; 96 DPI; all coordinates physical pixels.\nBackend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting {hinting:?}; box borders use cell sprites.\nOS: Linux x86_64.\nFG: e6e6e6ff; BG: 14181eff; straight RGBA8; encoded-sRGB source-over.\nStrict LTR before: {before}; before shapes isolated graphemes in logical columns, with label on first row.\nAfter: UAX #9 at LTR base; whole-cell L2 reorder; shape logical runs with joining; overlapping shaped clusters placed as a group; spare RTL columns on visual left; cell maps unchanged.\nRegenerate: cargo test -p v7-text --test arabic_cells -- --ignored\n", image.height())).unwrap();
+        "Approval: PENDING; CPU candidate only; test stays ignored until owner approval.\nInput UTF-8: {text}\nInput hex: {hex}\nFont: tests/fonts/CascadiaMono.ttf; Cascadia Mono Regular 2407.24, static subset.\nFont SHA256: {FONT_HASH}\nSource SHA256: 06520d032ec274fa5040b22c6f4a1d829081b24ba40b2da56dae89bf10c7b481\nSize: 20.48 px (15.36 pt); 12x32 px cells; baseline 24px; image 960x{}.\nScale: 1.0; 96 DPI; all coordinates physical pixels.\nBackend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting {hinting:?}; box borders use cell sprites.\nOS: Linux x86_64.\nFG: e6e6e6ff; BG: 14181eff; straight RGBA8; encoded-sRGB source-over.\nStrict LTR before: {before}; before shapes isolated graphemes in logical columns, with label on first row.\nAfter: UAX #9 at LTR base; whole-cell L2 reorder; shape logical runs with joining; overlapping shaped clusters placed as a group; spare RTL width on the non-joining side (split when neither joins); cell maps unchanged.\nRegenerate: cargo test -p v7-text --test arabic_cells -- --ignored\n", image.height())).unwrap();
 }
 
 #[test]
@@ -254,8 +238,14 @@ fn lam_alef_group_preserves_offsets_columns_and_maps() {
             (origins[0] - origins[1]).abs() < 0.001,
             "{text}: {origins:?}"
         );
-        // The artwork occupies the right cell; the spare cell is visual left.
-        assert!((origins[0] - f32::from(maps.0[lam]) * 12.0).abs() < 0.001);
+        // Joined to ain on its right, the artwork fills the right cell and the
+        // spare cell is visual left. Joined to nothing, the spare splits evenly.
+        let joined = text.contains("علا");
+        let expected = f32::from(maps.0[lam]) * 12.0 - if joined { 0.0 } else { 6.0 };
+        assert!(
+            (origins[0] - expected).abs() < 0.001,
+            "{text}: {origins:?} != {expected}"
+        );
         assert_eq!(row.logical_to_visual(), maps.0);
         assert_eq!(row.visual_to_logical(), maps.1);
         for glyph in row.glyphs() {
