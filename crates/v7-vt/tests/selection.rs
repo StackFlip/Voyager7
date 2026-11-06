@@ -97,3 +97,28 @@ fn pruning_invalidates_and_erase_keeps_row_anchors() {
     terminal.write(b"\x1b[2J");
     assert_eq!(terminal.selected_text(true).unwrap(), "");
 }
+#[test]
+fn path_words_follow_configured_ghostty_boundaries() {
+    let path = r"C:\Users\sal\file.txt";
+    let screen = screen::Screen {
+        cols: u16::try_from(path.len()).unwrap(),
+        rows: 1,
+        row_flags: vec![0],
+        cells: path
+            .chars()
+            .map(|c| screen::Cell {
+                text: c.to_string(),
+                wide: 0,
+            })
+            .collect(),
+    };
+    let mut selected = Selection::default();
+    selected.start(9);
+    selected.expand(&screen, false);
+    assert_eq!(selected.anchor, Some(2));
+    assert_eq!(selected.end, u32::try_from(path.len() - 1).unwrap());
+    selected.start(9);
+    selected.expand_with_boundaries(&screen, false, "\t '\"│`|;,()[]{}<>$");
+    assert_eq!(selected.anchor, Some(0));
+    assert_eq!(selected.end, u32::try_from(path.len() - 1).unwrap());
+}

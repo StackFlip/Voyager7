@@ -22,3 +22,16 @@ fn unsafe_paste_and_bracket_injection() {
     assert!(c.set("clipboard-paste-protection", "false"));
     assert!(!c.unsafe_paste(b"a\nb", false));
 }
+#[test]
+fn boundary_escapes_and_clipboard_policy() {
+    let mut c = Interaction::default();
+    assert!(c.set("selection-word-chars", r#"\t '\"│`|;,()[]{}<>$"#));
+    assert!(c.boundaries.contains('\t'));
+    assert!(!c.boundaries.contains(':'));
+    assert!(c.set("clipboard-read", "deny"));
+    assert_eq!(c.clipboard_read, "deny");
+    assert!(c.set("clipboard-write-limit-bytes", "unlimited"));
+    assert_eq!(c.clipboard_limit, usize::MAX);
+    assert!(c.set("clipboard-write-limit-bytes", ""));
+    assert_eq!(c.clipboard_limit, 64 * 1024 * 1024);
+}

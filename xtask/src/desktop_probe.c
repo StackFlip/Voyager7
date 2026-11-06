@@ -289,7 +289,7 @@ static void clipboard_policy_checks(void) {
     PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
     PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(200);
     HANDLE f=CreateFileW(L"C:\\v7\\w18\\sent.bin",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);
-    char bytes[8192]; DWORD n=0; if(f!=INVALID_HANDLE_VALUE) { ReadFile(f,bytes,sizeof(bytes),&n,0); CloseHandle(f); }
+    static char bytes[8192]; DWORD n=0; if(f!=INVALID_HANDLE_VALUE) { ReadFile(f,bytes,sizeof(bytes),&n,0); CloseHandle(f); }
     check(contains(bytes,n,"\x03",1),"Ctrl+C sends interrupt byte to application");
     check(contains(bytes,n,"sentinel",8),"typing clears selection and right click pastes");
     clipboard_put(L"first\nsecond"); set_modes("\x1b[?2004l",8);

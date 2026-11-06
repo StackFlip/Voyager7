@@ -189,30 +189,24 @@ runs also exceeded the 17 ms submission bound (18.530 and 19.531 ms); the final
 Win7 run passes it. These results do not establish a clean final desktop gate on
 Win10. No threshold was raised and no timing assertion removed.
 
-## Configuration superset migration (in progress)
+## Configuration superset migration
 
-ADR 0009 records the owner-approved target and supersedes ADR 0008's defaults.
-The first implementation adds a generated inventory (219 pinned Ghostty keys
-and compatibility names), bounded portable syntax/include loading, Windows
-APPDATA defaults, nonfatal unknown/unsupported diagnostics and
-`+show-config PATH` input/diagnostic reports. Bidi supports `--key=value` and
-empty resets. Host tests cover deferred includes, optional missing includes,
-cycles, repeats, color hashes, unknown/unsupported diagnostics and CLI forms.
-Selection/mouse/clipboard runtime migration and new desktop assertions remain
-pending; the prior mouse outcome remains the runtime behavior until migrated.
+ADR 0009 records the owner-approved target and supersedes ADR 0008. The generator
+extracts 219 pinned Ghostty keys and compatibility names. Fifteen inventory keys
+are implemented, 204 are accepted with one unsupported diagnostic per key. The
+two Voyager7 bidi extensions are additional. Implemented Ghostty keys:
+`config-file`, `selection-clear-on-typing`, `selection-clear-on-copy`,
+`selection-word-chars`, `mouse-reporting`, `mouse-shift-capture`,
+`mouse-scroll-multiplier`, `copy-on-select`, `clipboard-trim-trailing-spaces`,
+`clipboard-paste-protection`, `clipboard-paste-bracketed-safe`,
+`right-click-action`, `clipboard-read`, `clipboard-write`,
+`clipboard-write-limit-bytes`. `context-menu` reports its copy-or-paste fallback.
 
-The runtime migration now implements 11 Ghostty interaction keys:
-`selection-clear-on-typing`, `selection-clear-on-copy`, `selection-word-chars`,
-`mouse-reporting`, `mouse-shift-capture`, `mouse-scroll-multiplier`,
-`copy-on-select`, `clipboard-trim-trailing-spaces`, `clipboard-paste-protection`,
-`clipboard-paste-bracketed-safe`, `right-click-action`. Together with
-`config-file`, 12 of the 219 inventory keys have an implementation; 207 remain
-accepted with unsupported diagnostics. The two Voyager7 bidi keys are additional.
-`context-menu` reports its fallback. XTSHIFTESCAPE state is internal upstream
-but is not exposed by the pinned terminal C getters; the four config values
-work without application overrides. Application clipboard callbacks for OSC 52
-and OSC 5522 ARE exposed by the C API but remain unwired in Voyager7; their three
-config keys are honestly diagnosed as unsupported, not described as a C API gap.
+Windows defaults load `%APPDATA%\Voyager7\config` then `config.ghostty`;
+`--config PATH` selects an explicit file. Includes are deferred and bounded.
+Unknown and unsupported keys are nonfatal. Diagnostics appear on stderr/debug
+output and in `+show-config PATH` input/diagnostic reports. Host tests cover
+includes, optional files, cycles, repeated entries, resets, hashes and CLI forms.
 
 Selection uses terminal-owned tracked pins plus independent validity refs to
 reject copy when pruning discards either endpoint. Host tests cover output,
@@ -222,3 +216,22 @@ queried source/output sizes and checked reserves, replacing the 1 MiB/16 KiB
 caps. Copy shortcuts are Ctrl+Shift+C/Ctrl+Insert; Ctrl+C reaches the application.
 Right-click retains selection by default. Paste protection uses MessageBoxW,
 with bracket-end injection still unsafe even in bracketed mode.
+
+The C API exposes OSC 52/OSC 5522 clipboard effects. Voyager7 now mediates these
+synchronously with allow/ask/deny policies and Win7 dialogs. Text/plain system
+clipboard content is supported; primary/selection and non-text representations
+are declined. The OSC 5522 decoded transaction limit is set through the C API;
+OSC 52 retains upstream's escape-sequence limit. Response storage can grow for
+explicit clipboard reads; ordinary responses retain preallocated 8 KiB storage.
+Host tests cover OSC 52 write/read and a read larger than 16 KiB.
+
+XTSHIFTESCAPE state is internal upstream but is not exposed by the pinned terminal
+C getters; the four config values work without application overrides. The pinned
+word boundary default includes a colon, so a default double-click selects the
+path after `C:`. Removing colon through `selection-word-chars` selects the whole
+drive path; host tests prove both. This conflicts with the requested whole-path
+example under the exact default and remains an owner decision.
+
+The desktop helper now checks output-preserved selection, Ctrl+Insert, Ctrl+C
+forwarding, typing-clear/right-click paste, unsafe-paste confirmation and
+bracketed-paste bypass. Final VM results and executable size follow below.

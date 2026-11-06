@@ -69,7 +69,8 @@ tracked selection anchors and protected paste are implemented. Clipboard actions
 allocate explicitly per transaction, bounded by queried source/output sizes and
 checked allocation failure, replacing the former 1 MiB/16 KiB caps. This is an
 explicit allocation-policy exception for user clipboard transactions. Desktop
-acceptance and application clipboard protocols are tracked in the status document.
+acceptance is tracked in the status document. Application clipboard callbacks
+now support text/plain system clipboard reads and writes with consent policies.
 The C API does expose terminal-owned tracked selections, grid refs and selection
 formatting, so anchoring does not require a vendor patch. The 64 MiB upstream
 clipboard-write limit applies to Kitty OSC 5522, not OSC 52 (which has a separate

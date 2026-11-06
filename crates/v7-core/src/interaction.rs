@@ -13,11 +13,17 @@ pub const KEYS: &[&str] = &[
     "clipboard-paste-protection",
     "clipboard-paste-bracketed-safe",
     "right-click-action",
+    "clipboard-read",
+    "clipboard-write",
+    "clipboard-write-limit-bytes",
 ];
 // Independent user preferences, not mutually exclusive states.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub struct Interaction {
+    pub clipboard_read: String,
+    pub clipboard_write: String,
+    pub clipboard_limit: usize,
     pub clear_typing: bool,
     pub clear_copy: bool,
     pub boundaries: String,
@@ -34,6 +40,9 @@ pub struct Interaction {
 impl Default for Interaction {
     fn default() -> Self {
         Self {
+            clipboard_read: "ask".into(),
+            clipboard_write: "allow".into(),
+            clipboard_limit: 64 * 1024 * 1024,
             clear_typing: true,
             clear_copy: false,
             boundaries: "\t '\"│`|:;,()[]{}<>$".into(),
@@ -52,11 +61,24 @@ impl Default for Interaction {
 impl Interaction {
     /// Returns false for an invalid value, preserving the previous value.
     pub fn set(&mut self, key: &str, value: &str) -> bool {
+        if key.starts_with("clipboard-")
+            && [
+                "clipboard-read",
+                "clipboard-write",
+                "clipboard-write-limit-bytes",
+            ]
+            .contains(&key)
+        {
+            return self.clipboard(key, value);
+        }
         if key == "selection-word-chars" {
             self.boundaries = if value.is_empty() {
                 Self::default().boundaries
             } else {
-                value.into()
+                let Some(parsed) = boundaries(value) else {
+                    return false;
+                };
+                parsed
             };
             return true;
         }
@@ -131,6 +153,37 @@ impl Interaction {
         }
         true
     }
+    fn clipboard(&mut self, key: &str, value: &str) -> bool {
+        if key == "clipboard-write-limit-bytes" {
+            self.clipboard_limit = match value {
+                "" => 64 * 1024 * 1024,
+                "unlimited" => usize::MAX,
+                _ => match value.parse() {
+                    Ok(v) => v,
+                    Err(_) => return false,
+                },
+            };
+        } else {
+            let value = if value.is_empty() {
+                if key == "clipboard-read" {
+                    "ask"
+                } else {
+                    "allow"
+                }
+            } else {
+                value
+            };
+            if !["ask", "allow", "deny"].contains(&value) {
+                return false;
+            }
+            if key == "clipboard-read" {
+                self.clipboard_read = value.into();
+            } else {
+                self.clipboard_write = value.into();
+            }
+        }
+        true
+    }
     fn multiplier(&mut self, value: &str) -> bool {
         if value.is_empty() {
             self.precision = 1.0;
@@ -179,4 +232,49 @@ impl Interaction {
             && !(bracketed && self.bracketed_safe)
             && text.iter().any(|b| *b == b'\n' || *b == b'\r')
     }
+}
+
+fn boundaries(value: &str) -> Option<String> {
+    let mut output = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            output.push(ch);
+            continue;
+        }
+        output.push(match chars.next()? {
+            't' => '\t',
+            'n' => '\n',
+            'r' => '\r',
+            '\\' => '\\',
+            '"' => '"',
+            '\'' => '\'',
+            'x' => {
+                let a = chars.next()?.to_digit(16)?;
+                let b = chars.next()?.to_digit(16)?;
+                char::from_u32(a * 16 + b)?
+            }
+            'u' => {
+                if chars.next()? != '{' {
+                    return None;
+                }
+                let mut value = 0_u32;
+                let mut ended = false;
+                for _ in 0..7 {
+                    let next = chars.next()?;
+                    if next == '}' {
+                        ended = true;
+                        break;
+                    }
+                    value = value.checked_mul(16)?.checked_add(next.to_digit(16)?)?;
+                }
+                if !ended {
+                    return None;
+                }
+                char::from_u32(value)?
+            }
+            _ => return None,
+        });
+    }
+    Some(output)
 }

@@ -198,14 +198,11 @@ fn window_loop(
         scene.screen.rows,
         session.shell,
     )?;
+    install_clipboard(terminal, &window, session)?;
     input.settings = session.interaction.clone();
     let mut mouse = crate::mouse::Input::new(session.interaction.clone())?;
     let arguments = platform::arguments();
-    let diagnostic: Option<Vec<u16>> = arguments
-        .iter()
-        .position(|a| a == "--diag-file")
-        .and_then(|i| arguments.get(i + 1))
-        .map(|path| path.encode_utf16().chain(core::iter::once(0)).collect());
+    let diagnostic = diagnostic_path(&arguments);
     let (mut dispatches, mut builds, mut changed) = (0_u64, 1_u64, false);
     // Application-owned blocking loop; at most 256 messages and one frame per batch.
     loop {
@@ -1676,4 +1673,29 @@ fn burst_shell(arguments: &[String]) -> &str {
         .position(|a| a == "--shell")
         .and_then(|i| arguments.get(i + 1))
         .map_or(default_shell, String::as_str)
+}
+
+fn install_clipboard(
+    terminal: &mut v7_vt::Terminal,
+    window: &platform::Window,
+    session: Session<'_>,
+) -> Result<(), ()> {
+    terminal
+        .clipboard(
+            alloc::boxed::Box::new(crate::clipboard::Clipboard {
+                owner: window.handle(),
+                settings: session.interaction.clone(),
+            }),
+            session.interaction.clipboard_limit,
+        )
+        .map_err(|_| ())?;
+    Ok(())
+}
+
+fn diagnostic_path(arguments: &[String]) -> Option<Vec<u16>> {
+    arguments
+        .iter()
+        .position(|a| a == "--diag-file")
+        .and_then(|i| arguments.get(i + 1))
+        .map(|path| path.encode_utf16().chain(core::iter::once(0)).collect())
 }

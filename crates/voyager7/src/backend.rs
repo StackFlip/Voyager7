@@ -203,7 +203,17 @@ impl SurfaceInput {
 }
 
 fn replies(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> Result<(), ()> {
-    let mut bytes = [0; 8192];
-    let count = terminal.replies(&mut bytes).map_err(|_| ())?;
+    let mut large = alloc::vec::Vec::new();
+    let mut small = [0; 8192];
+    let bytes = if terminal.reply_len() > small.len() {
+        large
+            .try_reserve_exact(terminal.reply_len())
+            .map_err(|_| ())?;
+        large.resize(terminal.reply_len(), 0);
+        large.as_mut_slice()
+    } else {
+        &mut small
+    };
+    let count = terminal.replies(bytes).map_err(|_| ())?;
     backend.write(bytes.get(..count).ok_or(())?).map_err(|_| ())
 }

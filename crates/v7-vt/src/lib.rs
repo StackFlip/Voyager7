@@ -58,9 +58,10 @@ impl Terminal {
             selection_pins: [ptr::null_mut(); 2],
             _allocator: allocator,
             replies: alloc::boxed::Box::new(Replies {
-                bytes: [0; 8192],
+                bytes: alloc::vec![0; 8192],
                 count: 0,
                 overflow: false,
+                clipboard: None,
             }),
         };
         let userdata = ptr::from_mut(terminal.replies.as_mut()).cast();
@@ -73,7 +74,7 @@ impl Terminal {
     }
     /// Copy bounded VT query replies. Call after each write batch and resize.
     /// # Errors
-    /// Returns an error if responses exceeded the fixed 8 KiB cap.
+    /// Returns an allocation error or insufficient caller capacity.
     pub fn replies(&mut self, output: &mut [u8]) -> Result<usize, Error> {
         if self.replies.overflow || output.len() < self.replies.count {
             return Err(Error(-1));
@@ -86,6 +87,11 @@ impl Terminal {
         }
         self.replies.count = 0;
         Ok(count)
+    }
+    /// Pending response bytes; clipboard transactions may explicitly grow storage.
+    #[must_use]
+    pub fn reply_len(&self) -> usize {
+        self.replies.count
     }
     /// Read a DEC private mode using the pinned public C API.
     #[must_use]
@@ -154,9 +160,10 @@ pub mod paste;
 
 #[derive(Debug)]
 struct Replies {
-    bytes: [u8; 8192],
+    bytes: alloc::vec::Vec<u8>,
     count: usize,
     overflow: bool,
+    clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
 }
 unsafe extern "C" fn reply(
     _terminal: *mut c_void,
@@ -174,6 +181,21 @@ unsafe extern "C" fn reply(
             core::slice::from_raw_parts(bytes, len),
         )
     };
+    let Some(required) = replies.count.checked_add(len) else {
+        replies.overflow = true;
+        return;
+    };
+    if required > replies.bytes.len() {
+        if replies
+            .bytes
+            .try_reserve_exact(required - replies.bytes.len())
+            .is_err()
+        {
+            replies.overflow = true;
+            return;
+        }
+        replies.bytes.resize(required, 0);
+    }
     if let Some(target) = replies
         .bytes
         .get_mut(replies.count..replies.count.saturating_add(len))
@@ -212,3 +234,5 @@ impl Terminal {
     }
 }
 pub mod selection;
+
+pub mod clipboard;

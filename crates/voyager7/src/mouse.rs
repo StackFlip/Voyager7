@@ -8,7 +8,7 @@ pub struct Input {
     last_click: Option<(u32, u32)>,
     clicks: u8,
     wheel: f64,
-    copied_key: bool,
+    copied_key: Option<u32>,
 }
 impl Input {
     pub fn new(settings: v7_core::interaction::Interaction) -> Result<Self, ()> {
@@ -19,7 +19,7 @@ impl Input {
             last_click: None,
             clicks: 0,
             wheel: 0.0,
-            copied_key: false,
+            copied_key: None,
         })
     }
     pub fn refresh(&mut self, terminal: &v7_vt::Terminal, screen: &Screen) -> Result<(), ()> {
@@ -51,8 +51,9 @@ impl Input {
             return false;
         };
         let key = v7_core::input::translate(key);
-        if self.copied_key && key.action == v7_core::input::Action::Release {
-            self.copied_key = false;
+        if self.copied_key == Some(key.key.code()) && key.action == v7_core::input::Action::Release
+        {
+            self.copied_key = None;
             return true;
         }
         if key.key.code() == v7_vt::key::Key::ESCAPE.code()
@@ -63,7 +64,7 @@ impl Input {
         let copy = (key.key.code() == v7_vt::key::Key::C.code() && key.mods & 7 == 3)
             || (key.key.code() == v7_vt::key::Key::INSERT.code() && key.mods & 7 == 2);
         if copy && key.action != v7_core::input::Action::Release {
-            self.copied_key = true;
+            self.copied_key = Some(key.key.code());
             self.copy(window, terminal, false);
         }
         copy

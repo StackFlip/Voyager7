@@ -65,3 +65,6 @@ pub use mouse::{Mouse, double_click_time};
 
 #[cfg(windows)]
 pub use input::clipboard_bytes;
+
+#[cfg(windows)]
+pub use input::{confirm_clipboard, set_clipboard_owner};

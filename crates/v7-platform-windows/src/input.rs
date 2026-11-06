@@ -251,6 +251,17 @@ unsafe fn clipboard_copy(pointer: *const u16, output: &mut [u8]) -> Result<usize
 /// # Errors
 /// Returns clipboard unavailable or allocation failure.
 pub fn set_clipboard(window: &crate::Window, text: &str) -> Result<(), u32> {
+    set_clipboard_owner(window.handle(), text)
+}
+/// Publish text using a live Win32 owner window handle.
+/// # Errors
+/// Returns clipboard or allocation failure.
+// HWND is an opaque OS handle; Win32 validates it, Rust never dereferences it.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn set_clipboard_owner(
+    owner: windows_sys::Win32::Foundation::HWND,
+    text: &str,
+) -> Result<(), u32> {
     use windows_sys::Win32::Foundation::GlobalFree;
     use windows_sys::Win32::System::{
         DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
@@ -272,7 +283,7 @@ pub fn set_clipboard(window: &crate::Window, text: &str) -> Result<(), u32> {
             pointer.add(index).write(unit);
         }
         GlobalUnlock(handle);
-        if OpenClipboard(window.handle()) == 0 {
+        if OpenClipboard(owner) == 0 {
             GlobalFree(handle);
             return Err(5);
         }
@@ -340,5 +351,26 @@ pub fn clipboard_bytes() -> Result<alloc::vec::Vec<u8>, u32> {
         }
         CloseClipboard();
         result
+    }
+}
+
+/// Ask before an application accesses the clipboard.
+#[must_use]
+pub fn confirm_clipboard(read: bool) -> bool {
+    let title: alloc::vec::Vec<u16> = "Voyager7 clipboard access\0".encode_utf16().collect();
+    let message = if read {
+        "Allow the application to read your clipboard?\0"
+    } else {
+        "Allow the application to replace your clipboard?\0"
+    };
+    let message: alloc::vec::Vec<u16> = message.encode_utf16().collect();
+    // SAFETY: Strings are NUL terminated and live for the modal call.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+            core::ptr::null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            0x124,
+        ) == 6
     }
 }

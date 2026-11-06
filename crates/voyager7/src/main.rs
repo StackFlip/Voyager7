@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 mod backend;
+mod clipboard;
 mod conpty_smoke;
 mod fonts;
 mod memory;
