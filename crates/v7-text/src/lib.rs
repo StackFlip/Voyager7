@@ -271,7 +271,12 @@ impl Engine {
                 );
             }
         }
-        out.glyphs.sort_unstable_by(|a, b| a.0.x.total_cmp(&b.0.x));
+        out.glyphs.sort_unstable_by(|a, b| {
+            a.0.x
+                .total_cmp(&b.0.x)
+                .then_with(|| b.0.start.cmp(&a.0.start))
+                .then_with(|| a.0.w.total_cmp(&b.0.w))
+        });
     }
 }
 

@@ -63,11 +63,11 @@ Extract `ttf/static/CascadiaMono-Regular.ttf` from the cached release ZIP into
 contextual substitution closure:
 
 ```sh
-nix shell nixpkgs#python3Packages.fonttools -c pyftsubset build/cascadia-probe/CascadiaMono-Regular.ttf --text='ABC XYZ ببب Whereas disregard and contempt for human rights have resulted لمّا كان الاعتراف بالكرامة المتأصلة في جميع File: مرحبا.txt │ 1 │ هذا ملف تجريبي │ Before: strict LTR cells ـ' --layout-features='*' --output-file=crates/v7-text/tests/fonts/CascadiaMono.ttf
+nix shell nixpkgs#python3Packages.fonttools -c pyftsubset build/cascadia-probe/CascadiaMono-Regular.ttf --text='ABC XYZ ببب Whereas disregard and contempt for human rights have resulted لمّا كان الاعتراف بالكرامة المتأصلة في جميع File: مرحبا.txt │ 1 │ هذا ملف تجريبي │ Before: strict LTR cells ـ $23@~،ءآإثخدزسشضطغقوىًُِ' --layout-features='*' --output-file=crates/v7-text/tests/fonts/CascadiaMono.ttf
 ```
 
-`CascadiaMono.ttf`: 24,392 bytes, SHA256
-`a6f78f83aa5e9342103bc75eba86f182e0af17fe93a266dacd0ded6d041c1add`.
+`CascadiaMono.ttf`: 34,196 bytes, SHA256
+`515b844e0d138f42e5891764d9ba8a029496049271fc93c909cc21dab3e5c64f`.
 On 2026-11-06 the text gained U+0640 (kashida), which the renderer uses to
 stretch joins across spare ligature cells; every approved golden kept its pixels.
 This fixture is test-only and uses the original family name as allowed by its OFL
@@ -94,3 +94,6 @@ Generated using FontTools 4.63.0 via `subset.Options()` with
 |---|---:|---|
 | CascadiaMono-Latin.ttf | 32,644 | 9bf590fd65a3ddc9415187a0815d1273f9ccf7b8d58e39cbeb535aa33ce83f37 |
 | NotoSans-Latin.ttf | 49,904 | b5d03ec1ebb187ba365d76e4746507a5ff52c404fb5d6e78f8a4375f964785c8 |
+
+On 2026-11-06 the subset gained the UDHR Articles 1–3 characters and the prompt
+characters for ADR 0007 candidates. Approved golden pixels remain exact.

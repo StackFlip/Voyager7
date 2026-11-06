@@ -1,0 +1,4 @@
+Approval: owner approved whole-cell alignment only (2026-11-06).
+Pixels equal bidi-arabic.png translated RIGHT 38 cells = 456 pixels; no shaping changes.
+Verified by arabic_rtl_is_only_a_whole_cell_translation.
+Geometry, colors and source provenance: bidi-arabic.txt.

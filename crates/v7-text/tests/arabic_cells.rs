@@ -7,7 +7,7 @@ use v7_text::{Attrs, Engine, Family, GlyphRun, Limits};
 
 const FONT: &[u8] = include_bytes!("fonts/CascadiaMono.ttf");
 const ARABIC: &str = "لمّا كان الاعتراف بالكرامة المتأصلة في جميع";
-const FONT_HASH: &str = "a6f78f83aa5e9342103bc75eba86f182e0af17fe93a266dacd0ded6d041c1add";
+const FONT_HASH: &str = "515b844e0d138f42e5891764d9ba8a029496049271fc93c909cc21dab3e5c64f";
 const GRID: Grid = Grid {
     columns: 80,
     cell_width: 12,
@@ -314,5 +314,87 @@ fn lam_alef_group_preserves_offsets_columns_and_maps() {
                 "ain must join lam"
             );
         }
+    }
+}
+
+#[path = "../examples/support/page.rs"]
+mod page;
+
+fn decoded(path: &std::path::Path) -> Vec<u8> {
+    let mut reader = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()))
+        .read_info()
+        .unwrap();
+    let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut bytes).unwrap();
+    bytes.truncate(info.buffer_size());
+    bytes
+}
+
+fn translated_arabic() -> Compositor {
+    let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
+    let image = render(&mut engine, ARABIC, false, Base::Rtl);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let approved = decoded(&root.join("bidi-arabic.png"));
+    let shift = 38 * 12;
+    let mut expected = vec![0; approved.len()];
+    for y in 0..32 {
+        for x in 0..960 {
+            let p = (y * 960 + x) * 4;
+            if x < shift {
+                expected[p..p + 4].copy_from_slice(&[20, 24, 30, 255]);
+            } else {
+                let source = (y * 960 + x - shift) * 4;
+                expected[p..p + 4].copy_from_slice(&approved[source..source + 4]);
+            }
+        }
+    }
+    let actual = &image.rgba()[960 * 32 * 4..960 * 64 * 4];
+    assert!(actual == expected, "translation differs");
+    image
+}
+
+#[test]
+fn arabic_rtl_is_only_a_whole_cell_translation() {
+    let image = translated_arabic();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/bidi-arabic-rtl.png");
+    assert!(golden_matches(&path, &image));
+}
+
+#[test]
+#[ignore = "creates the translation only after proving equivalence; never overwrites"]
+fn create_arabic_rtl_translation() {
+    let image = translated_arabic();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(root.join("bidi-arabic-rtl.png"))
+        .unwrap();
+    let mut encoder = png::Encoder::new(file, 960, 32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&image.rgba()[960 * 32 * 4..960 * 64 * 4])
+        .unwrap();
+    fs::write(root.join("bidi-arabic-rtl.txt"), "Approval: owner approved whole-cell alignment only (2026-11-06).\nPixels equal bidi-arabic.png translated RIGHT 38 cells = 456 pixels; no shaping changes.\nVerified by arabic_rtl_is_only_a_whole_cell_translation.\nGeometry, colors and source provenance: bidi-arabic.txt.\n").unwrap();
+}
+
+#[test]
+#[ignore = "new policy images pending owner review"]
+fn paragraph_candidates() {
+    let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
+    for (name, text) in [
+        ("udhr-head", include_str!("golden-fixtures/udhr-arabic.txt")),
+        ("bidi-prompt-mixed", "sal@host:~$ مرحبا"),
+    ] {
+        let (image, missing) = page::render(&mut engine, &attrs(), text, GRID);
+        assert_eq!(missing, 0);
+        write_candidate(name, text, false, &image, v7_text::RasterHinting::Enabled);
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden-candidates");
+        let path = root.join(format!("{name}.txt"));
+        let provenance = fs::read_to_string(&path).unwrap().replace("After: UAX #9 at LTR base;", "After: ADR 0007 auto base per hard line, erased cells to 80 columns, page composited with margin rows; UAX #9 row levels;");
+        fs::write(path, provenance).unwrap();
     }
 }

@@ -133,6 +133,7 @@ struct Entry {
 #[derive(Debug)]
 pub struct RowLayout {
     text: String,
+    shape_end: usize,
     entries: Vec<Entry>,
     order: Vec<usize>,
     logical_to_visual: Vec<u16>,
@@ -158,6 +159,7 @@ impl RowLayout {
         assert!(glyphs > 0);
         Self {
             text: String::with_capacity(bytes as usize),
+            shape_end: 3,
             entries: Vec::with_capacity(usize::from(columns)),
             order: Vec::with_capacity(usize::from(columns)),
             logical_to_visual: Vec::with_capacity(usize::from(columns)),
@@ -235,6 +237,7 @@ impl RowLayout {
         } else {
             '\u{200e}'
         });
+        self.shape_end = 3;
         self.entries.clear();
         self.order.clear();
         self.glyphs.clear();
@@ -257,6 +260,9 @@ impl RowLayout {
                 level: Level::ltr(),
             });
             self.text.push_str(text);
+            if !cell.text.is_empty() {
+                self.shape_end = self.text.len();
+            }
             self.order.push(index);
             assert!(u32::from(column) + u32::from(cell.width) <= u32::from(self.columns_limit));
             column += u16::from(cell.width);
@@ -316,7 +322,7 @@ impl RowLayout {
         assert!(cell_width_px > 0);
         assert!(self.text.starts_with(['\u{200e}', '\u{200f}']));
         assert!(self.text.len() <= self.bytes_limit as usize);
-        let plain = self.text.get(3..).unwrap_or("");
+        let plain = self.text.get(3..self.shape_end).unwrap_or("");
         if engine.simple_text_eligible(plain, attrs, size_px) {
             engine.shape(plain, attrs, size_px, &mut self.shaped);
             for glyph in &mut self.shaped.glyphs {
@@ -324,7 +330,12 @@ impl RowLayout {
                 glyph.0.end += 3;
             }
         } else {
-            engine.shape(&self.text, attrs, size_px, &mut self.shaped);
+            engine.shape(
+                self.text.get(..self.shape_end).unwrap_or(""),
+                attrs,
+                size_px,
+                &mut self.shaped,
+            );
         }
         self.glyphs.clear();
         for source in self.shaped.glyphs() {
@@ -366,7 +377,12 @@ impl RowLayout {
                 stretch,
             );
         }
-        self.glyphs.sort_unstable_by_key(|g| g.visual_column);
+        self.glyphs.sort_unstable_by(|a, b| {
+            a.visual_column
+                .cmp(&b.visual_column)
+                .then_with(|| b.glyph.cluster().start.cmp(&a.glyph.cluster().start))
+                .then_with(|| a.glyph.advance().total_cmp(&b.glyph.advance()))
+        });
     }
 }
 
