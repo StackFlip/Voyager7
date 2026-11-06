@@ -18,6 +18,9 @@ platform::entry!(run);
 fn run() -> u32 {
     let start = platform::fonts::ticks();
     let arguments = platform::arguments();
+    if arguments.iter().any(|a| a == "+show-config") {
+        return u32::from(settings::Settings::load(&arguments).is_err());
+    }
     if arguments.iter().any(|a| a == "--render-burst") {
         return u32::from(render::burst(&arguments).is_err());
     }
@@ -111,7 +114,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let (mut cols, mut rows) = (40, 12);
     let mut args = arguments.iter().skip(1);
     while let Some(flag) = args.next() {
-        if flag == "--no-bidi" {
+        if flag == "--no-bidi" || (flag.starts_with("--") && flag.contains('=')) {
             continue;
         }
         if flag == "--no-sprites" {

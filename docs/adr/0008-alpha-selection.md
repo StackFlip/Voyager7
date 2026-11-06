@@ -1,7 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-06
 ---
+
+Superseded by [ADR 0009](0009-config-superset-of-ghostty.md).
 
 # Alpha selection belongs to the visible snapshot
 

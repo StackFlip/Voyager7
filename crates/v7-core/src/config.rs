@@ -1,0 +1,118 @@
+//! Bounded, platform-independent Ghostty config syntax and include loading.
+extern crate alloc;
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+#[path = "ghostty_keys.rs"]
+mod inventory;
+pub use inventory::GHOSTTY_KEYS;
+/// Startup bounds: at most 128 files, 1 MiB each, 4096 entries/diagnostics.
+pub const FILE_BYTES_MAX: usize = 1024 * 1024;
+const ENTRIES_MAX: usize = 4096;
+const FILES_MAX: usize = 128;
+#[derive(Debug, Default)]
+pub struct Config {
+    pub entries: Vec<(String, String)>,
+    pub diagnostics: Vec<String>,
+    includes: Vec<(String, bool)>,
+}
+impl Config {
+    pub fn diagnostic(&mut self, message: String) {
+        if self.diagnostics.len() < ENTRIES_MAX && !self.diagnostics.contains(&message) {
+            self.diagnostics.push(message);
+        }
+    }
+    pub fn entry(&mut self, entry: &str, directory: &str) {
+        if self.entries.len() >= ENTRIES_MAX {
+            return;
+        }
+        let (key, value) = entry.split_once('=').unwrap_or((entry, "true"));
+        let key = key.trim();
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(value);
+        if key == "config-file" {
+            if value.is_empty() {
+                self.includes.clear();
+                return;
+            }
+            let (path, optional) = value
+                .strip_prefix('?')
+                .map_or((value, false), |p| (p, true));
+            if self.includes.len() < FILES_MAX {
+                self.includes.push((resolve(directory, path), optional));
+            }
+        } else {
+            self.entries.push((key.to_string(), value.to_string()));
+        }
+    }
+    pub fn file(&mut self, path: &str, bytes: &[u8]) {
+        if bytes.len() > FILE_BYTES_MAX {
+            self.diagnostic(format!("{path}: config exceeds 1 MiB"));
+            return;
+        }
+        let Ok(text) = core::str::from_utf8(bytes) else {
+            self.diagnostic(format!("{path}: invalid UTF-8"));
+            return;
+        };
+        let directory = path
+            .rfind(['/', '\\'])
+            .and_then(|i| path.get(..=i))
+            .unwrap_or("");
+        for line in text.lines().take(ENTRIES_MAX) {
+            let line = line.trim();
+            if !line.is_empty() && !line.starts_with('#') {
+                self.entry(line, directory);
+            }
+        }
+    }
+    /// Load deferred includes in insertion order, including newly discovered ones.
+    pub fn includes(&mut self, mut read: impl FnMut(&str) -> Result<Vec<u8>, u32>) {
+        let mut loaded = Vec::new();
+        for index in 0..FILES_MAX {
+            let Some((path, optional)) = self.includes.get(index).cloned() else {
+                break;
+            };
+            if loaded.contains(&path) {
+                self.diagnostic(format!("{path}: config-file cycle"));
+                continue;
+            }
+            loaded.push(path.clone());
+            match read(&path) {
+                Ok(bytes) => self.file(&path, &bytes),
+                Err(2 | 3) if optional => {}
+                Err(_) => self.diagnostic(format!("{path}: cannot read config-file")),
+            }
+        }
+    }
+    pub fn classify(&mut self, implemented: &[&str]) {
+        for index in 0..self.entries.len() {
+            let Some((key, _)) = self.entries.get(index) else {
+                break;
+            };
+            if implemented.contains(&key.as_str()) {
+                continue;
+            }
+            let known = GHOSTTY_KEYS.binary_search(&key.as_str()).is_ok();
+            self.diagnostic(format!(
+                "{key}: {}",
+                if known {
+                    "not supported yet"
+                } else {
+                    "unknown key"
+                }
+            ));
+        }
+    }
+}
+fn resolve(directory: &str, path: &str) -> String {
+    if path.starts_with(['/', '\\']) || path.as_bytes().get(1) == Some(&b':') {
+        path.to_string()
+    } else {
+        format!("{directory}{path}")
+    }
+}

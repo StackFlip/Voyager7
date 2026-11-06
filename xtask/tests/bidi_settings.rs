@@ -5,6 +5,15 @@ mod render {
     pub const IMPLICIT_BIDI: bool = true;
 }
 mod platform {
+    pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), u32> {
+        std::fs::write(path, bytes).map_err(|_| 1_u32)
+    }
+    pub fn debug(_: &str) {}
+    pub mod fonts {
+        pub fn environment(_: &str) -> String {
+            String::new()
+        }
+    }
     pub fn read_file(path: &str) -> Result<Vec<u8>, u32> {
         std::fs::read(path).map_err(|_| 1_u32)
     }
@@ -47,11 +56,34 @@ fn display_configuration_and_cli_precedence() -> Result<(), Box<dyn std::error::
         "bidi off",
     ] {
         std::fs::write(&path, text)?;
-        assert!(settings::Settings::load(&args).is_err());
+        assert!(settings::Settings::load(&args).is_ok());
     }
     std::fs::write(&path, "#".repeat(65537))?;
-    assert!(settings::Settings::load(&args).is_err());
+    assert!(settings::Settings::load(&args).is_ok());
     std::fs::remove_file(path)?;
     assert!(settings::Settings::load(&["--bidi-base".into()]).is_err());
+    Ok(())
+}
+
+#[test]
+fn equals_cli_reset_and_report() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::temp_dir().join(format!("v7-config-report-{}", std::process::id()));
+    let args = vec![
+        "voyager7".into(),
+        "--bidi=off".into(),
+        "--bidi=".into(),
+        "--font-family=A".into(),
+        "--font-family=B".into(),
+        "+show-config".into(),
+        path.to_str().ok_or("path")?.into(),
+    ];
+    assert!(
+        settings::Settings::load(&args)
+            .map_err(|()| "config")?
+            .implicit
+    );
+    let report = std::fs::read_to_string(&path)?;
+    assert_eq!(report.matches("not supported yet").count(), 1);
+    std::fs::remove_file(path)?;
     Ok(())
 }

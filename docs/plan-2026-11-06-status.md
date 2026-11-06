@@ -188,3 +188,15 @@ runs. Earlier runs passed all original 21 assertions on each guest. Some Win7
 runs also exceeded the 17 ms submission bound (18.530 and 19.531 ms); the final
 Win7 run passes it. These results do not establish a clean final desktop gate on
 Win10. No threshold was raised and no timing assertion removed.
+
+## Configuration superset migration (in progress)
+
+ADR 0009 records the owner-approved target and supersedes ADR 0008's defaults.
+The first implementation adds a generated inventory (219 pinned Ghostty keys
+and compatibility names), bounded portable syntax/include loading, Windows
+APPDATA defaults, nonfatal unknown/unsupported diagnostics and
+`+show-config PATH` input/diagnostic reports. Bidi supports `--key=value` and
+empty resets. Host tests cover deferred includes, optional missing includes,
+cycles, repeats, color hashes, unknown/unsupported diagnostics and CLI forms.
+Selection/mouse/clipboard runtime migration and new desktop assertions remain
+pending; the prior mouse outcome remains the runtime behavior until migrated.

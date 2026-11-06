@@ -436,3 +436,5 @@ pub fn logical_hit(
     cell.column = Column(*visual_to_logical.get(usize::from(cell.column.0))?);
     Some(cell)
 }
+
+pub mod config;
