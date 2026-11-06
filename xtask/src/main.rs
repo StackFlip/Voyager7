@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod desktop;
 mod fonts;
 mod render;
 mod sidecar;
@@ -55,6 +56,7 @@ fn dispatch() -> TaskResult {
         Some("sidecar") => sidecar::sidecar(),
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),
+        Some("vm-desktop") => desktop::vm_desktop(),
         Some("shaders") => shaders(),
         Some("vm-render") => fonts::vm_render(),
         _ => Err(
@@ -106,7 +108,14 @@ fn lint() -> TaskResult {
 }
 
 fn vm_command(domain: &str) -> Command {
-    let mut command = Command::new("python3");
+    // Whole-suite callers can hold the lock across calls and explicitly inherit it.
+    let mut command = if env::var_os("VOYAGER7_VM_LOCK_HELD").is_some() {
+        Command::new("python3")
+    } else {
+        let mut locked = Command::new("flock");
+        locked.args(["/home/sal/dev/Voyager7/build/vm.lock", "python3"]);
+        locked
+    };
     command
         .arg("scripts/win7vm.py")
         .env("WIN7VM_DOMAIN", domain);
