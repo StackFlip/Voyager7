@@ -35,6 +35,7 @@ fn joining_and_cluster_placement() {
     row.resolve(
         &logical_cells("ABC ببب XYZ"),
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context::default(),
     );
     row.shape(&mut engine, &attrs(), GRID.size_px, GRID.cell_width);
     let forms: Vec<_> = row
@@ -56,6 +57,7 @@ fn joining_and_cluster_placement() {
     row.resolve(
         &logical_cells(ARABIC),
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context::default(),
     );
     row.shape(&mut engine, &attrs(), GRID.size_px, GRID.cell_width);
     assert!(row.glyphs().iter().all(|g| g.glyph.glyph_id() != 0));
@@ -167,6 +169,7 @@ fn render(engine: &mut Engine, text: &str, before: bool, base: Base) -> Composit
                 cells
             },
             v7_text::bidi::Mode::Implicit(base),
+            v7_text::bidi::Context::default(),
         );
         row.shape(engine, &attrs(), GRID.size_px, GRID.cell_width);
         let logical = logical_cells(text);
@@ -255,6 +258,7 @@ fn lam_alef_group_preserves_offsets_columns_and_maps() {
         row.resolve(
             &cells,
             v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+            v7_text::bidi::Context::default(),
         );
         let maps = (
             row.logical_to_visual().to_vec(),
@@ -397,4 +401,71 @@ fn paragraph_candidates() {
         let provenance = fs::read_to_string(&path).unwrap().replace("After: UAX #9 at LTR base;", "After: ADR 0007 auto base per hard line, erased cells to 80 columns, page composited with margin rows; UAX #9 row levels;");
         fs::write(path, provenance).unwrap();
     }
+}
+
+#[test]
+fn wrap_context_changes_forms_without_cross_row_ligatures_or_maps() {
+    use v7_text::bidi::{Context, Mode};
+    let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
+    for (text, context) in [
+        (
+            "خل",
+            Context {
+                before: None,
+                after: Some("ا"),
+            },
+        ),
+        (
+            "ال",
+            Context {
+                before: Some("ل"),
+                after: None,
+            },
+        ),
+    ] {
+        let mut layout = RowLayout::new(2, 128, 64);
+        layout.resolve(
+            &logical_cells(text),
+            Mode::Implicit(Base::Rtl),
+            Context::default(),
+        );
+        layout.shape(&mut engine, &attrs(), 20.48, 12);
+        let isolated: Vec<_> = layout.glyphs().iter().map(|g| g.glyph.glyph_id()).collect();
+        let maps = layout.logical_to_visual().to_vec();
+        layout.resolve(&logical_cells(text), Mode::Implicit(Base::Rtl), context);
+        layout.shape(&mut engine, &attrs(), 20.48, 12);
+        assert_eq!(layout.logical_to_visual(), maps);
+        assert!(
+            layout
+                .glyphs()
+                .iter()
+                .all(|g| g.logical_column < 2 && g.glyph.glyph_id() != 0)
+        );
+        assert!(layout.glyphs().iter().any(|g| g.logical_column == 0));
+        assert!(layout.glyphs().iter().any(|g| g.logical_column == 1));
+        let joined: Vec<_> = layout.glyphs().iter().map(|g| g.glyph.glyph_id()).collect();
+        assert_ne!(isolated, joined, "{text}");
+    }
+}
+
+#[test]
+#[ignore = "split-word joining candidate pending owner review"]
+fn wrap_join_candidate() {
+    let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
+    let grid = Grid { columns: 2, ..GRID };
+    let (image, missing) = page::render(&mut engine, &attrs(), "خلال", grid);
+    assert_eq!(missing, 0);
+    write_candidate(
+        "bidi-wrap-join",
+        "خلال",
+        false,
+        &image,
+        v7_text::RasterHinting::Enabled,
+    );
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden-candidates/bidi-wrap-join.txt");
+    let provenance = fs::read_to_string(&path).unwrap()
+        .replace("image 960x", "image 24x")
+        .replace("After: UAX #9 at LTR base;", "After: ADR 0007 RTL base, two columns, soft wrap خل / ال, neighbouring edge graphemes with ZWJ preventing cross-row lam-alef ligation; page margins; UAX #9 row levels;");
+    fs::write(path, provenance).unwrap();
 }

@@ -133,6 +133,7 @@ fn row_layout_allocation_counts() {
             row.resolve(
                 &cells,
                 v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+                v7_text::bidi::Context::default(),
             );
             row.shape(&mut engine, &attrs, 20.48, 12);
         }
@@ -140,6 +141,7 @@ fn row_layout_allocation_counts() {
             row.resolve(
                 &cells,
                 v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+                v7_text::bidi::Context::default(),
             );
         });
         let shape = count(|| row.shape(&mut engine, &attrs, 20.48, 12));
@@ -209,6 +211,7 @@ fn simple_stream_and_corpus_measurements() {
             row.resolve(
                 &cells,
                 v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+                v7_text::bidi::Context::default(),
             );
             row.shape(&mut engine, &attrs, 20.48, 12);
         }),

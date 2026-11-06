@@ -295,7 +295,7 @@ fn report_value<'a>(report: &'a str, key: &str) -> Result<&'a str, Box<dyn std::
 fn compare_bidi(directory: &Path, name: &str) -> TaskResult {
     use v7_text::{
         Attrs, Family,
-        bidi::{Cell, RowLayout},
+        bidi::{Base, Cell, Context, Mode, RowLayout},
         compose::{Compositor, Grid},
     };
     let report = fs::read_to_string(directory.join(format!("{name}.bmp.txt")))?;
@@ -315,10 +315,7 @@ fn compare_bidi(directory: &Path, name: &str) -> TaskResult {
         .map(|text| Cell { text, width: 1 })
         .collect();
     let mut layout = RowLayout::new(80, 16384, 4096);
-    layout.resolve(
-        &cells,
-        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
-    );
+    layout.resolve(&cells, Mode::Implicit(Base::Ltr), Context::default());
     layout.shape(
         &mut engine,
         &Attrs::new().family(Family::Name("Cascadia Mono")),

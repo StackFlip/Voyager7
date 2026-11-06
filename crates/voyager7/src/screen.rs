@@ -110,3 +110,43 @@ impl Screen {
         Ok(())
     }
 }
+
+impl Screen {
+    pub fn context(&self, row: u16) -> v7_text::bidi::Context<'_> {
+        let linked = |left: u16, right: u16| {
+            !self.alternate
+                && self
+                    .row_flags
+                    .get(usize::from(left))
+                    .is_some_and(|f| f & 1 != 0)
+                && self
+                    .row_flags
+                    .get(usize::from(right))
+                    .is_some_and(|f| f & 2 != 0)
+        };
+        let edge = |row: u16, last: bool| {
+            let cells = self
+                .cells
+                .chunks_exact(usize::from(self.cols))
+                .nth(usize::from(row))?;
+            let cell = if last {
+                cells.iter().rev().find(|c| c.wide != 2 && c.wide != 3)
+            } else {
+                cells.first()
+            }?;
+            Some(cell.text.as_str())
+        };
+        v7_text::bidi::Context {
+            before: if row > 0 && linked(row - 1, row) {
+                edge(row - 1, true)
+            } else {
+                None
+            },
+            after: if row + 1 < self.rows && linked(row, row + 1) {
+                edge(row + 1, false)
+            } else {
+                None
+            },
+        }
+    }
+}

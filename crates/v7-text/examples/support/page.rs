@@ -16,10 +16,15 @@ pub fn render(
         let base = paragraph_base([classify(line)].into_iter(), false, BaseSetting::Auto);
         let cells: Vec<_> = line.graphemes(true).collect();
         if cells.is_empty() {
-            rows.push((Vec::new(), base));
+            rows.push((Vec::new(), base, false, false));
         }
-        for chunk in cells.chunks(columns) {
-            rows.push((chunk.to_vec(), base));
+        for (index, chunk) in cells.chunks(columns).enumerate() {
+            rows.push((
+                chunk.to_vec(),
+                base,
+                index > 0,
+                (index + 1) * columns < cells.len(),
+            ));
         }
     }
     assert!(!rows.is_empty());
@@ -37,13 +42,28 @@ pub fn render(
     image.render(engine, &blank, grid);
     let mut layout = RowLayout::new(grid.columns, 16384, 4096);
     let mut missing = 0;
-    for (index, (row, base)) in rows.iter().enumerate() {
+    for (index, (row, base, before, after)) in rows.iter().enumerate() {
         let mut cells: Vec<_> = row
             .iter()
             .map(|text| LogicalCell { text, width: 1 })
             .collect();
         cells.resize(columns, LogicalCell { text: "", width: 1 });
-        layout.resolve(&cells, Mode::Implicit(*base));
+        layout.resolve(
+            &cells,
+            Mode::Implicit(*base),
+            v7_text::bidi::Context {
+                before: if *before {
+                    rows.get(index - 1).and_then(|r| r.0.last()).copied()
+                } else {
+                    None
+                },
+                after: if *after {
+                    rows.get(index + 1).and_then(|r| r.0.first()).copied()
+                } else {
+                    None
+                },
+            },
+        );
         layout.shape(engine, attrs, grid.size_px, grid.cell_width);
         for anchored in layout.glyphs() {
             missing += usize::from(anchored.glyph.glyph_id() == 0);

@@ -100,6 +100,13 @@ pub enum Mode {
     Implicit(Base),
 }
 
+/// One edge grapheme from each soft-wrap-linked neighbour, used only for shaping.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Context<'a> {
+    pub before: Option<&'a str>,
+    pub after: Option<&'a str>,
+}
+
 /// One extended grapheme cluster (or erased cell), occupying one or two columns.
 #[derive(Clone, Copy, Debug)]
 pub struct Cell<'a> {
@@ -134,6 +141,10 @@ struct Entry {
 pub struct RowLayout {
     text: String,
     shape_end: usize,
+    row_start: usize,
+    row_end: usize,
+    context_before: Option<char>,
+    context_after: Option<char>,
     entries: Vec<Entry>,
     order: Vec<usize>,
     logical_to_visual: Vec<u16>,
@@ -160,6 +171,10 @@ impl RowLayout {
         Self {
             text: String::with_capacity(bytes as usize),
             shape_end: 3,
+            row_start: 3,
+            row_end: 3,
+            context_before: None,
+            context_after: None,
             entries: Vec::with_capacity(usize::from(columns)),
             order: Vec::with_capacity(usize::from(columns)),
             logical_to_visual: Vec::with_capacity(usize::from(columns)),
@@ -201,7 +216,7 @@ impl RowLayout {
     /// This invalidates prior shaped output. Input contains no paragraph breaks.
     /// # Panics
     /// Panics on cap violations, widths other than 1/2, or paragraph separators.
-    pub fn resolve(&mut self, cells: &[Cell<'_>], mode: Mode) {
+    pub fn resolve(&mut self, cells: &[Cell<'_>], mode: Mode, context: Context<'_>) {
         let base = match mode {
             Mode::Implicit(base) => base,
             Mode::Explicit => Base::Ltr,
@@ -227,6 +242,7 @@ impl RowLayout {
             reorder(&self.entries, &mut self.order);
         }
         self.write_maps();
+        self.prepare_context(context);
     }
 
     fn prepare(&mut self, cells: &[Cell<'_>], base: Base) {
@@ -272,6 +288,53 @@ impl RowLayout {
         self.visual_to_logical.resize(usize::from(column), 0);
         self.directions
             .resize(usize::from(column), Direction::LeftToRight);
+    }
+
+    fn prepare_context(&mut self, context: Context<'_>) {
+        let before = context.before.unwrap_or("");
+        let after = context.after.unwrap_or("");
+        for text in [before, after] {
+            assert!(text.len() <= 256);
+            assert!(text.graphemes(true).take(2).count() <= 1);
+            assert!(
+                !text
+                    .chars()
+                    .any(|c| matches!(bidi_class(c), BidiClass::B | BidiClass::S))
+            );
+        }
+        self.context_before = before.chars().next();
+        self.context_after = after.chars().next();
+        // ZWJ retains joining but prevents a lam-alef ligature spanning two rows.
+        let before_ligature = before.starts_with('ل')
+            && self
+                .text
+                .get(3..)
+                .is_some_and(|t| t.starts_with(['ا', 'أ', 'إ', 'آ']));
+        let after_ligature = self
+            .text
+            .get(..self.shape_end)
+            .is_some_and(|t| t.ends_with('ل'))
+            && after.starts_with(['ا', 'أ', 'إ', 'آ']);
+        let prefix = before.len() + usize::from(before_ligature) * 3;
+        assert!(
+            self.shape_end + prefix + after.len() + usize::from(after_ligature) * 3
+                <= self.bytes_limit as usize
+        );
+        self.text.truncate(self.shape_end);
+        self.text.insert_str(3, before);
+        if before_ligature {
+            self.text.insert(3 + before.len(), '\u{200d}');
+        }
+        self.row_start = 3 + prefix;
+        self.row_end = self.text.len();
+        for entry in &mut self.entries {
+            entry.byte += prefix;
+        }
+        if after_ligature {
+            self.text.push('\u{200d}');
+        }
+        self.text.push_str(after);
+        self.shape_end = self.text.len();
     }
 
     fn write_maps(&mut self) {
@@ -337,10 +400,13 @@ impl RowLayout {
                 &mut self.shaped,
             );
         }
+        self.shaped
+            .glyphs
+            .retain(|g| g.0.start >= self.row_start && g.0.start < self.row_end);
         self.glyphs.clear();
         for source in self.shaped.glyphs() {
             let cluster = source.cluster();
-            if cluster.start < 3 {
+            if (cluster.start as usize) < self.row_start {
                 continue;
             }
             let Some(entry) = self
@@ -467,8 +533,14 @@ impl RowLayout {
             .iter()
             .rev()
             .find(|e| e.byte < start)
-            .and_then(base);
-        let next = self.entries.iter().find(|e| e.byte >= end).and_then(base);
+            .and_then(base)
+            .or(self.context_before);
+        let next = self
+            .entries
+            .iter()
+            .find(|e| e.byte >= end && e.byte < self.row_end)
+            .and_then(base)
+            .or(self.context_after);
         let joins = |a: Option<char>, b: Option<char>| matches!((a, b), (Some(a), Some(b)) if joining::joins_forward(a) && joining::joins_backward(b));
         let kashida = kashida && free >= 1.0;
         match (joins(previous, first), joins(last, next)) {

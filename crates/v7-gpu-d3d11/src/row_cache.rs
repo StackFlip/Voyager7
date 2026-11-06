@@ -165,7 +165,7 @@ impl Layout {
         assert!((1..=64).contains(&rows));
         Self {
             entries: rows.saturating_mul(2).min(64),
-            key_bytes: u32::from(columns) * 288 + 1,
+            key_bytes: u32::from(columns) * 288 + 518,
             row_instances: u32::from(columns) * 32,
             columns,
         }
@@ -201,8 +201,8 @@ mod layout_tests {
 
     #[test]
     fn cache_footprint_is_bounded_by_actual_grid() {
-        let small = super::RowCache::new(48, 23041, 2560, 80);
-        assert_eq!(small.storage_bytes(), 7_016_112);
+        let small = super::RowCache::new(48, 23558, 2560, 80);
+        assert_eq!(small.storage_bytes(), 7_040_928);
         let large = super::RowCache::new(64, 69121, 7680, 240);
         assert_eq!(large.storage_bytes(), 28_053_056);
     }
@@ -211,7 +211,7 @@ mod layout_tests {
         let small = Layout::for_grid(80, 24);
         assert_eq!(small.entries, 48);
         assert_eq!(small.row_instances, 2560);
-        assert_eq!(small.key_bytes, 23041);
+        assert_eq!(small.key_bytes, 23558);
         let large = Layout::for_grid(240, 64);
         assert_eq!(large.entries, 64);
         assert_eq!(large.row_instances, 7680);

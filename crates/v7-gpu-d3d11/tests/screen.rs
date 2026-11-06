@@ -77,3 +77,17 @@ fn row_cache_key_changes_with_text_style_and_width() -> Result<(), Box<dyn std::
     assert_ne!(original, changed);
     Ok(())
 }
+
+#[test]
+fn joining_context_follows_only_soft_wraps() -> Result<(), Box<dyn std::error::Error>> {
+    let mut terminal = v7_vt::Terminal::new(2, 4)?;
+    terminal.write("خلال\r\nس".as_bytes());
+    let mut state = v7_vt::render::RenderState::new()?;
+    state.update(&mut terminal)?;
+    let screen = screen::Screen::capture(&mut state).map_err(|()| "capture")?;
+    assert_eq!(screen.context(0).after, Some("ا"));
+    assert_eq!(screen.context(1).before, Some("ل"));
+    assert_eq!(screen.context(1).after, None);
+    assert_eq!(screen.context(2).before, None);
+    Ok(())
+}

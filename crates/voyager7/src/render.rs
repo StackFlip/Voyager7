@@ -593,6 +593,13 @@ impl Frame {
             }
             self.instances.clear();
             screen.row_key(row, &mut scratch.key)?;
+            for text in [screen.context(row).before, screen.context(row).after] {
+                let text = text.unwrap_or("");
+                scratch
+                    .key
+                    .extend_from_slice(&u16::try_from(text.len()).map_err(|_| ())?.to_le_bytes());
+                scratch.key.extend_from_slice(text.as_bytes());
+            }
             scratch.key.push(u8::from(
                 *self.bases.get(usize::from(row)).ok_or(())? == Base::Rtl,
             ));
@@ -647,6 +654,22 @@ impl Frame {
                     classes.rtl |= value.rtl;
                 }
             }
+        }
+        for row in 0..screen.rows {
+            let context = screen.context(row);
+            let neighbour_dirty = (context.before.is_some()
+                && screen
+                    .dirty
+                    .get(usize::from(row.saturating_sub(1)))
+                    .copied()
+                    .unwrap_or(false))
+                || (context.after.is_some()
+                    && screen
+                        .dirty
+                        .get(usize::from(row + 1))
+                        .copied()
+                        .unwrap_or(false));
+            *dirty.get_mut(usize::from(row)).ok_or(())? |= neighbour_dirty;
         }
         let mut start = 0;
         while start < usize::from(screen.rows) {
@@ -817,6 +840,7 @@ impl Frame {
             } else {
                 v7_text::bidi::Mode::Explicit
             },
+            screen.context(row),
         );
         let map = self.maps.get_mut(usize::from(row)).ok_or(())?;
         for (logical, target) in map.iter_mut().enumerate() {

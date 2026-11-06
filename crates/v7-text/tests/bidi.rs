@@ -15,6 +15,7 @@ fn cursor_combining_and_selection() {
     row.resolve(
         &input,
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context::default(),
     );
     assert_eq!(row.logical_to_visual(), &[0, 1, 2, 5, 4, 3, 6, 7]);
     assert_eq!(row.visual_to_logical()[5], 3);
@@ -39,6 +40,7 @@ fn borders_and_suffix_keep_columns() {
         row.resolve(
             &input,
             v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+            v7_text::bidi::Context::default(),
         );
         for (i, cell) in input.iter().enumerate() {
             if cell.text == "│" || cell.text == "." {
@@ -56,6 +58,7 @@ fn wide_cell_is_an_indivisible_unit() {
     row.resolve(
         &input,
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context::default(),
     );
     assert_eq!(row.logical_to_visual(), &[0, 5, 4, 2, 3, 1, 6]);
 }
@@ -95,7 +98,11 @@ fn maps_are_inverse_permutations() {
                     input.push(alphabet[code % 6]);
                     code /= 6;
                 }
-                row.resolve(&input, v7_text::bidi::Mode::Implicit(base));
+                row.resolve(
+                    &input,
+                    v7_text::bidi::Mode::Implicit(base),
+                    v7_text::bidi::Context::default(),
+                );
                 let columns: usize = input.iter().map(|c| usize::from(c.width)).sum();
                 assert_eq!(row.logical_to_visual().len(), columns);
                 for (logical, &visual) in row.logical_to_visual().iter().enumerate() {
@@ -123,7 +130,11 @@ fn maps_are_inverse_permutations() {
 #[test]
 fn explicit_mode_is_identity() {
     let mut row = RowLayout::new(16, 128, 64);
-    row.resolve(&cells("مرحبا"), v7_text::bidi::Mode::Explicit);
+    row.resolve(
+        &cells("مرحبا"),
+        v7_text::bidi::Mode::Explicit,
+        v7_text::bidi::Context::default(),
+    );
     assert!(!row.used_bidi());
     assert_eq!(row.logical_to_visual(), &[0, 1, 2, 3, 4]);
 }
@@ -138,6 +149,7 @@ fn column_cap_is_asserted_before_growth() {
             width: 2,
         }],
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context::default(),
     );
 }
 
@@ -148,6 +160,7 @@ fn byte_cap_is_asserted_before_growth() {
     row.resolve(
         &cells("ب"),
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context::default(),
     );
 }
 
@@ -161,6 +174,7 @@ fn cells_must_be_single_graphemes() {
             width: 1,
         }],
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context::default(),
     );
 }
 
@@ -172,11 +186,13 @@ fn trailing_empty_cells_reset_to_ltr() {
     row.resolve(
         &input,
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context::default(),
     );
     assert_eq!(row.logical_to_visual(), &[1, 0, 2, 3, 4]);
     row.resolve(
         &cells("abc"),
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context::default(),
     );
     assert!(!row.used_bidi());
     assert_eq!(row.logical_to_visual(), &[0, 1, 2]);
@@ -195,6 +211,7 @@ fn trailing_empty_cells_reset_to_rtl() {
     row.resolve(
         &input,
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Rtl),
+        v7_text::bidi::Context::default(),
     );
     assert_eq!(row.logical_to_visual(), &[4, 3, 2, 1, 0]);
 }
@@ -206,6 +223,7 @@ fn borders_are_strong_l_and_keep_columns_at_ltr_base() {
     row.resolve(
         &input,
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context::default(),
     );
     for (i, cell) in input.iter().enumerate() {
         if cell.text == "│" || cell.text == "1" {
