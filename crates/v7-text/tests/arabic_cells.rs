@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 use std::{fmt::Write, fs, path::PathBuf};
 use unicode_segmentation::UnicodeSegmentation;
-use v7_text::bidi::{Cell as LogicalCell, RowLayout};
+use v7_text::bidi::{Base, Cell as LogicalCell, RowLayout};
 use v7_text::compose::{Cell, Compositor, Content, Grid};
 use v7_text::{Attrs, Engine, Family, GlyphRun, Limits};
 
@@ -45,10 +45,10 @@ fn joining_and_cluster_placement() {
         .collect();
     assert_eq!(forms.len(), 3);
     assert!(forms.windows(2).all(|p| p[0] != p[1]));
-    let image = render(&mut engine, "ABC ببب XYZ", false);
+    let image = render(&mut engine, "ABC ببب XYZ", false, Base::Ltr);
     for boundary in [60_usize, 72] {
         assert!(
-            (0..32)
+            (32..64)
                 .any(|y| (boundary - 1..=boundary).all(|x| image.rgba()[(y * 960 + x) * 4] > 100)),
             "broken join at {boundary}"
         );
@@ -79,10 +79,10 @@ fn owner_line_candidates() {
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
     let hinting = v7_text::RasterHinting::Enabled;
     engine.set_raster_hinting(hinting);
-    let image = render(&mut engine, ARABIC, false);
+    let image = render(&mut engine, ARABIC, false, Base::Ltr);
     write_candidate("bidi-arabic", ARABIC, false, &image, hinting);
     let border = "│ علا مرحبا │";
-    let image = render(&mut engine, border, false);
+    let image = render(&mut engine, border, false, Base::Ltr);
     write_candidate("bidi-ligature-border", border, false, &image, hinting);
 }
 
@@ -102,7 +102,7 @@ fn approved_bidi_goldens() {
         ("bidi-ligature-border", "│ علا مرحبا │"),
         ("bidi-arabic", ARABIC),
     ] {
-        let image = render(&mut engine, text, false);
+        let image = render(&mut engine, text, false, Base::Ltr);
         if !golden_matches(&root.join(format!("{name}.png")), &image) {
             differing.push(name);
         }
@@ -120,14 +120,26 @@ fn golden_matches(path: &std::path::Path, image: &Compositor) -> bool {
         .unwrap();
     let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut bytes).unwrap();
+    let actual = if image.height() == 96 && info.height == 32 {
+        let margin = usize::from(image.width()) * 32 * 4;
+        for pixels in [&image.rgba()[..margin], &image.rgba()[margin * 2..]] {
+            assert!(
+                pixels.chunks_exact(4).all(|p| p == [20, 24, 30, 255]),
+                "unexpected ink in margin"
+            );
+        }
+        &image.rgba()[margin..margin * 2]
+    } else {
+        image.rgba()
+    };
     info.width == u32::from(image.width())
-        && info.height == u32::from(image.height())
+        && usize::try_from(info.height).unwrap() * usize::from(image.width()) * 4 == actual.len()
         && info.color_type == png::ColorType::Rgba
-        && &bytes[..info.buffer_size()] == image.rgba()
+        && &bytes[..info.buffer_size()] == actual
 }
 
-fn render(engine: &mut Engine, text: &str, before: bool) -> Compositor {
-    let height = if before { 64 } else { 32 };
+fn render(engine: &mut Engine, text: &str, before: bool, base: Base) -> Compositor {
+    let height = if before { 64 } else { 96 };
     let mut image = Compositor::new(960, height);
     let mut cells = vec![
         Cell {
@@ -135,11 +147,11 @@ fn render(engine: &mut Engine, text: &str, before: bool) -> Compositor {
             fg: FG,
             bg: [20, 24, 30, 255]
         };
-        if before { 160 } else { 80 }
+        if before { 160 } else { 240 }
     ];
     for (column, cluster) in text.graphemes(true).enumerate() {
         if cluster == "│" {
-            cells[column].content = Content::Sprite('│');
+            cells[column + if before { 0 } else { 80 }].content = Content::Sprite('│');
         }
     }
     image.render(engine, &cells, GRID);
@@ -149,20 +161,27 @@ fn render(engine: &mut Engine, text: &str, before: bool) -> Compositor {
     } else {
         let mut row = RowLayout::new(80, 1024, 256);
         row.resolve(
-            &logical_cells(text),
-            v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+            &{
+                let mut cells = logical_cells(text);
+                cells.resize(80, LogicalCell { text: "", width: 1 });
+                cells
+            },
+            v7_text::bidi::Mode::Implicit(base),
         );
         row.shape(engine, &attrs(), GRID.size_px, GRID.cell_width);
         let logical = logical_cells(text);
         for anchored in row.glyphs() {
-            if logical[usize::from(anchored.logical_column)].text == "│" {
+            if logical
+                .get(usize::from(anchored.logical_column))
+                .is_none_or(|cell| cell.text == "│")
+            {
                 continue;
             }
             assert_ne!(anchored.glyph.glyph_id(), 0);
             image.overlay_glyph(
                 engine,
                 &anchored.glyph,
-                (i32::from(anchored.visual_column) * 12, 0),
+                (i32::from(anchored.visual_column) * 12, 32),
                 GRID,
                 FG,
             );
@@ -286,10 +305,10 @@ fn lam_alef_group_preserves_offsets_columns_and_maps() {
             }
         }
         if text.contains("علا") {
-            let image = render(&mut engine, text, false);
+            let image = render(&mut engine, text, false, Base::Ltr);
             let boundary = usize::from(maps.0[lam]) * 12 + 12;
             assert!(
-                (0..32)
+                (32..64)
                     .any(|y| (boundary - 1..=boundary)
                         .all(|x| image.rgba()[(y * 960 + x) * 4] > 100)),
                 "ain must join lam"

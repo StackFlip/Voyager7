@@ -63,15 +63,15 @@ pub struct Compositor {
     bitmap: Bitmap,
 }
 impl Compositor {
-    /// Allocate an image of at most 4096x4096 pixels (64 MiB), plus 320 KiB scratch.
+    /// Allocate an image of at most 4096x8192 pixels (128 MiB), plus 320 KiB scratch.
     /// # Panics
-    /// Panics for zero dimensions or dimensions above 4096.
+    /// Panics for zero dimensions or width above 4096 or height above 8192.
     #[must_use]
     pub fn new(width: u16, height: u16) -> Self {
         assert!(width > 0);
         assert!(height > 0);
         assert!(width <= 4096);
-        assert!(height <= 4096);
+        assert!(height <= 8192);
         Self {
             width,
             height,
