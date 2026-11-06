@@ -55,7 +55,7 @@ pub fn render(
         warp,
     )
     .map_err(|code| platform::debug(&format!("D3D create {code:08x}\n")))?;
-    renderer.sync_interval = u32::from(platform::desktop::composition_enabled());
+    renderer.sync_interval = 0;
     let mut frame = Frame::new(width, height, session.bidi, &screen);
     frame.base_setting = session.bidi_base;
     frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
@@ -214,7 +214,7 @@ fn window_loop(
         }
         events.merge(window.events());
         if events.composition() {
-            scene.renderer.sync_interval = u32::from(platform::desktop::composition_enabled());
+            scene.renderer.sync_interval = 0;
         }
         if diagnostic.is_some() && events.surface() {
             terminal.write(b"diagnostic Surface change\r\n");

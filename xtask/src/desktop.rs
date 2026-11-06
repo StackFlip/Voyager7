@@ -18,6 +18,7 @@ pub fn vm_desktop() -> TaskResult {
             "xtask/src/desktop_probe.c",
             "-lkernel32",
             "-luser32",
+            "-lgdi32",
             "-o",
             "build/vm-desktop/probe.exe",
         ]))?;

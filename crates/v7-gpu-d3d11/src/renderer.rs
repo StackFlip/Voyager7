@@ -78,6 +78,7 @@ impl Renderer {
             warp,
         };
         r.create_device(window, warp)?;
+        r.limit_frame_latency()?;
         r.create_target()?;
         r.create_pipeline()?;
         Ok(r)
@@ -166,6 +167,19 @@ impl Renderer {
             }
         }
         Err(error)
+    }
+    fn limit_frame_latency(&self) -> Result<(), i32> {
+        let iid = GUID::from_u128(0x77db970f_6276_48ba_ba28_070143b4392c);
+        let mut dxgi = Com::default();
+        // SAFETY: QueryInterface returns an owned IDXGIDevice1; slot 12 sets its queue cap.
+        unsafe {
+            let result =
+                com!(self.device.0,0,fn(*const GUID,*mut Raw)->i32;&raw const iid,&raw mut dxgi.0);
+            if result >= 0 {
+                check(com!(dxgi.0,12,fn(u32)->i32;1))?;
+            }
+        }
+        Ok(())
     }
     fn texture(&self, desc: &Texture, data: Option<&Data>) -> Result<Com, i32> {
         let mut out = Com::default();

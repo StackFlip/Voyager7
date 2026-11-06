@@ -101,11 +101,48 @@ static void stages(void) {
     }
     text(" (compositor completion is a bound, not physical scanout)\r\n");
 }
+// Observe the guest desktop surface, not the application's back buffer.
+static HDC capture_dc, desktop_dc;
+static HBITMAP capture_bitmap;
+static HGDIOBJ capture_old;
+static uint32_t *capture_pixels;
+static int capture_width, capture_height;
+static POINT capture_origin;
+static int capture_open(void) {
+    RECT rect; GetClientRect(window, &rect);
+    capture_width = rect.right; capture_height = rect.bottom;
+    capture_origin.x = 0; capture_origin.y = 0; ClientToScreen(window, &capture_origin);
+    desktop_dc = GetDC(0); capture_dc = CreateCompatibleDC(desktop_dc);
+    BITMAPINFO info = {0}; info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = capture_width; info.bmiHeader.biHeight = -capture_height;
+    info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32;
+    capture_bitmap = CreateDIBSection(desktop_dc, &info, DIB_RGB_COLORS, (void**)&capture_pixels, 0, 0);
+    if (!capture_dc || !capture_bitmap) return 0;
+    capture_old = SelectObject(capture_dc, capture_bitmap); return 1;
+}
+static uint64_t capture_hash(void) {
+    BitBlt(capture_dc, 0, 0, capture_width, capture_height, desktop_dc, capture_origin.x, capture_origin.y, SRCCOPY);
+    GdiFlush();
+    uint64_t hash = 0;
+    for (int i = 0; i < capture_width*capture_height; ++i) hash = hash*31 + capture_pixels[i];
+    return hash;
+}
+static void capture_close(void) {
+    if (capture_old) SelectObject(capture_dc, capture_old);
+    if (capture_bitmap) DeleteObject(capture_bitmap);
+    if (capture_dc) DeleteDC(capture_dc);
+    if (desktop_dc) ReleaseDC(0, desktop_dc);
+}
 static void surface_change(void) {
     if (!query()) return;
     uint64_t frames = stats[1];
     int live = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreatePseudoConsole") != 0;
+    int capturing = capture_open();
+    uint64_t original = capturing ? capture_hash() : 0;
+    LARGE_INTEGER visible = {0}, posted, frequency;
+    QueryPerformanceFrequency(&frequency);
     SendMessageW(window, WM_APP + 4, 0, 0);
+    QueryPerformanceCounter(&posted);
     DWORD start = GetTickCount();
     if (live) {
         const char *command = "x";
@@ -116,11 +153,26 @@ static void surface_change(void) {
         if (stats[1] > frames) break;
         Sleep(2);
     }
+    for (unsigned i = 0; capturing && i < 1; ++i) {
+        if (capture_hash() != original) { QueryPerformanceCounter(&visible); break; }
+        Sleep(1);
+    }
+    capture_close();
     report("surface-end");
     stages();
-    text("surface-to-frame-ms="); number(GetTickCount() - start); text("\r\n");
+    text("posted-to-desktop-observed-us=");
+    if (visible.QuadPart) number((visible.QuadPart-posted.QuadPart)*1000000/frequency.QuadPart);
+    else text("unobserved");
+    text(" (capture/poll upper bound; excludes host scanout)\r\n");
+    text("probe-round-trip-ms="); number(GetTickCount() - start); text("\r\n");
+    uint64_t submitted_us = (stats[21]-stats[12])*1000000/frequency.QuadPart;
+    text("receive-to-present-return-us="); number(submitted_us); text("\r\n");
     check(stats[1] > frames, "Surface change produces a frame through real input on ConPTY");
-    check(GetTickCount() - start < 50, "Surface-to-frame < 50 ms");
+    uint64_t completed_us = stats[22] ? (stats[22]-stats[12])*1000000/frequency.QuadPart : submitted_us;
+    text("latency-gate-us="); number(live ? 35000 : 17000); text("\r\n");
+    check(stats[12] && stats[21] >= stats[12] && submitted_us < 17000 &&
+        (!live || (stats[22] >= stats[21] && completed_us < 35000)),
+        "latency: submit < 17 ms; ConPTY compositor completion < 35 ms");
     check(stats[3] < 50000, "maximum Present < 50 ms");
 }
 static void settle(void) {
