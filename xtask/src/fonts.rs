@@ -104,11 +104,11 @@ fn check_budget(directory: &Path) -> TaskResult {
 }
 
 fn noto_candidates(domain: &str, directory: &Path) -> TaskResult {
-    let input = "\u{1b}[?25lZWJ: 👨‍👩‍👧‍👦\r\nFlags: 🇱🇧 🇯🇵 🇺🇸\r\nTones: 👍🏻 👍🏽 👍🏿\r\nKeys: 1️⃣ 2️⃣ #️⃣\r\nText / emoji: ♥︎ ♥️ ⚡︎ ⚡️ ☺ ☺️\r\nمرحبا 😀 بالعالم\r\n";
+    let input = "\u{1b}[?25lZWJ: 👨‍👩‍👧‍👦\r\nFlags: 🇱🇧 🇯🇵 🇺🇸 🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}\r\nTones: 👍🏻 👍🏽 👍🏿\r\nKeys: 1️⃣ 2️⃣ #️⃣\r\nText / emoji: ♥︎ ♥️ ⚡︎ ⚡️ ☺ ☺️\r\nمرحبا 😀 بالعالم\r\n";
     let path = directory.join("noto-candidate.vt");
     fs::write(&path, input)?;
     run(vm_command(domain).args(["push", path.to_str().ok_or("path")?, r"C:\v7\w16\noto.vt"]))?;
-    run(vm_command(domain).args(["exec", r"C:\v7\w16\voyager7.exe --replay C:\v7\w16\noto.vt --render C:\v7\w16\noto.bmp --warp --cols 80 --rows 24", "--timeout", "60"]))?;
+    run(vm_command(domain).args(["exec", r"C:\v7\w16\voyager7.exe --replay C:\v7\w16\noto.vt --render C:\v7\w16\noto.bmp --warp --cols 80 --rows 24 --diag-file C:\v7\w16\noto-diag", "--timeout", "60"]))?;
     for extension in ["bmp", "bmp.txt"] {
         run(vm_command(domain).args([
             "pull",
@@ -118,6 +118,20 @@ fn noto_candidates(domain: &str, directory: &Path) -> TaskResult {
                 .to_str()
                 .ok_or("path")?,
         ]))?;
+    }
+    run(vm_command(domain).args([
+        "pull",
+        r"C:\v7\w16\noto-diag.sequence.txt",
+        directory
+            .join("noto-sequences.txt")
+            .to_str()
+            .ok_or("path")?,
+    ]))?;
+    let sequences = fs::read_to_string(directory.join("noto-sequences.txt"))?;
+    if !sequences.contains("Lebanon selected=Noto Color Emoji")
+        || !sequences.contains("England selected=Noto Color Emoji")
+    {
+        return Err(format!("flag sequence fallback: {sequences}").into());
     }
     let report = fs::read_to_string(directory.join("noto-candidate.bmp.txt"))?;
     if !report.contains("missing-clusters=0") || report.contains("color-glyphs=0") {

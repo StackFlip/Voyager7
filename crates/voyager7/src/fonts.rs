@@ -1,5 +1,6 @@
 use crate::{platform, screen::Screen};
 use alloc::{format, string::String, vec::Vec};
+use core::fmt::Write;
 use v7_text::{
     Engine, Limits,
     discovery::{FACE_CAP, Index, candidates, inspect, supports},
@@ -40,7 +41,10 @@ fn configure_inner(screen: &Screen, path: &str) -> Result<Engine, ()> {
     platform::debug(&format!("primary-family={family} font-path={path}\n"));
     let mut engine = Engine::from_shared(primary.clone(), Limits::default()).map_err(|_| ())?;
     engine.set_monospace_family(&family);
-    let mut discovery = None;
+    let mut discovery = emoji_catalog(screen);
+    let strict = discovery
+        .as_ref()
+        .is_some_and(|d| has_color_sidecar(&d.index));
     let mut loaded = Vec::<String>::new();
     loaded.push(path.into());
     let mut resolved = Vec::<String>::new();
@@ -51,7 +55,7 @@ fn configure_inner(screen: &Screen, path: &str) -> Result<Engine, ()> {
             continue;
         }
         resolved.push(cluster.clone());
-        if supports(primary.as_ref().as_ref(), 0, cluster) {
+        if covered(primary.as_ref().as_ref(), 0, cluster, strict) {
             if v7_text::discovery::emoji_symbol(cluster) {
                 engine
                     .set_cluster_family(cluster, &family)
@@ -74,7 +78,7 @@ fn configure_inner(screen: &Screen, path: &str) -> Result<Engine, ()> {
                 mappings.push((face.path.clone(), data.clone()));
                 data
             };
-            if !supports(data.as_ref().as_ref(), face.index, cluster) {
+            if !covered(data.as_ref().as_ref(), face.index, cluster, strict) {
                 continue;
             }
             if !loaded.contains(&face.path) {
@@ -171,6 +175,7 @@ fn emoji_probe(screen: &Screen) {
         return;
     };
     let index = discover().index;
+    sequence_probe(path, &index);
     let Some(face) = index
         .faces
         .iter()
@@ -238,4 +243,65 @@ fn bind_unresolved(screen: &Screen, engine: &mut Engine, family: &str) -> Result
         }
     }
     Ok(())
+}
+
+fn emoji_catalog(screen: &Screen) -> Option<Discovery> {
+    screen
+        .cells
+        .iter()
+        .any(|c| v7_text::discovery::emoji_presentation(&c.text))
+        .then(discover)
+}
+fn covered(data: &[u8], index: u32, cluster: &str, strict: bool) -> bool {
+    if strict && v7_text::discovery::emoji_presentation(cluster) {
+        v7_text::discovery::supports_emoji(data, index, cluster)
+    } else {
+        supports(data, index, cluster)
+    }
+}
+
+fn sequence_probe(path: &str, index: &Index) {
+    let mut report = String::new();
+    for (label, cluster) in [
+        ("Lebanon", "🇱🇧"),
+        (
+            "England",
+            "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+        ),
+    ] {
+        for i in candidates(index, cluster, "Cascadia Mono", &[]) {
+            let Some(face) = index.faces.get(i) else {
+                continue;
+            };
+            let Ok(data) = platform::fonts::map(&face.path) else {
+                continue;
+            };
+            let start = platform::fonts::ticks();
+            let covers =
+                v7_text::discovery::supports_emoji(data.as_ref().as_ref(), face.index, cluster);
+            let cost = platform::fonts::elapsed_us(start);
+            let _ = writeln!(
+                report,
+                "{label} face={} one-glyph={covers} shape-us={cost}",
+                face.family
+            );
+            if covers {
+                let _ = writeln!(report, "{label} selected={}", face.family);
+                break;
+            }
+        }
+    }
+    let _ = platform::write_file(&format!("{path}.sequence.txt"), report.as_bytes());
+}
+
+fn has_color_sidecar(index: &Index) -> bool {
+    index
+        .faces
+        .iter()
+        .any(|f| f.sidecar && f.family == "Noto Color Emoji")
+}
+
+/// Same coverage rule for CLI inspection and live fallback, including absent sidecars.
+pub fn covers(index: &Index, data: &[u8], face: u32, cluster: &str) -> bool {
+    covered(data, face, cluster, has_color_sidecar(index))
 }

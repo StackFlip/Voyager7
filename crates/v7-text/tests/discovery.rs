@@ -215,30 +215,13 @@ fn real_noto_sidecars_shape_sequences_and_rasterize_color() {
     for cluster in ["🇱🇧", "👍🏽", "👨‍👩‍👧‍👦"] {
         assert_eq!(candidates(&index, cluster, "Primary", &[]), [0]);
     }
-    let mut newer = index.clone();
-    let mut old = newer.faces[0].clone();
-    old.family = "Segoe UI Emoji".into();
-    old.sidecar = false;
-    old.coverage = [u64::MAX; 4];
-    newer.faces.insert(0, old);
-    let order = candidates(&newer, "🫨", "Missing", &[]);
-    assert_eq!(order, [0, 1]);
-    let selected = order.into_iter().find(|&i| {
-        v7_text::discovery::supports(
-            if i == 0 {
-                include_bytes!("fonts/Latin.ttf").as_slice()
-            } else {
-                &color
-            },
-            0,
-            "🫨",
-        )
-    });
-    assert_eq!(
-        selected,
-        Some(1),
-        "older system face must fall through by cmap"
-    );
+    assert!(v7_text::discovery::supports_emoji(&color, 0, "🇱🇧"));
+    assert!(v7_text::discovery::supports_emoji(
+        &color,
+        0,
+        "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}"
+    ));
+    newer_fallthrough(&index, &color);
     let mut engine = Engine::new(&[&color, &mono], Limits::default()).unwrap();
     let mut run = GlyphRun::new(64);
     let mut bitmap = v7_text::Bitmap::new(256 * 256 * 4);
@@ -300,4 +283,47 @@ fn emoji_index() -> Index {
         })
         .collect(),
     }
+}
+
+#[test]
+fn sequence_coverage_rejects_split_glyphs() {
+    let color = include_bytes!("golden-fixtures/CosmicTestEmoji.ttf");
+    assert!(v7_text::discovery::supports_emoji(color, 0, "😀"));
+    assert!(!v7_text::discovery::supports_emoji(color, 0, "😀😀"));
+    assert!(!v7_text::discovery::supports_emoji(color, 0, "🇱🇧"));
+    assert!(!v7_text::discovery::supports_emoji(
+        color,
+        0,
+        "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}"
+    ));
+}
+
+fn newer_fallthrough(index: &Index, color: &[u8]) {
+    let mut newer = index.clone();
+    let Some(mut old) = newer.faces.first().cloned() else {
+        assert!(!newer.faces.is_empty());
+        return;
+    };
+    old.family = "Segoe UI Emoji".into();
+    old.sidecar = false;
+    old.coverage = [u64::MAX; 4];
+    newer.faces.insert(0, old);
+    let order = candidates(&newer, "🫨", "Missing", &[]);
+    assert_eq!(order, [0, 1]);
+    let selected = order.into_iter().find(|&i| {
+        v7_text::discovery::supports(
+            if i == 0 {
+                include_bytes!("fonts/Latin.ttf").as_slice()
+            } else {
+                color
+            },
+            0,
+            "🫨",
+        )
+    });
+    assert_eq!(
+        selected,
+        Some(1),
+        "older system face must fall through by cmap"
+    );
 }

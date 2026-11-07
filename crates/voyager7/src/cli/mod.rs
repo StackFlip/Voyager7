@@ -262,7 +262,7 @@ fn faces(args: &[String]) -> Result<(), String> {
         for i in candidates {
             let face = index.faces.get(i).ok_or("invalid face index")?;
             if let Ok(data) = platform::fonts::map(&face.path)
-                && v7_text::discovery::supports(data.as_ref().as_ref(), face.index, &cluster)
+                && crate::fonts::covers(&index, data.as_ref().as_ref(), face.index, &cluster)
                 && presentation::matches(data.as_ref().as_ref(), face.index, presentation)
             {
                 found = Some(face);

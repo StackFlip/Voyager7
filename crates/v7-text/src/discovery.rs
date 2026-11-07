@@ -300,3 +300,26 @@ pub fn supports(data: &[u8], index: u32, cluster: &str) -> bool {
     ttf_parser::Face::parse(data, index)
         .is_ok_and(|face| cluster.chars().all(|c| face.glyph_index(c).is_some()))
 }
+
+/// Verify one emoji cluster against this face alone, with no font fallback.
+/// A sequence covers only when shaping produces one non-missing glyph at cluster 0.
+#[must_use]
+pub fn supports_emoji(data: &[u8], index: u32, cluster: &str) -> bool {
+    if cluster.is_empty() || cluster.len() > 256 {
+        return false;
+    }
+    let Ok(font) = harfrust::FontRef::from_index(data, index) else {
+        return false;
+    };
+    let data = harfrust::ShaperData::new(&font);
+    let shaper = data.shaper(&font).build();
+    let mut buffer = harfrust::UnicodeBuffer::new();
+    buffer.push_str(cluster);
+    buffer.guess_segment_properties();
+    let output = shaper.shape(buffer, &[]);
+    let glyphs = output.glyph_infos();
+    glyphs.len() == 1
+        && glyphs
+            .first()
+            .is_some_and(|g| g.glyph_id != 0 && g.cluster == 0)
+}

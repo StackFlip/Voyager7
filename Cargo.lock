@@ -420,6 +420,7 @@ name = "v7-text"
 version = "0.0.0"
 dependencies = [
  "cosmic-text",
+ "harfrust",
  "png",
  "ttf-parser",
  "unicode-bidi",

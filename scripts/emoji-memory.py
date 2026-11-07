@@ -54,7 +54,7 @@ def guests():
         code, out, err = vm.run(r'C:\v7\emoji\run.cmd', 60)
         print(domain, code, out, err, flush=True)
         vm.run('schtasks /delete /tn Voyager7Emoji /f')
-        for name in ['desktop.log', 'memory-idle.txt', 'memory-emoji.txt', 'stats.bin.emoji.txt', 'stats.bin.bmp']:
+        for name in ['desktop.log', 'memory-idle.txt', 'memory-emoji.txt', 'stats.bin.emoji.txt', 'stats.bin.sequence.txt', 'stats.bin.bmp']:
             vm.pull('C:\\v7\\emoji\\' + name, str(OUT / (domain + '-' + name)))
         print((OUT / (domain + '-desktop.log')).read_text(), flush=True)
         if code:
