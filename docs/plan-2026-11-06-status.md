@@ -352,3 +352,56 @@ goldens untouched. The combined executable measured 3,580,928 bytes, below
 5,000,000; Win7 import checking passed. VM artifacts are in `build/tui-*.txt`
 and logs in `build/tui-*-vm.log`. The strict Win10 gate is intentionally red;
 this task is not complete.
+
+## ConPTY resize attribution and pinned sidecar experiment (2026-11-07)
+
+`4538b9d` adds an opt-in, hash-pinned Microsoft ConPTY experiment and strict
+10-run policy matrix; `a2ff785` extends the feature-gated loader/output trace
+to interactive windows. Production stays on inbox kernel32, flags zero, with
+no new resize policy. Binaries are unmodified test dependencies in build/ only.
+
+Paired logical-row/byte-offset captures prove the loss mechanism: conhost emits
+one scroll followed by an absolute-home repaint that advances its first row by
+more than one. For example bytes 1552:1841 save N0015 via `CSI 40;1H LF`, then
+`CSI H N0017` overwrites N0016 without saving it. All 25 missing rows in the
+instrumented 215/240 capture are attributed to repaint intervals in
+[tui-parity-2026-11-07.md](tui-parity-2026-11-07.md). None of those last losses
+occurs during synchronous local resize. These five-character lines never wrap;
+column reflow is not the explanation for this fixture.
+
+Strict passes: inbox baseline **0/10** (196–215 rows), reversed resize order
+**0/10** (198–210), drain-before-resize **0/10** (204–219), disabled local reflow
+**0/10** (199–214). Coalescing the entire drag until output finishes passes
+**10/10**, but avoids intermediate child sizes and ends on growth; it does not
+justify a bounded production debounce and is not installed. Blind screen
+preservation would duplicate retained rows, so no such heuristic is installed.
+
+Microsoft.Windows.Console.ConPTY **1.25.260930003** passes **10/10** with flags
+0 and **10/10** with flag 2, all 240 numbers once in order. Its cmd flag probes
+0/2/4/6 are identical (654 bytes); no distinct resize-quirk effect is observed.
+Mode **9001** now appears, including with flags zero. Its 461-byte protocol
+capture forwards alternate-screen transitions, combined mouse modes, DA/DSR
+and OSC 2 that inbox's 554-byte capture omits/rewrites. Both forward the other
+controlled advanced-protocol output. Native input receipt and real Claude/Codex
+application compatibility are not certified by these output probes.
+
+Both controlled Ctrl+L probes pass, as do both headless 107x31→102x31→100x31
+probes after 100 output lines and `ls`/Ctrl+L twice: **BUG2:100:31:TOP:2**, no
+negative-top exception. The actual foreground-window attempt on both libraries, after 100 lines and
+866→830→816 px outer-width steps, completes at **88x28** with `GUI-DONE`, no
+exception and no -14 in either raw trace. Bug 2 remains unreproduced.
+
+The package is MIT, minimum Windows **10.0.17763.0**. x64 conpty.dll is
+**119,608 bytes** and OpenConsole.exe **1,089,376 bytes**; package/file SHA-256
+pins are in the ledger and fetch script. Feature-disabled executable size is
+**3,585,536 bytes before and after** this task (zero growth), below 5 MB, with
+Win7 imports passing. Isolated workspace lint/tests (including approved
+goldens) and experiment-feature Windows clippy pass before implementation
+commits; no golden or vendor source was edited. All measurements and paired
+captures are under build/conpty-experiment/.
+
+Recommendation: the modern package warrants an optional Windows 10+ sidecar
+pilot with inbox fallback. Keep default flags zero. Shipping it by default
+still needs real-TUI/native-input checks, particularly after mode 9001, and
+Bug 2 remains unresolved unless the desktop attempt reproduces it. No binaries
+are committed or shipped by this experiment.

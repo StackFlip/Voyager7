@@ -123,3 +123,228 @@ of the resize/repaint stream with VT state: pipe transport did not drop these
 numbers, and no renderer was instantiated. The exact lost-row set varies with
 scheduling; the ground-truth invariant reliably reports the failure rather than
 approving a screenshot.
+
+## Follow-up: resize/repaint attribution and sidecar experiment
+
+The opt-in `conpty-experiment` Cargo feature adds `--tui-experiment`,
+`--policy baseline|reverse|drain|defer|no-reflow`, `--quirk` and
+`--conpty-library C:\v7\conpty\conpty.dll` to the stress entry point.
+The DLL path affects diagnostic children only. Production still uses kernel32,
+flags zero and the existing resize policy. No vendor source or golden changes.
+Build with `cargo build --release --target x86_64-pc-windows-gnu -p voyager7
+--features conpty-experiment`; fetch with `python3 scripts/fetch-conpty-experiment.py`.
+Run the matrix with `flock build/vm.lock python3 scripts/run-conpty-experiment.py`.
+The script uses win7vm.py, not a nested xtask VM lock. Experiment exit zero means
+measurements completed; `results.txt` contains the strict per-run verdicts.
+Each storm checks full vector equality, including duplicates, order and stale rows.
+Run zero additionally logs logical rows before/after every resize and drain,
+with offsets into the paired trace. Instrumentation changes scheduling; the
+other nine runs omit these intermediate dumps.
+
+### Dependency pin (measurement only)
+
+[Microsoft.Windows.Console.ConPTY 1.25.260930003](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.260930003)
+is MIT licensed, Microsoft copyright, and declares Windows **10.0.17763.0** as
+its minimum. The downloaded package's own nuspec confirms both facts. Files
+are unmodified and confined to build/ locally and C:\v7\conpty on the test VM.
+Nothing is bundled or shipped. The fetch script rejects a package hash mismatch
+before extracting either file.
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| nupkg | 1,763,391 | `02b07b349af66d801159bdf9e440d4a1ce78bb951f37fc8609731665afdae7ee` |
+| x64 conpty.dll | 119,608 | `feeef341d891643c62d30b6b07800bc70f0bc148f44cb8c3bee84aa557ae805a` |
+| x64 OpenConsole.exe | 1,089,376 | `3d66b23d0a71bb8eed2b77edc8b9df9bf54ce6c8fb74c863a30e760997f80586` |
+
+The DLL exports `ConptyCreatePseudoConsole`, `ConptyResizePseudoConsole` and
+`ConptyClosePseudoConsole` (see the package header). These differ from kernel32's
+unprefixed names. The feature-gated loader resolves the correct names and owns
+the module until the console and reader/waiter threads close.
+
+### Mechanism, demonstrated without rendering
+
+Artifacts: build/conpty-experiment/inbox-baseline/{events.txt,storm-0-trace.txt,
+storm-0-grid.txt}. `scripts/analyze-conpty-loss.py` attributes every missing
+number to its last disappearance, retaining before/after rows and the complete
+byte interval in build/conpty-experiment/loss-evidence.txt. Older traces did not
+record resize boundaries; assigning their exact losses to a particular local
+resize would be speculation. This new paired capture provides that evidence.
+
+One concrete sequence (half-open offsets in storm-0-trace.txt):
+
+1. Before bytes **1552:1841**, the 40-row active screen begins N0015, N0016,
+   N0017; history ends at N0014 (with the already-lost N0011 absent).
+2. Conhost emits `ESC[25l ESC[40;1H LF ESC[H N0017 ESC[K CR LF N0018 ...`.
+   `CSI 40;1H` puts the cursor on the last row. The single LF scrolls exactly
+   one row, saving N0015 into history.
+3. `CSI H` returns to row one, where N0016 now lives. Printing N0017 overwrites
+   N0016; the remaining repaint replaces the viewport using CR/LF and EL.
+4. After this interval history ends at N0015, active begins N0017, and N0016
+   never returns. Its earlier bytes arrived intact. This is a logical VT loss.
+
+Another interval, **1384:1524**, begins `N0021 CR LF ESC[25l ESC[H N0012
+ESC[K CR LF N0013 ...`. Active began N0010,N0011; the first CR/LF saves N0010,
+then the absolute repaint overwrites N0011 with N0012. Missing rows can therefore
+occur with or without an explicit last-row CUP in the repaint.
+
+The local resize and conhost repaint disagree on the active origin. A repaint
+that advances by more rows than its emitted scroll operations preserves removes
+the intervening active rows. These five-character lines never wrap at any tested
+width (minimum 48), so **column reflow cannot explain this numbered fixture**.
+Height changes, cursor state and asynchronous output around the resize are
+sufficient. This does not establish conhost's private buffer implementation,
+and does not certify long wrapped lines or explain all real-TUI behavior.
+Blindly saving the entire screen before repaint would duplicate the many rows
+that the repaint retains; content-overlap heuristics would also misclassify
+legitimate repeated lines. Neither policy is installed in production.
+
+Every missing row in this instrumented run (215/240 retained) is attributed
+below. No row disappears during the synchronous local resize itself; each last
+removal occurs while consuming the listed repaint bytes. The paired event log
+provides the complete before/after screen and history for each interval.
+
+| Lost rows | Trace byte interval |
+|---|---|
+| N0011 | 1384:1524 |
+| N0016 | 1552:1841 |
+| N0031, N0032 | 2433:2719 |
+| N0049 | 2775:2915 |
+| N0055, N0056 | 2936:3232 |
+| N0075, N0076, N0077 | 3869:4162 |
+| N0095 | 4204:4358 |
+| N0102, N0103, N0104 | 4393:4703 |
+| N0126, N0127, N0128 | 5354:5654 |
+| N0160, N0161, N0162 | 5941:6251 |
+| N0167 | 6321:6616 |
+| N0195, N0196, N0197, N0198 | 6977:7277 |
+
+Byte prefixes for those same intervals (Python byte-literal notation; `\x1b`
+is ESC, `\r` is CR, `\n` is LF). The prefix includes the scroll and/or
+absolute-home repaint that removes the rows listed above.
+
+- 1384:1524: `b'N0021\r\n\x1b[25l\x1b[HN0012\x1b[K\r\nN0013\x1b[K\r\nN0014\x1b[K\r\nN0015\x1b[K\r\nN0016\x1b[K\r\nN0017\x1b[K\r\nN0018\x1b[K\r\n'`
+- 1552:1841: `b'\x1b[25l\x1b[40;1H\n\x1b[HN0017\x1b[K\r\nN0018\x1b[K\r\nN0019\x1b[K\r\nN0020\x1b[K\r\nN0021\x1b[K\r\nN0022\x1b[K\r\nN0023\x1b[K\r'`
+- 2433:2719: `b'\nN0050\r\nN0051\r\x1b[25l\x1b[30;1H\n\x1b[HN0033\x1b[K\r\nN0034\x1b[K\r\nN0035\x1b[K\r\nN0036\x1b[K\r\nN0037\x1b[K\r\nN0038'`
+- 2775:2915: `b'\x1b[25l\x1b[HN0050\x1b[K\r\nN0051\x1b[K\r\nN0052\x1b[K\r\nN0053\x1b[K\r\nN0054\x1b[K\r\nN0055\x1b[K\r\nN0056\x1b[K\r\nN0057\x1b['`
+- 2936:3232: `b'\nN0066\r\nN0067\r\x1b[25l\x1b[40;1H\n\x1b[HN0057\x1b[K\r\nN0058\x1b[K\r\nN0059\x1b[K\r\nN0060\x1b[K\r\nN0061\x1b[K\r\nN0062'`
+- 3869:4162: `b'\nN0094\r\nN0095\r\nN0096\r\x1b[25l\x1b[30;1H\n\x1b[HN0078\x1b[K\r\nN0079\x1b[K\r\nN0080\x1b[K\r\nN0081\x1b[K\r\nN0082\x1b[K'`
+- 4204:4358: `b'N0103\r\nN0104\r\nN0105\r\n\x1b[25l\x1b[HN0096\x1b[K\r\nN0097\x1b[K\r\nN0098\x1b[K\r\nN0099\x1b[K\r\nN0100\x1b[K\r\nN0101\x1b'`
+- 4393:4703: `b'\nN0113\r\nN0114\r\nN0115\r\x1b[25l\x1b[40;1H\n\x1b[HN0105\x1b[K\r\nN0106\x1b[K\r\nN0107\x1b[K\r\nN0108\x1b[K\r\nN0109\x1b[K'`
+- 5354:5654: `b'\nN0145\r\nN0146\r\nN0147\r\x1b[25l\x1b[30;1H\n\x1b[HN0129\x1b[K\r\nN0130\x1b[K\r\nN0131\x1b[K\r\nN0132\x1b[K\r\nN0133\x1b[K'`
+- 5941:6251: `b'\nN0171\r\nN0172\r\nN0173\r\x1b[25l\x1b[40;1H\n\x1b[HN0163\x1b[K\r\nN0164\x1b[K\r\nN0165\x1b[K\r\nN0166\x1b[K\r\nN0167\x1b[K'`
+- 6321:6616: `b'N0185\r\nN0186\r\nN0187\r\nN0188\r\nN0189\r\n\x1b[25l\x1b[HN0168\x1b[K\r\nN0169\x1b[K\r\nN0170\x1b[K\r\nN0171\x1b[K\r\nN0'`
+- 6977:7277: `b'\nN0214\r\nN0215\r\nN0216\r\nN0217\r\x1b[25l\x1b[30;1H\n\x1b[HN0199\x1b[K\r\nN0200\x1b[K\r\nN0201\x1b[K\r\nN0202\x1b[K\r\nN'`
+
+### Measured policy results
+
+| Backend / diagnostic policy | Strict passes | Retained rows, min–max |
+|---|---:|---:|
+| Inbox, VT resize then ConPTY (baseline) | 0/10 | 196–215 |
+| Inbox, ConPTY then VT resize | 0/10 | 198–210 |
+| Inbox, drain one tick before VT/ConPTY resize | 0/10 | 204–219 |
+| Inbox, disable wrap/reflow around local resize, restore mode | 0/10 | 199–214 |
+| Inbox, defer all intermediate resizes until output completes | 10/10 | 240–240 |
+| Microsoft 1.25.260930003, baseline, flags 0 | 10/10 | 240–240 |
+| Microsoft 1.25.260930003, baseline, flags 2 | 10/10 | 240–240 |
+
+Deferral coalesces the drag to its final 70x40 size after five seconds of pumping;
+it does not exercise intermediate child sizes. The final height is a growth
+from 24. This is an upper-bound experiment on avoiding repaint, **not evidence
+that a bounded production debounce is safe**. It postpones application resize
+notification and does not prove a final shrink during sustained output. No
+production deferral is retained. The ordering and pre-drain candidates also
+remain diagnostic only because they fail the strict invariant.
+
+All experiment invocations first pass the existing shared deterministic replay,
+word-selection and alternate-screen checks. Production policies, public VT
+options and approved image goldens are unchanged.
+
+### Protocol comparison
+
+The Microsoft package capture is **461 bytes**, compared with **554** inbox
+bytes. Newer ConPTY starts with `ESC[1t ESC[c ESC[?1004h ESC[?9001h` and forwards
+the fixture in its original order, including `?1049h/l`, combined
+`?1000;1006h`, `CSI c`, `CSI 6n` and **OSC 2**. Those short-lived transitions,
+mouse request and queries were absent from the inbox fixture, whose title was
+rewritten to OSC 0. Both forward 2004, 1004, 2026, kitty `>1u`, OSC 8, OSC 52,
+exact RGB and cursor shape. Mode **9001 is requested by newer ConPTY, absent
+from inbox**. Output propagation alone does not prove Win32 input-record
+encoding, native application mouse delivery, clipboard UI or synchronization
+hold in Voyager7.
+
+Newer numbered output is ordinary `N0001 CR LF N0002 CR LF ...`, with initial
+DSR/CUP negotiation, rather than inbox's repeated viewport repaint. This
+observable stream difference explains why the strict numbered test now passes;
+it is not a claim about the internals of Microsoft's binaries.
+
+Newer flags 0,2,4,6 each create successfully. All four cmd/resize/cls captures
+are **654 bytes**, SHA-256
+`a38f11ea92b316f3c92306b0905e9f254fa5491ddd3526cdbb78a63e27ca6784`.
+Thus this probe finds **no distinct resize-quirk effect**, and mode 9001 is
+requested even with flags zero. Inbox captures in this measurement are 524,
+554,524,524 bytes respectively; batching differs from the older 331-byte
+capture, so byte identity is not reasserted for inbox. No distinct feature
+activation or mode 9001 request is observed for inbox.
+
+### PSReadLine results and executable gates
+
+Both libraries pass the original controlled Ctrl+L sequence, producing
+`SIZE:80:24:TOP:2`. Both also pass the headless closer reproduction: start at
+107x31, emit 100 lines, resize through 107→102→100 columns at height 31,
+then `ls`, Ctrl+L, Ctrl+L. Both report **BUG2:100:31:TOP:2**, without
+`ArgumentOutOfRangeException`. These columns approximate 866→830→816 px with
+8 px cells and horizontal padding; they are not an actual window measurement.
+
+The feature-disabled executable is **3,585,536 bytes** both before and after
+this task's experiment code against its parent tree (zero size growth), below
+5,000,000. Win7 import checking passes. Isolated `cargo xtask lint`,
+`cargo test --workspace` (including approved goldens), and feature-enabled
+Windows clippy pass. Concurrent checkout changes are excluded from isolated
+commit checks; shared checks also passed before the subsequent unrelated
+installer work began.
+
+### Actual foreground-window Bug 2 attempt
+
+`scripts/conpty-gui-bug2.ps1` runs in Sal's interactive session via a temporary
+InteractiveToken scheduled task (Voyager7ConptyBug2, deleted after the run).
+The task starts one feature-enabled Voyager7 window at a time, verifies
+foreground activation before sending input, starts ordinary `powershell.exe`
+with its interactive profile, changes to C:\Users\Sal, prints `1..100`, then
+sets actual outer window sizes **866x580 → 830x580 → 816x580 px**, with 500 ms
+between steps. It queries `$Host.UI.RawUI.WindowSize`, runs `ls`, sends Ctrl+L
+and Ctrl+L one second apart, then executes `echo GUI-DONE`. Only the windows
+started by the probe are terminated afterward. Raw Backend output is captured
+with the feature-only `--diag-output` switch.
+
+**Inbox and newer ConPTY both completed**. Their queried final grid was
+**88x28**, so the reproduction was genuinely outside 80x24; the default font's
+cell size differs from the headless approximation. Both traces contain the
+1..100 output, the directory listing and the executed `GUI-DONE` marker.
+Neither contains `ArgumentOutOfRangeException` or `-14`. Artifacts:
+build/conpty-experiment/gui-{inbox,new}-trace.txt (3,196 / 6,252 bytes),
+gui-log.txt and gui-run.log. This is one actual-window attempt per library,
+not a statistical Bug 2 reliability claim. Owner Bug 2 remains unreproduced.
+
+### Owner comparison and recommendation
+
+| Measurement | Inbox 19045.6456 | Microsoft 1.25.260930003 |
+|---|---|---|
+| Strict live storm, flags 0 | 0/10, 196–215 rows | 10/10, all 240 once/in order |
+| Strict live storm, flag 2 | Not remeasured (older flag probe only) | 10/10, all 240 once/in order |
+| Controlled PSReadLine Ctrl+L twice | Pass, no exception | Pass, no exception |
+| Foreground 866→830→816 px + prior output + ls/Ctrl+L twice | Completes at 88x28, no exception | Completes at 88x28, no exception |
+| Flags 0/2/4/6 | Accepted; no distinct feature activation observed | Accepted; 654-byte identical captures, no distinct quirk effect |
+| Mode 9001 | Absent | Requested with flags zero |
+| Protocol fixture | 554 bytes, partial/coalesced/repainted | 461 bytes, all requested output sequences forwarded |
+| Extra packaged files | None | DLL 119,608 B + host 1,089,376 B = 1,208,984 B |
+| Minimum / license | Installed OS component | Windows build 17763 / MIT |
+| Standalone executable impact | Baseline 3,585,536 B | Zero growth with experimental feature disabled |
+
+Recommend an **optional modern-ConPTY sidecar pilot** on build 17763+, with
+inbox fallback and flags zero. The measured resize improvement is decisive for
+this fixture, and output passthrough is stronger. It does not certify real
+Claude/Codex sessions, native mouse delivery, or full input fidelity after mode
+9001. Those checks should precede making the sidecar the default. No binaries
+are committed or shipped, and no production fallback/loading policy is added.
+The inbox resize-loss bug remains open; the proposed local ordering, drain and
+no-reflow changes do not repair it. Bug 2 remains open and unreproduced.
