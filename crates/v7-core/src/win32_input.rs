@@ -44,7 +44,7 @@ fn character(input: WindowsKey<'_>) -> u16 {
     if let Some(character) = input.control_character {
         return character;
     }
-    if input.text == Text::Preedit {
+    if input.action == Action::Release || input.text == Text::Preedit {
         return 0;
     }
     if input.modifiers.ctrl != Sides::None
@@ -54,7 +54,6 @@ fn character(input: WindowsKey<'_>) -> u16 {
         return input.virtual_key - 64;
     }
     match input.virtual_key {
-        3 => 3,
         8 => 8,
         9 => 9,
         13 => 13,

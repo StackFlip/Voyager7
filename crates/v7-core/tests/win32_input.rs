@@ -62,10 +62,13 @@ fn ctrl_c_and_break_remain_distinct_records() {
     key.modifiers.ctrl = Sides::Left;
     key.text = Text::None;
     assert_eq!(wire(key), "\x1b[67;46;3;1;8;1_");
+    key.action = Action::Release;
+    assert_eq!(wire(key), "\x1b[67;46;0;0;8;1_");
+    key.action = Action::Press;
     key.virtual_key = 3;
     key.scan_code = 70;
     key.extended = true;
-    assert_eq!(wire(key), "\x1b[3;70;3;1;264;1_");
+    assert_eq!(wire(key), "\x1b[3;70;0;1;264;1_");
 }
 
 #[test]
