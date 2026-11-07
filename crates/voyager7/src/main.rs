@@ -88,6 +88,7 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
     };
     let session = render::Session {
         conpty: settings.conpty,
+        legacy_default_colors: settings.legacy_default_colors,
         interaction: &settings.interaction,
         sprites: !arguments.iter().any(|a| a == "--no-sprites"),
         bidi: settings.implicit,
@@ -168,6 +169,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
             start,
             render::Session {
                 conpty: settings.conpty,
+                legacy_default_colors: settings.legacy_default_colors,
                 interaction: &settings.interaction,
                 sprites,
                 bidi: settings.implicit,

@@ -150,6 +150,11 @@ impl Shared {
 /// Owns the child, pipes, pseudoconsole and reader thread. Drop joins before freeing buffers.
 #[derive(Debug)]
 pub struct ConPty {
+    legacy_colors: bool,
+    colors: crate::legacy_colors::LegacyColors,
+    queued: [u8; 10],
+    queued_count: usize,
+    queued_read: usize,
     api: Api,
     console: isize,
     input: Handle,
@@ -269,6 +274,11 @@ impl ConPty {
             return Err(result.cast_unsigned());
         }
         let mut backend = Self {
+            legacy_colors: api.module.is_some(),
+            colors: crate::legacy_colors::LegacyColors::default(),
+            queued: [0; 10],
+            queued_count: 0,
+            queued_read: 0,
             api,
             console,
             input_trace,
@@ -366,21 +376,55 @@ impl ConPty {
         }
         Ok(())
     }
+    /// Configure the compatibility policy before the first drain.
+    pub fn set_legacy_default_colors(&mut self, enabled: bool) {
+        self.legacy_colors = enabled && self.api.module.is_some();
+    }
     /// Drain at most the caller's capacity. Acknowledge the wake once per UI tick.
     pub fn drain(&mut self, output: &mut [u8]) -> usize {
         let mut read = self.shared.read.load(Ordering::Relaxed);
+        let finished = self.finished();
         let write = self.shared.write.load(Ordering::Acquire);
-        let count = output.len().min(write.wrapping_sub(read));
+        let mut count = 0;
+        // Each iteration emits a byte or consumes one of the bounded ring's bytes.
+        for _ in 0..CAP + output.len() {
+            if count == output.len() {
+                break;
+            }
+            if self.queued_read < self.queued_count {
+                if let Some(target) = output.get_mut(count) {
+                    *target = self.queued.get(self.queued_read).copied().unwrap_or(0);
+                }
+                self.queued_read += 1;
+                count += 1;
+            } else if read != write {
+                let byte = self
+                    .shared
+                    .bytes
+                    .get(read % CAP)
+                    .map_or(0, |b| b.load(Ordering::Relaxed));
+                read = read.wrapping_add(1);
+                self.queued_read = 0;
+                self.queued_count = if self.legacy_colors {
+                    self.colors.push(byte, &mut self.queued)
+                } else {
+                    *self.queued.first_mut().unwrap_or_else(|| unreachable!()) = byte;
+                    1
+                };
+            } else {
+                self.queued_read = 0;
+                self.queued_count = if finished {
+                    self.colors.finish(&mut self.queued)
+                } else {
+                    0
+                };
+                if self.queued_count == 0 {
+                    break;
+                }
+            }
+        }
         if count != 0 {
             v7_platform_windows::desktop::trace_mark(5);
-        }
-        for byte in output.iter_mut().take(count) {
-            *byte = self
-                .shared
-                .bytes
-                .get(read % CAP)
-                .map_or(0, |b| b.load(Ordering::Relaxed));
-            read = read.wrapping_add(1);
         }
         #[cfg(feature = "experiment")]
         if let Some(trace) = &mut self.output_trace {
@@ -392,7 +436,9 @@ impl ConPty {
     /// Acknowledge a delivered UI wake after the whole bounded batch has drained.
     pub fn rearm(&mut self) {
         self.shared.pending.store(false, Ordering::Release);
-        if self.shared.write.load(Ordering::Acquire) != self.shared.read.load(Ordering::Acquire) {
+        if self.queued_read < self.queued_count
+            || self.shared.write.load(Ordering::Acquire) != self.shared.read.load(Ordering::Acquire)
+        {
             self.shared.wake();
         }
     }

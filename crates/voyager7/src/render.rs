@@ -18,6 +18,7 @@ pub struct Session<'a> {
     pub bidi: bool,
     pub bidi_base: BaseSetting,
     pub shell: Option<&'a str>,
+    pub legacy_default_colors: bool,
     pub conpty: &'a str,
 }
 
@@ -198,7 +199,7 @@ fn window_loop(
         scene.screen.cols,
         scene.screen.rows,
         session.shell,
-        session.conpty,
+        (session.conpty, session.legacy_default_colors),
     )?;
     install_clipboard(terminal, &window, session)?;
     input.settings = session.interaction.clone();

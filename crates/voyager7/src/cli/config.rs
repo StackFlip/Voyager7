@@ -92,6 +92,7 @@ fn load(args: &[String], defaults: bool) -> Result<Config, String> {
     for (key, val) in config.entries.clone() {
         let valid = match key.as_str() {
             "v7-bidi" => ["", "implicit", "off"].contains(&val.as_str()),
+            "v7-legacy-default-colors" => ["", "true", "false"].contains(&val.as_str()),
             "v7-conpty" => ["", "auto", "bundled", "system"].contains(&val.as_str()),
             "v7-bidi-base" => ["", "auto", "ltr", "rtl"].contains(&val.as_str()),
             k if v7_core::interaction::KEYS.contains(&k) => interaction.set(k, &val),
@@ -168,7 +169,7 @@ fn defaults_entries() -> Vec<(String, String)> {
     // Only settings Voyager7 implements are effective defaults (ADR 0010).
     let interaction = v7_core::interaction::Interaction::default();
     let text = format!(
-        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\n",
+        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nv7-legacy-default-colors=true\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\n",
         interaction.clear_typing,
         interaction.clear_copy,
         interaction.reporting,
@@ -230,6 +231,9 @@ fn lookup<'a>(docs: &'a str, key: &str) -> Option<&'a str> {
 }
 fn extension(key: &str) -> Option<&'static str> {
     match key {
+        "v7-legacy-default-colors" => Some(
+            "Voyager7 legacy PSReadLine compatibility: true (default) rewrites exactly ESC[37m immediately followed by ESC[40m to SGR 39;49, only for the active bundled ConPTY provider. false preserves all bytes. Empty resets to true.\n",
+        ),
         "v7-conpty" => Some(
             "Voyager7 ConPTY: auto (default) or bundled tries conpty.dll and OpenConsole.exe next to the executable on build 17763+; any startup failure falls back to system. system uses kernel32 only. Flags are zero.\n",
         ),

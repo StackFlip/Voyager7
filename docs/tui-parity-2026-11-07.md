@@ -443,7 +443,7 @@ The subsequent installed-build follow-up adds synchronized-output presentation h
 All work below used the guest agent in session 0. No interactive desktop was
 captured, driven, or used for process termination. No approved golden changed.
 
-### PowerShell 5.1 gray cells: upstream PSReadLine defect, still requires update
+### PowerShell 5.1 gray cells: narrow owner-approved compatibility
 
 `voyager7 --conpty-smoke --color-probe` starts headless PowerShell with each
 production `Preference::Bundled` / `Preference::System` selection (the same
@@ -477,12 +477,28 @@ confirms that the special remapping API disappeared. These are factual reference
 no Microsoft implementation was copied. Changing startup fill attributes cannot
 turn already explicit VT SGR into a default-color request.
 
-**Bug A is diagnosed, not automatically fixed.** Correct remediation is updating
-the affected PowerShell user's PSReadLine to at least stable 2.0.0, as Microsoft's
-report specifies. This task did not change Sal's modules/profile, download a new
-runtime dependency into the product, force inbox selection, or rewrite ambiguous
-SGR 40. The captured stream contains no provenance allowing a terminal to tell
-old PSReadLine's mistaken SGR 40 from an application's intentional SGR 40.
+The owner approved a narrow compatibility rewrite: with the bundled provider
+actually active, exactly `ESC[37m ESC[40m` (adjacent, without the illustrative
+space) becomes `ESC[39;49m`. `v7-legacy-default-colors = false` disables it;
+true is the default and empty resets to true. System fallback never rewrites.
+Combined `ESC[37;40m`, lone 37/40 and other colors remain exact. A ten-byte
+bounded filter carries only potential pair prefixes across drains and flushes
+incomplete prefixes at EOF, without allocations. This deliberately also affects
+an application's intentional use of that exact separate pair. Updating old
+PSReadLine remains an alternative. Raw committed traces remain unchanged.
+
+Replay tests assert no palette-zero background after deletion and completion
+with compatibility enabled, and retain the original raw-byte palette-zero test
+for disabled behavior. Unit tests cover all pair splits, bytewise input,
+nonmatching SGR, overlapping candidates and EOF prefixes.
+
+Acceptance: headless Win10 captures in `build/colors-p1-{true,false}-{bundled,system}.bin`
+show bundled enabled: 868 bytes, zero raw pairs and 15 default pairs; disabled:
+898 bytes, 15 raw pairs and zero default pairs. Both system captures have zero
+pairs. No interactive desktop was driven or captured. Lint, workspace tests,
+Win7 import check, vm-smoke (46 replays per guest) and vm-cli both guests pass.
+Standalone-min: **3,629,056 bytes**. Gate logs: `build/colors-p1-*.log` (CLI final
+run is `colors-p1-cli-final.log`).
 
 ### Boo playback and DEC private mode 2026
 

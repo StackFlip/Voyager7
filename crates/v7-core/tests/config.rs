@@ -100,3 +100,16 @@ fn unprefixed_extensions_are_unknown_without_aliases() {
         ]
     );
 }
+
+#[test]
+fn legacy_color_switch_is_a_documented_extension() {
+    let mut config = Config::default();
+    config.file(
+        "config",
+        b"v7-legacy-default-colors=false\nv7-legacy-default-colors=\n",
+    );
+    config.classify(v7_core::config::EXTENSION_KEYS);
+    assert!(config.diagnostics.is_empty());
+    assert_eq!(config.entries[0].1, "false");
+    assert_eq!(config.entries[1].1, "");
+}

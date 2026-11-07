@@ -431,6 +431,7 @@ dependencies = [
 name = "v7-vt"
 version = "0.0.0"
 dependencies = [
+ "v7-backend-conpty",
  "v7-platform-windows",
 ]
 

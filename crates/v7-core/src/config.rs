@@ -9,7 +9,12 @@ use alloc::{
 mod inventory;
 pub use inventory::GHOSTTY_KEYS;
 /// Voyager7-only settings reserve a separate namespace (ADR 0009).
-pub const EXTENSION_KEYS: &[&str] = &["v7-bidi", "v7-bidi-base", "v7-conpty"];
+pub const EXTENSION_KEYS: &[&str] = &[
+    "v7-bidi",
+    "v7-bidi-base",
+    "v7-conpty",
+    "v7-legacy-default-colors",
+];
 /// Startup bounds: at most 128 files, 1 MiB each, 4096 entries/diagnostics.
 pub const FILE_BYTES_MAX: usize = 1024 * 1024;
 const ENTRIES_MAX: usize = 4096;

@@ -126,9 +126,9 @@ impl SurfaceInput {
         cols: u16,
         rows: u16,
         shell: Option<&str>,
-        preference: &str,
+        preference: (&str, bool),
     ) -> Result<Self, ()> {
-        let backend = if let Some(shell) = shell.filter(|_| ConPty::available()) {
+        let mut backend = if let Some(shell) = shell.filter(|_| ConPty::available()) {
             terminal.set_resize_pull_scrollback(false).map_err(|_| ())?;
             Some(
                 ConPty::start_selected(
@@ -137,7 +137,7 @@ impl SurfaceInput {
                     rows,
                     window.handle(),
                     0,
-                    match preference {
+                    match preference.0 {
                         "system" => v7_backend_conpty::Preference::System,
                         "bundled" => v7_backend_conpty::Preference::Bundled,
                         _ => v7_backend_conpty::Preference::Auto,
@@ -148,6 +148,9 @@ impl SurfaceInput {
         } else {
             None
         };
+        if let Some(backend) = &mut backend {
+            backend.set_legacy_default_colors(preference.1);
+        }
         Ok(Self {
             settings: v7_core::interaction::Interaction::default(),
             typed: false,

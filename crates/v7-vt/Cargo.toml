@@ -10,3 +10,6 @@ workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 v7-platform-windows = { path = "../v7-platform-windows" }
+
+[dev-dependencies]
+v7-backend-conpty = { path = "../v7-backend-conpty" }

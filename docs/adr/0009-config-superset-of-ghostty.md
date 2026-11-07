@@ -41,6 +41,9 @@ CLI config forms use the same names. No unprefixed legacy aliases are accepted:
 Voyager7 extensions are `v7-bidi = implicit|off` (default implicit),
 `v7-bidi-base = auto|ltr|rtl` (default auto), per ADR 0007, and
 `v7-conpty = auto|bundled|system` (default auto), per ADR 0012. Future extensions
+include `v7-legacy-default-colors = true|false` (default true), which rewrites
+only the adjacent separate SGR 37 then SGR 40 pair for the active bundled
+provider. Empty resets to true; system fallback preserves bytes. Extensions
 must use descriptive kebab-case names after `v7-` and document their defaults
 and interaction with Ghostty equivalents. If Ghostty later adds an equivalent
 key, accept Ghostty's key with Ghostty's semantics and keep ours as an alias.

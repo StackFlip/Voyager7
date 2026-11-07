@@ -5,6 +5,7 @@ use v7_text::bidi::BaseSetting;
 pub struct Settings {
     pub interaction: v7_core::interaction::Interaction,
     pub implicit: bool,
+    pub legacy_default_colors: bool,
     pub conpty: &'static str,
     pub base: BaseSetting,
 }
@@ -64,6 +65,7 @@ impl Settings {
             implicit: crate::render::IMPLICIT_BIDI,
             base: BaseSetting::Auto,
             conpty: "auto",
+            legacy_default_colors: true,
         };
         for (key, value) in &config.entries {
             if settings.set(key, value).is_err() {
@@ -88,6 +90,8 @@ impl Settings {
             };
         }
         match (key, value) {
+            ("v7-legacy-default-colors", "" | "true") => self.legacy_default_colors = true,
+            ("v7-legacy-default-colors", "false") => self.legacy_default_colors = false,
             ("v7-conpty", "auto" | "") => self.conpty = "auto",
             ("v7-conpty", "bundled") => self.conpty = "bundled",
             ("v7-conpty", "system") => self.conpty = "system",
@@ -96,7 +100,9 @@ impl Settings {
             ("v7-bidi-base", "auto" | "") => self.base = BaseSetting::Auto,
             ("v7-bidi-base", "ltr") => self.base = BaseSetting::Ltr,
             ("v7-bidi-base", "rtl") => self.base = BaseSetting::Rtl,
-            ("v7-bidi" | "v7-bidi-base" | "v7-conpty", _) => return Err(()),
+            ("v7-bidi" | "v7-bidi-base" | "v7-conpty" | "v7-legacy-default-colors", _) => {
+                return Err(());
+            }
             _ => {}
         }
         Ok(())

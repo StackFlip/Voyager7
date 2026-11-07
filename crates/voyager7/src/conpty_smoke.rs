@@ -158,6 +158,9 @@ fn color_probe() -> Result<(), ()> {
             preference,
         )
         .map_err(|_| ())?;
+        child.set_legacy_default_colors(
+            crate::settings::Settings::load(&platform::arguments())?.legacy_default_colors,
+        );
         let mut trace = alloc::vec::Vec::new();
         for input in [
             b"".as_slice(),

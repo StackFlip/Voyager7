@@ -201,7 +201,8 @@ Configuration loads `%APPDATA%\Voyager7\config`, then `config.ghostty`.
 Use `--config PATH` to select another file and `--key=value` for Ghostty-style
 overrides. All pinned Ghostty keys are accepted; unsupported settings warn.
 Voyager7-only keys use `v7-`: `v7-bidi = implicit|off`,
-`v7-bidi-base = auto|ltr|rtl` and `v7-conpty = auto|bundled|system`
+`v7-legacy-default-colors = true|false` (default true, exact PSReadLine pair
+compatibility for bundled ConPTY only), `v7-bidi-base = auto|ltr|rtl` and `v7-conpty = auto|bundled|system`
 (defaults: implicit, auto, auto). CLI forms include `--v7-bidi=off`.
 Unprefixed extension names are unknown keys; there are no legacy aliases.
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
