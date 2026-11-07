@@ -4,15 +4,16 @@ use alloc::{format, string::String};
 use v7_backend_conpty::ConPty;
 use v7_vt::Terminal;
 
-#[cfg(feature = "conpty-experiment")]
 #[path = "conpty_experiment.rs"]
 mod experiment;
 pub fn run() -> Result<(), ()> {
-    #[cfg(feature = "conpty-experiment")]
     if platform::arguments()
         .iter()
         .any(|a| a == "--tui-experiment")
     {
+        if !platform::arguments().iter().any(|a| a == "--conpty=system") {
+            native_input()?;
+        }
         return experiment::run();
     }
     for flags in [0, 2, 4, 6] {
@@ -194,5 +195,92 @@ fn start_flags(
     {
         return ConPty::start_with_library(command, cols, rows, window, flags, path);
     }
-    ConPty::start_with_flags(command, cols, rows, window, flags)
+    let settings = crate::settings::Settings::load(&platform::arguments()).map_err(|()| 87_u32)?;
+    let preference = match settings.conpty {
+        "system" => v7_backend_conpty::Preference::System,
+        "bundled" => v7_backend_conpty::Preference::Bundled,
+        _ => v7_backend_conpty::Preference::Auto,
+    };
+    ConPty::start_selected(command, cols, rows, window, flags, preference)
+}
+
+fn native_input() -> Result<(), ()> {
+    let mut terminal = Terminal::new(80, 24).map_err(|_| ())?;
+    let mut child = start(
+        "C:\\v7\\conpty-input-fixture.exe",
+        80,
+        24,
+        core::ptr::null_mut(),
+    )
+    .map_err(|_| ())?;
+    let mut trace = String::new();
+    pump(&mut child, &mut terminal, &mut trace, 100)?;
+    if !trace.contains("READY") || !terminal.mode(9001) {
+        return Err(());
+    }
+    native_keys(&mut child)?;
+    child.write(b"\x1b[<0;1;1M\x1b[<0;1;1m").map_err(|_| ())?;
+    pump(&mut child, &mut terminal, &mut trace, 400)?;
+    let receipt = platform::read_file("C:\\v7\\tui-native.txt").map_err(|_| ())?;
+    platform::debug(core::str::from_utf8(&receipt).map_err(|_| ())?);
+    child
+        .exit_code()
+        .filter(|&code| code == 0)
+        .map(|_| ())
+        .ok_or(())
+}
+
+fn native_keys(child: &mut ConPty) -> Result<(), ()> {
+    use v7_core::input::{Action, Modifiers, Sides, Text, WindowsKey};
+    for (vk, sc, text, action, modifiers, repeat_count) in [
+        (
+            65,
+            30,
+            Text::Committed("A"),
+            Action::Press,
+            Modifiers {
+                shift: Sides::Left,
+                ..Modifiers::default()
+            },
+            3,
+        ),
+        (65, 30, Text::None, Action::Release, Modifiers::default(), 1),
+        (
+            69,
+            18,
+            Text::Committed("€"),
+            Action::Press,
+            Modifiers {
+                ctrl: Sides::Left,
+                alt: Sides::Right,
+                altgr: true,
+                ..Modifiers::default()
+            },
+            1,
+        ),
+        (
+            222,
+            40,
+            Text::Preedit,
+            Action::Press,
+            Modifiers::default(),
+            1,
+        ),
+    ] {
+        let key = WindowsKey {
+            control_character: None,
+            repeat_count,
+            virtual_key: vk,
+            scan_code: sc,
+            extended: false,
+            action,
+            modifiers,
+            text,
+            unshifted: None,
+        };
+        let mut bytes = [0; 256];
+        let count = v7_core::win32_input::encode(key, &mut bytes).ok_or(())?;
+        child.write(bytes.get(..count).ok_or(())?).map_err(|_| ())?;
+    }
+    Ok(())
 }

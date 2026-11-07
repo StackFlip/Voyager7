@@ -220,35 +220,97 @@ fn shaders() -> TaskResult {
 }
 
 fn vm_tui() -> TaskResult {
+    sidecar::sidecar()?;
     run(Command::new("cargo").args(["build", "--release", "--target", TARGET, "-p", "voyager7"]))?;
+    run(Command::new("zig")
+        .arg("cc")
+        .args(["-isystem", &desktop::zig_headers()?])
+        .args([
+            "-target",
+            "x86_64-windows.win7-gnu",
+            "-Os",
+            "-nostdlib",
+            "-Wl,--entry,mainCRTStartup",
+            "-Wl,--subsystem,console",
+            "xtask/src/conpty_input_fixture.c",
+            "-lkernel32",
+            "-o",
+            "build/conpty-input-fixture.exe",
+        ]))?;
     for domain in ["win7", "win10"] {
         run(vm_command(domain).args(["push", EXE, r"C:\v7\tui.exe"]))?;
-        let result = run(vm_command(domain).args([
-            "exec",
-            r"C:\v7\tui.exe --conpty-smoke --tui-stress",
-            "--timeout",
-            "60",
-        ]));
         if domain == "win10" {
-            for name in [
-                "trace",
-                "grid",
-                "flags-0",
-                "flags-2",
-                "flags-4",
-                "flags-6",
-                "protocols",
-                "numbered",
-                "numbered-trace",
-            ] {
+            for name in ["conpty.dll", "OpenConsole.exe"] {
                 run(vm_command(domain).args([
-                    "pull",
-                    &format!(r"C:\v7\tui-{name}.txt"),
-                    &format!("build/tui-{name}.txt"),
+                    "push",
+                    &format!("build/sidecar/conpty/{name}"),
+                    &format!(r"C:\v7\{name}"),
                 ]))?;
             }
+            run(vm_command(domain).args([
+                "push",
+                "build/conpty-input-fixture.exe",
+                r"C:\v7\conpty-input-fixture.exe",
+            ]))?;
+            tui_matrix(domain)?;
+        } else {
+            run(vm_command(domain).args([
+                "exec",
+                r"C:\v7\tui.exe --conpty-smoke --tui-stress",
+                "--timeout",
+                "60",
+            ]))?;
         }
-        result?;
+    }
+    Ok(())
+}
+fn tui_matrix(domain: &str) -> TaskResult {
+    for provider in ["auto", "system"] {
+        run(vm_command(domain).args([
+            "exec",
+            r"if exist C:\v7\tui-results.txt del C:\v7\tui-results.txt",
+        ]))?;
+        run(vm_command(domain).args([
+            "exec",
+            r"if exist C:\v7\tui-probes.txt del C:\v7\tui-probes.txt",
+        ]))?;
+        let result = run(vm_command(domain).args([
+            "exec",
+            &format!(
+                r"C:\v7\tui.exe --conpty-smoke --tui-stress --tui-experiment --extra-probes --conpty={provider}"
+            ),
+            "--timeout",
+            "180",
+        ]));
+        let probes = format!("build/tui-{provider}-probes.txt");
+        run(vm_command(domain).args(["pull", r"C:\v7\tui-probes.txt", &probes]))?;
+        if std::fs::read(probes)? != b"PASS" {
+            return Err("ConPTY live probes failed".into());
+        }
+        let report = format!("build/tui-{provider}-results.txt");
+        run(vm_command(domain).args(["pull", r"C:\v7\tui-results.txt", &report]))?;
+        let report = std::fs::read_to_string(report)?;
+        if report.lines().count() != 10 {
+            return Err("incomplete TUI storm matrix".into());
+        }
+        let passes = report
+            .lines()
+            .filter(|line| line.contains("pass=true"))
+            .count();
+        println!("{domain} {provider}: strict storm {passes}/10");
+        if provider == "auto" {
+            result?;
+            if passes != 10 {
+                return Err("sidecar storm invariant failed".into());
+            }
+            run(vm_command(domain).args([
+                "pull",
+                r"C:\v7\tui-native.txt",
+                "build/tui-native.txt",
+            ]))?;
+        } else {
+            println!("System resize losses are a known inbox ConPTY limit, not a gate failure.");
+        }
     }
     Ok(())
 }

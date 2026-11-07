@@ -17,8 +17,10 @@ pub fn run() -> Result<(), ()> {
         0
     };
     let mut report = String::new();
+    let mut passed = true;
     for run in 0..10 {
         let (ok, count) = storm(policy, flags, run)?;
+        passed &= ok;
         writeln!(
             report,
             "{policy} flags={flags} run={run} pass={ok} retained={count}/240"
@@ -33,8 +35,9 @@ pub fn run() -> Result<(), ()> {
         }
         super::powershell()?;
         bug2()?;
+        platform::write_file("C:\\v7\\tui-probes.txt", b"PASS").map_err(|_| ())?;
     }
-    Ok(())
+    if passed { Ok(()) } else { Err(()) }
 }
 fn numbers(terminal: &Terminal) -> Result<Vec<String>, ()> {
     let dump = terminal.dump().map_err(|_| ())?;

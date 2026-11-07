@@ -2,7 +2,9 @@
 
 This is an evidence ledger, not a certification that Claude Code or Codex works.
 The owner VM is Windows 10 19045.6456. Win7 has no Backend. The executable uses
-inbox kernel32 ConPTY, with flags zero. No newer ConPTY has been bundled.
+a production optional Microsoft ConPTY sidecar on build 17763+, with kernel32
+fallback and flags zero (ADR 0012). The earlier sections below retain W27
+measurement history; the production follow-up records the new implementation.
 
 ## Reproduction and artifacts
 
@@ -348,3 +350,26 @@ Claude/Codex sessions, native mouse delivery, or full input fidelity after mode
 are committed or shipped, and no production fallback/loading policy is added.
 The inbox resize-loss bug remains open; the proposed local ordering, drain and
 no-reflow changes do not repair it. Bug 2 remains open and unreproduced.
+
+## Production follow-up (ADR 0012)
+
+The owner approved an optional sidecar, recommended in the installer. The loader
+now tries both executable-directory siblings on build 17763+, with full-path
+LoadLibraryExW, prefixed exports and module ownership through console teardown.
+Every sidecar startup failure falls back to kernel32. Diagnostics identify the
+provider and the fallback error. `conpty=auto|bundled|system` defaults auto;
+bundled also permits fallback. The production flags remain zero.
+
+`cargo xtask sidecar` produces verified x64 binaries and MIT notice in
+`build/sidecar/conpty/`, alongside the existing fonts directory. The old Python
+fetch entry point delegates to it. The experiment feature only controls explicit
+path overrides and output tracing; shipping loading is unconditional.
+
+The pinned public Ghostty C API exposes a mode query but no 9001 mode entry.
+Our bounded stream observer tracks DECSET/DECRST 9001 across chunks and ignores
+control strings, cancellation and resets. Mode-on keys use our implementation
+of Microsoft's public six-field protocol, including release, scan code, UTF-16,
+repeat count and sided modifiers. Mode-off uses the unchanged Ghostty encoder.
+Host tests cover Shift/locks, Ctrl, AltGr, dead keys, Unicode surrogate pairs,
+Ctrl+C versus Ctrl+Break, insufficient capacity and fragmented negotiation.
+Native VM proof and final gate measurements are recorded below after execution.

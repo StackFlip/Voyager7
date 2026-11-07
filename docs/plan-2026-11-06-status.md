@@ -458,3 +458,31 @@ pilot with inbox fallback. Keep default flags zero. Shipping it by default
 still needs real-TUI/native-input checks, particularly after mode 9001, and
 Bug 2 remains unresolved unless the desktop attempt reproduces it. No binaries
 are committed or shipped by this experiment.
+
+## Production optional ConPTY and Win32 input (2026-11-07)
+
+ADR 0012 records the owner-approved optional Microsoft 1.25.260930003 sidecar,
+recommended by the installer. `cargo xtask sidecar` writes pinned SHA-verified
+x64 binaries and MIT notice under `build/sidecar/conpty/`. Runtime discovery is
+restricted to executable siblings on build 17763+, with full-path DLL loading,
+zero flags and kernel32 fallback on every startup error. `conpty=auto` is the
+default; `bundled` also permits fallback; `system` bypasses the sidecar. Diagnostic
+messages identify the provider and fallback reason. Standalone-min remains one exe.
+
+The pinned Ghostty mode table lacks 9001. A bounded stream observer, without
+vendor changes, tracks DECSET/DECRST and resets. The new encoder preserves key
+record metadata, sided modifiers/AltGr, repeat count and UTF-16 units. Existing
+Ghostty encoding remains in use with the mode off. Unit tests cover dead keys,
+Ctrl+C/Break distinction, modifiers/locks, surrogate pairs and fragmented mode
+negotiation. In the first production VM matrix the native ReadConsoleInputW
+fixture received all four exact records (Shift repeat/down, release, AltGr euro,
+dead-key/no-character). It also received **mouse records** from SGR press/release.
+
+First production matrix: Win10 optional sidecar strict storm **10/10**, all 240
+rows once/in order; forced system **0/10**, retaining **196–211/240**. Inbox losses
+are an explicit known limit, not accepted sidecar behavior. The expanded gate
+also requires a separate success receipt for protocol/PowerShell probes before
+accepting expected system storm failure. Final gate measurements follow in the
+TUI evidence ledger. Actual Claude Code/Codex sessions, wrapped-line storms and
+the owner's unreproduced PSReadLine Bug 2 remain open; these fixtures do not
+certify those applications. Approved goldens and vendor source are unchanged.

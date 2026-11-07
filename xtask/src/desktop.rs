@@ -116,7 +116,7 @@ fn mouse_fixture() -> TaskResult {
     fs::write(format!("{DIRECTORY}/mouse-modes.vt"), b"\x1b[?2004h")?;
     Ok(())
 }
-fn zig_headers() -> Result<String, Box<dyn std::error::Error>> {
+pub(crate) fn zig_headers() -> Result<String, Box<dyn std::error::Error>> {
     // -nostdlib omits Zig's MinGW include directory as well as the CRT libraries.
     let output = Command::new("zig").arg("env").output()?;
     if !output.status.success() {

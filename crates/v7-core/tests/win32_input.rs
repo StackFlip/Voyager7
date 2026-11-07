@@ -67,3 +67,15 @@ fn ctrl_c_and_break_remain_distinct_records() {
     key.extended = true;
     assert_eq!(wire(key), "\x1b[3;70;3;1;264;1_");
 }
+
+#[test]
+fn original_control_character_and_scroll_lock_survive_normalization() {
+    let mut key = event();
+    key.virtual_key = 219;
+    key.scan_code = 26;
+    key.text = Text::None;
+    key.control_character = Some(27);
+    key.modifiers.ctrl = Sides::Right;
+    key.modifiers.scroll_lock = true;
+    assert_eq!(wire(key), "\x1b[219;26;27;1;68;1_");
+}
