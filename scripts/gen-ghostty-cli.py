@@ -59,3 +59,11 @@ for line in (vendor / 'src/terminal/res/rgb.txt').read_text().splitlines():
 (root / 'crates/v7-core/src/colors.txt').write_text(''.join(sorted(colors)))
 (out / 'LICENSE').write_text((vendor / 'LICENSE').read_text())
 (root / 'licenses/Ghostty-MIT.txt').write_text((vendor / 'LICENSE').read_text())
+
+# Voyager7's own CLI help, written for Windows rather than copied from the
+# upstream action docs. The section order must follow the pinned inventory.
+help_raw = (root / 'scripts/voyager7-cli-help.txt').read_bytes()
+sections = re.findall(rb'^\[([a-z-]+)\] ', help_raw, re.M)
+assert [s.decode() for s in sections] == [name for name, _ in actions], sections
+(out / 'action-docs.z').write_bytes(zlib.compress(help_raw, 9))
+print('action-docs', len(help_raw), '->', (out / 'action-docs.z').stat().st_size)

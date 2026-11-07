@@ -1,0 +1,318 @@
+[version] Print the version and build information
+Usage: voyager7 +version
+       voyager7 --version
+
+Print Voyager7's version and build configuration, then exit.
+
+--version takes priority over every other argument: voyager7 --version
+always prints the version, even with an action or --help.
+[help] Show this help
+Run the Voyager7 terminal emulator or a specific helper action.
+
+With no +action, Voyager7 opens a terminal window running your default shell
+(%COMSPEC%, normally cmd.exe). Shell sessions use ConPTY, which needs Windows
+10 version 1809 or later; on older Windows the window opens without a shell
+for now.
+
+Every configuration key is also a command line option. Use --<key>=<value>,
+where key and value are written as in the config file. For example:
+
+  voyager7 --background=#1e1e2e --foreground=#cdd6f4
+  voyager7 --palette=1=#f38ba8 --copy-on-select=clipboard
+
+Voyager7 reads %APPDATA%\Voyager7\config, then config.ghostty in the same
+folder; command line options override both. Keys and values follow Ghostty,
+so an existing Ghostty config works. Keys starting with v7-, such as
+--v7-bidi=off, are Voyager7 extensions. Every Ghostty key is recognized, but
+not all of them take effect yet; +validate-config reports those that do not.
+
+  voyager7 +show-config --default --docs   implemented options with docs
+  voyager7 +explain-config <key>           documentation for one option
+
+Ghostty's -e <command> is not supported yet: Voyager7 ignores the command and
+starts the default shell.
+
+In cmd and PowerShell, voyager7 runs voyager7.com, which waits for an action
+to finish and shows its output in the console. voyager7.exe works too, but an
+interactive cmd prompt does not wait for it.
+[list-fonts] List the fonts Voyager7 can find
+List the font faces Voyager7 discovers: installed Windows fonts and the fonts
+bundled with Voyager7. Each face prints as its family name, followed by an
+indented style: Regular, Bold, Italic or Bold Italic. Faces appear in
+discovery order.
+
+Options:
+
+  --family=<name>  Only faces whose family name contains <name>, ignoring
+                   case.
+  --style=<style>  Only faces with this style, ignoring case: Regular, Bold,
+                   Italic or "Bold Italic".
+  --bold           Only bold faces (weight 700 or heavier).
+  --italic         Only italic faces.
+
+Filters combine and leave out every face that does not match; Ghostty's
+filters only move matching faces to the top.
+
+Example:
+
+  voyager7 +list-fonts --family=Consolas --bold
+
+The older form voyager7 --list-fonts <file> writes a detailed font report to
+<file>.
+[list-keybinds] List the keyboard shortcuts
+List Voyager7's keybindings in config file syntax.
+
+Voyager7 does not read keybind settings from the config file yet, so this
+always prints the four built-in bindings: Ctrl+Shift+C and Ctrl+Insert copy
+the selection, and Ctrl+Shift+V and Shift+Insert paste.
+
+Options:
+
+  --default  Print the default keybindings. Currently the same output.
+  --docs     Accepted for Ghostty compatibility; it has no effect, as in
+             Ghostty.
+  --plain    Accepted for Ghostty compatibility; output is always plain.
+[list-themes] Preview or list color themes
+Not yet supported in Voyager7: running it prints an error and exits with
+status 1. Voyager7 does not ship any themes yet.
+
+When implemented, +list-themes will list the available color themes, or
+preview them interactively when run in a console, so one can be chosen with
+the theme config key.
+
+Planned options:
+
+  --path            Show the full path of each theme file.
+  --plain           Print a plain list instead of the preview.
+  --color=<scheme>  Only dark, light or all themes (default: all).
+[list-colors] List the named colors
+List the X11 color names Voyager7 recognizes, one per line, as
+name = #rrggbb. A name can be used anywhere a config option takes a color,
+for example --background=navy.
+
+Options:
+
+  --plain  Accepted for Ghostty compatibility; output is always plain.
+
+Example:
+
+  voyager7 +list-colors | findstr /i blue
+[list-actions] List the keybind actions
+List the keybind actions Voyager7 implements: the names a keybinding can
+trigger. These are different from the +actions of this command line, which
+voyager7 +help lists.
+
+Voyager7 currently implements copy_to_clipboard and paste_from_clipboard.
+
+Options:
+
+  --docs  Print a short description above each action.
+
+For an action's full documentation, use voyager7 +explain-config <action>.
+[ssh] Run ssh with terminal setup
+Usage: voyager7 +ssh [options] [ssh arguments] <destination>
+
+Not yet supported in Voyager7: running it prints an error, exits with status
+1 and does not start ssh.
+
+When implemented, +ssh will run ssh and prepare the remote host for the
+terminal: it forwards the COLORTERM, TERM_PROGRAM and TERM_PROGRAM_VERSION
+variables, and installs a terminfo entry on the first connection to each
+host. Arguments it does not recognize are passed to ssh unchanged.
+
+Planned options:
+
+  --forward-env=<bool>  Forward the terminal variables (default: true).
+  --terminfo=<bool>     Install the terminfo entry (default: true).
+  --cache=<bool>        Skip hosts that already have it (default: true).
+  --ssh=<path>          The ssh program to run (default: ssh on PATH).
+  --verbose             Report each setup step on stderr.
+
+Example:
+
+  voyager7 +ssh -p 2222 user@example.com
+[ssh-cache] Manage the hosts +ssh has set up
+Usage: voyager7 +ssh-cache [option | <host>]
+
+Not yet supported in Voyager7: running it prints an error and exits with
+status 1.
+
+When implemented, +ssh-cache will manage the list of hosts where +ssh has
+installed its terminfo entry. With no arguments it lists every host; with a
+host name it shows the matching entries.
+
+Planned options (use at most one):
+
+  --add=<host>        Add a host, such as user@example.com.
+  --remove=<host>     Remove a host, so the next +ssh installs terminfo again.
+  --prune=<duration>  Remove hosts older than <duration>, such as 30d or 6h.
+  --clear             Remove every host.
+[edit-config] Open the config file in an editor
+Usage: voyager7 +edit-config
+
+Open %APPDATA%\Voyager7\config in an editor and wait for the editor to close.
+The folder and an empty file are created first if they do not exist.
+
+The editor is the command in the EDITOR environment variable, or Notepad if
+EDITOR is not set; the file path is appended to the command. The command
+must start a program: for a script such as VS Code's code.cmd, set EDITOR to
+cmd /c code --wait. Unlike Ghostty, VISUAL is not used. The editor's exit
+status is not checked.
+
+The running terminal does not reload the config; restart Voyager7 to apply
+your changes.
+[show-config] Print the configuration
+Print the configuration in config file syntax, as key = value lines.
+
+With no options, it loads %APPDATA%\Voyager7\config and config.ghostty
+(including any config-file includes), applies command line options, and
+prints only the values that differ from the defaults. With an unchanged
+configuration, it prints nothing. Comments and layout from your files are
+not preserved. Problems with the configuration are reported on stderr.
+
+Defaults are listed only for options Voyager7 implements, but every key you
+set is printed, implemented or not.
+
+Options:
+
+  --default             Print the defaults, ignoring config files and command
+                        line options.
+  --changes-only=false  Print every value, not just changes (default: true).
+                        Ignored with --default.
+  --docs                Print the documentation above each option. Most of it
+                        comes from Ghostty and may describe features that
+                        Voyager7 does not have yet.
+  --no-pager            Accepted for Ghostty compatibility; output is never
+                        paged.
+  --config-file=<path>  Load this file instead of the default files.
+  --<key>=<value>       Set any config key, as when starting the terminal.
+
+Examples:
+
+  voyager7 +show-config --default --docs
+  voyager7 +show-config --changes-only=false > current-config.txt
+
+The older form voyager7 +show-config <file> writes the output, followed by
+any problems, to <file>.
+[explain-config] Show documentation for a config option
+Usage: voyager7 +explain-config [options] <name>
+
+Print the documentation for one config option or keybind action.
+
+A bare name is looked up as a config option first, then as a keybind action.
+Any Ghostty option can be explained, including ones Voyager7 does not
+implement yet; +show-config --default lists the implemented ones. Voyager7's
+own v7- options have their own documentation.
+
+Options:
+
+  --option=<name>   Only look up a config option.
+  --keybind=<name>  Only look up a keybind action.
+  --no-pager        Accepted for Ghostty compatibility; output is never paged.
+
+Examples:
+
+  voyager7 +explain-config background
+  voyager7 +explain-config v7-bidi
+  voyager7 +explain-config --keybind=copy_to_clipboard
+[validate-config] Check the config file for errors
+Check the configuration and report each problem on stderr. Exits with status
+0 if there are none, or 1 otherwise.
+
+With no options, it checks %APPDATA%\Voyager7\config and config.ghostty,
+including any files they include with config-file. It reports unknown keys,
+keys Voyager7 does not implement yet, invalid values for implemented keys,
+and files that cannot be read. Values of unimplemented keys are not checked.
+
+Options:
+
+  --config-file=<path>  Check this file instead of the default files.
+
+Example:
+
+  voyager7 +validate-config --config-file=C:\Temp\test-config
+[show-face] Show which font renders a character
+Usage: voyager7 +show-face (--cp=<codepoint> | --string=<text>) [options]
+
+Show which font face Voyager7 picks for each requested character.
+
+Each character is looked up on its own, starting with Cascadia Mono and then
+the discovered fallback fonts; your font config is not used. Characters
+drawn by Voyager7's built-in sprites, such as box drawing, are reported as
+such. Inside the terminal, combining characters and emoji sequences can be
+drawn from a different face than shown here.
+
+Options:
+
+  --cp=<codepoint>       One character, by code point: decimal (65),
+                         hexadecimal (0x41 or U+41), octal (0o101) or binary
+                         (0b1000001).
+  --string=<text>        Every character of <text>. --cp wins if both are
+                         given.
+  --style=<style>        Prefer this style: regular (default), bold, italic or
+                         bold_italic. Another style is used if needed.
+  --presentation=<mode>  Require text or emoji presentation. By default, the
+                         character's own presentation is used.
+
+Examples:
+
+  voyager7 +show-face --cp=0x41
+  voyager7 +show-face --string=Hello --style=bold
+[crash-report] List crash reports
+Usage: voyager7 +crash-report
+
+Not yet supported in Voyager7: running it prints an error and exits with
+status 1. Voyager7 does not save crash reports yet.
+
+When implemented, +crash-report will list saved crash reports, and later
+show and send them.
+[boo] Boo!
+Usage: voyager7 +boo
+
+Boo! A temporary easter egg; press Escape or Ctrl+C to stop it.
+[new-window] New window in a running Voyager7
+Not yet supported in Voyager7: running it prints an error and exits with
+status 1. Run voyager7 without an action to open a new window instead.
+
+When implemented, +new-window will ask a running Voyager7 to open a new
+window. Options after +new-window will apply to the new window's first
+terminal.
+
+Planned options:
+
+  --class=<class>            Send the request to the Voyager7 instance
+                             started with this class.
+  --working-directory=<dir>  Start in <dir> (default: the current folder).
+  --title=<title>            Set the window title.
+  --command=<command>        Run <command> instead of the default shell.
+  -e <command>...            The same, taking everything after -e.
+[new-tab] New tab in a running Voyager7
+Not yet supported in Voyager7: running it prints an error and exits with
+status 1. Voyager7 does not have tabs yet.
+
+When implemented, +new-tab will ask a running Voyager7 to open a new tab.
+Options after +new-tab will apply to the new tab's first terminal.
+
+Planned options:
+
+  --class=<class>            Send the request to the Voyager7 instance
+                             started with this class.
+  --surface-id=<id>          Add the tab to the window containing this
+                             terminal (default: the focused one).
+  --working-directory=<dir>  Start in <dir> (default: the current folder).
+  --title=<title>            Set the tab title.
+  --command=<command>        Run <command> instead of the default shell.
+  -e <command>...            The same, taking everything after -e.
+[toggle-quick-terminal] Show or hide the quick terminal
+Not yet supported in Voyager7: running it prints an error and exits with
+status 1. Voyager7 does not have a quick terminal yet.
+
+The quick terminal is a drop-down terminal that slides in from the edge of
+the screen and is shown or hidden with a global hotkey. When implemented,
++toggle-quick-terminal will show or hide it in a running Voyager7, so a
+hotkey tool or shortcut outside Voyager7 can toggle it too.
+
+Planned options:
+
+  --class=<class>  Send the request to the Voyager7 instance started with
+                   this class.

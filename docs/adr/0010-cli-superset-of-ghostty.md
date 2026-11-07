@@ -26,7 +26,7 @@ and the MIT notice next to the data.
 | Action | State |
 | --- | --- |
 | `+version` | Implemented; Voyager7 build identity |
-| `+help` | Implemented; action inventory and per-action options |
+| `+help` | Implemented; our own Windows help for the program and every action |
 | `+list-fonts` | Implemented; discovery family/style/bold/italic filters |
 | `+list-keybinds` | Implemented; today's four copy/paste keyboard bindings |
 | `+list-themes` | Pending; no themes |

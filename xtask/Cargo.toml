@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }
 v7-core = { path = "../crates/v7-core" }
 v7-text = { path = "../crates/v7-text" }
 v7-vt = { path = "../crates/v7-vt" }

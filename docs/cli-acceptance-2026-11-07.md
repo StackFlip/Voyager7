@@ -4,12 +4,13 @@ All 19 pinned action names are generated from vendor. Both Windows 7 SP1 and
 Windows 10 run the same executable through real cmd.exe scripts using
 `cargo xtask vm-cli`; it invokes scripts/win7vm.py with the shared VM lock.
 Both `build/vm-cli/win7.log` and `win10.log` end with `ALL CLI CHECKS PASSED`.
-Every action also passes both `--help` and `-h` (version prints its identity).
+Every action also passes both `--help` and `-h`; `+version --help` shows help,
+while `--version` still wins over every other argument.
 
 | Action | State | Evidence on both guests |
 | --- | --- | --- |
 | `+version` | Implemented | `Voyager7 0.0.0`, exit 0 |
-| `+help` | Implemented | `Usage: voyager7 +help [options]`, all 19 names, exit 0 |
+| `+help` | Implemented | `Usage: voyager7 [+action] [options]`, described actions, pending marked, exit 0 |
 | `+show-config` | Implemented | `v7-bidi = implicit`, documented defaults and changes-only=false, exit 0 |
 | `+validate-config` | Implemented | valid file exit 0; `config error: v7-bidi: invalid value: invalid`, exit 1 |
 | `+explain-config` | Implemented | font-size and copy_to_clipboard vendor docs; own v7-bidi, v7-bidi-base and v7-conpty docs, exit 0 |
@@ -39,7 +40,7 @@ interactive cmd wait retroactively. Use `start /wait` when synchronous prompt
 ordering is needed. No console allocation, stdin read or injected Return is used.
 
 Compressed assets: config documentation 49,243 bytes, keybind documentation
-7,500 bytes, boo frames 69,251 bytes. The binary has no font data added by this
+7,500 bytes, boo frames 69,251 bytes, action help 4,519 bytes. The binary has no font data added by this
 change. MIT attribution is in licenses/README.md and beside the generated data.
 
 Each CLI commit passes cargo xtask lint and cargo test --workspace in an exported
@@ -71,3 +72,27 @@ The namespace migration was rechecked on both guests: all three `v7-` keys
 appear with their defaults and extension documentation in `+show-config --docs`;
 CLI overrides and `+explain-config` succeed. Unprefixed `bidi`, `bidi-base` and
 `conpty` fail validation as unknown keys and no longer have extension docs.
+
+## Help text
+
+`+help`, `--help` and `-h` print Ghostty's help structure with Voyager7
+content: usage, what a bare launch does on Windows, `--key=value` examples, the
+config file location, option discovery, today's `-e` behavior, `v7-` keys and
+an aligned action list with one-line summaries. Every action's `--help`
+describes our implementation, including where it differs from Ghostty; the
+seven pending actions are marked "(not yet supported)" and describe the
+planned behavior. The text is Voyager7's own, in scripts/voyager7-cli-help.txt;
+scripts/gen-ghostty-cli.py compresses it to cli/data/action-docs.z (13,331 to
+4,519 bytes). xtask tests check that the blob matches its source, that every
+inventory action has help, the top-level usage line, the pending markers and
+that every line fits in 80 columns.
+
+`cargo xtask vm-cli` now also pushes voyager7.com. On both guests, cmd and
+PowerShell run `voyager7.com +help`, `--help`, `+list-fonts --help` and
+`+new-tab --help`; each output must equal the host render byte for byte, and
+cmd prints it into the log. The help's own examples
+(`--background=#1e1e2e --palette=1=#f38ba8 --copy-on-select=clipboard ...`)
+are applied by `+show-config` with no diagnostics. Both logs end with
+`ALL CLI CHECKS PASSED`; Win7 imports are clean. Release executable:
+**3,656,704 bytes**, **+4,096** over the 3,652,608-byte build of the previous
+commit. Logs: build/help-{lint,tests,size,vm}.log and vm-cli/{win7,win10}.log.

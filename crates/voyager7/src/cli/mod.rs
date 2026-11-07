@@ -1,6 +1,7 @@
 //! One-way CLI compatibility with pinned Ghostty. No window is created here.
 mod boo;
 mod config;
+mod help;
 mod inventory;
 mod presentation;
 use crate::platform;
@@ -39,7 +40,9 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
     let Some((_, options)) = inventory::ACTIONS.iter().find(|(name, _)| *name == action) else {
         return Err(unsupported(&format!("+{action}")));
     };
-    if action == "version" {
+    let help_requested = args.iter().any(|a| a == "--help" || a == "-h");
+    // --version wins over everything, as upstream; +version --help shows help.
+    if action == "version" && (!help_requested || args.iter().any(|a| a == "--version")) {
         for arg in args {
             if arg != "+version" && arg != "--version" && arg != "--help" && arg != "-h" {
                 return Err(unsupported(arg));
@@ -51,28 +54,15 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
             "\n\nBuild Config\n  - app runtime: Win32 (Windows 7+)\n  - font engine: cosmic-text\n  - renderer: D3D11\n"
         ));
     }
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        return help(action, options);
+    if help_requested {
+        return help(action);
     }
-    if !matches!(
-        action,
-        "help"
-            | "show-config"
-            | "validate-config"
-            | "explain-config"
-            | "edit-config"
-            | "list-fonts"
-            | "show-face"
-            | "list-colors"
-            | "list-keybinds"
-            | "list-actions"
-            | "boo"
-    ) {
+    if !help::implemented(action) {
         return Err(unsupported(&format!("+{action}")));
     }
     validate_options(action, options, args)?;
     match action {
-        "help" => help("help", &[]),
+        "help" => help("help"),
         "show-config" | "validate-config" | "explain-config" | "edit-config" => {
             config::run(action, args)
         }
@@ -152,23 +142,9 @@ fn validate_options(action: &str, options: &[&str], args: &[String]) -> Result<(
     }
     Ok(())
 }
-fn help(action: &str, options: &[&str]) -> Result<(), String> {
-    output(&format!("Usage: voyager7 +{action} [options]\n"))?;
-    if action == "help" {
-        output("\nActions:\n")?;
-        for (name, _) in inventory::ACTIONS {
-            output(&format!("  +{name}\n"))?;
-        }
-        output("\nConfiguration: --key=value (see +explain-config <key>)\n")?;
-    } else {
-        for option in options {
-            if *option == "help" {
-                continue;
-            }
-            output(&format!("  --{option}\n"))?;
-        }
-    }
-    output("  -h, --help    Show help and exit\n")
+fn help(action: &str) -> Result<(), String> {
+    let docs = config::unpack(include_bytes!("data/action-docs.z"))?;
+    output(&help::render(action, &docs).ok_or_else(|| format!("+{action}: missing help"))?)
 }
 pub(super) fn unsupported(value: &str) -> String {
     format!("{value}: not supported yet in Voyager7")
