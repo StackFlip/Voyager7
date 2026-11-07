@@ -7,6 +7,8 @@ pub struct Selection {
     pub anchor: Option<u32>,
     pub end: u32,
     pub dragging: bool,
+    drag_origin: Option<(u32, u32)>,
+    granularity: u8,
 }
 impl Selection {
     pub fn contains(self, index: u32) -> bool {
@@ -17,6 +19,8 @@ impl Selection {
         *self = Self::default();
     }
     pub fn start(&mut self, index: u32) {
+        self.drag_origin = None;
+        self.granularity = 0;
         self.anchor = Some(index);
         self.end = index;
         self.dragging = true;
@@ -89,6 +93,25 @@ impl Selection {
         }
         self.anchor = Some(start);
         self.end = end;
+        self.drag_origin = Some((start, end));
+        self.granularity = if line { 2 } else { 1 };
+    }
+    /// Extend from the original unit, including both edges when direction reverses.
+    pub fn extend(&mut self, index: u32, screen: &Screen, boundaries: &str) {
+        let Some((start, end)) = self.drag_origin else {
+            self.end = index;
+            return;
+        };
+        let mut target = Self::default();
+        target.start(index);
+        target.expand_with_boundaries(screen, self.granularity == 2, boundaries);
+        if index < start {
+            self.anchor = Some(end);
+            self.end = target.anchor.unwrap_or(index);
+        } else {
+            self.anchor = Some(start);
+            self.end = target.end;
+        }
     }
     #[cfg(test)]
     pub fn text(self, screen: &Screen, output: &mut String) -> Result<(), ()> {

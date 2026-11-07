@@ -139,7 +139,8 @@ impl Input {
                 );
             }
         } else if event.action == 2 && event.pressed && self.selection.dragging {
-            self.selection.end = index;
+            self.selection
+                .extend(index, screen, &self.settings.boundaries);
         } else if event.action == 1 {
             self.selection.dragging = false;
             if self.settings.copy_select {

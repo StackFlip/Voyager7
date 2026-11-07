@@ -144,3 +144,46 @@ fn screen_switches_clear_selection_like_the_vt_engine() {
     terminal.write(b"\x1b[?1049l");
     assert!(!terminal.has_selection());
 }
+
+#[test]
+fn word_drag_retains_units_and_reverses() {
+    let screen = screen::Screen {
+        cols: 25,
+        rows: 1,
+        row_flags: vec![0],
+        cells: "before Corporation. after"
+            .chars()
+            .map(|c| screen::Cell {
+                text: c.to_string(),
+                wide: 0,
+            })
+            .collect(),
+    };
+    let mut selection = Selection::default();
+    selection.start(11);
+    selection.expand(&screen, false);
+    let mut text = String::with_capacity(256);
+    for index in [11, 12, 7, 18] {
+        selection.extend(index, &screen, " ");
+        selection.text(&screen, &mut text).unwrap();
+        assert_eq!(text, "Corporation.");
+    }
+    selection.extend(22, &screen, " ");
+    selection.text(&screen, &mut text).unwrap();
+    assert_eq!(text, "Corporation. after");
+    selection.extend(2, &screen, " ");
+    selection.text(&screen, &mut text).unwrap();
+    assert_eq!(text, "before Corporation.");
+}
+
+#[test]
+fn line_drag_retains_whole_soft_wrap_chains() {
+    let screen = screen();
+    let mut selection = Selection::default();
+    selection.start(2);
+    selection.expand(&screen, true);
+    selection.extend(6, &screen, " ");
+    assert_eq!((selection.anchor, selection.end), (Some(0), 7));
+    selection.extend(9, &screen, " ");
+    assert_eq!((selection.anchor, selection.end), (Some(0), 11));
+}
