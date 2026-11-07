@@ -151,39 +151,84 @@ pub fn editor(command: &str, path: &str) -> Result<(), u32> {
     Ok(())
 }
 
+// Ctrl+C is handled cooperatively so Drop restores all console state.
+static ANIMATION_STOP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+unsafe extern "system" fn animation_control(event: u32) -> i32 {
+    if event <= 1 {
+        ANIMATION_STOP.store(true, core::sync::atomic::Ordering::Relaxed);
+        1
+    } else {
+        0
+    }
+}
+
 /// Scoped console animation state; pipes receive one finite cycle without delay.
 #[derive(Debug)]
 pub struct Animation {
     handle: HANDLE,
     origin: (i16, i16),
     console: bool,
+    mode: u32,
+    vt: bool,
+    cursor: (u32, i32),
+    attributes: u16,
+    timer: Option<TimerResolution>,
 }
 impl Animation {
     /// # Errors
-    /// Returns 87 when the console buffer is smaller than the artwork.
+    /// Returns 87 when the console viewport is smaller than the artwork.
     pub fn new() -> Result<Self, u32> {
-        use windows_sys::Win32::System::Console::GetConsoleScreenBufferInfo;
-        // SAFETY: This C output struct permits zero initialization.
-        let mut info = unsafe { core::mem::zeroed() };
-        // SAFETY: Standard output is borrowed and info is writable.
-        let (handle, console) = unsafe {
-            let handle = GetStdHandle(STD_OUTPUT_HANDLE);
-            (
-                handle,
-                GetConsoleScreenBufferInfo(handle, &raw mut info) != 0,
-            )
+        use windows_sys::Win32::System::Console::{
+            CONSOLE_CURSOR_INFO, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+            GetConsoleCursorInfo, GetConsoleScreenBufferInfo, SetConsoleCtrlHandler,
+            SetConsoleCursorInfo, SetConsoleMode,
         };
-        if console
-            && (info.srWindow.Right - info.srWindow.Left + 1 < 100
-                || info.srWindow.Bottom - info.srWindow.Top + 1 < 41)
-        {
-            return Err(87);
+        // SAFETY: Console APIs receive writable output structs and borrowed handles.
+        unsafe {
+            let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+            let mut info = core::mem::zeroed();
+            let console = GetConsoleScreenBufferInfo(handle, &raw mut info) != 0;
+            if console
+                && (info.srWindow.Right - info.srWindow.Left + 1 < 100
+                    || info.srWindow.Bottom - info.srWindow.Top + 1 < 41)
+            {
+                return Err(87);
+            }
+            let mut result = Self {
+                handle,
+                origin: (info.dwCursorPosition.X, info.dwCursorPosition.Y),
+                console,
+                mode: 0,
+                vt: false,
+                cursor: (0, 0),
+                attributes: info.wAttributes,
+                timer: None,
+            };
+            if console {
+                let mut cursor = core::mem::zeroed();
+                if GetConsoleCursorInfo(handle, &raw mut cursor) == 0
+                    || GetConsoleMode(handle, &raw mut result.mode) == 0
+                {
+                    return Err(GetLastError());
+                }
+                result.cursor = (cursor.dwSize, cursor.bVisible);
+                ANIMATION_STOP.store(false, core::sync::atomic::Ordering::Relaxed);
+                if SetConsoleCtrlHandler(Some(animation_control), 1) == 0 {
+                    return Err(GetLastError());
+                }
+                let hidden = CONSOLE_CURSOR_INFO {
+                    dwSize: cursor.dwSize,
+                    bVisible: 0,
+                };
+                SetConsoleCursorInfo(handle, &raw const hidden);
+                result.timer = TimerResolution::new();
+                result.vt = SetConsoleMode(
+                    handle,
+                    result.mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN,
+                ) != 0;
+            }
+            Ok(result)
         }
-        Ok(Self {
-            handle,
-            origin: (info.dwCursorPosition.X, info.dwCursorPosition.Y),
-            console,
-        })
     }
     #[must_use]
     pub fn interactive(&self) -> bool {
@@ -191,38 +236,120 @@ impl Animation {
     }
     #[must_use]
     pub fn stopped(&self) -> bool {
-        // SAFETY: Virtual key polling has no pointer arguments.
-        self.console
-            && unsafe {
-                use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-                GetAsyncKeyState(0x1b) < 0
-                    || (GetAsyncKeyState(0x11) < 0 && GetAsyncKeyState(0x43) < 0)
+        use windows_sys::Win32::System::Console::{
+            GetNumberOfConsoleInputEvents, INPUT_RECORD, KEY_EVENT, ReadConsoleInputW,
+        };
+
+        if !self.console {
+            return false;
+        }
+        if ANIMATION_STOP.load(core::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
+        // SAFETY: Read only available records from our attached console input.
+        unsafe {
+            let input = GetStdHandle(STD_INPUT_HANDLE);
+            let mut count = 0;
+            if GetNumberOfConsoleInputEvents(input, &raw mut count) == 0 || count == 0 {
+                return false;
             }
+            let mut records: [INPUT_RECORD; 32] = core::mem::zeroed();
+            let mut read = 0;
+            if ReadConsoleInputW(input, records.as_mut_ptr(), count.min(32), &raw mut read) == 0 {
+                return false;
+            }
+            records.iter().take(read as usize).any(|record| {
+                u32::from(record.EventType) == KEY_EVENT
+                    && record.Event.KeyEvent.bKeyDown != 0
+                    && record.Event.KeyEvent.wVirtualKeyCode == 0x1b
+            })
+        }
     }
-    pub fn home(&self) {
-        if self.console {
-            // SAFETY: Borrowed console handle; coordinate is within the buffer.
-            unsafe {
-                windows_sys::Win32::System::Console::SetConsoleCursorPosition(
-                    self.handle,
-                    windows_sys::Win32::System::Console::COORD { X: 0, Y: 0 },
-                );
+    /// Write one complete frame, preserving compact outline markers only on consoles.
+    /// # Errors
+    /// Returns the console or redirected-output error.
+    pub fn frame(&mut self, frame: &str) -> Result<(), u32> {
+        use windows_sys::Win32::System::Console::{
+            CHAR_INFO, CHAR_INFO_0, COORD, SMALL_RECT, WriteConsoleOutputW,
+        };
+        if !self.console {
+            return output_handle(self.handle, &frame.replace(['\x01', '\x02'], ""));
+        }
+        if self.vt {
+            let text = alloc::format!(
+                "\x1b[?2026h\x1b[H{}\x1b[0m\x1b[?2026l",
+                frame
+                    .trim_end_matches('\n')
+                    .replace('\x01', "\x1b[34m")
+                    .replace('\x02', "\x1b[39m")
+                    .replace('\n', "\r\n")
+            );
+            let units: Vec<u16> = text.encode_utf16().collect();
+            return write_units(self.handle, &units);
+        }
+        // Win7: one rectangular write; Windows blue is bit 0 (VT index 4).
+        let mut cells = Vec::with_capacity(4100);
+        let mut color = self.attributes;
+        for unit in frame.encode_utf16() {
+            match unit {
+                1 => color = (self.attributes & !15) | 1,
+                2 => color = self.attributes,
+                10 | 13 => {}
+                _ => cells.push(CHAR_INFO {
+                    Char: CHAR_INFO_0 { UnicodeChar: unit },
+                    Attributes: color,
+                }),
             }
         }
+        if cells.len() != 4100 {
+            return Err(87);
+        }
+        let mut rect = SMALL_RECT {
+            Left: 0,
+            Top: 0,
+            Right: 99,
+            Bottom: 40,
+        };
+        // SAFETY: The rectangle and source buffer both contain exactly 100x41 cells.
+        if unsafe {
+            WriteConsoleOutputW(
+                self.handle,
+                cells.as_ptr(),
+                COORD { X: 100, Y: 41 },
+                COORD { X: 0, Y: 0 },
+                &raw mut rect,
+            )
+        } == 0
+        {
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(())
     }
 }
 impl Drop for Animation {
     fn drop(&mut self) {
         if self.console {
-            // SAFETY: Restores the cursor saved from this console at initialization.
+            // SAFETY: Restore this console's saved cursor, mode and attributes.
             unsafe {
-                windows_sys::Win32::System::Console::SetConsoleCursorPosition(
+                use windows_sys::Win32::System::Console::{
+                    CONSOLE_CURSOR_INFO, COORD, SetConsoleCtrlHandler, SetConsoleCursorInfo,
+                    SetConsoleCursorPosition, SetConsoleMode, SetConsoleTextAttribute,
+                };
+                SetConsoleMode(self.handle, self.mode);
+                SetConsoleTextAttribute(self.handle, self.attributes);
+                SetConsoleCursorPosition(
                     self.handle,
-                    windows_sys::Win32::System::Console::COORD {
+                    COORD {
                         X: self.origin.0,
                         Y: self.origin.1,
                     },
                 );
+                let cursor = CONSOLE_CURSOR_INFO {
+                    dwSize: self.cursor.0,
+                    bVisible: self.cursor.1,
+                };
+                SetConsoleCursorInfo(self.handle, &raw const cursor);
+                SetConsoleCtrlHandler(Some(animation_control), 0);
             }
         }
     }
@@ -255,6 +382,81 @@ fn attach_parent() {
             if usable {
                 SetStdHandle(kind, handle);
             }
+        }
+    }
+}
+
+fn write_units(handle: HANDLE, units: &[u16]) -> Result<(), u32> {
+    let mut offset = 0;
+    while offset < units.len() {
+        let mut written = 0;
+        // SAFETY: The remaining UTF-16 slice is readable; retry short writes.
+        if unsafe {
+            WriteConsoleW(
+                handle,
+                units.as_ptr().add(offset).cast(),
+                u32::try_from(units.len() - offset).unwrap_or(0),
+                &raw mut written,
+                core::ptr::null(),
+            )
+        } == 0
+            || written == 0
+        {
+            // SAFETY: Capture the immediately preceding write failure.
+            return Err(unsafe { GetLastError() });
+        }
+        offset += written as usize;
+    }
+    Ok(())
+}
+
+/// Improve Sleep granularity only for interactive playback and balance every request.
+#[derive(Debug)]
+struct TimerResolution {
+    module: windows_sys::Win32::Foundation::HMODULE,
+    end: unsafe extern "system" fn(u32) -> u32,
+}
+impl TimerResolution {
+    fn new() -> Option<Self> {
+        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        // SAFETY: Load the OS library by absolute System32 path; exports have the
+        // documented WinMM signatures on every supported Windows version.
+        unsafe {
+            let mut path = [0_u16; 300];
+            let length = windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(
+                path.as_mut_ptr(),
+                280,
+            ) as usize;
+            if length == 0 || length >= 280 {
+                return None;
+            }
+            let suffix: Vec<u16> = "\\winmm.dll\0".encode_utf16().collect();
+            path.get_mut(length..length + suffix.len())?
+                .copy_from_slice(&suffix);
+            let module = LoadLibraryW(path.as_ptr());
+            if module.is_null() {
+                return None;
+            }
+            let begin = GetProcAddress(module, c"timeBeginPeriod".as_ptr().cast());
+            let end = GetProcAddress(module, c"timeEndPeriod".as_ptr().cast());
+            if let (Some(begin), Some(end)) = (begin, end) {
+                let begin: unsafe extern "system" fn(u32) -> u32 = core::mem::transmute(begin);
+                let end: unsafe extern "system" fn(u32) -> u32 = core::mem::transmute(end);
+                if begin(1) == 0 {
+                    return Some(Self { module, end });
+                }
+            }
+            windows_sys::Win32::Foundation::FreeLibrary(module);
+            None
+        }
+    }
+}
+impl Drop for TimerResolution {
+    fn drop(&mut self) {
+        // SAFETY: Balance the successful 1ms request before unloading its library.
+        unsafe {
+            (self.end)(1);
+            windows_sys::Win32::Foundation::FreeLibrary(self.module);
         }
     }
 }

@@ -206,6 +206,7 @@ fn window_loop(
     let arguments = platform::arguments();
     let diagnostic = diagnostic_path(&arguments);
     let (mut dispatches, mut builds, mut changed) = (0_u64, 1_u64, false);
+    let mut hold = RenderHold::default();
     // Application-owned blocking loop; at most 256 messages and one frame per batch.
     loop {
         let mut events = platform::Events::default();
@@ -235,7 +236,11 @@ fn window_loop(
             changed = true;
         }
         let size = window.client_size().map_err(|_| ())?;
-        if size.0 > 0 && size.1 > 0 && !window.sizing() {
+        if !hold.active(terminal, &window, &mut changed)?
+            && size.0 > 0
+            && size.1 > 0
+            && !window.sizing()
+        {
             let resized = scene.resize(size, terminal, &mut input, session)?;
             if resized {
                 mouse.refresh(terminal, &scene.screen)?;
@@ -247,11 +252,7 @@ fn window_loop(
                 builds += 1;
             }
             if dirty || events.exposed() || resized {
-                platform::desktop::trace_mark(7);
-                platform::desktop::trace_mark(8);
-                scene.renderer.paint().map_err(|_| ())?;
-                platform::desktop::trace_mark(9);
-                platform::desktop::trace_finish();
+                scene.paint()?;
             }
             changed = false;
         }
@@ -264,6 +265,15 @@ fn window_loop(
     }
 }
 impl Presentation {
+    fn paint(&mut self) -> Result<(), ()> {
+        platform::desktop::trace_mark(7);
+        platform::desktop::trace_mark(8);
+        self.renderer.paint().map_err(|_| ())?;
+        platform::desktop::trace_mark(9);
+        platform::desktop::trace_finish();
+        Ok(())
+    }
+
     fn input(
         &mut self,
         mouse: &mut crate::mouse::Input,
@@ -1744,4 +1754,38 @@ fn diagnostic_path(arguments: &[String]) -> Option<Vec<u16>> {
         .position(|a| a == "--diag-file")
         .and_then(|i| arguments.get(i + 1))
         .map(|path| path.encode_utf16().chain(core::iter::once(0)).collect())
+}
+
+#[derive(Default)]
+struct RenderHold {
+    start: Option<i64>,
+    serial: u64,
+}
+impl RenderHold {
+    fn active(
+        &mut self,
+        terminal: &mut v7_vt::Terminal,
+        window: &platform::Window,
+        changed: &mut bool,
+    ) -> Result<bool, ()> {
+        let serial = terminal.hold_serial();
+        if terminal.mode(2026) {
+            if self.start.is_none() || serial != self.serial {
+                self.start = Some(platform::fonts::ticks());
+                window.render_hold_timer(true);
+            }
+            if self
+                .start
+                .is_some_and(|start| platform::fonts::elapsed_us(start) >= 1_000_000)
+            {
+                terminal.expire_render_hold().map_err(|_| ())?;
+                *changed = true;
+            }
+        }
+        self.serial = serial;
+        if !terminal.mode(2026) && self.start.take().is_some() {
+            window.render_hold_timer(false);
+        }
+        Ok(terminal.mode(2026))
+    }
 }

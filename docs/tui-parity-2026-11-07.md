@@ -52,7 +52,7 @@ fixture, documented in `plan-2026-11-06-status.md`.
 | Alternate screen | Ghostty mode 1049; alternate-screen layout stays LTR | Shared replay tests resize an alternate screen and restore primary history. Native application transport needs the protocol capture; real TUI not certified. |
 | Bracketed paste | Mode 2004 and bounded paste encoder | Existing desktop fixture: mode request consumed by conhost; submitted bracket framing is stripped before native ReadFile. Transport limitation; byte submission tested separately. |
 | Focus 1004 | Window focus routing and encoder | Local encoder tested. Native receipt unverified; protocol capture checks request propagation only. |
-| Synchronized output 2026 | Ghostty parses mode | Surface does not install a render-hold callback. Even successful transport would leave a Voyager7 presentation gap. |
+| Synchronized output 2026 | Public mode/callback, live presentation hold and one-second safety timeout | Both providers forward boo frame brackets; headless mode lifecycle passes. Exact pre-hold snapshot and resize semantics remain limited; see installed-build follow-up. |
 | Kitty keyboard | Ghostty encoder and mode negotiation | Native receipt and mode negotiation unverified. Do not equate encoder support with Windows input-record fidelity. |
 | Modifiers / key encoding | Win32 translation through Ghostty encoder | Existing host keyboard tests and desktop Ctrl+C/paste checks. Complete modifier combinations and native TUI receipt remain unverified. |
 | OSC 8 | VT engine stores hyperlink metadata | Voyager7 has no hyperlink activation UI. Transport also needs verification. |
@@ -435,5 +435,119 @@ passed. The **sidecar desktop compositor timing gate remains open**.
 
 Real Claude Code/Codex sessions and wrapped-line storms remain unverified. The
 owner's PSReadLine Bug 2 remains unreproduced, despite both headless probes
-passing. Synchronized-output presentation hold, title application and hyperlink
-activation remain the separate parity gaps listed above.
+passing. Title application and hyperlink activation remain separate parity gaps.
+The subsequent installed-build follow-up adds synchronized-output presentation hold.
+
+## Installed-build follow-up: PSReadLine colors, boo and synchronized output
+
+All work below used the guest agent in session 0. No interactive desktop was
+captured, driven, or used for process termination. No approved golden changed.
+
+### PowerShell 5.1 gray cells: upstream PSReadLine defect, still requires update
+
+`voyager7 --conpty-smoke --color-probe` starts headless PowerShell with each
+production `Preference::Bundled` / `Preference::System` selection (the same
+providers selected by `v7-conpty=bundled|system`), types `abc`, three DEL keys,
+and `Get-Chi<Tab>`. It pumps terminal query replies. Committed raw captures are
+`crates/v7-vt/tests/traces/psreadline-{bundled,system}.bin`; originals are also
+under build/win10-color-*.bin. Win7 writes color-unavailable.txt: neither ConPTY
+nor the future Scraper/Hook backend exists there. It cannot reproduce a live
+PowerShell rendering problem in this version.
+
+Bundled backspace bytes include:
+
+```text
+ESC[1;25H ESC[93m ab ESC[37m ESC[40m SPACE ESC[0m
+hex of the background + erased cell: 1b 5b 34 30 6d 20
+```
+
+Inbox instead emits a default reset (`ESC[m`), CUP and three plain spaces.
+Bundled completion emits `ESC[93mGet-ChildItem ESC[37m ESC[40m ESC[0m`;
+subsequent erased/default-token cells can therefore retain palette zero. The
+trace replay asserts palette-zero cells after deletion, while the inbox replay
+has none. An independent minimal replay proves explicit SGR 40 still selects
+palette zero. With Ghostty's palette this is #1D1F21, distinct from default black.
+
+The proposed legacy-attribute diagnosis is **not the root cause**. Microsoft's
+[removal of its PowerShell color shim](https://github.com/microsoft/terminal/pull/17666)
+explains that old PSReadLine emits explicit VT 37/40 for default colors. Modern
+VT passthrough intentionally stopped translating those bytes; Windows Terminal
+has the same old-PSReadLine problem. The [follow-up API removal](https://github.com/microsoft/terminal/pull/17685)
+confirms that the special remapping API disappeared. These are factual references;
+no Microsoft implementation was copied. Changing startup fill attributes cannot
+turn already explicit VT SGR into a default-color request.
+
+**Bug A is diagnosed, not automatically fixed.** Correct remediation is updating
+the affected PowerShell user's PSReadLine to at least stable 2.0.0, as Microsoft's
+report specifies. This task did not change Sal's modules/profile, download a new
+runtime dependency into the product, force inbox selection, or rewrite ambiguous
+SGR 40. The captured stream contains no provenance allowing a terminal to tell
+old PSReadLine's mistaken SGR 40 from an application's intentional SGR 40.
+
+### Boo playback and DEC private mode 2026
+
+The pinned art's span boundaries now survive generation as one-byte on/off
+markers (1 and 2) in zlib data: 1,016,026 decompressed / 70,956 compressed bytes.
+The [upstream player](https://raw.githubusercontent.com/ghostty-org/ghostty/main/src/cli/boo.zig)
+confirms default-colored body and palette-index-4 blue outlines. Only factual
+style choices and the already credited MIT artwork are reused; the player is ours.
+
+Console playback hides the cursor, installs a cooperative Ctrl+C/Break handler,
+consumes console Escape input, and restores cursor size/visibility/position,
+attributes and output mode on scoped exit. VT-capable consoles receive one
+bounded WriteConsoleW frame with SGR 34/39 and `?2026h/l`; short writes retry.
+Delayed newline auto-return avoids immediate right-margin wrapping. Win7 uses
+one WriteConsoleOutputW rectangle with per-cell blue attributes. Redirected output
+still gets one finite undelayed plain cycle, with markers/escapes absent.
+
+The old player split frames into 4096-unit writes, moved the cursor separately,
+and slept 33 ms after writing. Playback now requests 1 ms timer resolution only
+while interactive (balanced timeBeginPeriod/timeEndPeriod, dynamically loaded
+from System32), and subtracts write time from its 33,333 us frame interval.
+The timer is especially relevant on these guests: the first new-player capture
+without it still averaged 46.9–47.8 ms per frame.
+
+Eight-second headless Win10 captures measure read-arrival timestamps at CUP
+frame starts (old) or synchronized-frame ends (new), with 1 ms polling. These
+are output delivery measurements, not physical presentation or DWM timings.
+
+| Provider | Before frames / mean / p95 ms | After frames / mean / p95 ms |
+| --- | --- | --- |
+| Bundled | 167 / 47.345 / 62.281 | 229 / 34.519 / 47.056 |
+| Inbox | 168 / 47.249 / 59.467 | 229 / 34.504 / 47.204 |
+
+Both providers forward all **229 matching 2026 start/end pairs** in the new
+capture. Inbox's old stream arrived in 330 nonempty reader batches for 168 frames;
+the new stream had 230 batches for 229 frames, including startup. Batching is
+consistent with mid-frame exposure before, but does not independently prove
+conhost's internal flush boundaries or physical tearing. Atomic writes reduce
+that exposure; render hold makes presentation safe across fragmented reads.
+Artifacts: build/boo-{before,after}-{bundled,system}.{bin,times},
+build/bugs-pacing-summary.json and build/bugs-pacing.log. Reproduce using
+`--conpty-smoke --boo-pacing`, with C:\v7\boo-{before,after}.exe.
+
+Voyager7 now holds live window presentation while public C API mode 2026 is
+active. Backend parsing and replies continue and dirty state is retained. A
+render-hold callback generation detects release/restart within one read; repeated
+sets do not extend the hold. A window timer wakes an otherwise blocked loop and
+clears the mode through public option 34 after **one second**, matching the pinned
+Ghostty safety bound. Release presents accumulated changes. The last submitted
+frame remains visible during hold; it does not capture an intermediate frame
+immediately before DECSET when that frame and DECSET arrive in the same batch.
+Grid/window resize is deferred during a hold until release/timeout. These two
+presentation details remain narrower than upstream's full snapshot semantics.
+
+`render_hold.rs` tests fragmented set, duplicate set, paired release, timeout
+mode reset, RIS and terminal resize. The session-0 native fixture
+`scripts/boo-console-check.c` passes on **Win7 and Win10**: blue cells, hidden
+cursor during playback, Escape and Ctrl+C exits, restored cursor location,
+size/visibility, attributes and console mode. It allocates its own console and
+only terminates its own child on timeout. Logs: build/bugs-boo-console.log.
+Both guest redirected boo files are also checked for absence of ESC/markers/tags.
+
+Final gates: lint, workspace tests including approved pixel goldens, Win7 import
+check, vm-smoke (46 replays each guest plus system ConPTY), vm-cli both guests,
+and separate bundled ConPTY smoke pass. Standalone-min is **3,629,568 bytes**,
+below 5,000,000. Logs use build/bugs-{lint,tests,size,imports,smoke,cli}*.log.
+Interactive desktop/compositor timing and actual Claude/Codex sessions remain
+unverified; no desktop acceptance claim is added by these headless measurements.

@@ -159,13 +159,24 @@ fn shortcut(directory: &str, enabled: bool) -> Result<(), u32> {
         "{}\\Microsoft\\Windows\\Start Menu\\Programs",
         util::env("APPDATA")
     );
-    let path = format!("{folder}\\Voyager7.lnk");
+    // Migrate the original flat layout even when shortcuts are disabled.
+    util::delete(&format!("{folder}\\Voyager7.lnk"));
+    let folder = format!("{folder}\\Voyager7");
+    let launcher = format!("{folder}\\Voyager7.lnk");
+    let uninstaller = format!("{folder}\\Uninstall Voyager7.lnk");
     if !enabled {
-        util::delete(&path);
+        util::delete(&launcher);
+        util::delete(&uninstaller);
+        // SAFETY: Remove only the now-empty product folder; preserve foreign files.
+        unsafe {
+            RemoveDirectoryW(wide(&folder).as_ptr());
+        }
         return Ok(());
     }
     util::mkdir(&folder)?;
-    crate::shortcut::save(&format!("{directory}\\voyager7.exe"), &path)
+    crate::shortcut::save(&format!("{directory}\\voyager7.exe"), &launcher)?;
+    // The installed stub recognizes its uninstall.exe filename; no args needed.
+    crate::shortcut::save(&format!("{directory}\\uninstall.exe"), &uninstaller)
 }
 fn remove(options: &Options) -> Result<(), u32> {
     let path = &options.directory;

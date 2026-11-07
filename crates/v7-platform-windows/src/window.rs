@@ -207,6 +207,17 @@ impl Window {
         }
     }
 
+    /// Wake the loop at the synchronized-output safety deadline, without idle polling.
+    pub fn render_hold_timer(&self, enabled: bool) {
+        // SAFETY: Timer belongs to this live window and is canceled on destruction.
+        unsafe {
+            if enabled {
+                SetTimer(self.handle, 2, 1000, None);
+            } else {
+                windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(self.handle, 2);
+            }
+        }
+    }
     /// Dispatch one message; None signals that the application loop has finished.
     /// # Errors
     /// Returns an error when `GetMessage` fails.

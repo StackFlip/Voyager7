@@ -66,6 +66,7 @@ impl Terminal {
                 overflow: false,
                 clipboard_response: false,
                 clipboard: None,
+                hold_serial: 0,
             }),
         };
         let userdata = ptr::from_mut(terminal.replies.as_mut()).cast();
@@ -73,6 +74,14 @@ impl Terminal {
         unsafe {
             check(ffi::ghostty_terminal_set(raw, 0, userdata))?;
             check(ffi::ghostty_terminal_set(raw, 1, reply as *const c_void))?;
+        }
+        // SAFETY: Option 41 is the public render-hold callback, using boxed Replies.
+        unsafe {
+            check(ffi::ghostty_terminal_set(
+                raw,
+                41,
+                render_hold as *const c_void,
+            ))?;
         }
         terminal.init_selection_pins()?;
         Ok(terminal)
@@ -120,6 +129,28 @@ impl Terminal {
         let mut value = ffi::Mode { mode, value: false };
         // SAFETY: Data tag 37 takes GhosttyTerminalModeConfig.
         unsafe { self.get(37, &mut value).is_ok() && value.value }
+    }
+    /// Monotonic generation of render holds, including holds in a single write.
+    #[must_use]
+    pub fn hold_serial(&self) -> u64 {
+        self.replies.hold_serial
+    }
+    /// End a forgotten synchronized-output hold after the embedder's deadline.
+    /// # Errors
+    /// Returns a VT option error.
+    pub fn expire_render_hold(&mut self) -> Result<(), Error> {
+        let mode = ffi::Mode {
+            mode: 2026,
+            value: false,
+        };
+        // SAFETY: Option 34 takes GhosttyTerminalModeConfig.
+        unsafe {
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                34,
+                core::ptr::from_ref(&mode).cast(),
+            ))
+        }
     }
     /// Read the active screen (0 primary, 1 alternate) from the public C API.
     /// # Errors
@@ -186,6 +217,7 @@ struct Replies {
     count: usize,
     overflow: bool,
     clipboard_response: bool,
+    hold_serial: u64,
     clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
 }
 unsafe extern "C" fn reply(
@@ -263,3 +295,11 @@ impl Terminal {
 pub mod selection;
 
 pub mod clipboard;
+
+unsafe extern "C" fn render_hold(_terminal: *mut c_void, userdata: *mut c_void, held: bool) {
+    if held {
+        // SAFETY: Boxed Replies outlives the terminal callback.
+        let replies = unsafe { &mut *userdata.cast::<Replies>() };
+        replies.hold_serial = replies.hold_serial.wrapping_add(1);
+    }
+}

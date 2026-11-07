@@ -8,6 +8,12 @@ use crate::{backend, platform};
 use v7_backend_conpty::ConPty;
 use v7_core::input::{Action, Modifiers, Text, WindowsKey};
 pub fn run() -> Result<(), ()> {
+    if platform::arguments().iter().any(|a| a == "--boo-pacing") {
+        return boo_pacing();
+    }
+    if platform::arguments().iter().any(|a| a == "--color-probe") {
+        return color_probe();
+    }
     if platform::arguments().iter().any(|a| a == "--tui-stress") {
         return stress();
     }
@@ -124,6 +130,116 @@ fn stress() -> Result<(), ()> {
     platform::debug("TUI replay and selection invariants passed\n");
     if ConPty::available() {
         resilience::run()?;
+    }
+    Ok(())
+}
+
+// Headless raw-byte regression probe: never attaches to an interactive desktop.
+fn color_probe() -> Result<(), ()> {
+    use v7_backend_conpty::Preference;
+    if !ConPty::available() {
+        return platform::write_file(
+            "C:\\v7\\color-unavailable.txt",
+            b"ConPTY unavailable; Scraper/Hook not implemented",
+        )
+        .map_err(|_| ());
+    }
+    for (name, preference) in [
+        ("bundled", Preference::Bundled),
+        ("system", Preference::System),
+    ] {
+        let mut terminal = v7_vt::Terminal::new(100, 45).map_err(|_| ())?;
+        let mut child = ConPty::start_selected(
+            "powershell.exe -NoLogo -NoProfile",
+            100,
+            45,
+            core::ptr::null_mut(),
+            0,
+            preference,
+        )
+        .map_err(|_| ())?;
+        let mut trace = alloc::vec::Vec::new();
+        for input in [
+            b"".as_slice(),
+            b"abc",
+            b"\x7f\x7f\x7f",
+            b"Get-Chi\t",
+            b"\x03",
+        ] {
+            child.write(input).map_err(|_| ())?;
+            for _ in 0..100 {
+                let mut bytes = alloc::vec![0; 32768];
+                let count = child.drain(&mut bytes);
+                let bytes = bytes.get(..count).ok_or(())?;
+                trace.extend_from_slice(bytes);
+                terminal.write(bytes);
+                let mut reply = [0; 8192];
+                let count = terminal.replies(&mut reply).map_err(|_| ())?;
+                if count > 0 {
+                    child.write(reply.get(..count).ok_or(())?).map_err(|_| ())?;
+                }
+                platform::pause_ms(10);
+            }
+        }
+        platform::write_file(&alloc::format!("C:\\v7\\color-{name}.bin"), &trace)
+            .map_err(|_| ())?;
+    }
+    Ok(())
+}
+
+fn boo_pacing() -> Result<(), ()> {
+    use alloc::{format, string::String, vec::Vec};
+    use core::fmt::Write;
+    use v7_backend_conpty::Preference;
+    for (provider, preference) in [
+        ("bundled", Preference::Bundled),
+        ("system", Preference::System),
+    ] {
+        for version in ["before", "after"] {
+            let mut child = ConPty::start_selected(
+                &format!("cmd.exe /c C:\\v7\\boo-{version}.exe +boo"),
+                100,
+                45,
+                core::ptr::null_mut(),
+                0,
+                preference,
+            )
+            .map_err(|_| ())?;
+            let mut terminal = v7_vt::Terminal::new(100, 45).map_err(|_| ())?;
+            let mut bytes = alloc::vec![0;32768];
+            let mut trace = Vec::new();
+            let mut times = String::new();
+            let start = platform::fonts::ticks();
+            while platform::fonts::elapsed_us(start) < 8_000_000 {
+                let count = child.drain(&mut bytes);
+                if count > 0 {
+                    writeln!(
+                        times,
+                        "{} {} {}",
+                        platform::fonts::elapsed_us(start),
+                        trace.len(),
+                        count
+                    )
+                    .map_err(|_| ())?;
+                    let data = bytes.get(..count).ok_or(())?;
+                    trace.extend_from_slice(data);
+                    terminal.write(data);
+                    let mut reply = [0; 8192];
+                    let count = terminal.replies(&mut reply).map_err(|_| ())?;
+                    if count > 0 {
+                        child.write(reply.get(..count).ok_or(())?).map_err(|_| ())?;
+                    }
+                }
+                platform::pause_ms(1);
+            }
+            platform::write_file(&format!("C:\\v7\\boo-{version}-{provider}.bin"), &trace)
+                .map_err(|_| ())?;
+            platform::write_file(
+                &format!("C:\\v7\\boo-{version}-{provider}.times"),
+                times.as_bytes(),
+            )
+            .map_err(|_| ())?;
+        }
     }
     Ok(())
 }

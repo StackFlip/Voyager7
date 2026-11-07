@@ -1,7 +1,6 @@
 //! Temporary owner-requested easter egg. Remove this module and its dispatch arm.
 //! Frame art: Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors.
 //! MIT license: data/LICENSE and licenses/Ghostty-MIT.txt. Player is Voyager7 code.
-use super::output;
 use alloc::string::String;
 pub fn run() -> Result<(), String> {
     let bytes = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
@@ -10,7 +9,7 @@ pub fn run() -> Result<(), String> {
     )
     .map_err(|_| String::from("invalid boo frames"))?;
     let data = core::str::from_utf8(&bytes).map_err(|_| "invalid boo UTF-8")?;
-    let console = crate::platform::cli::Animation::new().map_err(|e| {
+    let mut console = crate::platform::cli::Animation::new().map_err(|e| {
         alloc::format!(
             "boo: requires a console at least 100 columns by 41 rows (Windows error {e})"
         )
@@ -22,10 +21,17 @@ pub fn run() -> Result<(), String> {
             if console.stopped() {
                 return Ok(());
             }
-            console.home();
-            output(frame)?;
+            let start = crate::platform::fonts::ticks();
+            console
+                .frame(frame)
+                .map_err(|e| alloc::format!("boo write: {e}"))?;
             if console.interactive() {
-                crate::platform::pause_ms(33);
+                let elapsed = crate::platform::fonts::elapsed_us(start);
+                if elapsed < 33_333 {
+                    crate::platform::pause_ms(
+                        u32::try_from(33_333 - elapsed).unwrap_or(0).div_ceil(1000),
+                    );
+                }
             }
         }
         if !console.interactive() {

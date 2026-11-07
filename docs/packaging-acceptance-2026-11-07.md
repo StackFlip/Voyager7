@@ -148,3 +148,39 @@ lint/tests before committing and carries the required co-author trailer.
   decision remain pending; all specifically requested notices are included.
 - Ctrl+C/Break behavior is implemented by shared console delivery plus the
   helper's wait handler; dedicated control-event automation is not in this matrix.
+
+## Start Menu folder follow-up
+
+Setup now creates `Programs\Voyager7\Voyager7.lnk` and
+`Programs\Voyager7\Uninstall Voyager7.lnk`. The latter targets the installed
+`uninstall.exe` with empty arguments; that filename selects uninstall behavior
+and retains its normal interactive confirmation. Install/upgrade always deletes
+the original top-level `Programs\Voyager7.lnk`. `/noshortcut` and uninstall
+remove both managed links and the empty product folder, preserving foreign files.
+
+`scripts/check-start-menu.js` passed on both Win7 and Win10 via **guest-agent
+SYSTEM session 0** using cscript. Scratch destination was
+`C:\v7\start-menu-check\install`, and only that process tree's APPDATA was set to
+`C:\v7\start-menu-check\roaming`. Every setup invocation used `/S /D=<scratch>
+/nopath`, with fonts/emoji/ConPTY disabled initially. Checks resolved both .lnk
+files through WScript.Shell and asserted exact targets and empty arguments;
+created a flat legacy link, upgraded and checked its removal; upgraded with
+/noshortcut and checked folder removal; enabled shortcuts again in scratch
+retained choices, installed, then silently uninstalled and checked folder/key
+removal. The scratch copied uninstaller was confirmed gone after its worker exited.
+
+HKCU belonged to SYSTEM, not Sal. The script exported/restored any pre-existing
+SYSTEM Voyager7 uninstall registration in a finally block; `/nopath` avoided
+adding a PATH entry. Sal's APPDATA, HKCU, installed binaries and running processes
+were untouched. Only scratch setup/uninstaller processes ran, with no scheduled
+interactive task, screenshot, input injection, or desktop access. Logs:
+`build/start-menu-{win7,win10}.log`, `build/bugs-start-menu.log` and
+`build/bugs-final-vm-check.log`. An initial attempt to use PowerShell in Win7's
+SYSTEM context failed CLR startup (0x80131703); it ran no setup. The successful
+portable cscript probe avoids that dependency on both guests.
+
+The combined follow-up standalone-min is **3,629,568 bytes**. Rebuilt package
+sizes/hashes and desktop file-delivery receipts are in
+`build/bugs-package-final.log` and `build/bugs-delivery.log`. Desktop delivery is
+file copying only: neither installer is launched there. Existing historical
+artifact hashes above describe the earlier acceptance build.

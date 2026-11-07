@@ -46,7 +46,7 @@ for name, data in [('config-docs', config), ('keybind-docs', keys)]:
     print(name, len(raw), '->', (out / f'{name}.z').stat().st_size)
 frames = []
 for frame in sorted((vendor / 'src/build/framegen/frames').glob('*.txt')):
-    frames.append(re.sub(r'<[^>]*>', '', frame.read_text()).encode())
+    frames.append(re.sub(r'<[^>]*>', lambda m: '\x02' if m[0].startswith('</') else '\x01', frame.read_text()).encode())
 raw = b'\0'.join(frames)
 (out / 'boo.z').write_bytes(zlib.compress(raw, 9))
 print('boo', len(frames), len(raw), '->', (out / 'boo.z').stat().st_size)
