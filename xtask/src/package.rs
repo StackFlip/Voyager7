@@ -51,6 +51,11 @@ files[3] = ('NOTICE', 0, notice)
 for path in sorted((root / 'build/sidecar/fonts').iterdir()):
     category = 1 if path.name in ('CascadiaMono.ttf', 'LICENSE') else 2
     files.append(('fonts/' + path.name, category, path.read_bytes()))
+# Win7 Notepad shows LF-only text as one line; shipped text files use CRLF.
+def crlf(name, data):
+    text = name.split('/')[-1] in ('LICENSE', 'NOTICE') or name.endswith('.txt')
+    return data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n') if text else data
+files = [(name, category, crlf(name, data)) for name, category, data in files]
 if len(files) > 64 or any(len(data) > 16 * 1024 * 1024 for _, _, data in files):
     raise SystemExit('package exceeds runtime record/file limits')
 with zipfile.ZipFile(dist / f'voyager7-{version}-win64.zip', 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
