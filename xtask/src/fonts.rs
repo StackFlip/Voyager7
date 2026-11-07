@@ -45,6 +45,7 @@ pub fn vm_render() -> TaskResult {
                 &format!("{directory}/wide.{extension}"),
             ]))?;
         }
+        noto_candidates(domain, Path::new(&directory))?;
         coverage(Path::new(&directory))?;
         if domain == "win7" {
             check_budget(Path::new(&directory))?;
@@ -98,6 +99,29 @@ fn check_budget(directory: &Path) -> TaskResult {
         .parse()?;
     if time > 150_000 {
         return Err(format!("Win7 cold first frame {time} us exceeds 150 ms").into());
+    }
+    Ok(())
+}
+
+fn noto_candidates(domain: &str, directory: &Path) -> TaskResult {
+    let input = "\u{1b}[?25lZWJ: 👨‍👩‍👧‍👦\r\nFlags: 🇱🇧 🇯🇵 🇺🇸\r\nTones: 👍🏻 👍🏽 👍🏿\r\nKeys: 1️⃣ 2️⃣ #️⃣\r\nText / emoji: ♥︎ ♥️ ⚡︎ ⚡️ ☺ ☺️\r\nمرحبا 😀 بالعالم\r\n";
+    let path = directory.join("noto-candidate.vt");
+    fs::write(&path, input)?;
+    run(vm_command(domain).args(["push", path.to_str().ok_or("path")?, r"C:\v7\w16\noto.vt"]))?;
+    run(vm_command(domain).args(["exec", r"C:\v7\w16\voyager7.exe --replay C:\v7\w16\noto.vt --render C:\v7\w16\noto.bmp --warp --cols 80 --rows 24", "--timeout", "60"]))?;
+    for extension in ["bmp", "bmp.txt"] {
+        run(vm_command(domain).args([
+            "pull",
+            &format!(r"C:\v7\w16\noto.{extension}"),
+            directory
+                .join(format!("noto-candidate.{extension}"))
+                .to_str()
+                .ok_or("path")?,
+        ]))?;
+    }
+    let report = fs::read_to_string(directory.join("noto-candidate.bmp.txt"))?;
+    if !report.contains("missing-clusters=0") || report.contains("color-glyphs=0") {
+        return Err(format!("Noto candidate failed: {report}").into());
     }
     Ok(())
 }

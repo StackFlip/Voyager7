@@ -47,6 +47,7 @@ fn run_probe(source: &str, memory: bool) -> TaskResult {
         run(vm_command(domain).args(["exec", r"if not exist C:\v7\w18 mkdir C:\v7\w18"]))?;
         run(vm_command(domain).args(["push", EXE, r"C:\v7\w18\voyager7.exe"]))?;
         if memory {
+            push_emoji(domain)?;
             run(vm_command(domain).args(["push-dir", "build/sidecar/fonts", r"C:\v7\w18\fonts"]))?;
         }
         push_probe(domain)?;
@@ -62,13 +63,7 @@ fn run_probe(source: &str, memory: bool) -> TaskResult {
             &format!("{DIRECTORY}/{domain}.log"),
         ]))?;
         if memory {
-            for name in ["memory-idle.txt", "memory-tall.txt"] {
-                run(vm_command(domain).args([
-                    "pull",
-                    &format!(r"C:\v7\w18\{name}"),
-                    &format!("{DIRECTORY}/{domain}-{name}"),
-                ]))?;
-            }
+            pull_memory(domain)?;
         }
         let report = fs::read_to_string(format!("{DIRECTORY}/{domain}.log"))?;
         println!("{domain}:\n{report}");
@@ -145,4 +140,33 @@ fn task_xml() -> &'static str {
 }
 fn runner() -> &'static str {
     "@echo off\r\ndel C:\\v7\\w18\\done 2>nul\r\nschtasks /create /tn Voyager7W18 /xml C:\\v7\\w18\\task.xml /it /f\r\nif errorlevel 1 exit /b 1\r\nschtasks /run /tn Voyager7W18\r\nif errorlevel 1 exit /b 1\r\nfor /l %%i in (1,1,45) do (\r\nif exist C:\\v7\\w18\\done exit /b 0\r\nping -n 2 127.0.0.1 >nul\r\n)\r\nexit /b 1\r\n"
+}
+
+fn push_emoji(domain: &str) -> TaskResult {
+    fs::write(
+        format!("{DIRECTORY}/emoji.vt"),
+        format!("\u{1b}[2J\u{1b}[H{}", "😀👍🏽🇯🇵👨‍👩‍👧‍👦1️⃣♥️ ".repeat(100)),
+    )?;
+    run(vm_command(domain).args([
+        "push",
+        &format!("{DIRECTORY}/emoji.vt"),
+        r"C:\v7\w18\emoji.vt",
+    ]))?;
+    Ok(())
+}
+
+fn pull_memory(domain: &str) -> TaskResult {
+    for name in [
+        "memory-idle.txt",
+        "memory-tall.txt",
+        "memory-emoji.txt",
+        "stats.bin.emoji.txt",
+    ] {
+        run(vm_command(domain).args([
+            "pull",
+            &format!(r"C:\v7\w18\{name}"),
+            &format!("{DIRECTORY}/{domain}-{name}"),
+        ]))?;
+    }
+    Ok(())
 }

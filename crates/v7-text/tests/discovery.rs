@@ -139,28 +139,9 @@ fn configured_sidecar_precedes_consolas_and_user_fallbacks() {
 
 #[test]
 fn noto_sidecars_follow_cluster_presentation_without_changing_absent_policy() {
-    let mut index = Index {
-        signature: 0,
-        faces: [
-            ("Segoe UI Symbol", false),
-            ("Noto Emoji", true),
-            ("Segoe UI Emoji", false),
-            ("Consolas", false),
-            ("Noto Color Emoji", true),
-            ("Primary", true),
-            ("User", false),
-        ]
-        .into_iter()
-        .map(|(family, sidecar)| Face {
-            family: family.into(),
-            path: family.into(),
-            index: 0,
-            style: 400,
-            coverage: [u64::MAX; 4],
-            sidecar,
-        })
-        .collect(),
-    };
+    assert!(!v7_text::discovery::emoji_symbol("1"));
+    assert!(v7_text::discovery::emoji_symbol("1️⃣"));
+    let mut index = emoji_index();
     for cluster in [
         "😀",
         "⚡",
@@ -171,17 +152,38 @@ fn noto_sidecars_follow_cluster_presentation_without_changing_absent_policy() {
         "1\u{fe0f}\u{20e3}",
     ] {
         let order = candidates(&index, cluster, "Primary", &["User"]);
-        assert_eq!(order, [4, 5, 3, 6, 2, 0, 1], "{cluster}");
+        assert_eq!(order, [5, 3, 6, 2, 0, 4, 1], "{cluster}");
     }
     for cluster in ["♥", "♥\u{fe0e}", "⚡\u{fe0e}"] {
         assert_eq!(
             candidates(&index, cluster, "Primary", &["User"]),
-            [5, 1, 3, 6, 2, 0, 4]
+            if cluster.contains('\u{fe0e}') {
+                [5, 3, 6, 0, 2, 1, 4]
+            } else {
+                [5, 3, 6, 2, 0, 1, 4]
+            }
         );
     }
     assert_eq!(
         candidates(&index, "A", "Primary", &["User"]),
         [5, 3, 6, 2, 0, 1, 4]
+    );
+    let mut win7 = index.clone();
+    win7.faces.retain(|f| f.family != "Segoe UI Emoji");
+    let names: Vec<_> = candidates(&win7, "😀", "Primary", &["User"])
+        .into_iter()
+        .map(|i| win7.faces[i].family.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Primary",
+            "Consolas",
+            "User",
+            "Noto Color Emoji",
+            "Segoe UI Symbol",
+            "Noto Emoji"
+        ]
     );
     index.faces.retain(|f| !f.sidecar);
     for cluster in ["😀", "♥", "♥\u{fe0e}", "♥\u{fe0f}"] {
@@ -191,7 +193,11 @@ fn noto_sidecars_follow_cluster_presentation_without_changing_absent_policy() {
             .collect();
         assert_eq!(
             names,
-            ["Consolas", "User", "Segoe UI Emoji", "Segoe UI Symbol"]
+            if cluster.contains(['\u{fe0e}', '\u{fe0f}']) {
+                ["Consolas", "User", "Segoe UI Symbol", "Segoe UI Emoji"]
+            } else {
+                ["Consolas", "User", "Segoe UI Emoji", "Segoe UI Symbol"]
+            }
         );
     }
 }
@@ -209,6 +215,30 @@ fn real_noto_sidecars_shape_sequences_and_rasterize_color() {
     for cluster in ["🇱🇧", "👍🏽", "👨‍👩‍👧‍👦"] {
         assert_eq!(candidates(&index, cluster, "Primary", &[]), [0]);
     }
+    let mut newer = index.clone();
+    let mut old = newer.faces[0].clone();
+    old.family = "Segoe UI Emoji".into();
+    old.sidecar = false;
+    old.coverage = [u64::MAX; 4];
+    newer.faces.insert(0, old);
+    let order = candidates(&newer, "🫨", "Missing", &[]);
+    assert_eq!(order, [0, 1]);
+    let selected = order.into_iter().find(|&i| {
+        v7_text::discovery::supports(
+            if i == 0 {
+                include_bytes!("fonts/Latin.ttf").as_slice()
+            } else {
+                &color
+            },
+            0,
+            "🫨",
+        )
+    });
+    assert_eq!(
+        selected,
+        Some(1),
+        "older system face must fall through by cmap"
+    );
     let mut engine = Engine::new(&[&color, &mono], Limits::default()).unwrap();
     let mut run = GlyphRun::new(64);
     let mut bitmap = v7_text::Bitmap::new(256 * 256 * 4);
@@ -245,4 +275,29 @@ fn real_noto_sidecars_shape_sequences_and_rasterize_color() {
     engine.rasterize(&run.glyphs()[0], 15.36, &mut bitmap);
     assert_eq!(bitmap.format(), v7_text::BitmapFormat::Alpha);
     assert!(bitmap.data().iter().any(|&b| b != 0));
+}
+
+fn emoji_index() -> Index {
+    Index {
+        signature: 0,
+        faces: [
+            ("Segoe UI Symbol", false),
+            ("Noto Emoji", true),
+            ("Segoe UI Emoji", false),
+            ("Consolas", false),
+            ("Noto Color Emoji", true),
+            ("Primary", true),
+            ("User", false),
+        ]
+        .into_iter()
+        .map(|(family, sidecar)| Face {
+            family: family.into(),
+            path: family.into(),
+            index: 0,
+            style: 400,
+            coverage: [u64::MAX; 4],
+            sidecar,
+        })
+        .collect(),
+    }
 }

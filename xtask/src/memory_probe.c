@@ -16,7 +16,7 @@ void mainCRTStartup(void) {
         }
     }
     STARTUPINFOW startup = {0}; startup.cb = sizeof(startup);
-    WCHAR command[] = L"C:\\v7\\w18\\voyager7.exe --warp --diag-file C:\\v7\\w18\\stats.bin --shell cmd.exe";
+    WCHAR command[] = L"C:\\v7\\w18\\voyager7.exe --warp --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\emoji.vt --shell cmd.exe";
     if (!CreateProcessW(0, command, 0, 0, FALSE, 0, 0, L"C:\\v7\\w18", &startup, &child)) {
         if (changed_mode) ChangeDisplaySettingsW(&original, 0);
         check(0, "create child"); CloseHandle(log_file); ExitProcess(1);
@@ -28,6 +28,13 @@ void mainCRTStartup(void) {
             report("idle");
             Sleep(100);
             CopyFileW(L"C:\\v7\\w18\\stats.bin.memory.txt", L"C:\\v7\\w18\\memory-idle.txt", FALSE);
+        }
+        PostMessageW(window, WM_APP + 3, 0, 0);
+        Sleep(3000);
+        if (query()) {
+            report("emoji");
+            Sleep(100);
+            CopyFileW(L"C:\\v7\\w18\\stats.bin.memory.txt", L"C:\\v7\\w18\\memory-emoji.txt", FALSE);
         }
         // Guest DPI gives a 23-pixel row pitch; an oversized OS window exercises row 78.
         RECT rect = {0, 0, 1928, 1800};

@@ -113,13 +113,11 @@ impl Index {
 pub fn platform_families(cluster: &str) -> &'static [&'static str] {
     if cluster
         .chars()
-        .filter(|c| !ignorable(*c))
         .any(|c| matches!(c as u32, 0x2e80..=0xd7ff | 0xf900..=0xfaff))
     {
         &["Microsoft YaHei", "SimSun", "MS Gothic", "Malgun Gothic"]
     } else if cluster
         .chars()
-        .filter(|c| !ignorable(*c))
         .any(|c| matches!(c as u32, 0x600..=0x8ff | 0xfb50..=0xfeff))
     {
         &["Segoe UI", "Tahoma"]
@@ -127,10 +125,11 @@ pub fn platform_families(cluster: &str) -> &'static [&'static str] {
         &["Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI"]
     }
 }
-/// Emoji presentation prefers sidecar Noto Color Emoji. Text presentation prefers
-/// the configured family, then sidecar Noto Emoji. Remaining order is Consolas,
-/// user and platform fallbacks, installed faces, then other sidecars.
-/// With no Noto sidecars the historical order is unchanged.
+/// Configured family, Consolas and explicit user fallbacks remain authoritative.
+/// Emoji then uses installed Segoe UI Emoji. With a Noto sidecar but no system
+/// color face, Noto Color Emoji precedes monochrome platform fonts (Win7).
+/// Otherwise platform and installed faces precede the Noto sidecars; text uses
+/// monochrome Noto last. Without Noto sidecars the historical order is unchanged.
 /// # Panics
 /// Panics if index or user-family caps are exceeded.
 #[must_use]
@@ -138,42 +137,51 @@ pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]
     assert!(index.faces.len() <= FACE_CAP);
     assert!(users.len() <= 32);
     let mut out = Vec::new();
-    let emoji = emoji_presentation(cluster);
-    if emoji {
-        append_family(index, cluster, "Noto Color Emoji", true, &mut out);
-    }
-    append_family(index, cluster, configured, true, &mut out);
-    append_family(index, cluster, configured, false, &mut out);
-    if !emoji && emoji_symbol(cluster) {
-        append_family(index, cluster, "Noto Emoji", true, &mut out);
-    }
     for family in core::iter::once(configured)
         .chain(core::iter::once("Consolas"))
         .chain(users.iter().copied())
-        .chain(platform_families(cluster).iter().copied())
     {
-        // A configured sidecar wins over an installed copy of the same family.
-        for sidecar in [true, false] {
-            if sidecar && !family.eq_ignore_ascii_case(configured) {
-                continue;
-            }
-            for (i, face) in index.faces.iter().enumerate() {
-                if face.sidecar == sidecar
-                    && face.family.eq_ignore_ascii_case(family)
-                    && face.may_cover(cluster)
-                    && !out.contains(&i)
-                {
-                    out.push(i);
-                }
-            }
+        if family.eq_ignore_ascii_case(configured) {
+            append_family(index, cluster, family, true, &mut out);
         }
+        append_family(index, cluster, family, false, &mut out);
+    }
+    let emoji = emoji_presentation(cluster);
+    let noto = index
+        .faces
+        .iter()
+        .any(|f| f.sidecar && f.family == "Noto Color Emoji");
+    if emoji && noto {
+        if index
+            .faces
+            .iter()
+            .any(|f| !f.sidecar && f.family == "Segoe UI Emoji")
+        {
+            append_family(index, cluster, "Segoe UI Emoji", false, &mut out);
+        } else {
+            append_family(index, cluster, "Noto Color Emoji", true, &mut out);
+        }
+    }
+    for family in platform_families(cluster) {
+        append_family(index, cluster, family, false, &mut out);
     }
     for sidecar in [false, true] {
         for (i, face) in index.faces.iter().enumerate() {
+            if sidecar && matches!(face.family.as_str(), "Noto Color Emoji" | "Noto Emoji") {
+                continue;
+            }
             if face.sidecar == sidecar && face.may_cover(cluster) && !out.contains(&i) {
                 out.push(i);
             }
         }
+    }
+    let families = if emoji {
+        ["Noto Color Emoji", "Noto Emoji"]
+    } else {
+        ["Noto Emoji", "Noto Color Emoji"]
+    };
+    for family in families {
+        append_family(index, cluster, family, true, &mut out);
     }
     out
 }
@@ -203,7 +211,8 @@ pub fn emoji_presentation(cluster: &str) -> bool {
 /// Whether a grapheme contains an emoji character or explicit text selector.
 #[must_use]
 pub fn emoji_symbol(cluster: &str) -> bool {
-    cluster.contains('\u{fe0e}')
+    emoji_presentation(cluster)
+        || cluster.contains('\u{fe0e}')
         || cluster
             .chars()
             .any(|c| c > '\u{7f}' && crate::emoji_data::emoji(c as u32))
@@ -288,10 +297,6 @@ pub fn inspect(data: &[u8], path: &str, sidecar: bool) -> Vec<Face> {
 }
 #[must_use]
 pub fn supports(data: &[u8], index: u32, cluster: &str) -> bool {
-    ttf_parser::Face::parse(data, index).is_ok_and(|face| {
-        cluster
-            .chars()
-            .filter(|c| !ignorable(*c))
-            .all(|c| face.glyph_index(c).is_some())
-    })
+    ttf_parser::Face::parse(data, index)
+        .is_ok_and(|face| cluster.chars().all(|c| face.glyph_index(c).is_some()))
 }

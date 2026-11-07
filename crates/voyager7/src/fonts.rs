@@ -20,6 +20,7 @@ pub fn list(path: &str) -> Result<(), ()> {
 pub fn configure(screen: &Screen, path: &str) -> Result<Engine, ()> {
     let before = platform::allocation_bytes();
     let result = configure_inner(screen, path);
+    emoji_probe(screen);
     crate::memory::font_bytes(platform::allocation_bytes().saturating_sub(before));
     result
 }
@@ -51,6 +52,11 @@ fn configure_inner(screen: &Screen, path: &str) -> Result<Engine, ()> {
         }
         resolved.push(cluster.clone());
         if supports(primary.as_ref().as_ref(), 0, cluster) {
+            if v7_text::discovery::emoji_symbol(cluster) {
+                engine
+                    .set_cluster_family(cluster, &family)
+                    .map_err(|_| ())?;
+            }
             continue;
         }
         if discovery.is_none() {
@@ -83,6 +89,7 @@ fn configure_inner(screen: &Screen, path: &str) -> Result<Engine, ()> {
             break;
         }
     }
+    bind_unresolved(screen, &mut engine, &family)?;
     Ok(engine)
 }
 
@@ -143,4 +150,92 @@ fn default_path() -> Result<String, ()> {
 
 pub fn cli_index() -> Index {
     discover().index
+}
+
+// Diagnostic only: independent cold Swash cache, no warming of the renderer cache.
+fn emoji_probe(screen: &Screen) {
+    let arguments = platform::arguments();
+    let Some(path) = arguments
+        .iter()
+        .position(|a| a == "--diag-file")
+        .and_then(|i| arguments.get(i + 1))
+    else {
+        return;
+    };
+    let Some(cluster) = screen
+        .cells
+        .iter()
+        .map(|c| c.text.as_str())
+        .find(|c| v7_text::discovery::emoji_presentation(c))
+    else {
+        return;
+    };
+    let index = discover().index;
+    let Some(face) = index
+        .faces
+        .iter()
+        .find(|f| f.sidecar && f.family == "Noto Color Emoji")
+    else {
+        return;
+    };
+    let Ok(data) = platform::fonts::map(&face.path) else {
+        return;
+    };
+    let Ok(mut engine) = Engine::from_shared(data, Limits::default()) else {
+        return;
+    };
+    let mut run = v7_text::GlyphRun::new(64);
+    engine.shape(
+        cluster,
+        &v7_text::Attrs::new().family(v7_text::Family::Name("Noto Color Emoji")),
+        16.0,
+        &mut run,
+    );
+    let Some(glyph) = run.glyphs().first() else {
+        return;
+    };
+    let mut bitmap = v7_text::Bitmap::new(256 * 256 * 4);
+    let start = platform::fonts::ticks();
+    engine.rasterize(glyph, 16.0, &mut bitmap);
+    let cold = platform::fonts::elapsed_us(start);
+    let start = platform::fonts::ticks();
+    engine.rasterize(glyph, 16.0, &mut bitmap);
+    let warm = platform::fonts::elapsed_us(start);
+    let report = format!(
+        "cluster={cluster} size-px=16 cold-raster-us={cold} cached-raster-us={warm} bitmap={}x{} format={:?}\n",
+        bitmap.width(),
+        bitmap.height(),
+        bitmap.format()
+    );
+    let _ = platform::write_file(&format!("{path}.emoji.txt"), report.as_bytes());
+}
+
+/// Resolve newly arriving emoji only when their presentation has not been bound.
+pub fn refresh_emoji(screen: &Screen, engine: &mut Engine) -> Result<bool, ()> {
+    if screen
+        .cells
+        .iter()
+        .any(|c| v7_text::discovery::emoji_symbol(&c.text) && !engine.has_cluster_family(&c.text))
+    {
+        let arguments = platform::arguments();
+        let primary = arguments
+            .iter()
+            .position(|a| a == "--font")
+            .and_then(|i| arguments.get(i + 1))
+            .map_or("", String::as_str);
+        *engine = configure(screen, primary)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn bind_unresolved(screen: &Screen, engine: &mut Engine, family: &str) -> Result<(), ()> {
+    for cell in &screen.cells {
+        if v7_text::discovery::emoji_symbol(&cell.text) && !engine.has_cluster_family(&cell.text) {
+            engine
+                .set_cluster_family(&cell.text, family)
+                .map_err(|_| ())?;
+        }
+    }
+    Ok(())
 }
