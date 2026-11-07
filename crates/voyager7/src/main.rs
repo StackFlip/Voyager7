@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 mod backend;
+mod cli;
 mod clipboard;
 mod conpty_smoke;
 mod fonts;
@@ -19,8 +20,8 @@ platform::entry!(run);
 fn run() -> u32 {
     let start = platform::fonts::ticks();
     let arguments = platform::arguments();
-    if arguments.iter().any(|a| a == "+show-config") {
-        return u32::from(settings::Settings::load(&arguments).is_err());
+    if let Some(code) = cli::dispatch(&arguments) {
+        return code;
     }
     if arguments.iter().any(|a| a == "--render-burst") {
         return u32::from(render::burst(&arguments).is_err());

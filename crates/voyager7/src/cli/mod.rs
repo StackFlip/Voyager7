@@ -1,0 +1,303 @@
+//! One-way CLI compatibility with pinned Ghostty. No window is created here.
+mod boo;
+mod config;
+mod inventory;
+mod presentation;
+use crate::platform;
+use alloc::{format, string::String};
+
+pub fn dispatch(arguments: &[String]) -> Option<u32> {
+    let args = arguments.get(1..).unwrap_or_default();
+    let action = if args.iter().any(|a| a == "--version") {
+        "version"
+    } else if let Some(a) = args
+        .iter()
+        .take_while(|a| a.as_str() != "-e")
+        .find_map(|a| a.strip_prefix('+'))
+    {
+        a
+    } else if args.iter().any(|a| a == "--list-fonts") && !args.iter().any(|a| !a.starts_with('-'))
+    {
+        "list-fonts"
+    } else if args
+        .iter()
+        .take_while(|a| a.as_str() != "-e")
+        .any(|a| a == "--help" || a == "-h")
+    {
+        "help"
+    } else {
+        return None;
+    };
+    platform::cli::attach();
+    let result = execute(action, args);
+    if let Err(message) = &result {
+        let _ = platform::cli::output(&format!("Voyager7: {message}\n"), true);
+    }
+    Some(u32::from(result.is_err()))
+}
+fn execute(action: &str, args: &[String]) -> Result<(), String> {
+    let Some((_, options)) = inventory::ACTIONS.iter().find(|(name, _)| *name == action) else {
+        return Err(unsupported(&format!("+{action}")));
+    };
+    if action == "version" {
+        for arg in args {
+            if arg != "+version" && arg != "--version" && arg != "--help" && arg != "-h" {
+                return Err(unsupported(arg));
+            }
+        }
+        return output(concat!(
+            "Voyager7 ",
+            env!("CARGO_PKG_VERSION"),
+            "\n\nBuild Config\n  - app runtime: Win32 (Windows 7+)\n  - font engine: cosmic-text\n  - renderer: D3D11\n"
+        ));
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        return help(action, options);
+    }
+    if !matches!(
+        action,
+        "help"
+            | "show-config"
+            | "validate-config"
+            | "explain-config"
+            | "edit-config"
+            | "list-fonts"
+            | "show-face"
+            | "list-colors"
+            | "list-keybinds"
+            | "list-actions"
+            | "boo"
+    ) {
+        return Err(unsupported(&format!("+{action}")));
+    }
+    validate_options(action, options, args)?;
+    match action {
+        "help" => help("help", &[]),
+        "show-config" | "validate-config" | "explain-config" | "edit-config" => {
+            config::run(action, args)
+        }
+        "list-fonts" => fonts(args),
+        "show-face" => faces(args),
+        "list-colors" => output(include_str!("data/colors.txt")),
+        "list-keybinds" => output(
+            "keybind = ctrl+shift+c=copy_to_clipboard\nkeybind = ctrl+insert=copy_to_clipboard\nkeybind = ctrl+shift+v=paste_from_clipboard\nkeybind = shift+insert=paste_from_clipboard\n",
+        ),
+        "list-actions" => output(if flag(args, "docs", false)? {
+            "# Copy the current selection to the Windows clipboard.\ncopy_to_clipboard\n\n# Paste the Windows clipboard with configured protection.\npaste_from_clipboard\n"
+        } else {
+            "copy_to_clipboard\npaste_from_clipboard\n"
+        }),
+        "boo" => boo::run(),
+        _ => Err(unsupported(&format!("+{action}"))),
+    }
+}
+fn validate_options(action: &str, options: &[&str], args: &[String]) -> Result<(), String> {
+    for (i, arg) in args.iter().enumerate() {
+        if action == "show-config"
+            && (arg == "--config"
+                || i.checked_sub(1)
+                    .and_then(|i| args.get(i))
+                    .is_some_and(|p| p == "--config"))
+        {
+            continue;
+        }
+        if action == "list-fonts" && arg == "--list-fonts" {
+            continue;
+        }
+        if let Some(name) = arg.strip_prefix('+') {
+            if name != action {
+                return Err(String::from("multiple actions are not allowed"));
+            }
+            continue;
+        }
+        if let Some(key) = arg.strip_prefix("--") {
+            let key = key.split('=').next().unwrap_or(key);
+            let config_key = matches!(action, "show-config")
+                && (v7_core::config::GHOSTTY_KEYS.contains(&key)
+                    || ["bidi", "bidi-base"].contains(&key));
+            if [
+                "family",
+                "style",
+                "cp",
+                "string",
+                "presentation",
+                "option",
+                "keybind",
+                "config-file",
+            ]
+            .contains(&key)
+                && !arg.contains('=')
+            {
+                return Err(format!("--{key} requires a value (--{key}=value)"));
+            }
+            if [
+                "default",
+                "changes-only",
+                "docs",
+                "no-pager",
+                "plain",
+                "bold",
+                "italic",
+            ]
+            .contains(&key)
+            {
+                flag(args, key, false)?;
+            }
+            if !(options.contains(&key) || config_key) {
+                return Err(unsupported(arg));
+            }
+        } else if action != "explain-config" && action != "show-config" {
+            return Err(format!("invalid argument: {arg}"));
+        }
+    }
+    Ok(())
+}
+fn help(action: &str, options: &[&str]) -> Result<(), String> {
+    output(&format!("Usage: voyager7 +{action} [options]\n"))?;
+    if action == "help" {
+        output("\nActions:\n")?;
+        for (name, _) in inventory::ACTIONS {
+            output(&format!("  +{name}\n"))?;
+        }
+        output("\nConfiguration: --key=value (see +explain-config <key>)\n")?;
+    } else {
+        for option in options {
+            if *option == "help" {
+                continue;
+            }
+            output(&format!("  --{option}\n"))?;
+        }
+    }
+    output("  -h, --help    Show help and exit\n")
+}
+pub(super) fn unsupported(value: &str) -> String {
+    format!("{value}: not supported yet in Voyager7")
+}
+pub(super) fn output(value: &str) -> Result<(), String> {
+    platform::cli::output(value, false).map_err(|e| format!("stdout: Windows error {e}"))
+}
+pub(super) fn value<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
+    let prefix = format!("--{key}=");
+    args.iter().rev().find_map(|a| a.strip_prefix(&prefix))
+}
+pub(super) fn flag(args: &[String], key: &str, default: bool) -> Result<bool, String> {
+    let bare = format!("--{key}");
+    let prefix = format!("{bare}=");
+    for arg in args.iter().rev() {
+        if arg == &bare {
+            return Ok(true);
+        }
+        if let Some(value) = arg.strip_prefix(&prefix) {
+            return match value {
+                "true" | "t" | "T" | "1" => Ok(true),
+                "false" | "f" | "F" | "0" => Ok(false),
+                _ => Err(format!("invalid --{key} value: {value}")),
+            };
+        }
+    }
+    Ok(default)
+}
+fn fonts(args: &[String]) -> Result<(), String> {
+    let bold = flag(args, "bold", false)?;
+    let italic = flag(args, "italic", false)?;
+    let index = crate::fonts::cli_index();
+    for face in &index.faces {
+        let style = style_name(face.style);
+        if value(args, "family")
+            .is_some_and(|f| !face.family.to_lowercase().contains(&f.to_lowercase()))
+            || value(args, "style").is_some_and(|s| !style.eq_ignore_ascii_case(s))
+            || (bold && face.style & 0x7fff < 700)
+            || (italic && face.style & 0x8000 == 0)
+        {
+            continue;
+        }
+        output(&format!("{}\n  {style}\n\n", face.family))?;
+    }
+    Ok(())
+}
+fn style_name(style: u16) -> &'static str {
+    match (style & 0x7fff >= 700, style & 0x8000 != 0) {
+        (false, false) => "Regular",
+        (true, false) => "Bold",
+        (false, true) => "Italic",
+        (true, true) => "Bold Italic",
+    }
+}
+fn faces(args: &[String]) -> Result<(), String> {
+    let text = query_text(args)?;
+    let style = value(args, "style").unwrap_or("regular");
+    if !["regular", "bold", "italic", "bold_italic"].contains(&style) {
+        return Err(format!("invalid --style: {style}"));
+    }
+    let presentation = value(args, "presentation");
+    if presentation.is_some_and(|p| p != "text" && p != "emoji") {
+        return Err("invalid --presentation".into());
+    }
+    let index = crate::fonts::cli_index();
+    for cp in text.chars() {
+        let mut mask = [0_u8; 64];
+        if v7_text::sprite::rasterize(cp, 8, 8, &mut mask) {
+            output(&format!(
+                "U+{:02X} « {cp} » is handled by Voyager7's internal sprites.\n",
+                u32::from(cp)
+            ))?;
+            continue;
+        }
+        let cluster = format!(
+            "{cp}{}",
+            match presentation {
+                Some("text") => "\u{fe0e}",
+                Some("emoji") => "\u{fe0f}",
+                _ => "",
+            }
+        );
+        let mut candidates = v7_text::discovery::candidates(&index, &cluster, "Cascadia Mono", &[]);
+        candidates.sort_by_key(|i| {
+            index
+                .faces
+                .get(*i)
+                .is_none_or(|f| style_name(f.style).replace(' ', "_").to_lowercase() != style)
+        });
+        let mut found = None;
+        for i in candidates {
+            let face = index.faces.get(i).ok_or("invalid face index")?;
+            if let Ok(data) = platform::fonts::map(&face.path)
+                && v7_text::discovery::supports(data.as_ref().as_ref(), face.index, &cluster)
+                && presentation::matches(data.as_ref().as_ref(), face.index, presentation)
+            {
+                found = Some(face);
+                break;
+            }
+        }
+        output(&format!(
+            "U+{:02X} « {cp} » {}\n",
+            u32::from(cp),
+            found.map_or_else(
+                || String::from("not found."),
+                |f| format!("found in face “{} {}”.", f.family, style_name(f.style))
+            )
+        ))?;
+    }
+    Ok(())
+}
+
+fn query_text(args: &[String]) -> Result<String, String> {
+    Ok(if let Some(cp) = value(args, "cp") {
+        let (digits, radix) = cp
+            .strip_prefix("U+")
+            .or_else(|| cp.strip_prefix("0x"))
+            .map(|digits| (digits, 16))
+            .or_else(|| cp.strip_prefix("0b").map(|digits| (digits, 2)))
+            .or_else(|| cp.strip_prefix("0o").map(|digits| (digits, 8)))
+            .unwrap_or((cp, 10));
+        let cp = u32::from_str_radix(&digits.replace('_', ""), radix)
+            .ok()
+            .and_then(char::from_u32)
+            .ok_or("invalid --cp")?;
+        String::from(cp)
+    } else {
+        value(args, "string")
+            .ok_or("You must specify a codepoint with --cp or a string with --string")?
+            .into()
+    })
+}

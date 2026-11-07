@@ -140,3 +140,7 @@ fn default_path() -> Result<String, ()> {
     }
     Err(())
 }
+
+pub fn cli_index() -> Index {
+    discover().index
+}

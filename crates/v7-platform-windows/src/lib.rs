@@ -68,3 +68,6 @@ pub use input::clipboard_bytes;
 
 #[cfg(windows)]
 pub use input::{confirm_clipboard, set_clipboard_owner};
+
+#[cfg(windows)]
+pub mod cli;
