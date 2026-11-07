@@ -56,3 +56,13 @@ Logs: build/cli-final-lint.log, cli-final-tests.log, cli-size-final.log,
 cli-vm-final.log and vm-cli/{win7,win10}.log. A final shared-checkout lint attempt
 was blocked by formatting in the other agent's uncommitted discovery.rs; the
 exact staged source passes both required gates. No unrelated source was changed.
+
+Integration rerun after the matching font change landed in 543705f: the shared
+checkout passes `cargo xtask lint`, `cargo test --workspace`, `cargo xtask size`
+and `cargo xtask vm-cli`. Both guests again report `ALL CLI CHECKS PASSED` and
+Win7 imports are clean. The assembled executable is **3,579,904 bytes**,
+**+249,344 bytes** over the 3,330,560-byte baseline, leaving **1,420,096 bytes**
+below the 5 MB budget. This includes the concurrent backend/font work; the
+isolated CLI measurement above separates its cost. Logs are
+build/cli-shared-final-{lint,tests,size,vm}.log. The intermediate missing
+refresh_emoji integration was resolved by the other agent's font commit.
