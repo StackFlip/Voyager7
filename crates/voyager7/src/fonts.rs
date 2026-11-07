@@ -332,8 +332,11 @@ pub fn attrs(config: &v7_core::font_config::FontConfig) -> v7_text::Attrs<'stati
         .font_features(features)
 }
 
-/// Cold Inspector probe using the active engine plus the CLI fallback policy.
+/// Cold Inspector probe using the active engine plus the CLI fallback policy,
+/// as Inspector sheet lines.
 pub fn inspector_face(text: &str, engine: &mut Engine, attrs: &v7_text::Attrs<'_>) -> String {
+    let mut sheet = v7_core::inspector_view::Sheet::default();
+    sheet.heading("Font");
     let mut mask = [0_u8; 64];
     if text.chars().count() == 1
         && text
@@ -341,15 +344,26 @@ pub fn inspector_face(text: &str, engine: &mut Engine, attrs: &v7_text::Attrs<'_
             .next()
             .is_some_and(|cp| v7_text::sprite::rasterize(cp, 8, 8, &mut mask))
     {
-        return String::from("Rendered by Voyager7 internal sprites (+show-face policy).");
+        sheet.field(
+            "Rendered by",
+            "Voyager7 internal sprite (+show-face policy)",
+        );
+        return sheet.into_string();
     }
     let mut run = v7_text::GlyphRun::new(256);
     engine.shape(text, attrs, 16.0, &mut run);
-    let mut result = String::from("Rendered face(s): ");
+    let mut faces = String::new();
     for glyph in run.glyphs() {
-        let _ = write!(result, "{} ", engine.face_name(glyph));
+        let name = engine.face_name(glyph);
+        if !faces.split(", ").any(|face| face == name) {
+            if !faces.is_empty() {
+                faces.push_str(", ");
+            }
+            faces.push_str(&name);
+        }
     }
-    result.push_str("\nDiscovery candidates (coverage probe, +show-face policy):\n");
+    sheet.field("Rendered by", &faces);
+    sheet.heading("Coverage probe");
     let index = cli_index();
     for i in candidates(&index, text, "Cascadia Mono", &[])
         .into_iter()
@@ -358,16 +372,12 @@ pub fn inspector_face(text: &str, engine: &mut Engine, attrs: &v7_text::Attrs<'_
         if let Some(face) = index.faces.get(i) {
             let covered = platform::fonts::map(&face.path)
                 .is_ok_and(|data| covers(&index, data.as_ref().as_ref(), face.index, text));
-            let _ = writeln!(
-                result,
-                "{}: {}",
-                face.family,
-                if covered { "covered" } else { "missing" }
-            );
+            sheet.field(&face.family, if covered { "Covered" } else { "Missing" });
             if covered {
                 break;
             }
         }
     }
-    result
+    sheet.note("Discovery candidates checked with the +show-face policy; this is a probe, not a recorded fallback trace.");
+    sheet.into_string()
 }

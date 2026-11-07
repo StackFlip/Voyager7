@@ -25,6 +25,8 @@ pub struct Config {
     pub diagnostics: Vec<String>,
     /// Source path aligned with entries; empty denotes a CLI override.
     pub sources: Vec<String>,
+    /// One-based source line aligned with entries; zero for a CLI override.
+    pub lines: Vec<u32>,
     includes: Vec<(String, bool)>,
     home: String,
 }
@@ -66,6 +68,7 @@ impl Config {
         } else {
             self.entries.push((key.to_string(), value.to_string()));
             self.sources.push(String::new());
+            self.lines.push(0);
         }
     }
     pub fn file(&mut self, path: &str, bytes: &[u8]) {
@@ -82,11 +85,13 @@ impl Config {
             .and_then(|i| path.get(..=i))
             .unwrap_or("");
         let start = self.entries.len();
-        for line in text
+        for (index, line) in text
             .trim_start_matches('\u{feff}')
             .lines()
             .take(ENTRIES_MAX)
+            .enumerate()
         {
+            let before = self.entries.len();
             let line = line.trim();
             if !line.is_empty() && !line.starts_with('#') {
                 if let Some((key, value)) = line.split_once('=') {
@@ -100,9 +105,23 @@ impl Config {
                     self.entry(line, directory);
                 }
             }
+            if self.entries.len() > before
+                && let Some(number) = self.lines.last_mut()
+            {
+                *number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+            }
         }
         for source in self.sources.iter_mut().skip(start) {
             *source = path.to_string();
+        }
+    }
+    /// Human location of one entry: `path, line N`, or None for a CLI override.
+    #[must_use]
+    pub fn location(&self, index: usize) -> Option<String> {
+        let path = self.sources.get(index).filter(|path| !path.is_empty())?;
+        match self.lines.get(index) {
+            Some(&line) if line > 0 => Some(format!("{path}, line {line}")),
+            _ => Some(path.clone()),
         }
     }
     /// Load deferred includes in insertion order, including newly discovered ones.

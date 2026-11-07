@@ -1,21 +1,90 @@
 //! Modeless terminal-owned native diagnostics. Closing hides and stops its timer.
-use alloc::{string::String, vec::Vec};
-use core::ptr;
+//!
+//! A gray navigation pane selects a panel; the white content pane shows the
+//! panel's sheet (see `v7_core::inspector_view`) in one owner-drawn list box:
+//! section headings with rules, name/value rows, mode tables with on/off
+//! indicators, color swatches, and, for the event panels, a column header.
+use crate::look::{self, Look, wide};
+use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
+use core::{cell::RefCell, ptr};
+use v7_core::inspector_view as sheet;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-    UI::WindowsAndMessaging::{
-        CheckMenuItem, CreateWindowExW, DefWindowProcW, ES_MULTILINE, ES_READONLY, GW_OWNER,
-        GWLP_USERDATA, GetClientRect, GetDlgItem, GetSystemMenu, GetWindow, GetWindowLongPtrW,
-        IDC_ARROW, IsChild, IsDialogMessageW, IsWindow, KillTimer, LB_ADDSTRING, LB_GETCURSEL,
-        LB_SETCURSEL, LBS_NOTIFY, LoadCursorW, MF_BYCOMMAND, MF_CHECKED, MF_UNCHECKED, MSG,
-        MoveWindow, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOW, SendDlgItemMessageW,
-        SendMessageW, SetDlgItemTextW, SetTimer, SetWindowLongPtrW, ShowWindow, WM_CLOSE,
-        WM_COMMAND, WM_KEYDOWN, WM_SETFONT, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW, WS_BORDER, WS_CHILD,
-        WS_EX_CONTROLPARENT, WS_HSCROLL, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    Graphics::Gdi::{
+        COLOR_BTNFACE, COLOR_WINDOW, DrawFocusRect, GetSysColorBrush, HDC, InvalidateRect,
+        SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    },
+    UI::{
+        Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED},
+        WindowsAndMessaging::{
+            BS_AUTOCHECKBOX, CREATESTRUCTW, CW_USEDEFAULT, CheckMenuItem, CreateWindowExW,
+            DefWindowProcW, GW_OWNER, GWLP_USERDATA, GetClientRect, GetDlgItem, GetSystemMenu,
+            GetWindow, GetWindowLongPtrW, IDC_ARROW, IsChild, IsDialogMessageW, IsWindow,
+            KillTimer, LB_ADDSTRING, LB_DELETESTRING, LB_GETCOUNT, LB_GETCURSEL, LB_GETITEMRECT,
+            LB_GETTOPINDEX, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMDATA, LB_SETITEMHEIGHT,
+            LB_SETTOPINDEX, LBN_KILLFOCUS, LBN_SELCHANGE, LBN_SETFOCUS, LBS_HASSTRINGS,
+            LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LBS_OWNERDRAWVARIABLE,
+            LoadCursorW, MF_BYCOMMAND, MF_CHECKED, MF_UNCHECKED, MINMAXINFO, MSG, MoveWindow,
+            PostMessageW, RegisterClassW, SW_HIDE, SW_SHOW, SendDlgItemMessageW, SendMessageW,
+            SetTimer, SetWindowLongPtrW, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND,
+            WM_CREATE, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND,
+            WM_GETMINMAXINFO, WM_KEYDOWN, WM_MEASUREITEM, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY,
+            WM_SETREDRAW, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_CONTROLPARENT,
+            WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VSCROLL,
+        },
     },
 };
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
+const NAV: i32 = 100;
+const CONTENT: i32 = 101;
+const PAUSE: i32 = 102;
+const CLEAR: i32 = 103;
+const HEADER: i32 = 104;
+const TITLE: i32 = 110;
+const SUMMARY: i32 = 111;
+/// Panel names and one-sentence descriptions, in navigation order.
+const PANELS: [(&str, &str); 5] = [
+    (
+        "Screen",
+        "Grid, cursor and terminal modes of the active screen. Updates at most 10 times a second.",
+    ),
+    (
+        "Backend",
+        "The pseudoconsole provider and the child process it runs.",
+    ),
+    (
+        "Cell picker",
+        "Click a cell in the terminal to see its text, colors, style and font.",
+    ),
+    (
+        "Keyboard",
+        "Key events and the exact bytes sent to the application, newest last. Pause and Clear apply to Keyboard and Terminal I/O.",
+    ),
+    (
+        "Terminal I/O",
+        "Output received from the application, decoded, newest last. Pause and Clear apply to Keyboard and Terminal I/O.",
+    ),
+];
+/// Window data. Painting and color requests can arrive synchronously while the
+/// state is borrowed (control moves and text changes), so the immutable look
+/// is shared outside the `RefCell`.
+#[derive(Debug)]
+struct Data {
+    look: Rc<Look>,
+    state: RefCell<State>,
+}
+#[derive(Debug)]
+struct State {
+    look: Rc<Look>,
+    clear: isize,
+    /// Kind tag and text of each content row, mirroring the list box.
+    rows: Vec<(char, String)>,
+    /// Current table column specification, empty for a property sheet.
+    columns: String,
+    /// Monospace flag per table column.
+    mono: Vec<bool>,
+    /// Pixel width of the name column of a property sheet.
+    name_width: i32,
+    panel: usize,
 }
 static OPEN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 fn checked(w: HWND, on: bool) {
@@ -32,7 +101,6 @@ fn checked(w: HWND, on: bool) {
 pub(crate) fn visible(_w: HWND) -> bool {
     OPEN.load(core::sync::atomic::Ordering::Relaxed)
 }
-#[allow(clippy::too_many_lines)] // One cold native window/control creation transaction.
 pub(crate) fn toggle(owner: HWND, previous: HWND) -> Result<HWND, String> {
     // SAFETY: All windows and child controls belong to this UI thread, copying strings.
     unsafe {
@@ -47,152 +115,481 @@ pub(crate) fn toggle(owner: HWND, previous: HWND) -> Result<HWND, String> {
             checked(owner, on);
             return Ok(previous);
         }
+        crate::grid::load_common_controls();
         let class = WNDCLASSW {
             lpfnWndProc: Some(proc),
             lpszClassName: windows_sys::core::w!("Voyager7Inspector"),
             hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
-            hbrBackground: windows_sys::Win32::Graphics::Gdi::GetSysColorBrush(
-                windows_sys::Win32::Graphics::Gdi::COLOR_BTNFACE,
-            ),
             ..core::mem::zeroed()
         };
         RegisterClassW(&raw const class);
+        let look = Rc::new(Look::new());
+        let size = (look.x(470), look.y(300));
+        let state = Box::new(Data {
+            look: look.clone(),
+            state: RefCell::new(State {
+                look,
+                clear: 0,
+                rows: Vec::new(),
+                columns: String::new(),
+                mono: Vec::new(),
+                name_width: 0,
+                panel: usize::MAX,
+            }),
+        });
         let w = CreateWindowExW(
             WS_EX_CONTROLPARENT,
             class.lpszClassName,
             windows_sys::core::w!("Voyager7 Terminal Inspector"),
-            WS_OVERLAPPEDWINDOW,
-            80,
-            80,
-            850,
-            650,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            size.0,
+            size.1,
             owner,
             ptr::null_mut(),
             ptr::null_mut(),
-            ptr::null(),
+            Box::into_raw(state).cast(),
         );
         if w.is_null() {
             return Err("Cannot create Terminal Inspector".into());
         }
-        for (id, c, label, style) in [
-            (
-                100,
-                "LISTBOX",
-                "",
-                WS_BORDER | WS_TABSTOP | LBS_NOTIFY as u32,
-            ),
-            (
-                101,
-                "EDIT",
-                "",
-                WS_BORDER
-                    | WS_VSCROLL
-                    | WS_HSCROLL
-                    | WS_TABSTOP
-                    | ES_MULTILINE as u32
-                    | ES_READONLY as u32,
-            ),
-            (102, "BUTTON", "Pause histories", WS_TABSTOP | 3),
-            (103, "BUTTON", "Clear histories", WS_TABSTOP),
-        ] {
-            let c = CreateWindowExW(
-                0,
-                wide(c).as_ptr(),
-                wide(label).as_ptr(),
-                WS_CHILD | WS_VISIBLE | style,
-                0,
-                0,
-                1,
-                1,
-                w,
-                id as *mut _,
-                ptr::null_mut(),
-                ptr::null(),
-            );
-            SendMessageW(
-                c,
-                WM_SETFONT,
-                windows_sys::Win32::Graphics::Gdi::GetStockObject(
-                    windows_sys::Win32::Graphics::Gdi::DEFAULT_GUI_FONT,
-                ) as usize,
-                1,
-            );
-        }
-        for label in [
-            "Screen",
-            "Backend",
-            "Cell picker",
-            "Keyboard",
-            "Terminal I/O",
-        ] {
-            SendDlgItemMessageW(w, 100, LB_ADDSTRING, 0, wide(label).as_ptr() as isize);
-        }
-        SendDlgItemMessageW(w, 100, LB_SETCURSEL, 0, 0);
-        layout(w);
         ShowWindow(w, SW_SHOW);
         SetTimer(w, 3, 100, None);
         checked(owner, true);
         Ok(w)
     }
 }
-fn layout(w: HWND) {
+fn controls_create(w: HWND, look: &Look) {
+    let list = WS_TABSTOP | LBS_NOTIFY as u32 | LBS_HASSTRINGS as u32 | LBS_NOINTEGRALHEIGHT as u32;
+    look::control(
+        w,
+        look.body,
+        "LISTBOX",
+        "",
+        list | LBS_OWNERDRAWFIXED as u32,
+        0,
+        NAV,
+    );
+    look::control(w, look.title, "STATIC", "", 0x80, 0, TITLE);
+    look::control(w, look.body, "STATIC", "", 0x80, 0, SUMMARY);
+    let check = WS_TABSTOP | BS_AUTOCHECKBOX as u32;
+    look::control(w, look.body, "BUTTON", "&Pause capture", check, 0, PAUSE);
+    look::control(w, look.body, "BUTTON", "C&lear", WS_TABSTOP, 0, CLEAR);
+    crate::grid::header(w, look, HEADER);
+    let content = list | WS_VSCROLL | LBS_OWNERDRAWVARIABLE as u32;
+    look::control(w, look.body, "LISTBOX", "", content, 0, CONTENT);
+    for (name, _) in PANELS {
+        // SAFETY: The list copies each string during the synchronous send.
+        unsafe {
+            SendDlgItemMessageW(w, NAV, LB_ADDSTRING, 0, wide(name).as_ptr() as isize);
+        }
+    }
+    let height = isize::try_from(look.unit.1 + look.y(9)).unwrap_or(24);
+    // SAFETY: The navigation list is live on this thread. WM_MEASUREITEM
+    // arrived while the state was borrowed, so set the fixed row height here.
+    unsafe {
+        SendDlgItemMessageW(w, NAV, LB_SETITEMHEIGHT, 0, height);
+        SendDlgItemMessageW(w, NAV, LB_SETCURSEL, 0, 0);
+    }
+}
+fn layout(w: HWND, s: &State) {
+    let look = &s.look;
+    let mut r = RECT::default();
     // SAFETY: Children and writable rectangle are live on this thread.
     unsafe {
-        let mut r = RECT::default();
         GetClientRect(w, &raw mut r);
-        for (id, x, y, cx, cy) in [
-            (100, 8, 8, 130, r.bottom - 55),
-            (101, 146, 8, r.right - 154, r.bottom - 55),
-            (102, 8, r.bottom - 38, 150, 28),
-            (103, 170, r.bottom - 38, 150, 28),
-        ] {
+    }
+    let nav = look.x(78);
+    let left = nav + look.x(10);
+    let right = (r.right - look.x(10)).max(left + 1);
+    let top = look.y(7);
+    let table = !s.columns.is_empty();
+    let button = (look.x(50), look.y(14));
+    let check = Look::width(look.body, "Pause capture") + look.x(16);
+    let summary_top = top + look.title_height + look.y(2);
+    let grid_top = summary_top + 2 * look.unit.1 + look.y(7);
+    let header = if table { look.unit.1 + look.y(6) } else { 0 };
+    let title_right = if table {
+        right - button.0 - check - look.x(4)
+    } else {
+        right
+    };
+    let place = [
+        (NAV, 0, top, nav, r.bottom - top),
+        (TITLE, left, top, title_right - left, look.title_height),
+        (SUMMARY, left, summary_top, right - left, 2 * look.unit.1),
+        (CLEAR, right - button.0, top, button.0, button.1),
+        (
+            PAUSE,
+            right - button.0 - check - look.x(4),
+            top,
+            check,
+            button.1,
+        ),
+        (HEADER, left, grid_top, right - left, header),
+        (
+            CONTENT,
+            left,
+            grid_top + header,
+            right - left,
+            r.bottom - grid_top - header - look.y(7),
+        ),
+    ];
+    for (id, x, y, cx, cy) in place {
+        // SAFETY: Children are live on this thread.
+        unsafe {
             MoveWindow(GetDlgItem(w, id), x, y, cx.max(1), cy.max(1), 1);
         }
     }
+    for id in [PAUSE, CLEAR, HEADER] {
+        // SAFETY: Children are live on this thread.
+        unsafe {
+            ShowWindow(GetDlgItem(w, id), if table { SW_SHOW } else { SW_HIDE });
+        }
+    }
+    crate::grid::fit(w, HEADER, right - left);
+    note_heights(w, s);
 }
 unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    // SAFETY: Callback operations target only this window's owner and children.
+    // SAFETY: State is installed before child creation, used only on this thread,
+    // and reclaimed at WM_NCDESTROY. Reentrant messages fail try_borrow and fall back.
     unsafe {
+        if msg == WM_NCCREATE {
+            let create = &*(lp as *const CREATESTRUCTW);
+            SetWindowLongPtrW(w, GWLP_USERDATA, create.lpCreateParams as isize);
+        }
+        let data = GetWindowLongPtrW(w, GWLP_USERDATA) as *const Data;
+        if data.is_null() {
+            return DefWindowProcW(w, msg, wp, lp);
+        }
+        if msg == WM_NCDESTROY {
+            SetWindowLongPtrW(w, GWLP_USERDATA, 0);
+            drop(Box::from_raw(data.cast_mut()));
+            return DefWindowProcW(w, msg, wp, lp);
+        }
+        if msg == WM_CLOSE {
+            ShowWindow(w, SW_HIDE);
+            KillTimer(w, 3);
+            checked(GetWindow(w, GW_OWNER), false);
+            return 0;
+        }
+        let look = &(*data).look;
         match msg {
-            WM_CLOSE => {
-                ShowWindow(w, SW_HIDE);
-                KillTimer(w, 3);
-                checked(GetWindow(w, GW_OWNER), false);
-                0
+            WM_ERASEBKGND => {
+                background(w, look, wp as HDC);
+                return 1;
             }
-            WM_SIZE => {
-                layout(w);
-                0
+            WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => return color(look, wp as HDC, lp as HWND),
+            _ => {}
+        }
+        let Ok(mut s) = (*data).state.try_borrow_mut() else {
+            if msg == WM_DRAWITEM {
+                crate::grid::redraw_later(lp);
+                return 1;
             }
-            WM_COMMAND if wp & 0xffff == 103 => {
-                SetWindowLongPtrW(w, GWLP_USERDATA, GetWindowLongPtrW(w, GWLP_USERDATA) + 1);
-                0
+            return DefWindowProcW(w, msg, wp, lp);
+        };
+        handle(w, &mut s, msg, wp, lp).unwrap_or_else(|| DefWindowProcW(w, msg, wp, lp))
+    }
+}
+fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    match msg {
+        WM_CREATE => {
+            controls_create(w, &s.look);
+            panel(w, s);
+            layout(w, s);
+            Some(0)
+        }
+        WM_SIZE => {
+            layout(w, s);
+            Some(0)
+        }
+        WM_GETMINMAXINFO => {
+            // SAFETY: The message supplies a live, writable MINMAXINFO.
+            let info = unsafe { &mut *(lp as *mut MINMAXINFO) };
+            info.ptMinTrackSize.x = s.look.x(330);
+            info.ptMinTrackSize.y = s.look.y(200);
+            Some(0)
+        }
+        WM_MEASUREITEM => {
+            // SAFETY: The message supplies a live, writable MEASUREITEMSTRUCT.
+            let item = unsafe { &mut *(lp as *mut MEASUREITEMSTRUCT) };
+            item.itemHeight = u32::try_from(row_height(&s.look, sheet::FIELD)).unwrap_or(16);
+            if item.CtlID == NAV as u32 {
+                item.itemHeight = u32::try_from(s.look.unit.1 + s.look.y(9)).unwrap_or(24);
             }
-            _ => DefWindowProcW(w, msg, wp, lp),
+            Some(1)
+        }
+        WM_DRAWITEM => {
+            // SAFETY: The message supplies a live DRAWITEMSTRUCT for this call.
+            let item = unsafe { &*(lp as *const DRAWITEMSTRUCT) };
+            draw(s, item);
+            Some(1)
+        }
+        WM_NOTIFY => {
+            crate::grid::notify(w, lp, CONTENT);
+            Some(0)
+        }
+        WM_COMMAND => {
+            command(w, s, wp);
+            Some(0)
+        }
+        _ => None,
+    }
+}
+fn command(w: HWND, s: &mut State, wp: WPARAM) {
+    let id = i32::try_from(wp & 0xffff).unwrap_or(0);
+    let code = u32::try_from(wp >> 16).unwrap_or(0);
+    if id == CLEAR {
+        s.clear += 1;
+    } else if id == NAV && code == LBN_SELCHANGE {
+        panel(w, s);
+    } else if id == NAV && (code == LBN_SETFOCUS || code == LBN_KILLFOCUS) {
+        // SAFETY: Repaint the live navigation list so its focus cue follows.
+        unsafe {
+            InvalidateRect(GetDlgItem(w, NAV), ptr::null(), 0);
+        }
+    }
+}
+/// Show the selected panel's title and description.
+fn panel(w: HWND, s: &mut State) {
+    let index = selected(w);
+    if index == s.panel {
+        return;
+    }
+    s.panel = index;
+    let (title, summary) = PANELS.get(index).copied().unwrap_or(PANELS[0]);
+    // SAFETY: The static controls copy these strings synchronously.
+    unsafe {
+        SetWindowTextW(GetDlgItem(w, TITLE), wide(title).as_ptr());
+        SetWindowTextW(GetDlgItem(w, SUMMARY), wide(summary).as_ptr());
+    }
+}
+fn selected(w: HWND) -> usize {
+    // SAFETY: Query of the live navigation list on this thread.
+    let index = unsafe { SendDlgItemMessageW(w, NAV, LB_GETCURSEL, 0, 0) };
+    usize::try_from(index).unwrap_or(0).min(PANELS.len() - 1)
+}
+fn background(w: HWND, look: &Look, dc: HDC) {
+    let mut client = RECT::default();
+    // SAFETY: The DC belongs to this window's erase request.
+    unsafe {
+        GetClientRect(w, &raw mut client);
+    }
+    look::fill(dc, &client, look::sys(COLOR_WINDOW));
+    let nav = RECT {
+        right: look.x(78),
+        ..client
+    };
+    look::fill(dc, &nav, look::sys(COLOR_BTNFACE));
+    let edge = RECT {
+        left: nav.right,
+        right: nav.right + look.line,
+        ..client
+    };
+    look::fill(
+        dc,
+        &edge,
+        look::sys(windows_sys::Win32::Graphics::Gdi::COLOR_3DLIGHT),
+    );
+}
+fn color(look: &Look, dc: HDC, control: HWND) -> LRESULT {
+    // SAFETY: The DC and child handle come from the control's color request.
+    unsafe {
+        let id = windows_sys::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(control);
+        let back = if id == NAV {
+            COLOR_BTNFACE
+        } else {
+            COLOR_WINDOW
+        };
+        let text = match id {
+            TITLE => look.instruction(),
+            SUMMARY => look::ink(true),
+            _ => look::ink(false),
+        };
+        SetTextColor(dc, text);
+        SetBkColor(dc, look::sys(back));
+        SetBkMode(dc, i32::try_from(TRANSPARENT).unwrap_or(1));
+        GetSysColorBrush(back) as LRESULT
+    }
+}
+fn row_height(look: &Look, kind: char) -> i32 {
+    if kind == sheet::HEADING {
+        look.unit.1 + look.y(11)
+    } else {
+        look.unit.1 + look.y(5)
+    }
+}
+fn draw(s: &State, item: &DRAWITEMSTRUCT) {
+    if item.itemID == u32::MAX {
+        return;
+    }
+    let text = crate::grid::item_text(item.hwndItem, item.itemID);
+    let selected = item.itemState & ODS_SELECTED != 0;
+    if item.CtlID == NAV as u32 {
+        let (back, ink) = s.look.selection(true);
+        let back = if selected {
+            back
+        } else {
+            look::sys(COLOR_BTNFACE)
+        };
+        look::fill(item.hDC, &item.rcItem, back);
+        let mut rect = item.rcItem;
+        rect.left += s.look.x(8);
+        look::text(item.hDC, s.look.body, ink, &rect, &text, look::LINE);
+    } else {
+        let kind = char::from(u8::try_from(item.itemData).unwrap_or(b'F'));
+        let plain = matches!(kind, sheet::HEADING | sheet::NOTE | sheet::COLUMNS);
+        let back = if selected && !plain {
+            s.look.selection(item.itemState & ODS_FOCUS != 0).0
+        } else {
+            look::sys(COLOR_WINDOW)
+        };
+        look::fill(item.hDC, &item.rcItem, back);
+        crate::grid::draw_row(s.into(), item, kind, &text);
+    }
+    if item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0 {
+        // SAFETY: The DC belongs to this draw request.
+        unsafe {
+            DrawFocusRect(item.hDC, &raw const item.rcItem);
+        }
+    }
+}
+impl<'a> From<&'a State> for crate::grid::Style<'a> {
+    fn from(s: &'a State) -> Self {
+        crate::grid::Style {
+            look: &s.look,
+            name_width: s.name_width,
+            mono: &s.mono,
+            header: HEADER,
+        }
+    }
+}
+/// Replace the shown sheet, keeping unchanged leading rows and the scroll position.
+pub(crate) fn update(w: HWND, text: &str) {
+    // SAFETY: The window is live on this thread; its state outlives this call.
+    let data = unsafe { GetWindowLongPtrW(w, GWLP_USERDATA) } as *const Data;
+    // SAFETY: Non-null user data is the Data installed at creation.
+    let Some(Ok(mut s)) = (unsafe { data.as_ref() }).map(|d| d.state.try_borrow_mut()) else {
+        return;
+    };
+    panel(w, &mut s);
+    let mut rows: Vec<(char, String)> = Vec::new();
+    let mut columns = String::new();
+    for line in text.lines() {
+        let mut characters = line.chars();
+        let Some(kind) = characters.next() else {
+            continue;
+        };
+        if kind == sheet::COLUMNS {
+            columns = String::from(characters.as_str());
+        } else if rows.len() < 4096 {
+            rows.push((kind, String::from(characters.as_str())));
+        }
+    }
+    if columns != s.columns {
+        s.mono = crate::grid::columns(w, HEADER, &s.look, &columns);
+        s.columns = columns;
+        layout(w, &s);
+    }
+    s.name_width = name_width(&s.look, &rows);
+    replace(w, &mut s, rows);
+}
+fn name_width(look: &Look, rows: &[(char, String)]) -> i32 {
+    let mut width = look.x(70);
+    for (kind, text) in rows {
+        if matches!(
+            *kind,
+            sheet::FIELD | sheet::CODE | sheet::COLOR | sheet::FLAG
+        ) && let Some((name, _)) = text.split_once('\t')
+        {
+            width = width.max(Look::width(look.body, name) + look.x(14));
+        }
+    }
+    width.min(look.x(150))
+}
+fn replace(w: HWND, s: &mut State, rows: Vec<(char, String)>) {
+    let list = child(w, CONTENT);
+    let common = s.rows.iter().zip(&rows).take_while(|(a, b)| a == b).count();
+    let follow = !s.columns.is_empty() && at_end(list, s.rows.len());
+    // SAFETY: Redraw is suspended around synchronous edits of the live list.
+    unsafe {
+        let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+        SendMessageW(list, WM_SETREDRAW, 0, 0);
+        if common == 0 {
+            SendMessageW(list, LB_RESETCONTENT, 0, 0);
+        }
+        for index in (common..s.rows.len()).rev() {
+            if common > 0 {
+                SendMessageW(list, LB_DELETESTRING, index, 0);
+            }
+        }
+        for (index, (kind, text)) in rows.iter().enumerate().skip(common) {
+            SendMessageW(list, LB_ADDSTRING, 0, wide(text).as_ptr() as isize);
+            SendMessageW(list, LB_SETITEMDATA, index, *kind as isize);
+            let height = if *kind == sheet::NOTE {
+                crate::grid::note_height(list, &s.look, text)
+            } else {
+                row_height(&s.look, *kind)
+            };
+            SendMessageW(list, LB_SETITEMHEIGHT, index, height as isize);
+        }
+        let count = SendMessageW(list, LB_GETCOUNT, 0, 0);
+        let target = if follow { count - 1 } else { top };
+        SendMessageW(
+            list,
+            LB_SETTOPINDEX,
+            usize::try_from(target.max(0)).unwrap_or(0),
+            0,
+        );
+        SendMessageW(list, WM_SETREDRAW, 1, 0);
+        InvalidateRect(list, ptr::null(), 1);
+    }
+    s.rows = rows;
+}
+fn child(w: HWND, id: i32) -> HWND {
+    // SAFETY: Child lookup on the live parent has no preconditions.
+    unsafe { GetDlgItem(w, id) }
+}
+/// Whether the last row is fully visible, so new events should stay in view.
+fn at_end(list: HWND, count: usize) -> bool {
+    if count == 0 {
+        return true;
+    }
+    let mut item = RECT::default();
+    let mut client = RECT::default();
+    // SAFETY: Queries of the live list into writable locals.
+    unsafe {
+        SendMessageW(list, LB_GETITEMRECT, count - 1, (&raw mut item) as isize);
+        GetClientRect(list, &raw mut client);
+    }
+    item.bottom <= client.bottom + 1
+}
+/// Notes wrap, so their heights follow the list width.
+fn note_heights(w: HWND, s: &State) {
+    let list = child(w, CONTENT);
+    for (index, (kind, text)) in s.rows.iter().enumerate() {
+        if *kind == sheet::NOTE {
+            let height = crate::grid::note_height(list, &s.look, text);
+            // SAFETY: Synchronous height change of a live list item.
+            unsafe {
+                SendMessageW(list, LB_SETITEMHEIGHT, index, height as isize);
+            }
         }
     }
 }
 pub(crate) fn controls(w: HWND) -> (usize, bool, isize) {
     // SAFETY: Queries are synchronous on this UI thread.
-    unsafe {
-        (
-            usize::try_from(SendDlgItemMessageW(w, 100, LB_GETCURSEL, 0, 0)).unwrap_or(0),
-            SendDlgItemMessageW(w, 102, 0x00f0, 0, 0) == 1,
-            GetWindowLongPtrW(w, GWLP_USERDATA),
-        )
-    }
+    let data = unsafe { GetWindowLongPtrW(w, GWLP_USERDATA) } as *const Data;
+    // SAFETY: Non-null user data is the Data installed at creation.
+    let clear = unsafe { data.as_ref() }
+        .and_then(|data| data.state.try_borrow().ok())
+        .map_or(0, |state| state.clear);
+    // SAFETY: Queries are synchronous on this UI thread.
+    let paused = unsafe { SendDlgItemMessageW(w, PAUSE, 0x00f0, 0, 0) } == 1;
+    (selected(w), paused, clear)
 }
-pub(crate) fn update(w: HWND, text: &str) {
-    // SAFETY: The edit control copies this terminated string synchronously.
-    unsafe {
-        SetDlgItemTextW(
-            w,
-            101,
-            wide(&text.replace('\n', "\r\n").replace("\r\r\n", "\r\n")).as_ptr(),
-        );
-    }
-}
-
 pub(crate) fn dialog(w: HWND, message: &MSG) -> bool {
     if !visible(w) {
         return false;

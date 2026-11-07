@@ -42,6 +42,55 @@ pub fn choices(key: &str) -> &'static [&'static str] {
 pub fn repeatable(key: &str) -> bool {
     ["palette", "keybind", "font-family", "font-feature"].contains(&key)
 }
+/// What a valid value looks like, phrased to follow "Expected".
+#[must_use]
+pub fn expected(key: &str) -> String {
+    let options = choices(key);
+    if !options.is_empty() {
+        return format!("one of: {}", options.join(", "));
+    }
+    String::from(match key {
+        "palette" => "N=COLOR, where N is a palette index from 0 to 255",
+        "font-size" => "a size in points, such as 12",
+        "font-family" => "an installed font family name",
+        "font-feature" => "an OpenType feature such as calt, -liga or ss01=2",
+        "keybind" => "trigger=action, such as ctrl+shift+c=copy_to_clipboard",
+        "mouse-scroll-multiplier" => "a number, or discrete:N,precision:N",
+        "clipboard-write-limit-bytes" => "a number of bytes",
+        "selection-word-chars" => "the characters that end a word",
+        key if crate::colors::KEYS.contains(&key) => "a color such as #RRGGBB or an X11 color name",
+        _ => "a supported value",
+    })
+}
+/// One-line diagnostic for a rejected value: `key: invalid value "v". Expected ….`
+#[must_use]
+pub fn invalid(key: &str, value: &str) -> String {
+    let mut shown: String = value.chars().take(64).collect();
+    if shown.len() < value.len() {
+        shown.push('…');
+    }
+    format!(
+        "{key}: invalid value \"{shown}\". Expected {}.",
+        expected(key)
+    )
+}
+/// Short source label for list display; the full path remains in `Row::source`.
+#[must_use]
+pub fn source_label(source: &str) -> String {
+    let mut label = String::new();
+    for part in source.split("; ") {
+        let name = match part {
+            "default" => "Default",
+            "CLI override" => "Command line",
+            path => path.rsplit(['\\', '/']).next().unwrap_or(path),
+        };
+        if !label.is_empty() {
+            label.push_str(", ");
+        }
+        label.push_str(name);
+    }
+    label
+}
 #[must_use]
 pub fn valid(key: &str, text: &str) -> bool {
     if text.len() > crate::config::FILE_BYTES_MAX || text.contains('\0') {
@@ -169,7 +218,12 @@ impl Editor {
             if let Some(value) = value
                 && !valid(&row.key, value)
             {
-                return Err(format!("{}: invalid value", row.key));
+                let first = if repeatable(&row.key) {
+                    value.lines().find(|line| !valid(&row.key, line))
+                } else {
+                    None
+                };
+                return Err(invalid(&row.key, first.unwrap_or(value)));
             }
             text = edit_row(&text, &row.key, value.as_deref()).ok_or("Config edit failed")?;
         }

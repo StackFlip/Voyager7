@@ -117,3 +117,22 @@ fn legacy_color_switch_is_a_documented_extension() {
     assert_eq!(config.entries[0].1, "false");
     assert_eq!(config.entries[1].1, "");
 }
+
+#[test]
+fn entries_record_their_source_line() {
+    let mut config = v7_core::config::Config::default();
+    config.file(
+        "C:\\v7\\config",
+        b"# comment\r\n\r\nbackground = red\r\nfont-size=x\r\n",
+    );
+    config.entry("font-size=9", "");
+    assert_eq!(
+        config.location(0).as_deref(),
+        Some("C:\\v7\\config, line 3")
+    );
+    assert_eq!(
+        config.location(1).as_deref(),
+        Some("C:\\v7\\config, line 4")
+    );
+    assert_eq!(config.location(2), None);
+}

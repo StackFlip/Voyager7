@@ -325,7 +325,8 @@ impl Window {
             );
         }
     }
-    pub fn config_notice(&mut self, text: &str, error: bool) {
+    /// Replace the configuration notice; None dismisses it.
+    pub fn config_notice(&mut self, notice: Option<&crate::Notice<'_>>) {
         // SAFETY: This window owns its diagnostic window, on this thread.
         unsafe {
             if !self.notice.is_null()
@@ -334,16 +335,9 @@ impl Window {
                 DestroyWindow(self.notice);
             }
         }
-        if text.is_empty() {
-            self.notice = ptr::null_mut();
-            return;
-        }
-        let message = if error {
-            crate::config_ui::message(text)
-        } else {
-            alloc::string::String::from(text)
-        };
-        self.notice = crate::config_ui::notice(self.handle, &message);
+        self.notice = notice.map_or(ptr::null_mut(), |notice| {
+            crate::config_ui::notice(self.handle, notice)
+        });
     }
     fn dispatch_next(&mut self) -> Result<Option<Events>, u32> {
         assert!(!self.handle.is_null());
@@ -405,6 +399,9 @@ unsafe extern "system" fn window_proc(
     // SAFETY: Win32 supplies a valid window and message arguments. The paint struct
     // is initialized by BeginPaint and passed back unchanged to EndPaint.
     unsafe {
+        if message == 0x0003 || message == WM_SIZE {
+            crate::config_ui::follow(window); // Keep the notice pinned (WM_MOVE, WM_SIZE).
+        }
         match message {
             0x0112
                 if crate::config_ui::COMMANDS
@@ -438,12 +435,8 @@ unsafe extern "system" fn window_proc(
                 DAMAGE.fetch_or(FOCUS, Ordering::Relaxed);
                 DefWindowProcW(window, message, word, long)
             }
-            WM_ENTERSIZEMOVE => {
-                SIZING.store(true, Ordering::Relaxed);
-                0
-            }
-            WM_EXITSIZEMOVE => {
-                SIZING.store(false, Ordering::Relaxed);
+            WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {
+                SIZING.store(message == WM_ENTERSIZEMOVE, Ordering::Relaxed);
                 0
             }
             WM_DWMCOMPOSITIONCHANGED => {

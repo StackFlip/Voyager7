@@ -44,6 +44,11 @@ public class Native {
  [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")] public static extern IntPtr FindString(IntPtr h,uint m,IntPtr w,string s);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool SetWindowText(IntPtr h,string s);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
+ public struct Rect { public int Left,Top,Right,Bottom; }
+ [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] public static extern void mouse_event(uint flags,int x,int y,uint data,UIntPtr extra);
 }
 '@
 Add-Type -AssemblyName System.Windows.Forms
@@ -111,7 +116,13 @@ try {
  $notice=[Native]::FindWindow('Voyager7ConfigNotice',"Voyager7 $([char]0x2014) configuration")
  Check ($notice -ne [IntPtr]::Zero) 'bad config shows notice'
  Check ([Native]::GetForegroundWindow() -eq $h) 'notice keeps terminal focus'
+ Check ([Native]::IsWindowVisible($notice)) 'notice is visible'
  Shot 'error-notice'
+ # A real click on the notice body must not activate it either.
+ $r=New-Object Native+Rect;$null=[Native]::GetWindowRect($notice,[ref]$r)
+ $null=[Native]::SetCursorPos($r.Left+12,$r.Bottom-12);[Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
+ Check ([Native]::GetForegroundWindow() -eq $h) 'clicking the notice keeps terminal focus'
+ Check ([Native]::IsWindowVisible($notice)) 'clicking outside its actions keeps the notice'
  $null=[Native]::PostMessage($notice,0x0010,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 1
  Check ((Background) -eq '112233') 'bad config preserves last good background'
  Check ((Label 4128) -eq "Open configuration file`tCtrl+O") 'bad config preserves bindings'

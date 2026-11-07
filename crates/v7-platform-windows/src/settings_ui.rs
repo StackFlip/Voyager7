@@ -1,46 +1,75 @@
 //! Modeless native Settings. All HWNDs and the staging model belong to the UI thread.
+//!
+//! Layout: a filter and the key list (Key, Value, Source) on the left; the
+//! selected key's name, source, documentation and editor on the right; a gray
+//! command bar with the secondary actions on the left and Apply/Close on the
+//! right. Scalar keys use a one-line edit or a drop-down list; only repeatable
+//! keys use the multi-line entries editor.
+use crate::look::{self, Look, wide};
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
 use core::{cell::RefCell, ptr};
-use v7_core::settings_editor::{Editor, choices};
+use v7_core::settings_editor::{Editor, choices, expected, repeatable, source_label};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-    Graphics::Gdi::{
-        COLOR_BTNFACE, CreateFontIndirectW, DeleteObject, GetDC, GetSysColorBrush, GetTextMetricsW,
-        HFONT, ReleaseDC, SelectObject, TEXTMETRICW,
-    },
+    Graphics::Gdi::{COLOR_BTNFACE, COLOR_WINDOW, GetSysColorBrush, HDC, InvalidateRect},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Input::KeyboardAndMouse::SetFocus,
+        Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED},
+        Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled, SetFocus},
         WindowsAndMessaging::{
-            CB_ADDSTRING, CB_RESETCONTENT, CB_SETCURSEL, CBN_SELCHANGE, CBS_DROPDOWNLIST,
-            CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-            EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, ES_WANTRETURN,
-            GW_OWNER, GWLP_USERDATA, GetClientRect, GetDlgItem, GetWindow, GetWindowLongPtrW,
-            IDC_ARROW, IDYES, IsDialogMessageW, IsWindow, LB_ADDSTRING, LB_GETCURSEL,
-            LB_RESETCONTENT, LBN_SELCHANGE, LBS_NOTIFY, LBS_USETABSTOPS, LoadCursorW,
-            MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MSG, MessageBoxW, MoveWindow, NONCLIENTMETRICSW,
-            PostMessageW, RegisterClassW, SPI_GETNONCLIENTMETRICS, SW_HIDE, SW_RESTORE, SW_SHOW,
+            BS_DEFPUSHBUTTON, CB_ADDSTRING, CB_RESETCONTENT, CB_SETCURSEL, CBN_SELCHANGE,
+            CBS_DROPDOWNLIST, CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
+            DestroyWindow, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY,
+            ES_WANTRETURN, GW_OWNER, GWLP_USERDATA, GetClientRect, GetDlgItem, GetWindow,
+            GetWindowLongPtrW, IDC_ARROW, IDYES, IsDialogMessageW, IsWindow, LB_ADDSTRING,
+            LB_GETCURSEL, LB_GETTOPINDEX, LB_RESETCONTENT, LB_SETITEMDATA, LB_SETITEMHEIGHT,
+            LB_SETTOPINDEX, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
+            LBS_OWNERDRAWFIXED, LoadCursorW, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MSG,
+            MessageBoxW, MoveWindow, PostMessageW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
             SendDlgItemMessageW, SendMessageW, SetDlgItemTextW, SetForegroundWindow,
-            SetWindowLongPtrW, ShowWindow, SystemParametersInfoW, WM_CLOSE, WM_COMMAND, WM_CREATE,
-            WM_GETMINMAXINFO, WM_NCCREATE, WM_NCDESTROY, WM_SETFONT, WM_SIZE, WM_SYSCOMMAND,
-            WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_CONTROLPARENT, WS_HSCROLL, WS_OVERLAPPEDWINDOW,
-            WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+            SetWindowLongPtrW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX,
+            WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MEASUREITEM,
+            WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_SETREDRAW, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW,
+            WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW,
+            WS_TABSTOP, WS_VSCROLL,
         },
     },
 };
 pub type Loader = fn() -> Result<(Editor, String), String>;
 pub type Validator = fn(&str, &str) -> Result<(), String>;
 type OpenFile = fn() -> Result<(), String>;
+// Control IDs. Acceptance probes use 1, 100, 101, 103, 104, 105 and 106-108.
+const APPLY: i32 = 1;
+const CLOSE: i32 = 2;
 const FILTER: i32 = 100;
 const LIST: i32 = 101;
 const DOC: i32 = 102;
 const VALUE: i32 = 103;
 const CHOICE: i32 = 104;
-const ERROR: i32 = 105;
-const APPLY: i32 = 1;
+const STATUS: i32 = 105;
 const RESET: i32 = 106;
 const RELOAD: i32 = 107;
 const OPEN: i32 = 108;
+const SWATCH: i32 = 109;
+const FILTER_LABEL: i32 = 110;
+const LEGEND: i32 = 111;
+const VALUE_LABEL: i32 = 112;
+const HINT: i32 = 113;
+const NAME: i32 = 115;
+const SOURCE: i32 = 116;
+const ENTRIES: i32 = 117;
+const HEADER: i32 = 118;
+/// Controls of the detail pane, hidden while no key is selected.
+const DETAIL: [i32; 7] = [VALUE_LABEL, VALUE, ENTRIES, CHOICE, SWATCH, HINT, RESET];
+// Row flags stored as list item data.
+const MODIFIED: usize = 1;
+const RESTART: usize = 2;
+const COLOR: usize = 4;
+const PLACEHOLDER: usize = 8;
+// Dialog-unit metrics (Windows UX guidelines: 7 DLU margins, 14 DLU fields and buttons).
+const MARGIN: i32 = 8;
+const FOOTER: i32 = 28;
+const FIELD: i32 = 14;
 #[derive(Debug)]
 struct State {
     model: Editor,
@@ -51,31 +80,35 @@ struct State {
     selected: Option<usize>,
     visible: Vec<usize>,
     updating: bool,
-    font: HFONT,
-    unit: (i32, i32),
+    look: Rc<Look>,
+    /// Last Apply/Reload/Open outcome, and whether it is an error.
+    status: (String, bool),
+    key_width: i32,
 }
 // A callback retains the model if an owned modal loop destroys its HWND.
+// Painting and color requests can arrive synchronously while the model is
+// borrowed (control moves and text changes), so the immutable look is shared
+// outside the RefCell.
 struct Shared {
     state: Rc<RefCell<State>>,
+    look: Rc<Look>,
     window_owns: bool,
 }
 
-impl Drop for State {
-    fn drop(&mut self) {
-        // SAFETY: This State owns its system font on the creating UI thread.
-        unsafe {
-            DeleteObject(self.font);
-        }
-    }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
 fn text(w: HWND, id: i32, s: &str) {
     // SAFETY: The live child copies this terminated string synchronously.
     unsafe {
         SetDlgItemTextW(w, id, wide(s).as_ptr());
+    }
+}
+fn child(w: HWND, id: i32) -> HWND {
+    // SAFETY: Child lookup on the live parent has no preconditions.
+    unsafe { GetDlgItem(w, id) }
+}
+fn show(w: HWND, id: i32, visible: bool) {
+    // SAFETY: Visibility change of a live child on this thread.
+    unsafe {
+        ShowWindow(child(w, id), if visible { SW_SHOW } else { SW_HIDE });
     }
 }
 fn read(w: HWND, id: i32) -> String {
@@ -121,7 +154,10 @@ pub(crate) fn open(
             return Ok(previous);
         }
         let (model, path) = loader()?;
-        let (font, unit) = look(owner)?;
+        crate::grid::load_common_controls();
+        let look = Rc::new(Look::new());
+        let size = (look.x(470), look.y(300));
+        let key_width = key_width(&look, &model);
         let state = Rc::new(RefCell::new(State {
             model,
             path,
@@ -131,11 +167,13 @@ pub(crate) fn open(
             selected: None,
             visible: Vec::new(),
             updating: false,
-            font,
-            unit,
+            look: look.clone(),
+            status: (String::new(), false),
+            key_width,
         }));
         let mut shared = Box::new(Shared {
             state,
+            look,
             window_owns: false,
         });
         let class = WNDCLASSW {
@@ -143,7 +181,6 @@ pub(crate) fn open(
             hInstance: GetModuleHandleW(ptr::null()),
             lpszClassName: windows_sys::core::w!("Voyager7Settings"),
             hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
-            hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
             ..core::mem::zeroed()
         };
         RegisterClassW(&raw const class);
@@ -152,11 +189,11 @@ pub(crate) fn open(
             WS_EX_CONTROLPARENT,
             class.lpszClassName,
             windows_sys::core::w!("Voyager7 Settings"),
-            WS_OVERLAPPEDWINDOW,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            unit.0 * 125,
-            unit.1 * 38,
+            size.0,
+            size.1,
             owner,
             ptr::null_mut(),
             class.hInstance,
@@ -173,30 +210,16 @@ pub(crate) fn open(
         Ok(w)
     }
 }
-fn look(owner: HWND) -> Result<(HFONT, (i32, i32)), String> {
-    // SAFETY: The system metrics and DC are queried on the owning UI thread.
-    unsafe {
-        let mut metrics: NONCLIENTMETRICSW = core::mem::zeroed();
-        metrics.cbSize = u32::try_from(core::mem::size_of_val(&metrics)).unwrap_or(0);
-        if SystemParametersInfoW(
-            SPI_GETNONCLIENTMETRICS,
-            metrics.cbSize,
-            (&raw mut metrics).cast(),
-            0,
-        ) == 0
-        {
-            return Err("Cannot query system font".into());
+fn key_width(look: &Look, model: &Editor) -> i32 {
+    let mut width = look.x(60);
+    for row in &model.rows {
+        let mut key = row.key.clone();
+        if row.key == "v7-conpty" {
+            key.push_str(" (restart)");
         }
-        let font = CreateFontIndirectW(&raw const metrics.lfMessageFont);
-        let dc = GetDC(owner);
-        let old = SelectObject(dc, font);
-        let mut tm: TEXTMETRICW = core::mem::zeroed();
-        GetTextMetricsW(dc, &raw mut tm);
-        SelectObject(dc, old);
-        ReleaseDC(owner, dc);
-        let unit = (tm.tmAveCharWidth.max(4), tm.tmHeight.max(8));
-        Ok((font, unit))
+        width = width.max(Look::width(look.body, &key));
     }
+    width + look.x(18)
 }
 
 unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -224,41 +247,71 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             close(w, &state);
             return 0;
         }
+        let look = &(*data).look;
+        match msg {
+            WM_ERASEBKGND => {
+                background(w, look, wp as HDC);
+                return 1;
+            }
+            WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => return color(look, wp as HDC, lp as HWND),
+            _ => {}
+        }
         let Ok(mut s) = state.try_borrow_mut() else {
+            if msg == WM_DRAWITEM {
+                crate::grid::redraw_later(lp);
+                return 1;
+            }
             return DefWindowProcW(w, msg, wp, lp);
         };
-        match msg {
-            WM_CREATE => {
-                controls(w, &s);
-                refresh(w, &mut s);
-                layout(w, &s);
-                0
-            }
-            WM_SIZE => {
-                layout(w, &s);
-                0
-            }
-            WM_GETMINMAXINFO => {
-                let info = &mut *(lp as *mut MINMAXINFO);
-                info.ptMinTrackSize.x = s.unit.0 * 110;
-                info.ptMinTrackSize.y = s.unit.1 * 30;
-                0
-            }
-            0x002b => {
-                swatch(w, &s, lp);
-                1
-            }
-            WM_COMMAND if !s.updating => {
-                command(
-                    w,
-                    &mut s,
-                    i32::try_from(wp & 0xffff).unwrap_or(0),
-                    u32::try_from((wp >> 16) & 0xffff).unwrap_or(0),
-                );
-                0
-            }
-            _ => DefWindowProcW(w, msg, wp, lp),
+        handle(w, &mut s, msg, wp, lp).unwrap_or_else(|| DefWindowProcW(w, msg, wp, lp))
+    }
+}
+fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    match msg {
+        WM_CREATE => {
+            controls(w, s);
+            refresh(w, s);
+            select(w, s);
+            layout(w, s);
+            Some(0)
         }
+        WM_SIZE => {
+            layout(w, s);
+            Some(0)
+        }
+        WM_GETMINMAXINFO => {
+            // SAFETY: The message supplies a live, writable MINMAXINFO.
+            let info = unsafe { &mut *(lp as *mut MINMAXINFO) };
+            info.ptMinTrackSize.x = s.look.x(390);
+            info.ptMinTrackSize.y = s.look.y(250);
+            Some(0)
+        }
+        WM_MEASUREITEM => {
+            // SAFETY: The message supplies a live, writable MEASUREITEMSTRUCT.
+            let item = unsafe { &mut *(lp as *mut MEASUREITEMSTRUCT) };
+            item.itemHeight = u32::try_from(s.look.unit.1 + s.look.y(5)).unwrap_or(20);
+            Some(1)
+        }
+        WM_DRAWITEM => {
+            // SAFETY: WM_DRAWITEM supplies a live structure and DC for this call.
+            let item = unsafe { &*(lp as *const DRAWITEMSTRUCT) };
+            draw(w, s, item);
+            Some(1)
+        }
+        WM_NOTIFY => {
+            crate::grid::notify(w, lp, LIST);
+            Some(0)
+        }
+        WM_COMMAND if !s.updating => {
+            command(
+                w,
+                s,
+                i32::try_from(wp & 0xffff).unwrap_or(0),
+                u32::try_from((wp >> 16) & 0xffff).unwrap_or(0),
+            );
+            Some(0)
+        }
+        _ => None,
     }
 }
 fn close(w: HWND, state: &RefCell<State>) {
@@ -284,273 +337,352 @@ fn close(w: HWND, state: &RefCell<State>) {
     }
 }
 
-fn control(w: HWND, s: &State, class: &str, label: &str, style: u32, id: i32) {
-    // SAFETY: Parent owns each child; strings are copied synchronously.
-    unsafe {
-        let c = CreateWindowExW(
-            0,
-            wide(class).as_ptr(),
-            wide(label).as_ptr(),
-            WS_CHILD | WS_VISIBLE | style,
-            0,
-            0,
-            1,
-            1,
-            w,
-            id as *mut _,
-            ptr::null_mut(),
-            ptr::null(),
-        );
-        SendMessageW(c, WM_SETFONT, s.font as usize, 1);
-    }
-}
 fn controls(w: HWND, s: &State) {
-    control(w, s, "STATIC", "&Filter keys:", 0, 110);
-    control(
+    let look = &s.look;
+    let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
+    look::control(w, look.body, "STATIC", "&Filter:", 0, 0, FILTER_LABEL);
+    look::control(w, look.body, "EDIT", "", edit, WS_EX_CLIENTEDGE, FILTER);
+    crate::grid::header(w, look, HEADER);
+    let list = WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY as u32 | LBS_HASSTRINGS as u32;
+    let list = list | LBS_NOINTEGRALHEIGHT as u32 | LBS_OWNERDRAWFIXED as u32;
+    look::control(w, look.body, "LISTBOX", "", list, 0, LIST);
+    look::control(
         w,
-        s,
-        "EDIT",
-        "",
-        WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
-        FILTER,
-    );
-    control(
-        w,
-        s,
+        look.body,
         "STATIC",
-        "Key (* modified; † restart required)",
+        "Changed, not yet applied",
+        13,
         0,
-        111,
+        LEGEND,
     );
-    control(
-        w,
-        s,
-        "LISTBOX",
-        "",
-        WS_TABSTOP
-            | WS_BORDER
-            | WS_VSCROLL
-            | WS_HSCROLL
-            | LBS_NOTIFY as u32
-            | LBS_USETABSTOPS as u32,
-        LIST,
-    );
-    control(w, s, "STATIC", "Effective value", 0, 113);
-    control(w, s, "STATIC", "Source", 0, 114);
-    editor_controls(w, s);
-    initialize_controls(w);
-    buttons(w, s);
-}
-fn editor_controls(w: HWND, s: &State) {
-    control(
-        w,
-        s,
-        "EDIT",
-        "",
-        WS_TABSTOP | WS_VSCROLL | ES_MULTILINE as u32 | ES_READONLY as u32,
-        DOC,
-    );
-    control(
-        w,
-        s,
-        "STATIC",
-        "&Value (repeatable entries: one per line):",
-        0,
-        112,
-    );
-    control(
-        w,
-        s,
-        "EDIT",
-        "",
-        WS_TABSTOP
-            | WS_BORDER
-            | WS_VSCROLL
-            | ES_MULTILINE as u32
-            | ES_AUTOVSCROLL as u32
-            | ES_WANTRETURN as u32,
-        VALUE,
-    );
-    control(
-        w,
-        s,
-        "COMBOBOX",
-        "",
-        WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
-        CHOICE,
-    );
-    control(w, s, "STATIC", "", 0, ERROR);
-    control(w, s, "STATIC", "", 13, 109);
-}
-fn initialize_controls(w: HWND) {
-    // SAFETY: The child controls are live; tab positions are copied synchronously.
+    look::control(w, look.title, "STATIC", "", 0x80 | 0x4000, 0, NAME);
+    look::control(w, look.body, "STATIC", "", 0x80 | 0x8000, 0, SOURCE);
+    let doc = WS_TABSTOP | WS_VSCROLL | ES_MULTILINE as u32 | ES_READONLY as u32;
+    look::control(w, look.body, "EDIT", "", doc, 0, DOC);
+    look::control(w, look.body, "STATIC", "&Value:", 0, 0, VALUE_LABEL);
+    look::control(w, look.body, "EDIT", "", edit, WS_EX_CLIENTEDGE, VALUE);
+    let entries = WS_TABSTOP | WS_VSCROLL | ES_MULTILINE as u32 | ES_AUTOVSCROLL as u32;
+    let entries = entries | ES_WANTRETURN as u32;
+    look::control(w, look.mono, "EDIT", "", entries, WS_EX_CLIENTEDGE, ENTRIES);
+    let combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
+    look::control(w, look.body, "COMBOBOX", "", combo, 0, CHOICE);
+    look::control(w, look.body, "STATIC", "", 13, 0, SWATCH);
+    look::control(w, look.body, "STATIC", "", 0x80, 0, HINT);
+    look::control(w, look.body, "STATIC", "", 13, 0, STATUS);
+    buttons(w, look);
+    crate::grid::columns(w, HEADER, look, "Key:20\tValue:20\tSource:10");
+    let row = isize::try_from(look.unit.1 + look.y(4)).unwrap_or(20);
+    // SAFETY: Fixed owner-drawn rows; WM_MEASUREITEM arrived while the state was borrowed.
     unsafe {
-        let tabs = [180_i32, 340];
-        SendDlgItemMessageW(w, LIST, 0x0192, tabs.len(), tabs.as_ptr() as isize);
-        SendDlgItemMessageW(w, LIST, 0x0194, 1800, 0);
-        SendDlgItemMessageW(w, VALUE, 0x00c5, v7_core::config::FILE_BYTES_MAX, 0);
-        ShowWindow(GetDlgItem(w, CHOICE), SW_HIDE);
+        SendDlgItemMessageW(w, LIST, LB_SETITEMHEIGHT, 0, row);
+    }
+    // SAFETY: The editors are live; the limits are copied synchronously.
+    unsafe {
+        for id in [VALUE, ENTRIES] {
+            SendDlgItemMessageW(w, id, 0x00c5, v7_core::config::FILE_BYTES_MAX, 0);
+        }
     }
 }
-fn buttons(w: HWND, s: &State) {
+/// Push buttons in tab order: Reset with the editor, then the command bar.
+fn buttons(w: HWND, look: &Look) {
     for (id, label) in [
-        (APPLY, "&Apply"),
         (RESET, "Reset to &default"),
         (RELOAD, "&Reload configuration"),
         (OPEN, "&Open configuration file"),
+        (APPLY, "&Apply"),
+        (CLOSE, "Close"),
     ] {
-        control(w, s, "BUTTON", label, WS_TABSTOP, id);
+        let default = if id == APPLY {
+            BS_DEFPUSHBUTTON as u32
+        } else {
+            0
+        };
+        look::control(w, look.body, "BUTTON", label, WS_TABSTOP | default, 0, id);
     }
 }
-fn layout(window: HWND, state: &State) {
-    let mut rect = RECT::default();
-    // SAFETY: Window geometry and child layout are queried on their owning UI thread.
+/// Rectangles in client pixels: `[left, top, width, height]`.
+struct Panes {
+    list: [i32; 4],
+    detail: [i32; 4],
+    footer: i32,
+}
+fn panes(w: HWND, look: &Look) -> Panes {
+    let mut client = RECT::default();
+    // SAFETY: Query of the live window into a writable local.
     unsafe {
-        GetClientRect(window, &raw mut rect);
+        GetClientRect(w, &raw mut client);
     }
-    let (unit_x, unit_y) = state.unit;
-    let width = rect.right - 4 * unit_x;
-    let list_height = (rect.bottom - 20 * unit_y).max(5 * unit_y);
-    let base = column_units(window, state.font);
-    let positions = [
-        (110, 2 * unit_x, unit_y, 16 * unit_x, unit_y),
-        (FILTER, 19 * unit_x, unit_y, width - 17 * unit_x, unit_y + 6),
-        (111, 2 * unit_x, 3 * unit_y, 180 * base / 4, unit_y),
-        (
-            113,
-            2 * unit_x + 180 * base / 4,
-            3 * unit_y,
-            160 * base / 4,
-            unit_y,
-        ),
-        (
-            114,
-            2 * unit_x + 340 * base / 4,
-            3 * unit_y,
-            (width - 340 * base / 4).max(0),
-            unit_y,
-        ),
-        (LIST, 2 * unit_x, 4 * unit_y, width, list_height),
-        (DOC, 2 * unit_x, 5 * unit_y + list_height, width, 5 * unit_y),
-        (112, 2 * unit_x, 10 * unit_y + list_height, width, unit_y),
-        (
-            VALUE,
-            2 * unit_x,
-            11 * unit_y + list_height,
-            width,
-            3 * unit_y,
-        ),
-        (
-            CHOICE,
-            2 * unit_x,
-            11 * unit_y + list_height,
-            width,
-            10 * unit_y,
-        ),
-        (
-            109,
-            width - 4 * unit_x,
-            10 * unit_y + list_height,
-            4 * unit_x,
-            unit_y,
-        ),
-        (
-            ERROR,
-            2 * unit_x,
-            14 * unit_y + list_height,
-            width,
-            2 * unit_y,
-        ),
-    ];
-    for (id, left, top, width_px, height_px) in positions {
-        // SAFETY: Window geometry and child layout are queried on their owning UI thread.
-        unsafe {
-            MoveWindow(GetDlgItem(window, id), left, top, width_px, height_px, 1);
-        }
+    let margin = (look.x(MARGIN), look.y(MARGIN));
+    let footer = client.bottom - look.y(FOOTER);
+    let content = client.right - 2 * margin.0;
+    let detail_width = (content * 42 / 100).max(look.x(170));
+    let gap = look.x(14);
+    let list_width = (content - detail_width - gap).max(look.x(120));
+    let height = footer - 2 * margin.1;
+    Panes {
+        list: [margin.0, margin.1, list_width, height],
+        detail: [margin.0 + list_width + gap, margin.1, detail_width, height],
+        footer,
     }
-    footer_layout(window, state, &rect);
 }
-fn footer_layout(window: HWND, state: &State, rect: &RECT) {
-    let (unit_x, unit_y) = state.unit;
-    for (id, left, top, width_px, height_px) in [
-        (
-            APPLY,
-            2 * unit_x,
-            rect.bottom - 2 * unit_y,
-            12 * unit_x,
-            unit_y + 8,
-        ),
-        (
-            RESET,
-            16 * unit_x,
-            rect.bottom - 2 * unit_y,
-            20 * unit_x,
-            unit_y + 8,
-        ),
-        (
-            RELOAD,
-            38 * unit_x,
-            rect.bottom - 2 * unit_y,
-            27 * unit_x,
-            unit_y + 8,
-        ),
-        (
-            OPEN,
-            67 * unit_x,
-            rect.bottom - 2 * unit_y,
-            29 * unit_x,
-            unit_y + 8,
-        ),
-    ] {
-        // SAFETY: The footer children belong to the live parent on this thread.
-        unsafe {
-            MoveWindow(GetDlgItem(window, id), left, top, width_px, height_px, 1);
+fn place(w: HWND, id: i32, [x, y, cx, cy]: [i32; 4]) {
+    // SAFETY: The child belongs to the live parent on this thread.
+    unsafe {
+        MoveWindow(child(w, id), x, y, cx.max(1), cy.max(1), 1);
+    }
+}
+fn layout(w: HWND, s: &State) {
+    let look = &s.look;
+    let p = panes(w, look);
+    let [left, top, width, height] = p.list;
+    let field = look.y(FIELD);
+    let label = Look::width(look.body, "Filter:") + look.x(4);
+    place(
+        w,
+        FILTER_LABEL,
+        [left, top + (field - look.unit.1) / 2, label, look.unit.1],
+    );
+    place(w, FILTER, [left + label, top, width - label, field]);
+    let header_top = top + field + look.y(6);
+    let header = look.unit.1 + look.y(6);
+    let legend = look.unit.1;
+    let list_top = header_top + header;
+    let list_height = height - (list_top - top) - legend - look.y(4);
+    place(w, HEADER, [left, header_top, width, header]);
+    place(w, LIST, [left, list_top, width, list_height]);
+    place(
+        w,
+        LEGEND,
+        [left, list_top + list_height + look.y(4), width, legend],
+    );
+    let value = width - s.key_width - look.x(70);
+    crate::grid::widths(w, HEADER, &[s.key_width, value.max(look.x(40)), look.x(70)]);
+    detail_layout(w, s, &p);
+    footer_layout(w, look, &p);
+}
+fn detail_layout(w: HWND, s: &State, p: &Panes) {
+    let look = &s.look;
+    let [left, top, width, height] = p.detail;
+    let bottom = top + height;
+    let mut y = top;
+    place(w, NAME, [left, y, width, look.title_height]);
+    y += look.title_height + look.y(2);
+    place(w, SOURCE, [left, y, width, look.unit.1]);
+    y += look.unit.1 + look.y(6);
+    let row = s.selected.and_then(|i| s.model.rows.get(i));
+    let list = row.is_some_and(|r| repeatable(&r.key));
+    let cap = look.unit.1 * if list { 5 } else { 10 };
+    let content = crate::grid::wrapped_height(look, &read(w, DOC), width - look.x(4));
+    let scroll = content > cap;
+    doc_scroll(w, scroll);
+    let doc = content.max(look.unit.1).min(cap) + look.y(2);
+    place(w, DOC, [left, y, width, doc]);
+    y += doc + look.y(8);
+    place(w, VALUE_LABEL, [left, y, width, look.unit.1]);
+    y += look.unit.1 + look.y(3);
+    let field = look.y(FIELD);
+    let note = 3 * look.unit.1;
+    let tail = look.y(4) + note + look.y(4) + field;
+    let editor = if list {
+        (bottom - tail - y).max(field * 2)
+    } else {
+        field
+    };
+    let swatch = if row.is_some_and(|r| is_color(&r.key)) {
+        field + look.x(4)
+    } else {
+        0
+    };
+    place(w, VALUE, [left, y, width - swatch, field]);
+    place(w, SWATCH, [left + width - field, y, field, field]);
+    place(w, ENTRIES, [left, y, width, editor]);
+    place(w, CHOICE, [left, y, width, field + look.unit.1 * 10]);
+    y += editor + look.y(4);
+    place(w, HINT, [left, y, width, note]);
+    place(w, STATUS, [left, y, width, note]);
+    y += note + look.y(4);
+    let reset = Look::width(look.body, "Reset to default") + look.x(16);
+    place(w, RESET, [left, y, reset.max(look.x(50)), field]);
+}
+/// Show the documentation scroll bar only when the text does not fit.
+fn doc_scroll(w: HWND, on: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
+        SetWindowPos,
+    };
+    let doc = child(w, DOC);
+    // SAFETY: Style change and frame refresh of a live child on this thread.
+    unsafe {
+        let style = GetWindowLongPtrW(doc, GWL_STYLE);
+        let scroll = isize::try_from(WS_VSCROLL).unwrap_or(0);
+        let next = if on { style | scroll } else { style & !scroll };
+        if next != style {
+            SetWindowLongPtrW(doc, GWL_STYLE, next);
+            let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
+            SetWindowPos(doc, ptr::null_mut(), 0, 0, 0, 0, flags);
         }
     }
+}
+/// Join hard-wrapped documentation lines into paragraphs; keep blank lines,
+/// list items and indented lines as they are.
+fn reflow(documentation: &str) -> String {
+    let mut text = String::new();
+    let mut previous = "";
+    for line in documentation.lines() {
+        let trimmed = line.trim_start();
+        let item = trimmed.starts_with(['*', '-']) || line.starts_with(' ');
+        if !text.is_empty() {
+            let join = !line.is_empty() && !previous.is_empty() && !item;
+            text.push_str(if join { " " } else { "\r\n" });
+        }
+        text.push_str(line);
+        previous = line;
+    }
+    text
+}
+fn footer_layout(w: HWND, look: &Look, p: &Panes) {
+    let field = look.y(FIELD);
+    let y = p.footer + (look.y(FOOTER) - field) / 2;
+    let button = |label: &str| (Look::width(look.body, label) + look.x(16)).max(look.x(50));
+    let mut x = p.list[0];
+    for (id, label) in [
+        (RELOAD, "Reload configuration"),
+        (OPEN, "Open configuration file"),
+    ] {
+        place(w, id, [x, y, button(label), field]);
+        x += button(label) + look.x(4);
+    }
+    let mut right = p.detail[0] + p.detail[2];
+    for (id, label) in [(CLOSE, "Close"), (APPLY, "Apply")] {
+        right -= button(label);
+        place(w, id, [right, y, button(label), field]);
+        right -= look.x(4);
+    }
+}
+/// White content, a gray command bar under a hairline, and a hairline
+/// between the key list and the detail pane.
+fn background(w: HWND, look: &Look, dc: HDC) {
+    let mut client = RECT::default();
+    // SAFETY: Query of the live window into a writable local.
+    unsafe {
+        GetClientRect(w, &raw mut client);
+    }
+    look::fill(dc, &client, look::sys(COLOR_WINDOW));
+    let p = panes(w, look);
+    let footer = RECT {
+        top: p.footer,
+        ..client
+    };
+    look::fill(dc, &footer, look::sys(COLOR_BTNFACE));
+    look::rule(dc, look, 0, client.right, p.footer);
+    let x = p.detail[0] - look.x(7);
+    let divider = RECT {
+        left: x,
+        top: p.list[1],
+        right: x + look.line,
+        bottom: p.footer - look.y(MARGIN),
+    };
+    look::fill(
+        dc,
+        &divider,
+        look::sys(windows_sys::Win32::Graphics::Gdi::COLOR_3DLIGHT),
+    );
+}
+fn color(look: &Look, dc: HDC, control: HWND) -> LRESULT {
+    use windows_sys::Win32::Graphics::Gdi::{SetBkColor, SetBkMode, SetTextColor, TRANSPARENT};
+    // SAFETY: The DC and child handle come from the control's color request.
+    unsafe {
+        let id = windows_sys::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(control);
+        let ink = match id {
+            NAME => look.instruction(),
+            SOURCE | HINT => look::ink(true),
+            _ => look::ink(false),
+        };
+        SetTextColor(dc, ink);
+        SetBkColor(dc, look::sys(COLOR_WINDOW));
+        if id != DOC {
+            SetBkMode(dc, i32::try_from(TRANSPARENT).unwrap_or(1));
+        }
+        GetSysColorBrush(COLOR_WINDOW) as LRESULT
+    }
+}
+fn is_color(key: &str) -> bool {
+    v7_core::colors::KEYS.contains(&key) && key != "palette"
+}
+/// List cell text and flags for one row.
+fn row_text(row: &v7_core::settings_editor::Row) -> (String, usize) {
+    let mut flags = 0;
+    if row.staged.is_some() {
+        flags |= MODIFIED;
+    }
+    if row.key == "v7-conpty" {
+        flags |= RESTART;
+    }
+    let value = match &row.staged {
+        Some(Some(value)) => value.as_str(),
+        Some(None) => "",
+        None => row.value.as_str(),
+    };
+    let count = value.lines().filter(|l| !l.is_empty()).count();
+    let shown = if matches!(row.staged, Some(None)) {
+        flags |= PLACEHOLDER;
+        String::from("Default")
+    } else if count == 0 {
+        flags |= PLACEHOLDER;
+        String::from("Not set")
+    } else if repeatable(&row.key) && count > 1 {
+        format!("{count} entries")
+    } else {
+        value
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(256)
+            .collect()
+    };
+    if is_color(&row.key) && v7_core::colors::rgb(value).is_some() {
+        flags |= COLOR;
+    }
+    (
+        format!("{}\t{shown}\t{}", row.key, source_label(&row.source)),
+        flags,
+    )
 }
 fn refresh(w: HWND, s: &mut State) {
     s.updating = true;
     let filter = read(w, FILTER).to_lowercase();
     s.visible.clear();
-    // SAFETY: The list control copies each string during the synchronous send.
+    let list = child(w, LIST);
+    // SAFETY: Redraw is suspended around synchronous edits of the live list.
     unsafe {
-        SendDlgItemMessageW(w, LIST, LB_RESETCONTENT, 0, 0);
-    }
-    for (i, row) in s
-        .model
-        .rows
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.key.contains(&filter))
-    {
-        s.visible.push(i);
-        let label = format!(
-            "{}{}{}\t{}\t{}",
-            if row.staged.is_some() { "* " } else { "" },
-            row.key,
-            if row.key == "v7-conpty" { " †" } else { "" },
-            row.staged
-                .as_ref()
-                .map_or(row.value.as_str(), |v| v.as_deref().unwrap_or("(default)"))
-                .replace('\n', "; ")
-                .chars()
-                .take(32)
-                .collect::<String>(),
-            row.source
-        );
-        // SAFETY: The list control copies each string during the synchronous send.
-        unsafe {
-            SendDlgItemMessageW(w, LIST, LB_ADDSTRING, 0, wide(&label).as_ptr() as isize);
+        let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+        SendMessageW(list, WM_SETREDRAW, 0, 0);
+        SendMessageW(list, LB_RESETCONTENT, 0, 0);
+        for (i, row) in s.model.rows.iter().enumerate() {
+            if !row.key.contains(&filter) {
+                continue;
+            }
+            let (label, flags) = row_text(row);
+            let index = SendMessageW(list, LB_ADDSTRING, 0, wide(&label).as_ptr() as isize);
+            SendMessageW(
+                list,
+                LB_SETITEMDATA,
+                usize::try_from(index).unwrap_or(0),
+                flags.cast_signed(),
+            );
+            s.visible.push(i);
         }
-    }
-    if let Some(index) = s
-        .selected
-        .and_then(|selected| s.visible.iter().position(|i| *i == selected))
-    {
-        // SAFETY: The list control copies each string during the synchronous send.
-        unsafe {
-            SendDlgItemMessageW(w, LIST, 0x0186, index, 0);
+        if let Some(index) = s
+            .selected
+            .and_then(|selected| s.visible.iter().position(|i| *i == selected))
+        {
+            SendMessageW(list, 0x0186, index, 0);
         }
+        SendMessageW(list, LB_SETTOPINDEX, usize::try_from(top).unwrap_or(0), 0);
+        SendMessageW(list, WM_SETREDRAW, 1, 0);
+        InvalidateRect(list, ptr::null(), 1);
+        EnableWindow(child(w, APPLY), i32::from(s.model.dirty()));
     }
     s.updating = false;
 }
@@ -561,62 +693,115 @@ fn select(w: HWND, s: &mut State) {
         .ok()
         .and_then(|i| s.visible.get(i))
         .copied();
+    s.updating = true;
     let Some(row) = s.selected.and_then(|i| s.model.rows.get(i)) else {
+        text(w, NAME, "Settings");
+        text(w, SOURCE, "");
+        text(
+            w,
+            DOC,
+            "Select a setting to see what it does and change its value. Changes are staged until you choose Apply.",
+        );
+        for id in DETAIL {
+            show(w, id, false);
+        }
+        s.updating = false;
+        status(w, s);
+        layout(w, s);
         return;
     };
-    s.updating = true;
-    text(w, DOC, &row.documentation.replace('\n', "\r\n"));
+    text(w, NAME, &row.key);
+    text(w, SOURCE, &source_line(row, &s.path));
+    text(w, DOC, &reflow(&row.documentation));
     let value = row
         .staged
         .as_ref()
         .map_or(row.value.as_str(), |v| v.as_deref().unwrap_or(""));
-    text(w, VALUE, &value.replace('\n', "\r\n"));
-    let options = choices(&row.key);
+    editor(w, &row.key, value);
+    s.updating = false;
+    status(w, s);
+    layout(w, s);
+}
+/// Show the one editor that fits the key, with its label and hint.
+fn editor(w: HWND, key: &str, value: &str) {
+    let options = choices(key);
+    let list = repeatable(key);
+    let kind = (!options.is_empty(), list, !list && options.is_empty());
+    show(w, CHOICE, kind.0);
+    show(w, ENTRIES, kind.1);
+    show(w, VALUE, kind.2);
+    show(w, SWATCH, is_color(key));
+    for id in [VALUE_LABEL, HINT, RESET] {
+        show(w, id, true);
+    }
+    text(
+        w,
+        VALUE_LABEL,
+        if list {
+            "&Entries, one per line:"
+        } else {
+            "&Value:"
+        },
+    );
+    let mut hint = expected(key);
+    if list {
+        hint.insert_str(0, "Each line is ");
+    } else if let Some(first) = hint.get(..1) {
+        hint = first.to_uppercase() + hint.get(1..).unwrap_or("");
+    }
+    if options.is_empty() {
+        hint.push('.');
+    } else {
+        hint.clear();
+    }
+    text(w, HINT, &hint);
+    text(
+        w,
+        if list { ENTRIES } else { VALUE },
+        &value.replace('\n', "\r\n"),
+    );
     // SAFETY: Selection and editor controls belong to this window and thread.
     unsafe {
-        ShowWindow(
-            GetDlgItem(w, VALUE),
-            if options.is_empty() { SW_SHOW } else { SW_HIDE },
-        );
-        ShowWindow(
-            GetDlgItem(w, CHOICE),
-            if options.is_empty() { SW_HIDE } else { SW_SHOW },
-        );
         SendDlgItemMessageW(w, CHOICE, CB_RESETCONTENT, 0, 0);
         for option in options {
             SendDlgItemMessageW(w, CHOICE, CB_ADDSTRING, 0, wide(option).as_ptr() as isize);
         }
         let index = options.iter().position(|v| *v == value).unwrap_or(0);
         SendDlgItemMessageW(w, CHOICE, CB_SETCURSEL, index, 0);
+        InvalidateRect(child(w, SWATCH), ptr::null(), 1);
     }
-    s.updating = false;
-    // SAFETY: Selection and editor controls belong to this window and thread.
+}
+fn source_line(row: &v7_core::settings_editor::Row, path: &str) -> String {
+    if row.staged.is_some() {
+        return format!("Changed. Apply saves it to {path}");
+    }
+    match row.source.as_str() {
+        "default" => String::from("Default value"),
+        "CLI override" => String::from("Set on the command line, which overrides files"),
+        source => format!("Set in {}", source.replace("; ", ", ")),
+    }
+}
+/// Show the outcome text in place of the hint while there is one.
+fn status(w: HWND, s: &State) {
+    let has_status = !s.status.0.is_empty();
+    show(w, STATUS, has_status);
+    show(w, HINT, !has_status && s.selected.is_some());
+    text(w, STATUS, &s.status.0.replace('\t', " — "));
+}
+fn set_status(w: HWND, s: &mut State, message: String, error: bool) {
+    s.status = (message, error);
+    status(w, s);
+    // SAFETY: Repaint request for a live child.
     unsafe {
-        windows_sys::Win32::Graphics::Gdi::InvalidateRect(GetDlgItem(w, 109), ptr::null(), 1);
+        InvalidateRect(child(w, STATUS), ptr::null(), 1);
     }
 }
 fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
     match id {
         FILTER if notification == EN_CHANGE => refresh(w, s),
         LIST if notification == LBN_SELCHANGE => select(w, s),
-        VALUE | CHOICE if notification == EN_CHANGE || notification == CBN_SELCHANGE => {
-            if let Some(row) = s.selected.and_then(|i| s.model.rows.get_mut(i)) {
-                let value = read(w, id).replace("\r\n", "\n");
-                row.staged = if value == row.value {
-                    None
-                } else {
-                    Some(Some(value))
-                };
-            }
-            refresh(w, s);
-            // SAFETY: The child repaint or close request targets this owned window.
-            unsafe {
-                windows_sys::Win32::Graphics::Gdi::InvalidateRect(
-                    GetDlgItem(w, 109),
-                    ptr::null(),
-                    1,
-                );
-            }
+        VALUE | ENTRIES | CHOICE if notification == EN_CHANGE || notification == CBN_SELCHANGE => {
+            stage(w, s, id);
         }
         RESET => {
             if let Some(row) = s.selected.and_then(|i| s.model.rows.get_mut(i)) {
@@ -626,26 +811,53 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
             select(w, s);
         }
         APPLY => {
-            let result = apply(w, s);
-            text(
-                w,
-                ERROR,
-                &result.err().unwrap_or_else(|| {
-                    "Saved. Live reload requested; v7-conpty requires restart.".into()
-                }),
-            );
+            let restart = s
+                .model
+                .rows
+                .iter()
+                .any(|r| r.key == "v7-conpty" && r.staged.is_some());
+            match apply(w, s) {
+                Ok(()) => {
+                    let mut message =
+                        String::from("Saved. The terminal is reloading the configuration.");
+                    if restart {
+                        message.push_str(" Restart Voyager7 to apply v7-conpty.");
+                    }
+                    set_status(w, s, message, false);
+                }
+                Err(error) => set_status(w, s, error, true),
+            }
         }
         RELOAD => reload_snapshot(w, s),
         OPEN => {
             if let Err(e) = (s.open_file)() {
-                text(w, ERROR, &e);
+                set_status(w, s, e, true);
             }
         }
-        // SAFETY: The child repaint or close request targets this owned window.
-        2 => unsafe {
+        // SAFETY: The close request targets this owned window.
+        CLOSE => unsafe {
             PostMessageW(w, WM_CLOSE, 0, 0);
         },
         _ => {}
+    }
+}
+fn stage(w: HWND, s: &mut State, id: i32) {
+    if let Some(row) = s.selected.and_then(|i| s.model.rows.get_mut(i)) {
+        let value = read(w, id).replace("\r\n", "\n");
+        row.staged = if value == row.value {
+            None
+        } else {
+            Some(Some(value))
+        };
+        text(w, SOURCE, &source_line(row, &s.path));
+    }
+    if !s.status.0.is_empty() {
+        set_status(w, s, String::new(), false);
+    }
+    refresh(w, s);
+    // SAFETY: Repaint request for a live child.
+    unsafe {
+        InvalidateRect(child(w, SWATCH), ptr::null(), 1);
     }
 }
 fn reload(w: HWND) {
@@ -678,6 +890,7 @@ fn apply(w: HWND, s: &mut State) -> Result<(), String> {
     s.path = path;
     s.selected = None;
     refresh(w, s);
+    select(w, s);
     reload(w);
     Ok(())
 }
@@ -693,42 +906,179 @@ pub(crate) fn dialog(window: HWND, message: &MSG) -> bool {
             && windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(16) >= 0
             && windows_sys::Win32::UI::WindowsAndMessaging::IsChild(window, message.hwnd) != 0
         {
-            SendMessageW(window, WM_COMMAND, 1, 0);
+            // Enter applies, like the default button, only while it is enabled.
+            if IsWindowEnabled(GetDlgItem(window, APPLY)) != 0 {
+                SendMessageW(window, WM_COMMAND, 1, 0);
+            }
             return true;
         }
         IsDialogMessageW(window, message) != 0
     }
 }
 
-fn swatch(w: HWND, s: &State, lp: LPARAM) {
-    use windows_sys::Win32::{
-        Graphics::Gdi::{CreateSolidBrush, FillRect},
-        UI::Controls::DRAWITEMSTRUCT,
-    };
-    // SAFETY: WM_DRAWITEM supplies a live structure and drawing DC for this call.
-    unsafe {
-        let draw = &*(lp as *const DRAWITEMSTRUCT);
-        if draw.CtlID != 109 {
-            return;
-        }
-        let color = s
-            .selected
-            .and_then(|i| s.model.rows.get(i))
-            .filter(|r| v7_core::colors::KEYS.contains(&r.key.as_str()))
-            .and_then(|_| v7_core::colors::rgb(&read(w, VALUE)));
-        if let Some([red, green, blue]) = color {
-            let brush =
-                CreateSolidBrush(u32::from(red) | u32::from(green) << 8 | u32::from(blue) << 16);
-            FillRect(draw.hDC, &raw const draw.rcItem, brush);
-            DeleteObject(brush);
-        } else {
-            FillRect(
-                draw.hDC,
-                &raw const draw.rcItem,
-                GetSysColorBrush(COLOR_BTNFACE),
+fn draw(w: HWND, s: &State, item: &DRAWITEMSTRUCT) {
+    match i32::try_from(item.CtlID).unwrap_or(0) {
+        LIST => draw_row(s, item),
+        SWATCH => draw_swatch(w, s, item),
+        LEGEND => {
+            let look = &s.look;
+            look::fill(item.hDC, &item.rcItem, look::sys(COLOR_WINDOW));
+            let dot = dot_rect(look, &item.rcItem, item.rcItem.left);
+            look::indicator(item.hDC, &dot, true);
+            let label = RECT {
+                left: dot.right + look.x(4),
+                ..item.rcItem
+            };
+            let legend = "Changed, not yet applied";
+            look::text(
+                item.hDC,
+                look.body,
+                look::ink(true),
+                &label,
+                legend,
+                look::LINE,
             );
         }
+        STATUS => draw_status(s, item),
+        _ => {}
     }
+}
+fn dot_rect(look: &Look, rect: &RECT, left: i32) -> RECT {
+    let size = (look.unit.1 / 2).max(8);
+    let top = i32::midpoint(rect.top, rect.bottom) - size / 2;
+    RECT {
+        left,
+        top,
+        right: left + size,
+        bottom: top + size,
+    }
+}
+fn draw_row(s: &State, item: &DRAWITEMSTRUCT) {
+    if item.itemID == u32::MAX {
+        return;
+    }
+    let look = &s.look;
+    let selected = item.itemState & ODS_SELECTED != 0;
+    let focused = item.itemState & ODS_FOCUS != 0;
+    let back = if selected {
+        look.selection(focused).0
+    } else {
+        look::sys(COLOR_WINDOW)
+    };
+    look::fill(item.hDC, &item.rcItem, back);
+    let text = crate::grid::item_text(item.hwndItem, item.itemID);
+    let mut cells = text.split('\t');
+    let edges = crate::grid::edges_of(item.hwndItem, HEADER);
+    let pad = look.x(3);
+    let cell = |index: usize| {
+        let (left, right) = edges.get(index).copied().unwrap_or((0, 0));
+        RECT {
+            left: item.rcItem.left + left + pad,
+            right: item.rcItem.left + right - pad,
+            ..item.rcItem
+        }
+    };
+    let flags = item.itemData;
+    draw_key(look, item.hDC, cell(0), cells.next().unwrap_or(""), flags);
+    draw_value(look, item.hDC, cell(1), cells.next().unwrap_or(""), flags);
+    let source = cells.next().unwrap_or("");
+    look::text(
+        item.hDC,
+        look.body,
+        look::ink(true),
+        &cell(2),
+        source,
+        look::LINE,
+    );
+    if focused && item.itemState & ODS_NOFOCUSRECT == 0 {
+        // SAFETY: The DC belongs to this draw request.
+        unsafe {
+            windows_sys::Win32::Graphics::Gdi::DrawFocusRect(item.hDC, &raw const item.rcItem);
+        }
+    }
+}
+/// Modified dot, key name and a restart note.
+fn draw_key(look: &Look, dc: HDC, cell: RECT, key: &str, flags: usize) {
+    if flags & MODIFIED != 0 {
+        look::indicator(dc, &dot_rect(look, &cell, cell.left), true);
+    }
+    let mut name = RECT {
+        left: cell.left + look.x(8),
+        ..cell
+    };
+    look::text(dc, look.body, look::ink(false), &name, key, look::LINE);
+    if flags & RESTART != 0 {
+        name.left += Look::width(look.body, key) + look.x(2);
+        look::text(
+            dc,
+            look.body,
+            look::ink(true),
+            &name,
+            "(restart)",
+            look::LINE,
+        );
+    }
+}
+/// Value with a color sample for color keys; placeholders are gray.
+fn draw_value(look: &Look, dc: HDC, mut cell: RECT, value: &str, flags: usize) {
+    if flags & COLOR != 0
+        && let Some(rgb) = v7_core::colors::rgb(value)
+    {
+        let size = look.unit.1 - look.y(2);
+        let top = i32::midpoint(cell.top, cell.bottom) - size / 2;
+        let sample = RECT {
+            left: cell.left,
+            top,
+            right: cell.left + size,
+            bottom: top + size,
+        };
+        look::swatch(dc, &sample, rgb);
+        cell.left = sample.right + look.x(3);
+    }
+    let gray = flags & PLACEHOLDER != 0;
+    look::text(dc, look.body, look::ink(gray), &cell, value, look::LINE);
+}
+fn draw_swatch(w: HWND, s: &State, item: &DRAWITEMSTRUCT) {
+    look::fill(item.hDC, &item.rcItem, look::sys(COLOR_WINDOW));
+    let color = s
+        .selected
+        .and_then(|i| s.model.rows.get(i))
+        .filter(|r| is_color(&r.key))
+        .and_then(|_| v7_core::colors::rgb(&read(w, VALUE)));
+    if let Some(rgb) = color {
+        look::swatch(item.hDC, &item.rcItem, rgb);
+    } else {
+        look::frame(item.hDC, &item.rcItem);
+    }
+}
+/// Inline outcome: an error icon and red text, or an information icon.
+fn draw_status(s: &State, item: &DRAWITEMSTRUCT) {
+    let look = &s.look;
+    look::fill(item.hDC, &item.rcItem, look::sys(COLOR_WINDOW));
+    if s.status.0.is_empty() {
+        return;
+    }
+    let size = look.unit.1.min(16 * look.unit.1 / 15);
+    let (icon, ink) = if s.status.1 {
+        (look::ICON_ERROR, look.error())
+    } else {
+        (look::ICON_INFORMATION, look::ink(false))
+    };
+    look::icon(item.hDC, item.rcItem.left, item.rcItem.top, size, icon);
+    let area = RECT {
+        left: item.rcItem.left + size + look.x(4),
+        ..item.rcItem
+    };
+    let wrap = windows_sys::Win32::Graphics::Gdi::DT_WORDBREAK
+        | windows_sys::Win32::Graphics::Gdi::DT_NOPREFIX;
+    look::text(
+        item.hDC,
+        look.body,
+        ink,
+        &area,
+        &s.status.0.replace('\t', " — "),
+        wrap,
+    );
 }
 
 fn reload_snapshot(w: HWND, s: &mut State) {
@@ -753,26 +1103,10 @@ fn reload_snapshot(w: HWND, s: &mut State) {
                 s.path = path;
                 s.selected = None;
                 refresh(w, s);
+                select(w, s);
                 reload(w);
             }
-            Err(e) => text(w, ERROR, &e),
+            Err(e) => set_status(w, s, e, true),
         }
-    }
-}
-
-// List-box tab stops use dialog units for their own font, rather than the
-// process default GUI font. Match the setup dialog's alphabet measurement.
-fn column_units(window: HWND, font: HFONT) -> i32 {
-    use windows_sys::Win32::{Foundation::SIZE, Graphics::Gdi::GetTextExtentPoint32W};
-    let alphabet = wide("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
-    // SAFETY: This UI thread borrows the DC, restores its font and releases it.
-    unsafe {
-        let dc = GetDC(window);
-        let old = SelectObject(dc, font);
-        let mut size = SIZE::default();
-        GetTextExtentPoint32W(dc, alphabet.as_ptr(), 52, &raw mut size);
-        SelectObject(dc, old);
-        ReleaseDC(window, dc);
-        ((size.cx / 26 + 1) / 2).max(4)
     }
 }

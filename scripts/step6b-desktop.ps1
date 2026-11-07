@@ -50,6 +50,9 @@ public class Native {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool SetWindowText(IntPtr h,string s);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h,StringBuilder text,int count);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")] public static extern IntPtr ReadText(IntPtr h,uint m,IntPtr n,StringBuilder text);
 }
 '@
 Add-Type -AssemblyName System.Windows.Forms
@@ -104,6 +107,8 @@ function EditValue($key,$value) {
 }
 
 function Contents { return [IO.File]::ReadAllText("$base\config") }
+function Row($index) { $list=[Native]::GetDlgItem($settings,101);$n=[Native]::SendMessage($list,0x018a,[IntPtr]$index,[IntPtr]::Zero).ToInt32();$s=New-Object Text.StringBuilder ($n+1);$null=[Native]::ReadText($list,0x0189,[IntPtr]$index,$s);return $s.ToString() }
+function Visible($id) { return [Native]::IsWindowVisible([Native]::GetDlgItem($settings,$id)) }
 $p=$null;$processHandle=[IntPtr]::Zero;$editors=@();$env:EDITOR='notepad.exe'
 try {
  $original="# preserve owner comment`r`nbackground=#282c34`r`nfont-size=12`r`nmouse-reporting=true`r`n# end`r`n"
@@ -120,6 +125,14 @@ try {
  $settings=[Native]::Settings($p.Id)
  Check ($settings -eq $first) 'second invocation reuses Settings'
  Check ([Native]::GetForegroundWindow() -eq $settings) 'second invocation activates Settings'
+ Check (![Native]::IsWindowEnabled([Native]::GetDlgItem($settings,1))) 'Apply disabled without staged edits'
+ SelectKey 'background'
+ Check ((Row 0) -eq "background`t#282c34`tconfig") 'list shows key, value and short source label'
+ Check ((Visible 103) -and !(Visible 117) -and (Visible 109)) 'scalar color key uses one-line editor and swatch'
+ SelectKey 'font-family'
+ Check ((Visible 117) -and !(Visible 103) -and !(Visible 104)) 'repeatable key uses entries editor'
+ SelectKey 'mouse-reporting'
+ Check ((Visible 104) -and !(Visible 103) -and !(Visible 117)) 'enumerated key uses drop-down list'
  SelectKey 'background';$null=[Native]::FindString([Native]::GetDlgItem($settings,100),0x000c,[IntPtr]::Zero,'');Shot 'settings-color'
  $null=[Native]::PostMessage($settings,0x0010,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 1
  $null=[Native]::PostMessage($h,0x0112,[IntPtr](4096),[IntPtr]::Zero);Start-Sleep -Seconds 2
@@ -127,6 +140,7 @@ try {
  Check ($settings -ne [IntPtr]::Zero) 'system menu opens Settings'
  $before=Metrics
  EditValue 'background' '#123456'
+ Check ([Native]::IsWindowEnabled([Native]::GetDlgItem($settings,1))) 'Apply enabled by a staged edit'
  EditValue 'font-size' '18'
  SelectKey 'mouse-reporting'
  $combo=[Native]::GetDlgItem($settings,104)
@@ -144,7 +158,8 @@ try {
  $null=[Native]::ShowWindow($settings,5);[Native]::Focus($settings)
  EditValue 'font-size' 'invalid';Click 1
  Check ((Contents) -eq $expected) 'invalid value does not write'
- $errorText=New-Object Text.StringBuilder 4096; $null=[Native]::GetWindowText([Native]::GetDlgItem($settings,105),$errorText,4096);Check ($errorText.ToString().Contains('invalid')) 'inline validation error'
+ $errorText=New-Object Text.StringBuilder 4096; $null=[Native]::GetWindowText([Native]::GetDlgItem($settings,105),$errorText,4096);Check ($errorText.ToString().Contains('font-size: invalid value "invalid". Expected a size in points')) 'inline validation error'
+ Check ((Visible 105) -and !(Visible 113)) 'validation error replaces the hint'
  Shot 'settings-error'
  EditValue 'font-size' '18'
  SelectKey 'background';Click 106;Click 1

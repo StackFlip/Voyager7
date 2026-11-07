@@ -4,6 +4,6 @@ extern crate alloc;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{ConPty, Preference};
+pub use windows::{ConPty, Preference, Report};
 
 pub mod legacy_colors;

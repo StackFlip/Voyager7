@@ -38,7 +38,10 @@ fn staged_validation_and_reset_preserve_unrelated_bytes() {
         .find(|r| r.key == "font-size")
         .unwrap()
         .staged = Some(Some("invalid".into()));
-    assert!(m.render().is_err());
+    assert_eq!(
+        m.render().unwrap_err(),
+        "font-size: invalid value \"invalid\". Expected a size in points, such as 12."
+    );
     assert_eq!(m.original.as_deref(), Some(source.as_bytes()));
     m.rows
         .iter_mut()
@@ -199,4 +202,15 @@ fn edited_text_round_trips_whitespace_and_literal_quotes() {
                 .contains(&("font-family".into(), "Consolas".into()))
         );
     }
+}
+
+#[test]
+fn source_labels_and_expectations_are_human() {
+    use v7_core::settings_editor::{expected, invalid, source_label};
+    assert_eq!(source_label("default"), "Default");
+    assert_eq!(source_label("CLI override"), "Command line");
+    assert_eq!(source_label("C:\\v7\\config"), "config");
+    assert_eq!(source_label("C:\\a\\config; C:\\a\\theme"), "config, theme");
+    assert_eq!(expected("v7-bidi"), "one of: implicit, off");
+    assert!(invalid("palette", &"x".repeat(100)).contains(&format!("\"{}…\"", "x".repeat(64))));
 }

@@ -147,6 +147,21 @@ impl Shared {
         }
     }
 }
+/// Inspector facts about the selected provider and child. System `ConPTY` loads no
+/// conpty.dll or OpenConsole.exe, so its module fields stay empty.
+#[derive(Debug)]
+pub struct Report {
+    pub bundled: bool,
+    pub module: alloc::string::String,
+    pub module_version: alloc::string::String,
+    pub companion: alloc::string::String,
+    pub companion_version: alloc::string::String,
+    pub flags: u32,
+    pub command: alloc::string::String,
+    pub pid: u32,
+    pub legacy_colors: bool,
+    pub rewrites: u64,
+}
 /// Owns the child, pipes, pseudoconsole and reader thread. Drop joins before freeing buffers.
 #[derive(Debug)]
 pub struct ConPty {
@@ -170,63 +185,46 @@ pub struct ConPty {
 }
 impl ConPty {
     #[must_use]
-    pub fn inspector(&self) -> alloc::string::String {
+    pub fn inspector(&self) -> Report {
         // SAFETY: The child and optional library are owned and live here.
-        unsafe {
-            let pid = windows_sys::Win32::System::Threading::GetProcessId(self.child.0);
-            if self.api.module.is_none() {
-                return alloc::format!(
-                    "ConPTY provider: system\nconpty.dll path/version: not loaded (kernel32 API)\nOpenConsole.exe path/version: not used (OS-managed console host)\nPseudoconsole flags: {:#x}\nChild command: {}\nPID: {pid}\nv7-legacy-default-colors active: {}\nRewrite count: {}",
-                    self.flags,
-                    self.command,
-                    self.legacy_colors,
-                    self.colors.rewrites
-                );
-            }
-            let mut path = vec![0_u16; 32768];
-            let module = self
-                .api
-                .module
-                .as_ref()
-                .map_or(core::ptr::null_mut(), |m| m.0);
-            let n = windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW(
-                module,
+        let pid = unsafe { windows_sys::Win32::System::Threading::GetProcessId(self.child.0) };
+        let mut report = Report {
+            bundled: self.api.module.is_some(),
+            module: alloc::string::String::new(),
+            module_version: alloc::string::String::new(),
+            companion: alloc::string::String::new(),
+            companion_version: alloc::string::String::new(),
+            flags: self.flags,
+            command: self.command.clone(),
+            pid,
+            legacy_colors: self.legacy_colors,
+            rewrites: self.colors.rewrites,
+        };
+        let Some(module) = self.api.module.as_ref() else {
+            return report;
+        };
+        let mut path = vec![0_u16; 32768];
+        // SAFETY: The loaded module is owned; the output buffer length is passed.
+        let n = unsafe {
+            windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW(
+                module.0,
                 path.as_mut_ptr(),
                 32768,
-            );
-            let dll = alloc::string::String::from_utf16_lossy(
-                path.get(..usize::try_from(n).unwrap_or(0))
-                    .unwrap_or_default(),
-            );
-            let companion = dll
-                .rsplit_once('\\')
-                .map_or_else(alloc::string::String::new, |(dir, _)| {
-                    alloc::format!("{dir}\\OpenConsole.exe")
-                });
-            let versions = alloc::format!(
-                "conpty.dll version: {}\nOpenConsole.exe path: {companion}\nOpenConsole.exe version: {}\n",
-                v7_platform_windows::file_version(&dll),
-                v7_platform_windows::file_version(&companion)
-            );
-            alloc::format!(
-                "{versions}ConPTY provider: {}\nModule path: {}\nPseudoconsole flags: {:#x}\nChild: {}\nPID: {}\nv7-legacy-default-colors active: {}\nRewrite count: {}\n",
-                if self.api.module.is_some() {
-                    "bundled"
-                } else {
-                    "system"
-                },
-                if self.api.module.is_some() {
-                    dll.as_str()
-                } else {
-                    "kernel32.dll (system)"
-                },
-                self.flags,
-                self.command,
-                pid,
-                self.legacy_colors,
-                self.colors.rewrites
             )
-        }
+        };
+        report.module = alloc::string::String::from_utf16_lossy(
+            path.get(..usize::try_from(n).unwrap_or(0))
+                .unwrap_or_default(),
+        );
+        report.companion = report
+            .module
+            .rsplit_once('\\')
+            .map_or_else(alloc::string::String::new, |(dir, _)| {
+                alloc::format!("{dir}\\OpenConsole.exe")
+            });
+        report.module_version = v7_platform_windows::file_version(&report.module);
+        report.companion_version = v7_platform_windows::file_version(&report.companion);
+        report
     }
     #[must_use]
     pub fn available() -> bool {

@@ -6,9 +6,9 @@ fn split_sequences_and_bounds() {
     h.receive(b"04h\x1b[38;2;255;0;0m\x1b]0;title", 2);
     h.receive(b"\x1b\\", 3);
     let t = h.text();
-    assert!(t.contains("DECSET 2004"));
-    assert!(t.contains("SGR 38;2;255;0;0"));
-    assert!(t.contains("OSC 0;title"));
+    assert!(t.contains("R0.002\tRX\tDECSET 2004 · Bracketed paste\tESC[?2004h"));
+    assert!(t.contains("\tRX\tSGR 38;2;255;0;0\tESC[38;2;255;0;0m"));
+    assert!(t.contains("\tRX\tOSC 0;title · Window title\tESC]0;titleESC\\"));
     h.paused = true;
     h.receive(b"ignored", 4);
     assert_eq!(h.text(), t);
@@ -19,7 +19,12 @@ fn split_sequences_and_bounds() {
         h.receive(&[27, b']'], 5);
     }
     assert!(h.text().len() < 16384);
-    assert_eq!(decode(b"\x1b[2J"), "CSI 2 J");
+    assert_eq!(decode(b"\x1b[2J"), "ED 2 · Erase in display");
+    assert_eq!(decode(b"\x1b[3;21H"), "CUP 3;21 · Cursor position");
+    assert_eq!(decode(b"\x1b[m"), "SGR 0");
+    assert_eq!(decode(b"\x1b[4h"), "SM 4 · Insert mode");
+    assert_eq!(decode(b"\x1b[?u"), "CSI ?u");
+    assert_eq!(decode(b"\x1b7"), "DECSC · Save cursor");
 }
 #[test]
 fn keyboard_format_exact_bytes_and_binding() {
@@ -36,9 +41,10 @@ fn keyboard_format_exact_bytes_and_binding() {
         unshifted: Some('x'),
     };
     let line = v7_core::inspector_events::key_line(k, "ignore", "legacy", b"x\x1b");
-    assert!(line.contains("scan=2D VK=58"));
-    assert!(line.contains("binding=ignore"));
-    assert!(line.contains("78 1B"));
+    assert_eq!(
+        line,
+        "Press\tkey_x (VK 58, scan 2D)\t—\tx\tignore\tlegacy\t78 1B"
+    );
 }
 
 #[test]
@@ -73,4 +79,26 @@ fn maximum_encoded_key_payload_is_not_truncated() {
     let mut history = History::default();
     history.record(line.clone());
     assert_eq!(history.text(), line);
+}
+
+#[test]
+fn printable_runs_and_controls_are_table_rows() {
+    let mut h = History::default();
+    h.receive(b"hi\r\n\x07", 1250);
+    let rows: Vec<_> = h.lines().collect();
+    assert_eq!(
+        rows,
+        [
+            "R1.250\tRX\tText (2 bytes)\thi",
+            "R1.250\tRX\tCR · Carriage return\t^M",
+            "R1.250\tRX\tLF · Line feed\t^J",
+            "R1.250\tRX\tBEL · Bell\t^G",
+        ]
+    );
+    assert_eq!(
+        v7_core::inspector_events::escaped(&[b'a'; 200])
+            .chars()
+            .count(),
+        97
+    );
 }

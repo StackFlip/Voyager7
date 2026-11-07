@@ -1,6 +1,6 @@
 //! Cold diagnostic queries. No observers or additional render-state work.
 use crate::{Terminal, check, ffi};
-use alloc::{format, string::String};
+use alloc::string::String;
 use core::{fmt::Write, mem::size_of, ptr};
 impl Terminal {
     #[must_use]
@@ -12,69 +12,36 @@ impl Terminal {
         flags
     }
     #[must_use]
-    pub fn inspector_screen(&self) -> String {
-        let mut result = String::new();
+    pub fn inspector_screen(&self) -> ScreenReport {
+        let mut report = ScreenReport::default();
         // SAFETY: Each key below matches its documented terminal.h output type.
         unsafe {
-            for (key, label) in [(12, "Title"), (13, "Working directory")] {
+            for (key, target) in [(12, &mut report.title), (13, &mut report.directory)] {
                 let mut s = ffi::StringView::default();
                 if self.get(key, &mut s).is_ok() && !s.pointer.is_null() {
                     let bytes = core::slice::from_raw_parts(s.pointer, s.len);
-                    let _ = writeln!(result, "{label}: {}", String::from_utf8_lossy(bytes));
+                    *target = String::from_utf8_lossy(bytes).into();
                 }
             }
-            let mut rows = 0_usize;
-            let _ = self.get(15, &mut rows);
+            let _ = self.get(15, &mut report.scrollback_rows);
             let mut scroll = [0_u64; 3];
             let _ = self.get(9, &mut scroll);
-            let mut kitty = 0_u8;
-            let _ = self.get(8, &mut kitty);
-            let _ = writeln!(
-                result,
-                "Scrollback rows: {rows}\nViewport offset: {}\nKitty keyboard flags: {kitty}",
-                scroll[1]
-            );
+            report.viewport_offset = scroll[1];
+            let _ = self.get(8, &mut report.kitty_flags);
         }
-        for (mode, label) in [
-            (1, "DECCKM"),
-            (66, "DECKPAM"),
-            (7, "Autowrap"),
-            (6, "Origin"),
-            (2004, "Bracketed paste"),
-            (1004, "Focus events"),
-            (9, "Mouse X10"),
-            (1000, "Mouse normal"),
-            (1002, "Mouse button"),
-            (1003, "Mouse any-event"),
-            (1005, "Mouse UTF8"),
-            (1006, "Mouse SGR"),
-            (1015, "Mouse URXVT"),
-            (1016, "Mouse pixel"),
-            (2026, "Synchronized output / hold"),
-            (9001, "Win32 input"),
-            (1049, "Alt-screen 1049"),
-            (47, "Alt-screen 47"),
-            (5, "Reverse video"),
-        ] {
-            let _ = writeln!(
-                result,
-                "{label} ({mode}): {}",
-                if self.mode(mode) { "on" } else { "off" }
-            );
-        }
-        // ANSI modes use the high-bit namespace in Ghostty's public mode ABI.
-        let _ = writeln!(
-            result,
-            "Insert (4): {}",
-            if self.mode(0x8004) { "on" } else { "off" }
-        );
-        result
+        report
+    }
+    /// Mode state for a `v7_core::inspector_view::MODES` entry. ANSI modes use
+    /// the high-bit namespace in Ghostty's public mode ABI.
+    #[must_use]
+    pub fn inspector_mode(&self, code: u16, private: bool) -> bool {
+        self.mode(if private { code } else { code | 0x8000 })
     }
     /// Query a viewport cell without disturbing the render iterator.
     /// # Errors
     /// Returns invalid positions or unavailable cell data.
     #[allow(clippy::too_many_lines)] // Bounded cold FFI query with explicit output types.
-    pub fn inspector_cell(&self, x: u16, y: u16) -> Result<String, crate::Error> {
+    pub fn inspector_cell(&self, x: u16, y: u16) -> Result<CellReport, crate::Error> {
         let mut reference = ffi::GridRef {
             size: size_of::<ffi::GridRef>(),
             ..ffi::GridRef::default()
@@ -119,22 +86,31 @@ impl Terminal {
                 &raw mut count,
             ))?;
         }
-        let mut text = String::new();
-        let mut cps = String::new();
+        let mut report = CellReport {
+            width,
+            foreground: source(&style.foreground),
+            background: source(&style.background),
+            underline: style.underline,
+            attributes: [
+                ("Bold", style.bold),
+                ("Italic", style.italic),
+                ("Faint", style.faint),
+                ("Blinking", style.blink),
+                ("Inverse", style.inverse),
+                ("Invisible", style.invisible),
+                ("Strikethrough", style.strike),
+            ],
+            ..CellReport::default()
+        };
         for cp in graphemes.get(..count).unwrap_or_default() {
             if let Some(c) = char::from_u32(*cp) {
-                text.push(c);
+                report.text.push(c);
             }
-            let _ = write!(cps, "U+{cp:04X} ");
+            if !report.codepoints.is_empty() {
+                report.codepoints.push(' ');
+            }
+            let _ = write!(report.codepoints, "U+{cp:04X}");
         }
-        let color = |c: &ffi::AlignedColor| match c.tag {
-            1 => format!("palette index {}", c.value[0]),
-            2 => format!(
-                "RGB #{:02X}{:02X}{:02X}",
-                c.value[0], c.value[1], c.value[2]
-            ),
-            _ => String::from("default"),
-        };
         let mut uri = [0_u8; 2048];
         let mut len = 0;
         // SAFETY: Reference is live during this nonmutating query, buffer is bounded.
@@ -146,26 +122,49 @@ impl Terminal {
                 &raw mut len,
             );
         }
-        Ok(format!(
-            "Row: {y} Column: {x} (zero based)\nGrapheme: {text:?}\nCodepoints: {cps}\nCell width: {} columns (packed width {width})\nForeground source: {}\nBackground source: {}\nBold: {} Italic: {} Underline style: {}\nStrike: {} Inverse: {} Faint: {} Blink: {} Invisible: {}\nHyperlink: {}",
-            match width {
-                0 => 1,
-                1 => 2,
-                _ => 0,
-            },
-            color(&style.foreground),
-            color(&style.background),
-            style.bold,
-            style.italic,
-            style.underline,
-            style.strike,
-            style.inverse,
-            style.faint,
-            style.blink,
-            style.invisible,
-            String::from_utf8_lossy(uri.get(..len).unwrap_or_default())
-        ))
+        report.hyperlink = String::from_utf8_lossy(uri.get(..len).unwrap_or_default()).into();
+        Ok(report)
     }
+}
+fn source(color: &ffi::AlignedColor) -> ColorSource {
+    match color.tag {
+        1 => ColorSource::Palette(color.value[0]),
+        2 => ColorSource::Rgb([color.value[0], color.value[1], color.value[2]]),
+        _ => ColorSource::Default,
+    }
+}
+/// Screen state that is not part of the render snapshot.
+#[derive(Debug, Default)]
+pub struct ScreenReport {
+    pub title: String,
+    pub directory: String,
+    pub scrollback_rows: usize,
+    pub viewport_offset: u64,
+    pub kitty_flags: u8,
+}
+/// Where a cell's style color comes from, before rendering resolves it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorSource {
+    #[default]
+    Default,
+    Palette(u8),
+    Rgb([u8; 3]),
+}
+/// One viewport cell's content and style attributes.
+#[derive(Debug, Default)]
+pub struct CellReport {
+    pub text: String,
+    /// `U+XXXX` per codepoint, space separated.
+    pub codepoints: String,
+    /// Ghostty's packed width tag; see `v7_core::inspector_view::cell_width`.
+    pub width: u32,
+    pub foreground: ColorSource,
+    pub background: ColorSource,
+    /// Ghostty's underline style; see `v7_core::inspector_view::underline`.
+    pub underline: i32,
+    /// Named on/off style attributes in display order.
+    pub attributes: [(&'static str, bool); 7],
+    pub hyperlink: String,
 }
 unsafe extern "C" {
     fn ghostty_grid_ref_hyperlink_uri(

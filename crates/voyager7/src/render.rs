@@ -207,8 +207,9 @@ fn capture_diagnostic(input: &mut crate::backend::SurfaceInput, arguments: &[Str
             .and_then(|i| arguments.get(i + 1))
         && let Ok(bytes) = platform::read_file(path)
     {
-        inspector.io.record(String::from(
-            "Diagnostic fixture injection (RX decoder test; not PTY traffic)",
+        inspector.io.record(v7_core::inspector_view::line(
+            v7_core::inspector_view::NOTE,
+            &["Diagnostic fixture injected below: decoder test input, not PTY traffic."],
         ));
         inspector.receive(&bytes);
     }
@@ -327,8 +328,8 @@ impl Presentation {
             0 => crate::inspector::Inspector::screen(terminal, &self.state, self.geometry, window),
             1 => crate::inspector::Inspector::backend(input.backend.as_ref()),
             2 => self.inspector_cell(terminal, inspector),
-            3 => inspector.keys.text(),
-            _ => inspector.io.text(),
+            3 => inspector.keyboard(),
+            _ => inspector.transport(),
         };
         if inspector.last != text {
             window.inspector_update(&text);
@@ -341,29 +342,26 @@ impl Presentation {
         inspector: &mut crate::inspector::Inspector,
     ) -> String {
         let Some(c) = inspector.picked else {
-            return String::from(
-                "Click a terminal cell to inspect it. Mouse input is captured while the Inspector is open.",
+            return crate::inspector::no_cell(
+                "Click a cell in the terminal to inspect it. While the Inspector is open, clicks pick cells instead of selecting text.",
             );
         };
-        let info = terminal
-            .inspector_cell(c.column.0, c.row.0)
-            .unwrap_or_else(|_| String::from("Cell unavailable"));
+        let Ok(report) = terminal.inspector_cell(c.column.0, c.row.0) else {
+            return crate::inspector::no_cell("This cell is no longer on screen.");
+        };
         let Some(cell) = self
             .screen
             .cells
             .get(usize::from(c.row.0) * usize::from(self.screen.cols) + usize::from(c.column.0))
         else {
-            return info;
+            return crate::inspector::no_cell("This cell is no longer on screen.");
         };
         if inspector.font_key != cell.text {
             inspector.font_key.clone_from(&cell.text);
             inspector.font_info =
                 crate::fonts::inspector_face(&cell.text, &mut self.engine, &self.attrs);
         }
-        format!(
-            "{info}\nResolved RGB foreground: {:?} background: {:?}\n{}",
-            cell.foreground, cell.background, inspector.font_info
-        )
+        inspector.cell(c, &report, (cell.foreground, cell.background))
     }
     fn surface_input(
         &self,
@@ -400,7 +398,7 @@ impl Presentation {
         }
         input.inspector_visibility(window.inspector_open());
         if let Some(inspector) = &mut input.inspector {
-            inspector.matched = action.map_or_else(String::new, |a| format!("{a:?}"));
+            inspector.matched = action.map_or_else(String::new, |a| String::from(a.name()));
         }
         let (updated, exited) = self.input(mouse, window, terminal, input, skip)?;
         Ok((updated || action.is_some(), exited))
@@ -465,7 +463,7 @@ impl Presentation {
             Action::Ignore => Ok(()),
         };
         if let Err(error) = result {
-            window.config_notice(&error, true);
+            failure_notice(window, action, &error, &self.settings.bindings);
         }
     }
     fn reload(
@@ -538,11 +536,7 @@ impl Presentation {
             .map_err(|()| String::from("selection refresh failed"))?;
         self.rebuild(size, session.sprites, mouse.selection)?;
         window.config_menu(&self.settings.bindings);
-        let mut notice = self.settings.diagnostics.clone();
-        if restart {
-            notice.push_str("\r\nv7-conpty: restart required");
-        }
-        window.config_notice(&notice, false);
+        reload_notice(window, &self.settings.diagnostics, restart);
         Ok(())
     }
 
@@ -2263,4 +2257,77 @@ fn bound_action(
         return consumed.dispatch(bindings, v7_core::input::translate(key));
     }
     (false, window.command())
+}
+
+/// Notice for a failed action; a failed reload keeps the last working configuration.
+fn failure_notice(
+    window: &mut platform::Window,
+    action: v7_core::bindings::Action,
+    error: &str,
+    bindings: &v7_core::bindings::Bindings,
+) {
+    use v7_core::bindings::Action;
+    let reload = action == Action::Reload;
+    let hint = bindings
+        .menu_label("", Action::Reload)
+        .split_once('\t')
+        .map_or_else(
+            || String::from("Fix the file, then choose Reload configuration from the window menu."),
+            |(_, keys)| format!("Fix the file, then press {keys} to reload."),
+        );
+    let heading = match action {
+        Action::Reload => "Configuration not applied",
+        Action::Settings => "Settings could not be opened",
+        Action::Open => "The configuration file could not be opened",
+        Action::Inspector => "Terminal Inspector could not be opened",
+        Action::Paste => "Paste failed",
+        Action::Copy | Action::Ignore => "The action failed",
+    };
+    window.config_notice(Some(&platform::Notice {
+        heading,
+        detail: if reload {
+            "The last working configuration is still active."
+        } else {
+            ""
+        },
+        lines: error,
+        hint: if reload { &hint } else { "" },
+        open: reload,
+        severity: if reload {
+            platform::Severity::Warning
+        } else {
+            platform::Severity::Error
+        },
+    }));
+}
+/// Notice after a successful reload: ignored settings and restart requirements.
+fn reload_notice(window: &mut platform::Window, diagnostics: &str, restart: bool) {
+    let warnings = !diagnostics.trim().is_empty();
+    if !warnings && !restart {
+        window.config_notice(None);
+        return;
+    }
+    let mut lines = String::from(diagnostics);
+    if restart {
+        lines.push_str("\nv7-conpty: takes effect after Voyager7 restarts");
+    }
+    let (heading, detail) = if warnings {
+        (
+            "Configuration applied with warnings",
+            "Everything else is active. These settings were ignored:",
+        )
+    } else {
+        (
+            "Restart required",
+            "The new configuration is active, except for one setting:",
+        )
+    };
+    window.config_notice(Some(&platform::Notice {
+        heading,
+        detail,
+        lines: &lines,
+        hint: "",
+        open: warnings,
+        severity: platform::Severity::Information,
+    }));
 }

@@ -347,3 +347,4 @@ impl Terminal {
     }
 }
 pub mod inspector;
+pub use inspector::{CellReport, ColorSource, ScreenReport};

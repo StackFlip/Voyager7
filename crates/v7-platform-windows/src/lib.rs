@@ -74,12 +74,20 @@ pub mod cli;
 
 #[cfg(windows)]
 mod config_ui;
+#[cfg(windows)]
+pub use config_ui::{Notice, Severity};
 
 #[cfg(windows)]
 pub mod settings_ui;
 
 #[cfg(windows)]
 mod inspector_ui;
+
+#[cfg(windows)]
+mod look;
+
+#[cfg(windows)]
+mod grid;
 
 /// Read a bounded native file version resource for diagnostics.
 #[cfg(windows)]

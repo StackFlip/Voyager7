@@ -230,6 +230,14 @@ fn physical(name: &str) -> Option<Key> {
     }
     KEY_NAMES.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
 }
+/// Configuration name of a physical key, such as `key_a`.
+#[must_use]
+pub fn key_name(key: Key) -> Option<&'static str> {
+    KEY_NAMES
+        .iter()
+        .find(|(_, candidate)| *candidate == key)
+        .map(|(name, _)| *name)
+}
 const KEY_NAMES: &[(&str, Key)] = &[
     ("backquote", Key::BACKQUOTE),
     ("backslash", Key::BACKSLASH),

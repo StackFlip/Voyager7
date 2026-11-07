@@ -1,4 +1,4 @@
-use alloc::{format, string::String};
+use alloc::string::String;
 use core::fmt::Write;
 use v7_text::bidi::BaseSetting;
 #[derive(Debug, Clone)]
@@ -37,7 +37,7 @@ impl Settings {
             .filter(|d| !d.contains("not supported yet") && !d.contains("unknown key"))
             .cloned()
             .collect::<alloc::vec::Vec<_>>();
-        for (key, value) in &config.entries {
+        for (index, (key, value)) in config.entries.iter().enumerate() {
             if settings.set(key, value).is_err() {
                 if key == "keybind"
                     && value.rsplit_once('=').is_some_and(|(_, a)| {
@@ -50,7 +50,12 @@ impl Settings {
                     writeln!(settings.diagnostics, "{key}: unsupported action: {value}")
                         .map_err(|_| String::from("diagnostic failed"))?;
                 } else {
-                    errors.push(format!("{key}: invalid value: {value}"));
+                    let mut error = v7_core::settings_editor::invalid(key, value);
+                    if let Some(location) = config.location(index) {
+                        error.push('\t');
+                        error.push_str(&location);
+                    }
+                    errors.push(error);
                 }
             }
         }

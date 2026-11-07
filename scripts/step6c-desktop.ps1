@@ -77,7 +77,12 @@ function Chord($vk,$shift) {
  [Native]::keybd_event(162,29,2,[UIntPtr]::Zero);Start-Sleep -Seconds 3
 }
 
-function Content { $s=New-Object Text.StringBuilder 65536;$null=[Native]::ReadText([Native]::GetDlgItem($inspector,101),13,[IntPtr]65536,$s);return $s.ToString() }
+# Panel rows are owner-drawn list box items with tab-separated fields (LB_GETTEXT is marshaled).
+function Content {
+ $list=[Native]::GetDlgItem($inspector,101);$count=[Native]::SendMessage($list,0x018b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32();$rows=@()
+ for ($i=0;$i -lt $count;$i++) { $n=[Native]::SendMessage($list,0x018a,[IntPtr]$i,[IntPtr]::Zero).ToInt32();$s=New-Object Text.StringBuilder ($n+1);$null=[Native]::ReadText($list,0x0189,[IntPtr]$i,$s);$rows+=$s.ToString() }
+ return ($rows -join "`n")
+}
 function Panel($index,$name) { $null=[Native]::SendMessage([Native]::GetDlgItem($inspector,100),0x0186,[IntPtr]$index,[IntPtr]::Zero);Start-Sleep -Seconds 2;Shot $name;Add-Content $report (Content) }
 $p=$null;$h=[IntPtr]::Zero
 try {
@@ -90,15 +95,15 @@ try {
  $inspector=[Native]::Settings($p.Id)
  Check ($inspector -ne [IntPtr]::Zero -and [Native]::IsWindowVisible($inspector)) 'Ctrl+Shift+I opens Inspector'
  Check (([Native]::GetMenuState([Native]::GetSystemMenu($h,$false),0x1030,0) -band 8) -ne 0) 'Inspector menu checked'
- Panel 0 'screen';Check ((Content).Contains('Bracketed paste (2004): on')) 'Screen mode from replay'
- Panel 1 'backend';Check ((Content).Contains('provider: none')) 'Replay backend none'
+ Panel 0 'screen';Check ((Content).Contains("Bracketed paste`t?2004`tOn")) 'Screen mode from replay';Check ((Content).Contains("Size`t40 columns")) 'Screen grid in words'
+ Panel 1 'backend';Check ((Content).Contains("ConPTY provider`tNone")) 'Replay backend none'
  # Inject diagnostic output with Inspector open (same cold fixture path as Part A).
  $null=[Native]::PostMessage($h,0x8003,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 2
  $null=[Native]::PostMessage($h,0x0201,[IntPtr]1,[IntPtr](5+5*65536));$null=[Native]::PostMessage($h,0x0202,[IntPtr]::Zero,[IntPtr](5+5*65536));Start-Sleep -Seconds 1
- Panel 2 'cell';Check ((Content).Contains('RGB #FF0000')) 'Cell RGB source red';Check ((Content).Contains('U+0052')) 'Cell grapheme R'
+ Panel 2 'cell';Check ((Content).Contains("Foreground`t#FF0000`tRGB #FF0000")) 'Cell RGB source and resolved red';Check ((Content).Contains("Codepoints`tU+0052")) 'Cell grapheme R';Check ((Content).Contains("Width`tNarrow, 1 column")) 'Cell width in words'
  [Native]::Focus($h);[Native]::keybd_event(88,45,0,[UIntPtr]::Zero);[Native]::keybd_event(88,45,2,[UIntPtr]::Zero);Start-Sleep -Seconds 2
- Panel 3 'keyboard';Check ((Content).Contains('78 ')) 'Keyboard exact encoded x preview';Check ((Content).Contains('binding=Inspector')) 'Opening shortcut matched action recorded'
- Panel 4 'io';Check ((Content).Contains('DECSET 2004')) 'I/O split decoder mode';Check ((Content).Contains('SGR 38;2;255;0;0')) 'I/O decoded RGB'
+ Panel 3 'keyboard';Check ((Content) -match "(?m)\tkey_x \(VK 58, scan 2D\)\t.*\tencoded preview \(no PTY\)\t78$") 'Keyboard exact encoded x preview';Check ((Content).Contains("`tinspector:toggle`tconsumed`t")) 'Opening shortcut matched action recorded'
+ Panel 4 'io';Check ((Content).Contains("`tRX`tDECSET 2004 ")) 'I/O split decoder mode';Check ((Content).Contains('ESC[?2004h')) 'I/O raw sequence bytes';Check ((Content).Contains("`tSGR 38;2;255;0;0`t")) 'I/O decoded RGB'
  $prior=Content
  $null=[Native]::SendMessage([Native]::GetDlgItem($inspector,102),0x00f1,[IntPtr]1,[IntPtr]::Zero);Start-Sleep -Seconds 1
  $null=[Native]::PostMessage($h,0x8003,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 2
@@ -116,10 +121,10 @@ try {
   $p=Start-Process "$base\voyager7.exe" -ArgumentList '--shell "cmd.exe /k echo InspectorLive" --warp' -PassThru
   $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 4;$p.Refresh();$h=$p.MainWindowHandle
   Chord 73 $true;$inspector=[Native]::Settings($p.Id)
-  Panel 1 'backend-live';Check ((Content).Contains('provider: bundled')) 'Live actual bundled provider';Check ((Content).Contains('conpty.dll version:')) 'Live DLL version';Check ((Content).Contains('PID:')) 'Live child PID'
+  Panel 1 'backend-live';Check ((Content).Contains("ConPTY provider`tBundled")) 'Live actual bundled provider';Check ((Content).Contains("conpty.dll version`t")) 'Live DLL version';Check ((Content) -match "Process ID`t[1-9][0-9]*") 'Live child PID'
   [Native]::Focus($h);[Native]::keybd_event(88,45,0,[UIntPtr]::Zero);[Native]::keybd_event(88,45,2,[UIntPtr]::Zero);Start-Sleep -Seconds 2
-  Panel 3 'keyboard-live';Check ((Content) -match 'TX \[[0-9A-F]{2} ') 'Live PTY keyboard bytes captured'
-  Panel 4 'io-live';Check ((Content).Contains('RX')) 'Live PTY receive captured'
+  Panel 3 'keyboard-live';Check (((Content) -split "`n" | Where-Object { $_ -notmatch 'preview' -and $_ -match "\t[0-9A-F]{2}( [0-9A-F]{2})*$" }).Count -gt 0) 'Live PTY keyboard bytes captured'
+  Panel 4 'io-live';Check ((Content).Contains("`tRX`t")) 'Live PTY receive captured'
   $null=[Native]::PostMessage($h,0x0010,[IntPtr]::Zero,[IntPtr]::Zero);Check ($p.WaitForExit(30000)) 'Live owner teardown exits'
  }
  Add-Content $report 'RESULT PASS'
