@@ -256,6 +256,8 @@ impl ConPty {
         api: Api,
     ) -> Result<Self, u32> {
         let input_trace = v7_platform_windows::Trace::argument("--diag-input")?;
+        #[cfg(feature = "experiment")]
+        let output_trace = v7_platform_windows::Trace::argument("--diag-output")?;
         let (input_read, input) = pipe()?;
         let (output, output_write) = pipe()?;
         let mut console = 0;
@@ -271,7 +273,7 @@ impl ConPty {
             console,
             input_trace,
             #[cfg(feature = "experiment")]
-            output_trace: v7_platform_windows::Trace::argument("--diag-output")?,
+            output_trace,
             input,
             child: Handle::default(),
             reader: Handle::default(),
@@ -308,25 +310,28 @@ impl ConPty {
         drop(input_read);
         drop(output_write);
         backend.child = child?;
-        backend
-            .shared
+        backend.watch_child()?;
+        Ok(backend)
+    }
+    fn watch_child(&mut self) -> Result<(), u32> {
+        self.shared
             .process
-            .store(backend.child.0 as usize, Ordering::Release);
+            .store(self.child.0 as usize, Ordering::Release);
         // SAFETY: Shared and its process handle remain live until both threads join.
         unsafe {
-            backend.waiter.0 = CreateThread(
+            self.waiter.0 = CreateThread(
                 ptr::null(),
                 0,
                 Some(waiter),
-                ptr::from_ref(backend.shared.as_ref()).cast_mut().cast(),
+                ptr::from_ref(self.shared.as_ref()).cast_mut().cast(),
                 0,
                 ptr::null_mut(),
             );
         }
-        if backend.waiter.0.is_null() {
+        if self.waiter.0.is_null() {
             return Err(8);
         }
-        Ok(backend)
+        Ok(())
     }
     /// # Errors
     /// Returns a Win32 error for a broken input channel.
@@ -572,6 +577,11 @@ pub enum Preference {
     System,
 }
 fn load_library(path: &[u16]) -> Result<Api, u32> {
+    let drive = path.get(1) == Some(&58) && path.get(2).is_some_and(|&c| c == 92 || c == 47);
+    let unc = path.starts_with(&[92, 92]);
+    if (!drive && !unc) || path.last() != Some(&0) {
+        return Err(87);
+    }
     // SAFETY: Caller supplies an absolute, NUL-terminated path. Restrict dependent
     // DLL resolution to this directory and System32, never the current directory.
     let module = Module(unsafe {
