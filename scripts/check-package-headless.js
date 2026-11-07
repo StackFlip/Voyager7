@@ -23,6 +23,34 @@ function run(cmd) {
 }
 function exists(k) { try { sh.RegRead(k + '\\InstallLocation'); return true; } catch(e) { return false; } }
 function pathType(key) { var p = sh.Exec('reg.exe query '+quote(key)+' /v Path'); var out = p.StdOut.ReadAll(); assert(out.indexOf('REG_EXPAND_SZ')>=0, 'PATH registry type'); WScript.Echo(out); }
+function registration(scope) { return sh.Exec('reg.exe query '+quote(scope+'\\'+key)).StdOut.ReadAll(); }
+function stringTypes(scope) {
+    var out = registration(scope);
+    var names = ['DisplayName','DisplayVersion','Publisher','InstallLocation','DisplayIcon','UninstallString','QuietUninstallString','Choices'];
+    for (var i=0; i<names.length; i++) assert(new RegExp('\\s'+names[i]+'\\s+REG_SZ\\s').test(out), names[i]+' must be REG_SZ');
+    WScript.Echo(out);
+}
+function inventory(dest) {
+    var result = '';
+    var files = new Enumerator(fs.GetFolder(dest).Files);
+    for (; !files.atEnd(); files.moveNext()) result += files.item().Name+':'+files.item().Size+';';
+    var folders = new Enumerator(fs.GetFolder(dest).SubFolders);
+    for (; !folders.atEnd(); folders.moveNext()) result += folders.item().Name+'{'+inventory(folders.item().Path)+'}';
+    return result;
+}
+function copiedUninstall(scope, dest, menu, env) {
+    var copy = root+'\\copied';
+    assert(!fs.FolderExists(copy), 'copy scratch exists');
+    fs.CopyFolder(dest,copy);
+    var before = inventory(dest), reg = registration(scope), path = sh.RegRead(env+'\\Path');
+    // Explicit scope also covers a copied machine image whose location cannot infer scope.
+    run(quote(copy+'\\uninstall.exe')+' /S /'+(scope==='HKLM'?'ALLUSERS':'CURRENTUSER')+' '+quote('/D='+dest));
+    WScript.Sleep(1500);
+    assert(!fs.FolderExists(copy), 'copied uninstaller did not remove own folder');
+    assert(inventory(dest)===before && registration(scope)===reg && sh.RegRead(env+'\\Path')===path, 'registered install changed by copied uninstall');
+    links(menu,dest);
+    WScript.Echo('COPIED UNINSTALL PASS '+scope+': own folder removed, /D ignored; registered files, metadata, PATH and shortcuts intact.');
+}
 function quote(s) { return '"' + s + '"'; }
 function links(folder, dest) {
     if (flatMenu) {
@@ -78,7 +106,12 @@ var inherited = sh.Environment('PROCESS')('PATH');
 try {
     var cmd = install('CURRENTUSER', userDest, '');
     run(cmd); links(peruser, userDest);
-    pathType(userEnv);
+    pathType(userEnv); stringTypes('HKCU');
+    copiedUninstall('HKCU',userDest,peruser,userEnv);
+    // Legacy expandable strings must load and be rewritten by upgrade.
+    sh.RegWrite('HKCU\\'+key+'\\InstallLocation', userDest+'\\', 'REG_EXPAND_SZ');
+    sh.RegWrite('HKCU\\'+key+'\\Choices', '11111', 'REG_EXPAND_SZ');
+    run(root+'\\setup.exe /S /CURRENTUSER'); stringTypes('HKCU');
     assert(fs.FileExists(userDest+'\\fonts\\CascadiaMono.ttf') && fs.FileExists(userDest+'\\fonts\\NotoColorEmoji.ttf'), 'full font files');
     assert(exists('HKCU\\'+key), 'HKCU missing');
     assert(sh.RegRead(userEnv+'\\Path').toLowerCase().indexOf(userDest.toLowerCase())>=0, 'user PATH missing');
@@ -93,12 +126,16 @@ try {
     run(cmd+' /noshortcut'); assert(noLinks(peruser), 'user disabled shortcut cleanup');
     run(cmd+' /choices=11111'); links(peruser,userDest);
     seedLayouts(peruser,userDest);
-    run(quote(userDest+'\\uninstall.exe')+' /S');
+    sh.RegWrite('HKCU\\'+key+'\\InstallLocation',userDest.toUpperCase()+'\\','REG_SZ');
+    run(quote(userDest+'\\uninstall.exe')+' /S '+quote('/D='+root+'\\ignored'));
     WScript.Sleep(1500);
     assert(!exists('HKCU\\'+key) && noLinks(peruser) && !fs.FileExists(userDest+'\\uninstall.exe'), 'user uninstall leftovers');
     cmd = install('ALLUSERS', allDest, '');
     run(cmd); links(common, allDest);
-    pathType(machineEnv);
+    pathType(machineEnv); stringTypes('HKLM');
+    copiedUninstall('HKLM',allDest,common,machineEnv);
+    sh.RegWrite('HKLM\\'+key+'\\Choices', '11111', 'REG_EXPAND_SZ');
+    run(root+'\\setup.exe /S /ALLUSERS'); stringTypes('HKLM');
     assert(sh.RegRead('HKLM\\'+key+'\\InstallLocation') === allDest, 'HKLM destination');
     assert(sh.RegRead(machineEnv+'\\Path').toLowerCase().indexOf(allDest.toLowerCase())>=0, 'system PATH missing');
     run(root+'\\path-probe.exe '+quote(root+'\\machine-path.txt'));

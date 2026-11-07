@@ -3,7 +3,7 @@ use alloc::{string::String, vec};
 use windows_sys::Win32::{
     System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_DWORD, REG_EXPAND_SZ,
-        RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW,
+        REG_SZ, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW,
         RegDeleteTreeW, RegGetValueW, RegSetValueExW,
     },
     UI::WindowsAndMessaging::{
@@ -46,8 +46,11 @@ fn read_root(hive: HKEY, key: &str, name: &str) -> String {
     )
 }
 pub fn write(scope: Scope, key: &str, name: &str, value: &str) -> Result<(), u32> {
+    write_typed(scope, key, name, value, REG_SZ)
+}
+fn write_typed(scope: Scope, key: &str, name: &str, value: &str, kind: u32) -> Result<(), u32> {
     let value = wide(value);
-    set(scope, key, name, REG_EXPAND_SZ, unsafe {
+    set(scope, key, name, kind, unsafe {
         core::slice::from_raw_parts(value.as_ptr().cast(), value.len() * 2)
     })
 }
@@ -110,7 +113,7 @@ pub fn path(scope: Scope, directory: &str, add: bool) -> Result<(), u32> {
     if add {
         entries.push(directory);
     }
-    write(scope, key, "Path", &entries.join(";"))?;
+    write_typed(scope, key, "Path", &entries.join(";"), REG_EXPAND_SZ)?;
     refresh_process_path();
     // SAFETY: Broadcast uses a static terminated string, bounded timeout.
     unsafe {

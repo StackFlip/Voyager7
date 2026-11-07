@@ -326,3 +326,55 @@ Final setup SHA-256:
 The installer is delivered as a file only to
 `C:\Users\Sal\Desktop\Voyager7-Setup.exe` on each VM, with certutil SHA-256
 readback recorded in `build/boo-screen-delivery.log`. It is not launched.
+
+
+## Uninstaller directory and registry types follow-up
+
+The installed uninstaller targets its own image's parent directory. `/D=` is
+ignored for uninstall, including elevated relaunch; setup and the separately
+named temporary cleanup worker retain their directory argument. Scope inference
+matches normalized HKLM InstallLocation. Explicit machine scope is forwarded on
+elevation, and integration ownership is checked again under the setup lock.
+
+| Selected scope's InstallLocation vs own folder | Managed files | Registration, Start Menu, PATH | Explicit settings removal |
+| --- | --- | --- | --- |
+| Match (case-insensitive, trailing backslashes ignored) | Own folder | Remove in selected scope | Allowed |
+| Missing or different | Own folder | Preserve | Preserve |
+
+Host unit tests cover absent/different/matching locations, case and trailing
+separators, ignored uninstall `/D=`, and the cleanup worker's retained `/D=`.
+The default session-0 `cargo xtask vm-package` passed on Win7 and Win10:
+
+- (a) Custom `C:\v7\scope-check\user` install uninstalled its own files/image,
+  registration, shortcuts and PATH despite an unrelated `/D=`; uppercase and a
+  trailing backslash in InstallLocation still matched. Machine uninstall and the
+  original-parent `/waitpid` cleanup check also passed.
+- (b) Each scope's complete install was copied to `C:\v7\scope-check\copied`.
+  Its uninstaller was invoked with explicit scope and `/D=` pointing at the
+  registered install. Only the copied folder disappeared. Registered file
+  inventories (names/sizes), complete `reg query` metadata, PATH and exact shortcut
+  targets/arguments remained intact. The registered install then passed upgrade
+  and normal uninstall checks.
+- `reg query` showed all eight uninstall string values as REG_SZ in both scopes.
+  Legacy REG_EXPAND_SZ InstallLocation/Choices were loaded during upgrades and
+  rewritten as REG_SZ. User/system PATH remained REG_EXPAND_SZ.
+- Both finally-block restoration audits passed: original user/system PATH restored,
+  no acceptance registration or shortcuts left. Acceptance uses its isolated
+  product name and SYSTEM HKCU, with no Sal desktop task or desktop access.
+
+Evidence: `build/uninstall-vm.log` and
+`build/vm-package/{win7,win10}-headless.log`. Workspace lint and tests, the
+5,000,000-byte size gate, setup/helper Win7 imports and actual copied-uninstaller
+imports all pass. Logs: `build/uninstall-{lint,tests,size,imports}.log`.
+No approved goldens changed. Interactive UAC consent remains an owner check;
+the existing elevation handoff was preserved and the SYSTEM machine path tested.
+
+Final `nix develop -c cargo xtask package` output
+(`build/uninstall-package-final.log`): stub/uninstaller **69,120**, setup
+**13,794,071**, standalone-min **3,652,608** (headroom **1,347,392**), ZIP
+**13,724,657** bytes. Setup SHA-256:
+`d047290acc93375be2fb7d173d230bfb563d81a49dac21ee2e5007eb38e0631d`.
+The shipping installer was copied only, never launched, to
+`C:\Users\Sal\Desktop\Voyager7-Setup.exe` on both VMs, with certutil SHA-256
+readback in `build/uninstall-delivery.log`. Changes committed directly on main;
+no branch or push.

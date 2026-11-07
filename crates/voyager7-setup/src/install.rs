@@ -49,9 +49,10 @@ impl Options {
         let uninstall = own.to_ascii_lowercase().ends_with("\\uninstall.exe");
         let scope = if args.iter().any(|a| a == "/ALLUSERS")
             || (uninstall
-                && registry::read(Scope::AllUsers, registry::KEY, "InstallLocation")
-                    .eq_ignore_ascii_case(own.rsplit_once('\\').map_or("", |(dir, _)| dir)))
-        {
+                && voyager7_setup::same_directory(
+                    &registry::read(Scope::AllUsers, registry::KEY, "InstallLocation"),
+                    own.rsplit_once('\\').map_or("", |(dir, _)| dir),
+                )) {
             Scope::AllUsers
         } else {
             Scope::CurrentUser
@@ -88,11 +89,14 @@ impl Options {
                     && !args.iter().any(|a| a == flag);
             }
         }
-        for arg in args {
-            if let Some(path) = arg.strip_prefix("/D=") {
-                result.directory = path.to_string();
-            }
-        }
+        result.directory = voyager7_setup::operation_directory(
+            &own,
+            &result.directory,
+            args.iter()
+                .filter_map(|a| a.strip_prefix("/D="))
+                .next_back(),
+        )
+        .to_string();
         if let Some(flags) = args.iter().find_map(|a| a.strip_prefix("/choices=")) {
             for (choice, flag) in result.choices.iter_mut().zip(flags.bytes()) {
                 *choice = flag == b'1';
@@ -272,8 +276,16 @@ fn shortcut(scope: Scope, directory: &str, enabled: bool) -> Result<(), u32> {
 }
 fn remove(options: &Options) -> Result<(), u32> {
     let path = &options.directory;
-    registry::path(options.scope, path, false)?;
-    shortcut(options.scope, path, false)?;
+    // Recheck under the setup lock, including after elevation. A moved/copied
+    // uninstaller owns its files, but not another directory's integration.
+    let registered = voyager7_setup::same_directory(
+        &registry::read(options.scope, registry::KEY, "InstallLocation"),
+        path,
+    );
+    if registered {
+        registry::path(options.scope, path, false)?;
+        shortcut(options.scope, path, false)?;
+    }
     for name in [
         "voyager7.exe",
         "voyager7.com",
@@ -294,7 +306,7 @@ fn remove(options: &Options) -> Result<(), u32> {
     unsafe {
         RemoveDirectoryW(wide(&format!("{path}\\fonts")).as_ptr());
     }
-    if options.settings {
+    if options.settings && registered {
         for name in ["config", "config.ghostty"] {
             util::delete(&format!("{}\\Voyager7\\{name}", util::env("APPDATA")));
         }
@@ -302,7 +314,9 @@ fn remove(options: &Options) -> Result<(), u32> {
             RemoveDirectoryW(wide(&format!("{}\\Voyager7", util::env("APPDATA"))).as_ptr());
         }
     }
-    registry::remove(options.scope);
+    if registered {
+        registry::remove(options.scope);
+    }
     schedule_removal(path, options.cleanup_parent)
 }
 fn validate(path: &str) -> Result<(), u32> {

@@ -137,7 +137,16 @@ Registry writes/broadcasts do not refresh existing process environments; already
 shells must be restarted or refreshed.
 
 The small stub is copied as `uninstall.exe`, without its compressed payload.
-It removes managed binaries, fonts, shortcut, PATH entry and registration in the installation scope.
+It always removes managed binaries and fonts from its own executable's parent
+folder, ignoring `/D=` during uninstall. Registry InstallLocation never redirects
+file deletion. Only when the chosen scope's InstallLocation matches that folder
+(case-insensitive, ignoring trailing backslashes) does uninstall also remove that
+scope's registration, Start Menu links, PATH entry and explicitly selected settings.
+A moved/copied uninstaller without a matching registration removes only its own
+managed files. Machine-scope inference uses the same normalized comparison;
+elevation reruns that same image and cleanup retains the original-parent PID handoff.
+Uninstall metadata strings use REG_SZ; readers also accept legacy REG_EXPAND_SZ,
+and upgrades rewrite them. Environment PATH continues to use REG_EXPAND_SZ.
 A small temporary copy waits for the uninstaller process to exit, then removes
 its image and the empty directory. A hidden system command removes that temporary
 copy after it exits. Leaving the interactive Finish state open cannot race

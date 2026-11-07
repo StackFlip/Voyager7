@@ -29,6 +29,31 @@ pub fn destination_valid(path: &str) -> bool {
     }
     folder
 }
+/// Compare registry locations without treating a trailing separator or case as a move.
+#[must_use]
+pub fn same_directory(left: &str, right: &str) -> bool {
+    !left.is_empty()
+        && !right.is_empty()
+        && left
+            .trim_end_matches('\\')
+            .eq_ignore_ascii_case(right.trim_end_matches('\\'))
+}
+/// Uninstall targets the running image's folder; install and cleanup accept /D=.
+#[must_use]
+pub fn operation_directory<'a>(
+    own: &'a str,
+    previous: &'a str,
+    override_path: Option<&'a str>,
+) -> &'a str {
+    if own
+        .rsplit_once('\\')
+        .is_some_and(|(_, name)| name.eq_ignore_ascii_case("uninstall.exe"))
+    {
+        own.rsplit_once('\\').map_or("", |(directory, _)| directory)
+    } else {
+        override_path.unwrap_or(previous)
+    }
+}
 /// Split an appended setup image after checking its bounded trailer.
 /// # Errors
 /// Returns `ERROR_INVALID_DATA` for missing or out-of-bounds payloads.
@@ -110,6 +135,35 @@ mod tests {
     extern crate std;
     use super::{payload, records};
     use std::vec::Vec;
+    #[test]
+    fn uninstall_targets_own_folder_even_with_missing_or_other_registration() {
+        for registered in ["", r"C:\default", r"D:\scratch"] {
+            assert_eq!(
+                super::operation_directory(
+                    r"D:\scratch\UNINSTALL.EXE",
+                    registered,
+                    Some(r"C:\redirect")
+                ),
+                r"D:\scratch"
+            );
+        }
+        assert_eq!(
+            super::operation_directory(r"C:\temp\cleanup.exe", "", Some(r"D:\scratch")),
+            r"D:\scratch"
+        );
+    }
+    #[test]
+    fn integration_removal_requires_matching_registration() {
+        for (registered, expected) in [
+            ("", false),
+            (r"C:\other", false),
+            (r"d:\SCRATCH\", true),
+            (r"D:\scratch", true),
+        ] {
+            assert_eq!(super::same_directory(registered, r"D:\scratch"), expected);
+        }
+        assert!(!super::same_directory("", ""));
+    }
     #[test]
     fn destinations_reject_roots_and_path_aliases() {
         for path in [
