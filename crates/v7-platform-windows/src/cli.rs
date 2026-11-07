@@ -155,7 +155,10 @@ impl Animation {
                 GetConsoleScreenBufferInfo(handle, &raw mut info) != 0,
             )
         };
-        if console && (info.dwSize.X < 100 || info.dwSize.Y < 41) {
+        if console
+            && (info.srWindow.Right - info.srWindow.Left + 1 < 100
+                || info.srWindow.Bottom - info.srWindow.Top + 1 < 41)
+        {
             return Err(87);
         }
         Ok(Self {

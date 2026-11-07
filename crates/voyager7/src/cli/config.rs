@@ -155,6 +155,9 @@ fn show(args: &[String]) -> Result<(), String> {
                 .and_then(|i| args.get(i))
                 .is_none_or(|p| p != "--config")
     }) {
+        for diagnostic in &config.diagnostics {
+            writeln!(report, "# {diagnostic}").map_err(|_| "format diagnostic")?;
+        }
         platform::write_file(path, report.as_bytes()).map_err(|e| format!("report: {e}"))
     } else {
         output(&report)

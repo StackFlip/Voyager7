@@ -32,3 +32,9 @@ unicode-* tables) are accepted with it and reviewed on each cosmic-text bump.
 |---|---|
 | libghostty-vt (Zig, `vendor/ghostty`, patched in `patches/`) | VT engine, linked as a static library through its C API. |
 | Zig 0.17 | Builds libghostty-vt and links the Windows executables. |
+
+`miniz_oxide =0.8.9` (`no_std`, `with-alloc`) is used by CLI actions only to
+inflate the bounded MIT documentation and temporary animation data. No runtime
+compression or extra system DLL is involved.
+The CLI also uses the already-allowlisted `ttf-parser =0.25.1` to distinguish
+color-capable font containers for `show-face --presentation`.

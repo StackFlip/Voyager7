@@ -1,0 +1,58 @@
+# CLI acceptance, 2026-11-07
+
+All 19 pinned action names are generated from vendor. Both Windows 7 SP1 and
+Windows 10 run the same executable through real cmd.exe scripts using
+`cargo xtask vm-cli`; it invokes scripts/win7vm.py with the shared VM lock.
+Both `build/vm-cli/win7.log` and `win10.log` end with `ALL CLI CHECKS PASSED`.
+Every action also passes both `--help` and `-h` (version prints its identity).
+
+| Action | State | Evidence on both guests |
+| --- | --- | --- |
+| `+version` | Implemented | `Voyager7 0.0.0`, exit 0 |
+| `+help` | Implemented | `Usage: voyager7 +help [options]`, all 19 names, exit 0 |
+| `+show-config` | Implemented | `bidi = implicit`, documented defaults and changes-only=false, exit 0 |
+| `+validate-config` | Implemented | valid file exit 0; `config error: bidi: invalid value: invalid`, exit 1 |
+| `+explain-config` | Implemented | font-size and copy_to_clipboard vendor docs; own bidi and bidi-base docs, exit 0 |
+| `+edit-config` | Implemented | EDITOR stub exits 0; APPDATA/Voyager7/config creation checked |
+| `+list-fonts` | Implemented | Consolas family with Regular, Bold, Italic filters, exit 0; legacy report succeeds |
+| `+show-face` | Implemented | decimal 65 and hex 0x41: `U+41 « A » found in face “Consolas Regular”.`; bold string resolves Consolas Bold |
+| `+list-colors` | Implemented | `red = #ff0000`, exit 0; data generated from pinned rgb.txt |
+| `+list-keybinds` | Implemented | `keybind = ctrl+insert=copy_to_clipboard` and all four current copy/paste bindings |
+| `+list-actions` | Implemented | `copy_to_clipboard`, `paste_from_clipboard`, own docs, exit 0 |
+| `+boo` | Temporary implementation | all 235 frames redirected; `dir` reports 980,076 bytes on each VM, exit 0 |
+| `+list-themes` | Pending | `Voyager7: +list-themes: not supported yet in Voyager7`, exit 1 |
+| `+new-window` | Pending | `Voyager7: +new-window: not supported yet in Voyager7`, exit 1 |
+| `+new-tab` | Pending | `Voyager7: +new-tab: not supported yet in Voyager7`, exit 1 |
+| `+toggle-quick-terminal` | Pending | `Voyager7: +toggle-quick-terminal: not supported yet in Voyager7`, exit 1 |
+| `+crash-report` | Pending | `Voyager7: +crash-report: not supported yet in Voyager7`, exit 1 |
+| `+ssh-cache` | Pending | `Voyager7: +ssh-cache: not supported yet in Voyager7`, exit 1 |
+| `+ssh` | Pending | `Voyager7: +ssh: not supported yet in Voyager7`, exit 1 |
+
+Unknown actions and options, missing option values, invalid bools and invalid
+Unicode scalars return 1. cmd pipelines and PowerShell redirected output expose
+`Voyager7 0.0.0`. The suite also checks generated red-color content and minimum
+animation output size, rather than accepting exit status alone.
+
+Interactive animation playback, Notepad closing, and interactive cmd prompt
+ordering are not automated. The exe remains GUI-subsystem: attaching cannot make
+interactive cmd wait retroactively. Use `start /wait` when synchronous prompt
+ordering is needed. No console allocation, stdin read or injected Return is used.
+
+Compressed assets: config documentation 49,243 bytes, keybind documentation
+7,500 bytes, boo frames 69,251 bytes. The binary has no font data added by this
+change. MIT attribution is in licenses/README.md and beside the generated data.
+
+Each CLI commit passes cargo xtask lint and cargo test --workspace in an exported
+copy of its staged source, excluding concurrent uncommitted work. Goldens remain
+pixel-identical and their approved files are untouched. The Windows import gate
+passes with no forbidden CRT or known post-Win7 imports. Size measurements are
+recorded below after the final release build.
+
+Baseline: **3,330,560 bytes**. Isolated CLI implementation: **3,550,720 bytes**
+(**+220,160**). Final staged build including concurrent committed main changes:
+**3,556,352 bytes** (**+225,792** overall); budget **5,000,000 bytes**, leaving
+1,443,648 bytes. The latter is the executable used by the final VM suite.
+Logs: build/cli-final-lint.log, cli-final-tests.log, cli-size-final.log,
+cli-vm-final.log and vm-cli/{win7,win10}.log. A final shared-checkout lint attempt
+was blocked by formatting in the other agent's uncommitted discovery.rs; the
+exact staged source passes both required gates. No unrelated source was changed.

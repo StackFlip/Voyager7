@@ -201,3 +201,10 @@ overrides. All pinned Ghostty keys are accepted; unsupported settings warn.
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
 report and exits. See [ADR 0009](docs/adr/0009-config-superset-of-ghostty.md) for
 implemented selection, mouse and clipboard settings and Voyager7 extensions.
+
+The CLI recognizes all pinned Ghostty `+action` names. Use `+help` or
+`+action --help`; pending features exit with a clear unsupported diagnostic.
+`+show-config` now prints to stdout with `--default`, `--changes-only` and
+`--docs`. The temporary `+boo` animation and generated documentation contain
+MIT data from Ghostty; see [licenses](licenses/README.md) and
+[ADR 0010](docs/adr/0010-cli-superset-of-ghostty.md).

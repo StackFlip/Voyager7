@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cli;
 mod desktop;
 mod fonts;
 mod policy_gpu;
@@ -57,6 +58,7 @@ fn dispatch() -> TaskResult {
         Some("sidecar") => sidecar::sidecar(),
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),
+        Some("vm-cli") => cli::vm_cli(),
         Some("vm-tui") => vm_tui(),
         Some("vm-desktop") => desktop::vm_desktop(),
         Some("vm-memory") => desktop::vm_memory(),

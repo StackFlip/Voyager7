@@ -270,6 +270,45 @@ clipboard transactions are an allocation-policy exception documented in ADR
 native ConPTY fixture still does not deliver mouse reports as console records;
 encoded mouse bytes are verified at the pipe boundary, as before.
 
+## W24: Ghostty CLI action compatibility (2026-11-07)
+
+[ADR 0010](adr/0010-cli-superset-of-ghostty.md) extends the one-way superset
+rule to CLI actions. The generated vendor inventory has 19 actions. Twelve are
+implemented: version, help, show-config, validate-config, explain-config,
+edit-config, list-fonts, show-face, list-colors, list-keybinds, list-actions,
+and the owner-requested temporary boo. The other seven (including ssh) exit
+nonzero with `not supported yet in Voyager7`. Every action has `-h`/`--help`.
+
+Documentation, X11 color names and animation art are generated from the pin;
+all Rust logic is our own. MIT notices are beside the data and in licenses/.
+Compressed config docs are 49,243 bytes, keybind docs 7,500 bytes, and all 235
+frames 69,251 bytes. No approved golden is changed.
+
+`cargo xtask vm-cli` passes on win7 and win10 through real cmd.exe invocations
+via win7vm.py, with internal VM locking. It exercises all action help, the
+implemented commands, validation failures, unsupported commands/options,
+legacy font reports, decimal/hex codepoints, redirected animation, colors,
+cmd pipes and PowerShell redirected output. Both logs finish with
+`ALL CLI CHECKS PASSED` (`build/vm-cli/win7.log`, `win10.log`). Sample outputs:
+`U+41 « A » found in face “Consolas Regular”.`, `red = #ff0000`, and
+`Voyager7: +ssh: not supported yet in Voyager7` (exit 1).
+
+The application retains its GUI subsystem, attaches to the parent console,
+preserves file/pipe handles, and never allocates a console or waits for stdin.
+Interactive cmd can print its next prompt before a GUI program finishes;
+use `start /wait` for strict prompt ordering (ADR 0010). That Windows limitation
+remains; script and pipeline output was verified. Interactive animation and
+manual closing of the default Notepad editor are not automated by this suite;
+the editor path is tested with an EDITOR stub and file creation.
+
+Baseline size was **3,330,560 bytes**. The isolated CLI implementation measured
+**3,550,720 bytes** (+220,160). The final verified staged build including the
+concurrent committed selection/ConPTY/emoji changes is **3,556,352 bytes**
+(+225,792 overall), below 5,000,000. It passes Win7 imports. See
+[the action-by-action acceptance report](cli-acceptance-2026-11-07.md). Every CLI commit's exact staged source tree is
+exported and passes `cargo xtask lint` and `cargo test --workspace`; this avoids
+including the other agents' unfinished files in either the commits or the gates.
+
 ## Resize, scrolling and TUI investigation (2026-11-07, incomplete)
 
 `95843bc` fixes double/triple-click drag granularity. The regression reproduces
