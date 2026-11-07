@@ -77,6 +77,7 @@ pub struct Window {
     settings: HWND,
     inspector: HWND,
     pub mouse: Option<crate::Mouse>,
+    hover: crate::inspector_model::Hover,
 }
 impl Window {
     #[must_use]
@@ -215,6 +216,7 @@ impl Window {
                 settings: ptr::null_mut(),
                 inspector: ptr::null_mut(),
                 mouse: None,
+                hover: crate::inspector_model::Hover::default(),
             })
         }
     }
@@ -292,6 +294,7 @@ impl Window {
     /// Returns native window creation failures.
     pub fn toggle_inspector(&mut self) -> Result<(), alloc::string::String> {
         self.inspector = crate::inspector_ui::toggle(self.handle, self.inspector)?;
+        self.hover = crate::inspector_model::Hover::default();
         Ok(())
     }
     #[must_use]
@@ -311,41 +314,75 @@ impl Window {
         alloc::string::String,
         alloc::string::String,
     ) {
-        use windows_sys::Win32::{
-            Foundation::POINT,
-            Graphics::Gdi::ScreenToClient,
-            UI::{Input::KeyboardAndMouse::GetKeyState, WindowsAndMessaging::GetCursorPos},
+        let (grid, point) = self.hover.point.map_or_else(
+            || {
+                (
+                    alloc::string::String::from("Not over terminal"),
+                    alloc::string::String::from("Not over terminal"),
+                )
+            },
+            |(x, y)| {
+                let cell = geometry.hit_test(v7_core::PhysicalPoint {
+                    x: v7_core::PhysicalPx(x),
+                    y: v7_core::PhysicalPx(y),
+                });
+                (
+                    cell.map_or_else(
+                        || alloc::string::String::from("Outside grid"),
+                        |c| alloc::format!("row {}, column {}", c.row.0, c.column.0),
+                    ),
+                    alloc::format!("{x}, {y} px"),
+                )
+            },
+        );
+        let buttons = match self.hover.buttons {
+            1 => "Left button pressed",
+            2 => "Right button pressed",
+            16 => "Middle button pressed",
+            3 => "Left and right buttons pressed",
+            17 => "Left and middle buttons pressed",
+            18 => "Right and middle buttons pressed",
+            19 => "Left, right and middle buttons pressed",
+            _ => "No buttons pressed",
         };
-        let mut p = POINT::default();
-        // SAFETY: Queries current pointer coordinates and button state without mutation.
-        unsafe {
-            GetCursorPos(&raw mut p);
-            ScreenToClient(self.handle, &raw mut p);
-            let cell = geometry.hit_test(v7_core::PhysicalPoint {
-                x: v7_core::PhysicalPx(p.x),
-                y: v7_core::PhysicalPx(p.y),
-            });
-            let grid = cell.map_or_else(
-                || alloc::string::String::from("outside grid"),
-                |c| alloc::format!("row {}, column {}", c.row.0, c.column.0),
-            );
-            let buttons = match (GetKeyState(1) < 0, GetKeyState(2) < 0, GetKeyState(4) < 0) {
-                (false, false, false) => "No buttons pressed",
-                (true, false, false) => "Left button pressed",
-                (false, true, false) => "Right button pressed",
-                (false, false, true) => "Middle button pressed",
-                (true, true, false) => "Left and right buttons pressed",
-                (true, false, true) => "Left and middle buttons pressed",
-                (false, true, true) => "Right and middle buttons pressed",
-                (true, true, true) => "Left, right and middle buttons pressed",
-            };
-            (
-                grid,
-                alloc::format!("{}, {} px", p.x, p.y),
-                alloc::string::String::from(buttons),
-            )
-        }
+        (grid, point, alloc::string::String::from(buttons))
     }
+    /// Observe only messages delivered to this terminal, while Inspector is open.
+    fn inspector_mouse(&mut self, message: &MSG) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+        };
+        if !self.inspector_open() {
+            return;
+        }
+        let bytes = message.lParam.to_le_bytes();
+        let x = i32::from(i16::from_le_bytes([bytes[0], bytes[1]]));
+        let y = i32::from(i16::from_le_bytes([bytes[2], bytes[3]]));
+        let mut client = windows_sys::Win32::Foundation::RECT::default();
+        // SAFETY: The terminal owns the client and leave-tracking registration.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(
+                self.handle,
+                &raw mut client,
+            );
+            if message.message == 0x0200 && self.hover.point.is_none() {
+                let mut tracking = TRACKMOUSEEVENT {
+                    cbSize: u32::try_from(core::mem::size_of::<TRACKMOUSEEVENT>()).unwrap_or(0),
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: self.handle,
+                    dwHoverTime: 0,
+                };
+                TrackMouseEvent(&raw mut tracking);
+            }
+        }
+        self.hover.event(
+            message.message,
+            message.wParam,
+            message.lParam,
+            x >= 0 && y >= 0 && x < client.right && y < client.bottom,
+        );
+    }
+
     #[must_use]
     pub fn inspector_window_size(&self) -> (i32, i32) {
         let mut rect = windows_sys::Win32::Foundation::RECT::default();
@@ -414,6 +451,9 @@ impl Window {
                     if message.hwnd == self.handle {
                         self.input.resolve(&message);
                         self.mouse = crate::mouse::resolve(&message);
+                        if matches!(message.message, 0x0200..=0x0208 | 0x02a3 | 0x0215) {
+                            self.inspector_mouse(&message);
+                        }
                     } else {
                         self.input.resolve(&MSG::default());
                         self.mouse = None;

@@ -6,7 +6,10 @@
 //! indicators, color swatches, and, for the event panels, a column header.
 use crate::look::{self, Look, wide};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
-use core::{cell::RefCell, ptr};
+use core::{
+    cell::{Cell, RefCell},
+    ptr,
+};
 use v7_core::inspector_view as sheet;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
@@ -20,17 +23,17 @@ use windows_sys::Win32::{
             BS_AUTOCHECKBOX, CREATESTRUCTW, CW_USEDEFAULT, CheckMenuItem, CreateWindowExW,
             DefWindowProcW, GW_OWNER, GWLP_USERDATA, GetClientRect, GetDlgItem, GetSystemMenu,
             GetWindow, GetWindowLongPtrW, IDC_ARROW, IsChild, IsDialogMessageW, IsWindow,
-            KillTimer, LB_ADDSTRING, LB_DELETESTRING, LB_GETCOUNT, LB_GETCURSEL, LB_GETITEMRECT,
-            LB_GETTOPINDEX, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMDATA, LB_SETITEMHEIGHT,
-            LB_SETTOPINDEX, LBN_KILLFOCUS, LBN_SELCHANGE, LBN_SETFOCUS, LBS_HASSTRINGS,
-            LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LBS_OWNERDRAWVARIABLE,
-            LoadCursorW, MF_BYCOMMAND, MF_CHECKED, MF_UNCHECKED, MINMAXINFO, MSG, PostMessageW,
-            RegisterClassW, SW_HIDE, SW_SHOW, SendDlgItemMessageW, SendMessageW, SetTimer,
-            SetWindowLongPtrW, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_CREATE,
-            WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO,
-            WM_KEYDOWN, WM_MEASUREITEM, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_SETREDRAW,
-            WM_SIZE, WM_SYSCOMMAND, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_CONTROLPARENT,
-            WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VSCROLL,
+            KillTimer, LB_ADDSTRING, LB_DELETESTRING, LB_GETCURSEL, LB_GETITEMRECT, LB_GETTOPINDEX,
+            LB_INSERTSTRING, LB_SETCURSEL, LB_SETITEMDATA, LB_SETITEMHEIGHT, LB_SETTOPINDEX,
+            LBN_KILLFOCUS, LBN_SELCHANGE, LBN_SETFOCUS, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT,
+            LBS_NOTIFY, LBS_OWNERDRAWFIXED, LBS_OWNERDRAWVARIABLE, LoadCursorW, MF_BYCOMMAND,
+            MF_CHECKED, MF_UNCHECKED, MINMAXINFO, MSG, PostMessageW, RegisterClassW, SW_HIDE,
+            SW_SHOW, SendDlgItemMessageW, SendMessageW, SetTimer, SetWindowLongPtrW,
+            SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX,
+            WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+            WM_MEASUREITEM, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_SETREDRAW, WM_SIZE,
+            WM_SYSCOMMAND, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW,
+            WS_TABSTOP, WS_VSCROLL,
         },
     },
 };
@@ -93,6 +96,11 @@ struct State {
     /// Pixel width of the name column of a property sheet.
     name_width: i32,
     panel: usize,
+    rows_panel: usize,
+    edited: usize,
+    invalidated: usize,
+    damage_mask: usize,
+    drawn: Cell<usize>,
 }
 static OPEN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 fn checked(w: HWND, on: bool) {
@@ -143,6 +151,11 @@ pub(crate) fn toggle(owner: HWND, previous: HWND) -> Result<HWND, String> {
                 mono: Vec::new(),
                 name_width: 0,
                 panel: usize::MAX,
+                rows_panel: usize::MAX,
+                edited: 0,
+                invalidated: 0,
+                damage_mask: 0,
+                drawn: Cell::new(0),
             }),
         });
         let w = CreateWindowExW(
@@ -314,6 +327,18 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 }
 fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     match msg {
+        // Read-only desktop-probe counters: changed rows, invalidated rectangles,
+        // damage row mask and actual owner-draw calls. No on-screen debug UI.
+        0x8044 => Some(
+            isize::try_from(match wp {
+                0 => s.edited,
+                1 => s.invalidated,
+                2 => s.damage_mask,
+                3 => s.drawn.get(),
+                _ => 0,
+            })
+            .unwrap_or(isize::MAX),
+        ),
         WM_CREATE => {
             controls_create(w, &s.look);
             panel(w, s);
@@ -460,6 +485,54 @@ fn row_height(look: &Look, kind: char) -> i32 {
     }
 }
 fn draw(s: &State, item: &DRAWITEMSTRUCT) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, SRCCOPY,
+        SelectObject, SetWindowOrgEx,
+    };
+    let r = item.rcItem;
+    if item.CtlID == CONTENT as u32 {
+        s.drawn.set(s.drawn.get().saturating_add(1));
+    }
+    // SAFETY: The temporary bitmap and DC belong to this synchronous draw call.
+    unsafe {
+        let dc = CreateCompatibleDC(item.hDC);
+        let bitmap = CreateCompatibleBitmap(
+            item.hDC,
+            (r.right - r.left).max(1),
+            (r.bottom - r.top).max(1),
+        );
+        if dc.is_null() || bitmap.is_null() {
+            if !dc.is_null() {
+                DeleteDC(dc);
+            }
+            if !bitmap.is_null() {
+                DeleteObject(bitmap);
+            }
+            draw_row(s, item);
+            return;
+        }
+        let previous = SelectObject(dc, bitmap);
+        SetWindowOrgEx(dc, r.left, r.top, ptr::null_mut());
+        let mut buffered = *item;
+        buffered.hDC = dc;
+        draw_row(s, &buffered);
+        BitBlt(
+            item.hDC,
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            dc,
+            r.left,
+            r.top,
+            SRCCOPY,
+        );
+        SelectObject(dc, previous);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+    }
+}
+fn draw_row(s: &State, item: &DRAWITEMSTRUCT) {
     if item.itemID == u32::MAX {
         return;
     }
@@ -531,8 +604,10 @@ pub(crate) fn update(w: HWND, text: &str) {
         s.columns = columns;
         layout(w, &s);
     }
-    s.name_width = name_width(&s.look, &rows);
-    replace(w, &mut s, rows);
+    let width = name_width(&s.look, &rows);
+    let resized = width != s.name_width;
+    s.name_width = width;
+    replace(w, &mut s, rows, resized);
 }
 fn name_width(look: &Look, rows: &[(char, String)]) -> i32 {
     let mut width = look.x(70);
@@ -547,45 +622,171 @@ fn name_width(look: &Look, rows: &[(char, String)]) -> i32 {
     }
     width.min(look.x(150))
 }
-fn replace(w: HWND, s: &mut State, rows: Vec<(char, String)>) {
+fn replace(w: HWND, s: &mut State, rows: Vec<(char, String)>, resized: bool) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateRectRgn, DeleteObject, GetUpdateRgn, InvalidateRgn, ValidateRect,
+    };
     let list = child(w, CONTENT);
-    let common = s.rows.iter().zip(&rows).take_while(|(a, b)| a == b).count();
-    let follow = !s.columns.is_empty() && at_end(list, s.rows.len());
-    // SAFETY: Redraw is suspended around synchronous edits of the live list.
+    let switched = s.rows_panel != s.panel;
+    let diff = crate::inspector_model::changes(&s.rows, &rows, !switched && !s.columns.is_empty());
+    if !switched
+        && !resized
+        && diff.removed == 0
+        && diff.changed.is_empty()
+        && s.rows.len() == rows.len()
+    {
+        return;
+    }
+    let follow = !switched && !s.columns.is_empty() && at_end(list, s.rows.len());
+    // SAFETY: Suppress native list-box mutation paints, preserve any preexisting
+    // update region, then invalidate precisely the rows whose pixels changed.
     unsafe {
+        let saved = CreateRectRgn(0, 0, 0, 0);
+        if !saved.is_null() {
+            GetUpdateRgn(list, saved, 0);
+        }
         let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+        let selected = SendMessageW(list, LB_GETCURSEL, 0, 0);
         SendMessageW(list, WM_SETREDRAW, 0, 0);
-        if common == 0 {
-            SendMessageW(list, LB_RESETCONTENT, 0, 0);
+        let mut count = s.rows.len();
+        for _ in 0..diff.removed {
+            SendMessageW(list, LB_DELETESTRING, 0, 0);
+            count -= 1;
         }
-        for index in (common..s.rows.len()).rev() {
-            if common > 0 {
-                SendMessageW(list, LB_DELETESTRING, index, 0);
-            }
+        let mut structural = switched
+            || resized
+            || top < isize::try_from(diff.removed).unwrap_or(0)
+            || count > rows.len();
+        for index in (rows.len()..count).rev() {
+            SendMessageW(list, LB_DELETESTRING, index, 0);
         }
-        for (index, (kind, text)) in rows.iter().enumerate().skip(common) {
-            SendMessageW(list, LB_ADDSTRING, 0, wide(text).as_ptr() as isize);
-            SendMessageW(list, LB_SETITEMDATA, index, *kind as isize);
-            let height = if *kind == sheet::NOTE {
-                crate::grid::note_height(list, &s.look, text)
-            } else {
-                row_height(&s.look, *kind)
-            };
-            SendMessageW(list, LB_SETITEMHEIGHT, index, height as isize);
-        }
-        let count = SendMessageW(list, LB_GETCOUNT, 0, 0);
-        let target = if follow { count - 1 } else { top };
-        SendMessageW(
+        count = count.min(rows.len());
+        structural |= put_changes(list, s, &rows, &diff.changed, count);
+        structural |= restore_view(
             list,
-            LB_SETTOPINDEX,
-            usize::try_from(target.max(0)).unwrap_or(0),
-            0,
+            (selected, top),
+            diff.removed,
+            rows.len(),
+            switched,
+            follow,
         );
         SendMessageW(list, WM_SETREDRAW, 1, 0);
-        InvalidateRect(list, ptr::null(), 1);
+        if !saved.is_null() {
+            ValidateRect(list, ptr::null());
+            InvalidateRgn(list, saved, 0);
+            DeleteObject(saved);
+        }
+        if structural {
+            let mut client = RECT::default();
+            GetClientRect(list, &raw mut client);
+            InvalidateRect(list, &raw const client, 0);
+            s.invalidated = s.invalidated.saturating_add(1);
+        } else {
+            for &index in &diff.changed {
+                invalidate_row(list, s, index);
+            }
+        }
     }
     s.rows = rows;
+    s.rows_panel = s.panel;
 }
+fn put_changes(
+    list: HWND,
+    s: &mut State,
+    rows: &crate::inspector_model::Rows,
+    changed: &[usize],
+    mut count: usize,
+) -> bool {
+    let mut resized = false;
+    s.damage_mask = 0;
+    for &index in changed {
+        if let Some((kind, text)) = rows.get(index) {
+            resized |= put_row(list, s, index, *kind, text, index < count);
+            count = count.max(index + 1);
+            s.edited = s.edited.saturating_add(1);
+            s.damage_mask |= 1_usize
+                .checked_shl(u32::try_from(index).unwrap_or(u32::MAX))
+                .unwrap_or(0);
+        }
+    }
+    resized
+}
+fn restore_view(
+    list: HWND,
+    (selected, top): (isize, isize),
+    removed: usize,
+    len: usize,
+    switched: bool,
+    follow: bool,
+) -> bool {
+    let removed = isize::try_from(removed).unwrap_or(0);
+    let selection = if switched || selected < removed {
+        -1
+    } else {
+        selected - removed
+    };
+    let target = if switched {
+        0
+    } else if follow {
+        isize::try_from(len).unwrap_or(0) - 1
+    } else {
+        (top - removed).max(0)
+    };
+    // SAFETY: Restore anchors after editing strings in the same live list.
+    unsafe {
+        if SendMessageW(list, LB_GETCURSEL, 0, 0) != selection {
+            SendMessageW(
+                list,
+                LB_SETCURSEL,
+                usize::try_from(selection).unwrap_or(usize::MAX),
+                0,
+            );
+        }
+        if SendMessageW(list, LB_GETTOPINDEX, 0, 0) != target {
+            SendMessageW(
+                list,
+                LB_SETTOPINDEX,
+                usize::try_from(target.max(0)).unwrap_or(0),
+                0,
+            );
+        }
+        SendMessageW(list, LB_GETTOPINDEX, 0, 0) != (top - removed).max(0)
+    }
+}
+/// Replace one native string at its own index; all other strings stay in place.
+fn put_row(list: HWND, s: &State, index: usize, kind: char, text: &str, existing: bool) -> bool {
+    let height = if kind == sheet::NOTE {
+        crate::grid::note_height(list, &s.look, text)
+    } else {
+        row_height(&s.look, kind)
+    };
+    let mut old = RECT::default();
+    // SAFETY: Index and strings belong to the live bounded row model.
+    unsafe {
+        if existing {
+            SendMessageW(list, LB_GETITEMRECT, index, (&raw mut old) as isize);
+            SendMessageW(list, LB_DELETESTRING, index, 0);
+        }
+        SendMessageW(list, LB_INSERTSTRING, index, wide(text).as_ptr() as isize);
+        SendMessageW(list, LB_SETITEMDATA, index, kind as isize);
+        SendMessageW(list, LB_SETITEMHEIGHT, index, height as isize);
+    }
+    existing && old.bottom - old.top != height
+}
+fn invalidate_row(list: HWND, s: &mut State, index: usize) {
+    let mut rect = RECT::default();
+    let mut client = RECT::default();
+    // SAFETY: Read the row's bounds and repaint without a background erase.
+    unsafe {
+        SendMessageW(list, LB_GETITEMRECT, index, (&raw mut rect) as isize);
+        GetClientRect(list, &raw mut client);
+        if rect.bottom > 0 && rect.top < client.bottom {
+            InvalidateRect(list, &raw const rect, 0);
+            s.invalidated = s.invalidated.saturating_add(1);
+        }
+    }
+}
+
 fn child(w: HWND, id: i32) -> HWND {
     // SAFETY: Child lookup on the live parent has no preconditions.
     unsafe { GetDlgItem(w, id) }

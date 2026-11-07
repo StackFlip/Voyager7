@@ -18,7 +18,7 @@ xml = r"""<?xml version="1.0" encoding="UTF-16"?>
 """
 (base / 'task.xml').write_text(xml, encoding='utf-16')
 names = ['notice', 'paste-confirmation', 'settings-maximized', 'themed-buttons', 'settings-color', 'settings-palette', 'settings-keybind', 'settings-error',
-         'inspector-nav', 'inspector-screen-keyboard', 'inspector-screen-active-page', 'inspector-screen', 'inspector-modes', 'inspector-surface', 'inspector-cell', 'inspector-keyboard', 'inspector-io',
+         'inspector-hover-terminal', 'inspector-hover-left', 'inspector-nav', 'inspector-screen-keyboard', 'inspector-screen-active-page', 'inspector-screen', 'inspector-modes', 'inspector-surface', 'inspector-cell', 'inspector-keyboard', 'inspector-io',
          'inspector-backend', 'inspector-keyboard-live', 'inspector-io-live',
          'inspector-backend-live']
 domains = [d for d in __import__('sys').argv[1:]] or ['win7', 'win10']

@@ -40,6 +40,7 @@ public class Native {
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Point p);
  public struct Point { public int X,Y; }
+ [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int n);
  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int z,uint f);
@@ -212,6 +213,39 @@ try {
  for($i=0;$i -lt $count;$i++){$t=New-Object Text.StringBuilder 4096;$null=[Native]::ReadText($content,0x0189,[IntPtr]$i,$t);$rows+=$t.ToString()}
  Assert (($rows -join "`n").Contains("Buttons`tNo buttons pressed")) 'W44 human button wording'
  Note ($rows -join "`n")
+ # Expose the terminal beside Inspector and move the actual desktop cursor.
+ $null=[Native]::ShowWindow($inspector,9)
+ $null=[Native]::SetWindowPos($h,[IntPtr]::Zero,10,30,490,520,0x14)
+ $null=[Native]::SetWindowPos($inspector,[IntPtr]::Zero,510,20,740,650,0x14)
+ [Native]::Focus($inspector);Start-Sleep -Seconds 2
+ function PointerAt($window,$x,$y) { $point=New-Object Native+Point;$point.X=$x;$point.Y=$y;$null=[Native]::ClientToScreen($window,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y);Start-Sleep -Milliseconds 700 }
+ function Counter($index) { return [Native]::SendMessage($inspector,0x8044,[IntPtr]$index,[IntPtr]::Zero).ToInt64() }
+ function RowText($index) { $t=New-Object Text.StringBuilder 4096;$null=[Native]::ReadText($content,0x0189,[IntPtr]$index,$t);return $t.ToString() }
+ $hoverGrid=($rows | ForEach-Object -Begin {$i=0} -Process {if($_.StartsWith("Hover grid`t")){$i};$i++})
+ $hoverPoint=($rows | ForEach-Object -Begin {$i=0} -Process {if($_.StartsWith("Hover point`t")){$i};$i++})
+ # Keep a non-hover row selected to prove refresh does not lose selection.
+ $null=[Native]::SendMessage($content,0x0186,[IntPtr]1,[IntPtr]::Zero)
+ PointerAt $h 3 3
+ Assert ((RowText $hoverPoint).Contains('3, 3 px')) 'W44 hover from terminal client mouse move'
+ $edits=Counter 0;$rects=Counter 1;$draws=Counter 3
+ PointerAt $h 4 4
+ $editDelta=(Counter 0)-$edits;$rectDelta=(Counter 1)-$rects;$drawDelta=(Counter 3)-$draws;$mask=Counter 2
+ Note "Hover refresh row edits=$editDelta invalidated rects=$rectDelta drawn rows=$drawDelta mask=$mask"
+ Assert ($editDelta -ge 1 -and $editDelta -le 2) 'W44 only hover values updated'
+ Assert ($rectDelta -ge 1 -and $rectDelta -le 2) 'W44 only hover rectangles invalidated'
+ Assert ($drawDelta -ge 1 -and $drawDelta -le 2) 'W44 only changed rows painted without full-panel refresh'
+ $allowed=([long][Math]::Pow(2,$hoverGrid)) -bor ([long][Math]::Pow(2,$hoverPoint))
+ Assert (($mask -band (-bnot $allowed)) -eq 0) 'W44 damage mask contains only hover rows'
+ Assert ([Native]::SendMessage($content,0x0188,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 1) 'W44 row selection survives value refresh'
+ Shot 'inspector-hover-terminal' $inspector 8
+ PointerAt $inspector 20 40
+ Assert ((RowText $hoverPoint).Contains('Not over terminal')) 'W44 terminal leave clears hover'
+ $edits=Counter 0;$rects=Counter 1;$draws=Counter 3
+ PointerAt $inspector 30 50
+ Assert ((Counter 0) -eq $edits -and (Counter 1) -eq $rects -and (Counter 3) -eq $draws) 'W44 Inspector mouse movement causes no Surface refresh or repaint'
+ Shot 'inspector-hover-left' $inspector 8
+ $null=[Native]::ShowWindow($inspector,3);Start-Sleep -Seconds 1
+ Panel 6 'inspector-surface'
  $text=New-Object Text.StringBuilder 4096;$null=[Native]::ReadText($content,0x0189,[IntPtr]1,$text)
  $client=New-Object Native+Rect;$null=[Native]::GetClientRect($h,[ref]$client)
  Assert ($text.ToString() -match ('Screen size\s+'+[string]$client.Right+'.+'+[string]$client.Bottom+' px')) 'Surface dimensions match terminal client' 
@@ -222,8 +256,24 @@ try {
  Keys $h @(@(88,0x2d),@(89,0x15))
  $null=[Native]::PostMessage($h,0x8003,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 2
  Panel 3 'inspector-keyboard'
+ $before=[Native]::SendMessage($content,0x018b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32();$edits=Counter 0
+ $null=[Native]::SendMessage($content,0x0186,[IntPtr]::Zero,[IntPtr]::Zero)
+ $top=[Native]::SendMessage($content,0x018e,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+ Keys $h @(@(90,0x2c),@(87,0x11));Start-Sleep -Seconds 1
+ $added=[Native]::SendMessage($content,0x018b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()-$before
+ Assert ($added -gt 0 -and ((Counter 0)-$edits) -eq $added) 'W44 Keyboard appends only new rows'
+ Assert ([Native]::SendMessage($content,0x0188,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 0) 'W44 Keyboard selection preserved'
+ Assert ([Native]::SendMessage($content,0x018e,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq $top) 'W44 Keyboard scroll preserved'
  Assert ([Native]::GetWindowTheme([Native]::GetDlgItem($inspector,102)) -ne [IntPtr]::Zero) 'Inspector checkbox theme'
  Panel 4 'inspector-io'
+ $before=[Native]::SendMessage($content,0x018b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32();$edits=Counter 0
+ $null=[Native]::SendMessage($content,0x0186,[IntPtr]::Zero,[IntPtr]::Zero)
+ $top=[Native]::SendMessage($content,0x018e,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+ $null=[Native]::PostMessage($h,0x8003,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 2
+ $added=[Native]::SendMessage($content,0x018b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()-$before
+ Assert ($added -gt 0 -and ((Counter 0)-$edits) -le ($added+1)) 'W44 Terminal I/O appends incremental rows'
+ Assert ([Native]::SendMessage($content,0x0188,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 0) 'W44 Terminal I/O selection preserved'
+ Assert ([Native]::SendMessage($content,0x018e,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq $top) 'W44 Terminal I/O scroll preserved'
  Panel 1 'inspector-backend'
  $null=$p.CloseMainWindow();$null=$p.WaitForExit(15000)
  if ($live) {
