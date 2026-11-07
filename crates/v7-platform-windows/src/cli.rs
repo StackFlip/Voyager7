@@ -6,25 +6,24 @@ use windows_sys::Win32::{
     System::{
         Console::{
             AttachConsole, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
-            SetStdHandle, WriteConsoleW,
+            WriteConsoleW,
         },
         Threading::{
             CreateProcessW, INFINITE, PROCESS_INFORMATION, STARTUPINFOW, WaitForSingleObject,
         },
     },
 };
-/// Preserve inherited files and pipes: `AttachConsole` replaces standard handles.
+/// Prefer inherited output (including mintty pipes); attach only without it.
 pub fn attach() {
-    // SAFETY: APIs have no pointer arguments; inherited handles remain process-owned.
+    // SAFETY: APIs inspect borrowed process handles without taking ownership.
     unsafe {
-        let output = GetStdHandle(STD_OUTPUT_HANDLE);
-        let error = GetStdHandle(STD_ERROR_HANDLE);
-        AttachConsole(u32::MAX);
-        for (kind, handle) in [(STD_OUTPUT_HANDLE, output), (STD_ERROR_HANDLE, error)] {
+        for kind in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let handle = GetStdHandle(kind);
             if !handle.is_null() && handle != INVALID_HANDLE_VALUE && GetFileType(handle) != 0 {
-                SetStdHandle(kind, handle);
+                return;
             }
         }
+        AttachConsole(u32::MAX);
     }
 }
 /// Write UTF-8 to pipes and UTF-16 to consoles.
