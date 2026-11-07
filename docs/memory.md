@@ -8,7 +8,7 @@ Win7 displays the ConPTY-unavailable message. MiB means 1,048,576 bytes.
 
 ```
 export PATH=/nix/store/2g8sjq53xas3fplx76hvm2nrk2sslbrz-zig-0.17.0/bin:$PATH
-flock /home/sal/dev/Voyager7/build/vm.lock env VOYAGER7_VM_LOCK_HELD=1 cargo xtask vm-memory
+cargo xtask vm-memory
 ```
 
 The suite runs both guests via schtasks /it, deploys sidecar fonts, collects idle
@@ -94,9 +94,9 @@ read-only CreateFileMapping/MapViewOfFile, Engine::from_shared hands its Arc to
 fontdb Source::Binary, and cosmic-text clones that Arc. The idle source-byte
 counter is 714,804 on both guests, exactly the variable Cascadia sidecar's size.
 Noto Emoji is not loaded in these idle runs (zero additional source bytes).
-The sidecar task currently ships Cascadia only; Noto resources in vendor/ghostty
-are not embedded by Voyager7. A discovered Noto fallback uses the same mapped
-path. These observations do not measure private allocations caused by shaping or
+Those historical runs shipped Cascadia only; the sidecar task now also ships
+Noto color and monochrome fonts. No font is embedded by Voyager7. A discovered
+Noto fallback uses the same mapped path. These observations do not measure private allocations caused by shaping or
 rasterizing an emoji; those appear in the text/cache deltas when exercised.
 
 D3D requests an R8 2048² texture and RGBA 256² texture (4.25 MiB of texel payload),
@@ -160,3 +160,74 @@ remains proportional to the visible grid, not a global maximum grid.
 Workspace lint and tests pass, including the approved text goldens without edits.
 Release executable: **3,261,440 bytes**, below 5,000,000. WARP validation results
 are recorded in the status document.
+
+## Noto sidecar census (2026-11-07)
+
+Release x64 WARP, 80×24, three seconds settled, interactive Sal, both Noto
+sidecars present. The final system-preference policy keeps explicit fonts first,
+uses Segoe UI Emoji on Win10, and uses Noto Color ahead of monochrome symbols on
+Win7. The isolated helper uses the same `GetProcessMemoryInfo` PrivateUsage and
+app diagnostics as `vm-memory`, with its own guest folder/task to avoid concurrent
+acceptance probes overwriting `w18` files. Reproduce after `cargo xtask sidecar`
+and the Windows release build:
+
+```
+export PATH=/nix/store/2g8sjq53xas3fplx76hvm2nrk2sslbrz-zig-0.17.0/bin:$PATH
+python3 scripts/emoji-memory.py
+```
+
+The helper takes the shared VM lock around direct guest-agent calls. Do not wrap
+`cargo xtask vm-*` in an outer flock. It leaves the display mode unchanged and
+measures only idle and emoji; the regular `vm-memory` retains its tall-grid gate.
+
+| Measurement | Win7 | Win10 |
+|---|---:|---:|
+| Idle private bytes | 28,372,992 (27.06 MiB) | 39,473,152 (37.64 MiB) |
+| Idle budget | 30 MiB: pass | 40 MiB: pass |
+| After emoji screen | 30,846,976 (29.42 MiB) | 40,480,768 (38.61 MiB) |
+| Increase after emoji | 2,473,984 (2.36 MiB) | 1,007,616 (0.96 MiB) |
+| Fresh-cache Noto CBDT raster at 16 px | 913 µs | 1,004 µs |
+| Subsequent cached raster | 2 µs | 0 µs (timer resolution) |
+
+The 30/40 MiB limits are **idle** budgets. These runs also remain below those
+allowances after the emoji-filled screen. Font sources are mapped, not copied
+to the Rust heap; read-only mappings must not be added to PrivateUsage.
+
+The latency probe constructs an independent Noto-only Engine, shapes the first
+visible emoji cluster (`🇵`, a regional indicator at the scrolled screen edge),
+and times only its fresh Swash bitmap raster and copy into caller scratch, then
+a cache hit. Both return nonempty 19×18 RGBA output from the 109-ppem CBDT strike.
+The nominal 16 px diagnostic size is separate from the candidate renderer's
+15.36 px shape size in its normal 9×19 cell. These are single observations,
+not percentiles; discovery, mapping, shaping and presentation latency are excluded.
+Win10 normally uses Segoe for the screen; the diagnostic deliberately measures
+the Noto fallback's first-raster cost on both guests.
+
+Artifacts: `build/emoji-memory/{win7,win10}-desktop.log`, matching
+`*-memory-{idle,emoji}.txt`, `*-stats.bin.emoji.txt`, and `*-stats.bin.bmp`.
+Both isolated reports end in RESULT PASS. The helper grants Sal access only to
+its own test directory. It freezes the input executable before acquiring the VM
+lock; `VOYAGER7_MEASURE_EXE` can select a previously built ordinary release
+artifact while another agent builds an experimental feature variant.
+
+Noto and its two OFL files add 12,664,707 bytes (12.08 MiB) unpacked, or
+11,139,006 bytes as a standalone level-9 ZIP. The complete fonts directory totals 13,384,000 bytes
+(12.76 MiB), or 11,438,016 ZIP bytes. These do not enter the executable.
+`cargo xtask size` reports **3,615,232 bytes**, below 5,000,000;
+`cargo xtask check-imports` passes the Win7 gate. Font pins, differences from
+Ghostty, and render candidates are in [emoji-sidecars.md](emoji-sidecars.md).
+
+Sequence coverage uses actual shaping, not a flag/font-name special case. The
+fresh HarfRust data, buffer and shape cost per attempted candidate is included;
+font mapping is excluded. For Lebanon/England, Win7 tried two faces and spent
+332/239 µs total; Win10 tried 41 faces and spent 10,206/11,076 µs total. Segoe UI
+Emoji was rejected in 187/184 µs; Noto accepted the clusters in 170/173 µs on
+Win10. This is font-resolution work per unique screen grapheme, not a per-frame
+cost. `build/emoji-memory/*-stats.bin.sequence.txt` records every attempted face.
+The diagnostic probes use temporary allocations, so the measured post-emoji
+heap slack includes their effect as well as the renderer's retained storage.
+
+The frozen ordinary release measured above is 3,616,256 bytes, SHA-256
+`5572c1f675faa7bbb762253f1428f2b976244965074f9ca45986e7f895c3c11d`.
+It is retained at `build/emoji-memory/voyager7.exe`. This avoids mixing a
+concurrently built experimental feature variant into the two-guest census.

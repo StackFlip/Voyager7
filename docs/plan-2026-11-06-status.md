@@ -353,6 +353,59 @@ goldens untouched. The combined executable measured 3,580,928 bytes, below
 and logs in `build/tui-*-vm.log`. The strict Win10 gate is intentionally red;
 this task is not complete.
 
+## Noto emoji sidecars and system preference (2026-11-07)
+
+`cargo xtask sidecar` now fetches SHA-256-pinned Noto Color Emoji 2.051 (CBDT)
+and Noto Emoji 3.002 (Google Fonts variable TrueType, shipped under the
+NotoEmoji-Regular.ttf filename), plus both OFL notices. The color bytes match
+Ghostty; its static monochrome 3.005 differs from our pinned 3.002 variable.
+The 1.98 MB file is the unmodified upstream variable build, not an accidentally
+expanded copy of Ghostty's 0.88 MB static face. Exact URLs, hashes, licensing,
+format checks and package sizes are in [emoji-sidecars.md](emoji-sidecars.md).
+
+The final owner policy follows explicit/configured families, then Windows'
+Segoe UI Emoji preference, remaining platform/installed faces, then Noto. Win7
+has no system color face, so Noto Color precedes monochrome platform symbols.
+Text retains the existing platform order with monochrome Noto last. With Noto
+Color present, HarfRust requires one non-missing glyph per complete emoji cluster.
+Split flags, England tag sequences and split ZWJ pieces fall through to Noto
+without font-name exceptions. Without sidecars, cmap-only behavior is unchanged. Noto's
+incomplete OS/2 range bits cannot exclude its supplementary glyphs. Missing
+sidecars retain the historical policy. `candidates` keeps its original signature;
+provenance rather than path spelling controls sidecar priority. Live arriving
+emoji reconfigure the font set and frame caches while retaining selection.
+
+Ordering tests, the real-font ligature/RGBA/alpha test, workspace lint/tests and
+all approved golden comparisons pass; no approved golden was changed.
+`vm-render` adds unapproved `build/vm-fonts/{win7,win10}/noto-candidate.bmp` files
+with ZWJ families, flags, skin tones, keycaps, selectors and Arabic context.
+These exercise Noto Color on Win7 and Segoe UI Emoji on Win10, subject to
+explicit primary glyphs and coverage fallback.
+
+The isolated interactive 80×24 WARP census passes idle budgets: **27.06 MiB
+Win7 / 37.64 MiB Win10**, against 30/40 MiB. Emoji-filled screens measure
+**29.42 / 38.61 MiB**. Noto fresh-cache rasterization at nominal 16 px measures
+**913 / 1,004 µs**, with **2 / 0 µs** cache hits. These are CPU raster costs, not
+first-frame/visibility latency. [memory.md](memory.md) records exact bytes,
+measurement limits, artifact paths and reproduction. Sidecars add 12.08 MiB
+unpacked (11,139,006 ZIP bytes); release exe **3,615,232 bytes**, under 5 MB;
+Win7 imports pass. No fonts were embedded, branch created or changes pushed.
+
+Lebanon and England both select Noto Color on Win10 after Segoe fails the
+one-glyph check. The measured total candidate-shaping cost is 0.332/0.239 ms
+on Win7 and 10.206/11.076 ms on Win10; mapping is excluded and the work runs at
+font resolution, not every frame. The frozen census executable is recorded by
+size and SHA-256 in memory.md to distinguish it from concurrent feature builds.
+
+
+Font resolution now reassembles Unicode graphemes across VT cells before choosing
+a family: the pinned VT represents flag pairs, skin tones and ZWJ families with
+multiple cell payloads. VT widths and selection positions are retained. The
+host screen regression and actual VM images prove the joined glyphs render.
+Text presentation additionally rejects color artwork after shaping, so VS15
+hearts remain monochrome. Final inspected PNGs are
+`build/emoji-candidates/win7.png` and `win10.png`; both include the England flag.
+
 ## ConPTY resize attribution and pinned sidecar experiment (2026-11-07)
 
 `4538b9d` adds an opt-in, hash-pinned Microsoft ConPTY experiment and strict

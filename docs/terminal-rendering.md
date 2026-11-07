@@ -214,3 +214,30 @@ COSMIC_TEXT_TEST_MONO_FAMILY='Installed Monospace Family' \
 
 Those commands validate the COSMIC implementations. They are references for
 Voyager7 tests, not a replacement for testing its eventual DirectWrite renderer.
+
+## Shipping emoji policy (2026-11-07)
+
+Voyager7 ships Noto Color Emoji (CBDT) and Noto Emoji (TrueType outlines) in
+`fonts/`, alongside Cascadia Mono and their OFL licenses. Explicit families stay
+first. Emoji presentation then follows the Windows system color preference,
+Segoe UI Emoji, followed by platform/installed fonts and finally Noto Color.
+On Win7, where no system color emoji face exists, Noto Color precedes monochrome
+platform symbol fonts. VS15/default-text keep the existing platform and installed
+order, with monochrome Noto last. Missing newer emoji fall through. With the
+Noto color sidecar present, emoji
+coverage also requires one non-missing shaped glyph for the whole cluster, using
+the pinned HarfRust shaper without font fallback. Segoe split flags/tag sequences
+and split ZWJ pieces therefore fall through to Noto without font-name rules.
+Without sidecars the historical fallback behavior is unchanged. This mirrors the
+ordering principle in cosmic-text `2c9d3bad`, read as prior art only.
+
+Resolution reassembles complete graphemes across VT cell payloads while preserving
+terminal cell allocation. Text fallback checks the shaped glyph artwork so VS15
+remains monochrome.
+Sidecar OS/2 Unicode range bits are advisory: Noto's are incomplete, so its cmap
+is checked directly before accepting a face. New live emoji trigger resolution
+and frame-cache replacement while retaining selection; ordinary ASCII digits do
+not. Color artwork retains its RGB and text masks retain foreground tint.
+No approved fixture or golden is replaced. [The manifest](emoji-sidecars.md)
+records upstream pins, hashes, Ghostty provenance, actual Swash support and
+candidate reproduction commands.

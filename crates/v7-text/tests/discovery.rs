@@ -228,8 +228,15 @@ fn real_noto_sidecars_shape_sequences_and_rasterize_color() {
     let mut run = GlyphRun::new(64);
     let mut bitmap = v7_text::Bitmap::new(256 * 256 * 4);
     let mut colored = false;
-    for cluster in ["👨‍👩‍👧‍👦", "🇱🇧", "👍🏽", "1️⃣", "♥️", "😀"]
-    {
+    for cluster in [
+        "👨‍👩‍👧‍👦",
+        "🇱🇧",
+        "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+        "👍🏽",
+        "1️⃣",
+        "♥️",
+        "😀",
+    ] {
         engine.shape(
             cluster,
             &Attrs::new().family(v7_text::Family::Name("Noto Color Emoji")),

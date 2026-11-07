@@ -85,7 +85,7 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 | cosmic-text everywhere, about 1.4 MB | One Text Engine with one set of metrics on all platforms, Arabic handled well, our emoji fixes carried over, and color glyphs rasterized by swash where Windows 7's DirectWrite cannot. |
 | D3D11 on Windows, wgpu elsewhere | wgpu has no D3D11 backend and D3D12 and Vulkan do not fit Windows 7 hardware. D3D11 with WARP covers old Intel GPUs, VMs and Remote Desktop. |
 | Patches stay local | Windows 7 patches to Ghostty and Zig, and any C API additions we need, are carried in `patches/` and not upstreamed. |
-| Fonts ship as sidecar files | No font is embedded in the exe. A `fonts` folder beside it is loaded if present. The release ships Cascadia Mono there as the default family (the same face on Windows 7 and 10, monospace Arabic designed by Mohamad Dakak since release 2106.17, SIL OFL) and may ship a color emoji font, so Windows 7 gets both without the binary carrying them. Without the folder, Voyager7 falls back to Consolas and installed fonts. |
+| Fonts ship as sidecar files | No font is embedded in the exe. A `fonts` folder beside it is loaded if present. The release ships Cascadia Mono there as the default family (the same face on Windows 7 and 10, monospace Arabic designed by Mohamad Dakak since release 2106.17, SIL OFL) plus Noto Color Emoji and Noto Emoji under SIL OFL, providing color emoji on Windows 7 and a final fallback for newer emoji without embedding fonts. Without the folder, Voyager7 falls back to Consolas and installed fonts. |
 
 ## Roadmap
 
@@ -111,7 +111,7 @@ Each step is test-first per [docs/testing.md](docs/testing.md).
    borders, Powerline, emoji presentation and fallback, sizes and scales. Discovery walks the
    font folders, the registry Fonts key and the `fonts` sidecar folder; fallback order is
    configured family (default Cascadia Mono from the sidecar, then Consolas), user
-   fallback list, platform per-script list, any installed font, other sidecar fonts last.
+   fallback list, platform per-script list, any installed font, other sidecar fonts last. Explicit families and system emoji preference win; Noto sidecars are last resorts. Windows 7 uses Noto Color before monochrome symbols when no system color emoji font exists.
 
 4. **Renderer.** Win32 window, D3D11 backend with the feature-level chain and WARP, the frame
    builder, fed from a `.vt` file. One instanced draw per pass. WARP offscreen goldens on the
@@ -189,11 +189,13 @@ them.
 - [Ghostty on Windows discussion](https://github.com/ghostty-org/ghostty/discussions/2563)
 - [Paneflow's libghostty-vt integration on Windows](https://paneflow.dev/blog/libghostty-windows)
 
-Fetch the pinned, SHA-256-verified Cascadia Mono sidecar with `cargo xtask sidecar`
+Fetch the pinned, SHA-256-verified Cascadia Mono and Noto emoji sidecars with `cargo xtask sidecar`
 (requires `curl` and Python 3). Copy `build/sidecar/fonts/` beside `voyager7.exe` as
-`fonts/`, including `LICENSE`. The default family is Cascadia Mono, then Consolas,
+`fonts/`, including `LICENSE`, `NotoEmoji-OFL.txt` and `NotoEmoji-Mono-OFL.txt`. The default family is Cascadia Mono, then Consolas,
 then the fallback chain; `--font PATH` explicitly selects a different primary.
-The full font and downloaded archive stay in ignored `build/` storage.
+Fonts and downloaded archives stay in ignored `build/` storage.
+See [the font manifest](docs/emoji-sidecars.md) for upstream pins, hashes, formats
+and the monochrome version difference from Ghostty.
 
 Configuration loads `%APPDATA%\Voyager7\config`, then `config.ghostty`.
 Use `--config PATH` to select another file and `--key=value` for Ghostty-style
