@@ -455,6 +455,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "voyager7-console"
+version = "0.0.0"
+dependencies = [
+ "v7-platform-windows",
+ "windows-sys",
+]
+
+[[package]]
 name = "windows-link"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

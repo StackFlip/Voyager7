@@ -1,0 +1,18 @@
+[package]
+name = "voyager7-console"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "voyager7-console"
+test = false
+bench = false
+
+[dependencies]
+v7-platform-windows = { path = "../v7-platform-windows" }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Environment", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
+
+[lints]
+workspace = true
