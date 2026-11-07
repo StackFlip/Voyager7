@@ -104,7 +104,12 @@ impl Options {
         result
     }
 }
-pub fn execute(options: &Options, uninstall: bool) -> Result<(), u32> {
+/// `progress` receives install completion percentages; uninstall reports none.
+pub fn execute(
+    options: &Options,
+    uninstall: bool,
+    progress: &mut dyn FnMut(u32),
+) -> Result<(), u32> {
     let path = &options.directory;
     validate(path)?;
     if !uninstall
@@ -134,10 +139,14 @@ pub fn execute(options: &Options, uninstall: bool) -> Result<(), u32> {
     let data = decode(compressed)?;
     // Validate every record before changing the destination.
     records(&data, |_, _, _| Ok(()))?;
+    progress(10);
     util::mkdir(path)?;
     util::mkdir(&format!("{path}\\fonts"))?;
     let mut installed_bytes = stub.len();
+    let mut visited = 0;
     records(&data, |name, category, content| {
+        visited += content.len();
+        progress(10 + u32::try_from(visited * 80 / data.len().max(1)).unwrap_or(80));
         if category == 0
             || options
                 .choices
@@ -167,7 +176,10 @@ pub fn execute(options: &Options, uninstall: bool) -> Result<(), u32> {
         path,
         options.choices.get(3).copied().unwrap_or(false),
     )?;
-    register(options, installed_bytes)
+    progress(95);
+    register(options, installed_bytes)?;
+    progress(100);
+    Ok(())
 }
 fn unlocked(directory: &str) -> Result<(), u32> {
     let target = format!("{directory}\\voyager7.exe");
@@ -374,11 +386,11 @@ fn spawn_cleanup(command: &str) -> Result<(), u32> {
 }
 
 #[cfg(feature = "decode")]
-fn decode(bytes: &[u8]) -> Result<Vec<u8>, u32> {
+pub fn decode(bytes: &[u8]) -> Result<Vec<u8>, u32> {
     miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(bytes, MAX_PAYLOAD).map_err(|_| 13)
 }
 #[cfg(not(feature = "decode"))]
-fn decode(bytes: &[u8]) -> Result<Vec<u8>, u32> {
+pub fn decode(bytes: &[u8]) -> Result<Vec<u8>, u32> {
     // Measurement build: retain the install path without linking inflate.
     if bytes.len() > 32 * 1024 * 1024 {
         return Err(13);

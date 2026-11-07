@@ -86,7 +86,15 @@ read-only process-private RegLoadAppKey hive). An uninspectable profile refuses
 the operation rather than risking a duplicate. A global setup handle prevents
 concurrent setup mutations (1618). Per-user settings/config locations are unchanged.
 The native dialog uses common-controls v6, an asInvoker manifest and system-DPI
-scaling. Its state is guarded against reentrant Win32 callbacks. Font groups,
+scaling. Its state is guarded against reentrant Win32 callbacks. Layout is in
+dialog units from the system message font (NONCLIENTMETRICS), on a fixed-size,
+centered window without minimize/maximize boxes: a task-dialog style header,
+then Install location (scope radios, folder), Components (with installed sizes)
+and Integration sections, and a gray command area showing the space required.
+The action button carries the UAC shield when it will elevate. Installing
+replaces the options with a per-file progress bar and status line; the done
+view offers Launch Voyager7 and Finish. Uninstall shows its location read-only.
+Component sizes come from inflating the payload once when the dialog opens. Font groups,
 Start menu shortcut and user PATH default on. Choices and installation directory
 are retained in the selected scope's Uninstall registration on upgrade.
 No terminal is silently killed: locked executables fail silently with a nonzero

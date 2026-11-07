@@ -58,7 +58,9 @@ fn run() -> u32 {
         .ends_with("\\uninstall.exe");
     let options = install::Options::load(&args);
     if args.iter().any(|a| a == "/S") {
-        return install::execute(&options, uninstall).err().unwrap_or(0);
+        return install::execute(&options, uninstall, &mut |_| {})
+            .err()
+            .unwrap_or(0);
     }
     ui::show(options, uninstall)
 }

@@ -139,8 +139,9 @@ lint/tests before committing and carries the required co-author trailer.
 ## Open limits
 
 - Standalone-full and signing remain pending (ADR 0011). All-users scope is implemented below.
-- Setup is synchronous on the dialog thread, with start/finish progress rather
-  than byte-level progress. Disk-full/registry failures have no transactional rollback.
+- Setup is synchronous on the dialog thread, with per-file progress rather than
+  byte-level progress; an elevated all-users worker reports no progress to the
+  dialog. Disk-full/registry failures have no transactional rollback.
 - Moving to another directory does not migrate/remove the previous directory.
 - DPI handling is system-DPI aware; per-monitor transitions and high-DPI VM
   acceptance were not exercised. Settings removal covers the two known config files.
