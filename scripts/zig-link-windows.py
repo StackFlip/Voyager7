@@ -22,7 +22,7 @@ if result.returncode == 0 and "-o" in args:
             # Zig's cc flag parser does not forward map switches. Replay its exact
             # link with the bundled LLD while Rust's temporary inputs still exist.
             mapped = subprocess.run(["zig", "lld-link", *shlex.split(line)[1:],
-                                     "-lldmap:" + output + ".map"], capture_output=True)
+                                     "-timestamp:0", "-lldmap:" + output + ".map"], capture_output=True)
             if mapped.returncode:
                 sys.stderr.buffer.write(mapped.stderr)
                 sys.exit(mapped.returncode)

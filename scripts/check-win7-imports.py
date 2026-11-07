@@ -58,6 +58,8 @@ for path in args.paths:
             print(f"{path}: {dll}: Universal CRT is forbidden"); bad += 1
         elif dll == "msvcrt.dll" and not args.allow_msvcrt:
             print(f"{path}: {dll}: CRT requires --allow-msvcrt"); bad += 1
+        elif dll in {"combase.dll", "bcryptprimitives.dll"}:
+            print(f"{path}: {dll}: DLL not available on Win7"); bad += 1
         elif dll.startswith("api-ms-win-"):
             print(f"{path}: {dll}: API set not available on Win7"); bad += 1
         for s in sorted(syms & DENY.get(dll, set())):

@@ -1,0 +1,262 @@
+use crate::{
+    registry,
+    util::{self, wide},
+};
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use voyager7_setup::{payload, records};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE},
+    Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, OPEN_EXISTING, RemoveDirectoryW},
+};
+#[cfg(feature = "decode")]
+const MAX_PAYLOAD: usize = 32 * 1024 * 1024;
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub directory: String,
+    pub choices: [bool; 5],
+    pub settings: bool,
+}
+impl Options {
+    pub fn load(args: &[String]) -> Self {
+        let previous = registry::read(registry::KEY, "InstallLocation");
+        let saved = registry::read(registry::KEY, "Choices");
+        let mut result = Self {
+            directory: if previous.is_empty() {
+                format!("{}\\Programs\\Voyager7", util::env("LOCALAPPDATA"))
+            } else {
+                previous
+            },
+            choices: [true; 5],
+            settings: args.iter().any(|a| a == "/settings"),
+        };
+        for (index, flag) in [
+            "/nofonts",
+            "/noemoji",
+            "/noshortcut",
+            "/nopath",
+            "/noconpty",
+        ]
+        .iter()
+        .enumerate()
+        {
+            if let Some(choice) = result.choices.get_mut(index) {
+                *choice = saved.as_bytes().get(index).is_none_or(|b| *b != b'0')
+                    && !args.iter().any(|a| a == flag);
+            }
+        }
+        for arg in args {
+            if let Some(path) = arg.strip_prefix("/D=") {
+                result.directory = path.to_string();
+            }
+        }
+        if let Some(choice) = result.choices.get_mut(4) {
+            *choice &= util::modern_console();
+        }
+        result
+    }
+}
+pub fn execute(options: &Options, uninstall: bool) -> Result<(), u32> {
+    // Avoid drive roots, relative destinations and command-shell metacharacters.
+    let path = &options.directory;
+    if path.len() < 5
+        || path.len() > 220
+        || path.as_bytes().get(1..3) != Some(b":\\")
+        || path.contains(['\0', '"', '%', '&', '|', '<', '>', '^', '\n', '\r'])
+    {
+        return Err(87);
+    }
+    unlocked(path)?;
+    if uninstall {
+        return remove(options);
+    }
+    let own = util::own_path();
+    let bytes = v7_platform_windows::read_file(&own)?;
+    let (stub, compressed) = payload(&bytes)?;
+    let data = decode(compressed)?;
+    // Validate every record before changing the destination.
+    records(&data, |_, _, _| Ok(()))?;
+    util::mkdir(path)?;
+    util::mkdir(&format!("{path}\\fonts"))?;
+    let mut installed_bytes = stub.len();
+    records(&data, |name, category, content| {
+        if category == 0
+            || options
+                .choices
+                .get(if category == 3 {
+                    4
+                } else {
+                    usize::from(category - 1)
+                })
+                .copied()
+                .unwrap_or(false)
+        {
+            v7_platform_windows::write_file(&format!("{path}\\{name}"), content)?;
+            installed_bytes += content.len();
+        } else {
+            util::delete(&format!("{path}\\{name}"));
+        }
+        Ok(())
+    })?;
+    v7_platform_windows::write_file(&format!("{path}\\uninstall.exe"), stub)?;
+    shortcut(path, options.choices.get(2).copied().unwrap_or(false))?;
+    registry::path(path, options.choices.get(3).copied().unwrap_or(false))?;
+    register(options, installed_bytes)
+}
+fn unlocked(directory: &str) -> Result<(), u32> {
+    let target = format!("{directory}\\voyager7.exe");
+    // SAFETY: Open only the installed executable, with no write sharing.
+    let handle = unsafe {
+        CreateFileW(
+            wide(&target).as_ptr(),
+            GENERIC_WRITE,
+            0,
+            core::ptr::null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            core::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        // SAFETY: Capture the immediately preceding failure.
+        let code = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+        return if code == 2 || code == 3 {
+            Ok(())
+        } else {
+            Err(code)
+        };
+    }
+    unsafe {
+        CloseHandle(handle);
+    }
+    Ok(())
+}
+fn register(options: &Options, bytes: usize) -> Result<(), u32> {
+    let path = &options.directory;
+    let command = format!("\"{path}\\uninstall.exe\"");
+    for (name, value) in [
+        ("DisplayName", "Voyager7"),
+        ("DisplayVersion", env!("CARGO_PKG_VERSION")),
+        ("Publisher", "Voyager7 contributors"),
+        ("InstallLocation", path),
+        ("DisplayIcon", &format!("{path}\\voyager7.exe")),
+        ("UninstallString", &command),
+        ("QuietUninstallString", &format!("{command} /S")),
+    ] {
+        registry::write(registry::KEY, name, value)?;
+    }
+    let choices: String = options
+        .choices
+        .iter()
+        .map(|b| if *b { '1' } else { '0' })
+        .collect();
+    registry::write(registry::KEY, "Choices", &choices)?;
+    registry::number(
+        "EstimatedSize",
+        u32::try_from(bytes.div_ceil(1024)).map_err(|_| 13_u32)?,
+    )?;
+    registry::number("NoModify", 1)?;
+    registry::number("NoRepair", 1)
+}
+fn shortcut(directory: &str, enabled: bool) -> Result<(), u32> {
+    let folder = format!(
+        "{}\\Microsoft\\Windows\\Start Menu\\Programs",
+        util::env("APPDATA")
+    );
+    let path = format!("{folder}\\Voyager7.lnk");
+    if !enabled {
+        util::delete(&path);
+        return Ok(());
+    }
+    util::mkdir(&folder)?;
+    crate::shortcut::save(&format!("{directory}\\voyager7.exe"), &path)
+}
+fn remove(options: &Options) -> Result<(), u32> {
+    let path = &options.directory;
+    registry::path(path, false)?;
+    shortcut(path, false)?;
+    for name in [
+        "voyager7.exe",
+        "voyager7.com",
+        "conpty.dll",
+        "OpenConsole.exe",
+        "Microsoft-ConPTY-MIT.txt",
+        "LICENSE",
+        "NOTICE",
+        "fonts\\CascadiaMono.ttf",
+        "fonts\\NotoColorEmoji.ttf",
+        "fonts\\NotoEmoji-Regular.ttf",
+        "fonts\\LICENSE",
+        "fonts\\NotoEmoji-OFL.txt",
+        "fonts\\NotoEmoji-Mono-OFL.txt",
+    ] {
+        util::delete(&format!("{path}\\{name}"));
+    }
+    unsafe {
+        RemoveDirectoryW(wide(&format!("{path}\\fonts")).as_ptr());
+    }
+    if options.settings {
+        for name in ["config", "config.ghostty"] {
+            util::delete(&format!("{}\\Voyager7\\{name}", util::env("APPDATA")));
+        }
+        unsafe {
+            RemoveDirectoryW(wide(&format!("{}\\Voyager7", util::env("APPDATA"))).as_ptr());
+        }
+    }
+    registry::remove();
+    // The shell waits for this image to exit before deleting it. Delayed work
+    // is bounded and touches only the uninstaller and its now-empty directory.
+    let command = format!(
+        "cmd.exe /d /c ping -n 3 127.0.0.1 >nul & del /q \"{path}\\uninstall.exe\" & rd \"{path}\""
+    );
+    spawn_cleanup(&command)
+}
+fn spawn_cleanup(command: &str) -> Result<(), u32> {
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NO_WINDOW, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW,
+    };
+    let mut line = wide(command);
+    // SAFETY: C output structs permit zero initialization.
+    let mut startup: STARTUPINFOW = unsafe { core::mem::zeroed() };
+    startup.cb = u32::try_from(core::mem::size_of::<STARTUPINFOW>()).map_err(|_| 87_u32)?;
+    let mut process: PROCESS_INFORMATION = unsafe { core::mem::zeroed() };
+    // SAFETY: Mutable command line is terminated; all other pointers are valid.
+    if unsafe {
+        CreateProcessW(
+            core::ptr::null(),
+            line.as_mut_ptr(),
+            core::ptr::null(),
+            core::ptr::null(),
+            0,
+            CREATE_NO_WINDOW,
+            core::ptr::null(),
+            core::ptr::null(),
+            &raw const startup,
+            &raw mut process,
+        )
+    } == 0
+    {
+        return Err(1);
+    }
+    unsafe {
+        CloseHandle(process.hProcess);
+        CloseHandle(process.hThread);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "decode")]
+fn decode(bytes: &[u8]) -> Result<Vec<u8>, u32> {
+    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(bytes, MAX_PAYLOAD).map_err(|_| 13)
+}
+#[cfg(not(feature = "decode"))]
+fn decode(bytes: &[u8]) -> Result<Vec<u8>, u32> {
+    // Measurement build: retain the install path without linking inflate.
+    if bytes.len() > 32 * 1024 * 1024 {
+        return Err(13);
+    }
+    Ok(Vec::from(bytes))
+}
