@@ -103,8 +103,8 @@ neighbours supply one edge grapheme each for shaping only. Context glyphs are
 removed and lam/alef across a wrap cannot ligate. Maps include erased cells and
 remain inverse permutations for cursor, backgrounds and eventual hit testing.
 
-Voyager7 accepts `bidi = implicit | off`, `bidi-base = auto | ltr | rtl` through
-`--config PATH`, with corresponding `--bidi`/`--bidi-base` overrides;
+Voyager7 accepts `v7-bidi = implicit | off`, `v7-bidi-base = auto | ltr | rtl` through
+`--config PATH`, with corresponding `--v7-bidi`/`--v7-bidi-base` overrides;
 `--no-bidi` still disables reordering. Defaults are implicit and auto. Explicit
 mode still shapes Arabic. Mixed Arabic/Latin prose stays LTR in auto mode; ASCII
 borders are not detected, and paragraph heads above the viewport are unavailable.

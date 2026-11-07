@@ -357,7 +357,7 @@ The owner approved an optional sidecar, recommended in the installer. The loader
 now tries both executable-directory siblings on build 17763+, with full-path
 LoadLibraryExW, prefixed exports and module ownership through console teardown.
 Every sidecar startup failure falls back to kernel32. Diagnostics identify the
-provider and the fallback error. `conpty=auto|bundled|system` defaults auto;
+provider and the fallback error. `v7-conpty=auto|bundled|system` defaults auto;
 bundled also permits fallback. The production flags remain zero.
 
 `cargo xtask sidecar` produces verified x64 binaries and MIT notice in

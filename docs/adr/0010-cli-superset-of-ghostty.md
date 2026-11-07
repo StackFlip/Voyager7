@@ -36,7 +36,7 @@ and the MIT notice next to the data.
 | `+ssh-cache` | Pending |
 | `+edit-config` | Implemented; create APPDATA/Voyager7/config, EDITOR or Notepad |
 | `+show-config` | Implemented; default, changes-only, docs, no-pager |
-| `+explain-config` | Implemented; positional, option, keybind, no-pager; own bidi docs |
+| `+explain-config` | Implemented; positional, option, keybind, no-pager; own v7-bidi docs |
 | `+validate-config` | Implemented; config-file or default paths, includes, local value checks |
 | `+show-face` | Implemented; cp/string, style, presentation, real discovery candidates and cmap |
 | `+crash-report` | Pending |

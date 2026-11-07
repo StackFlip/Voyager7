@@ -10,9 +10,9 @@ Every action also passes both `--help` and `-h` (version prints its identity).
 | --- | --- | --- |
 | `+version` | Implemented | `Voyager7 0.0.0`, exit 0 |
 | `+help` | Implemented | `Usage: voyager7 +help [options]`, all 19 names, exit 0 |
-| `+show-config` | Implemented | `bidi = implicit`, documented defaults and changes-only=false, exit 0 |
-| `+validate-config` | Implemented | valid file exit 0; `config error: bidi: invalid value: invalid`, exit 1 |
-| `+explain-config` | Implemented | font-size and copy_to_clipboard vendor docs; own bidi and bidi-base docs, exit 0 |
+| `+show-config` | Implemented | `v7-bidi = implicit`, documented defaults and changes-only=false, exit 0 |
+| `+validate-config` | Implemented | valid file exit 0; `config error: v7-bidi: invalid value: invalid`, exit 1 |
+| `+explain-config` | Implemented | font-size and copy_to_clipboard vendor docs; own v7-bidi, v7-bidi-base and v7-conpty docs, exit 0 |
 | `+edit-config` | Implemented | EDITOR stub exits 0; APPDATA/Voyager7/config creation checked |
 | `+list-fonts` | Implemented | Consolas family with Regular, Bold, Italic filters, exit 0; legacy report succeeds |
 | `+show-face` | Implemented | decimal 65 and hex 0x41: `U+41 « A » found in face “Consolas Regular”.`; bold string resolves Consolas Bold |
@@ -66,3 +66,8 @@ below the 5 MB budget. This includes the concurrent backend/font work; the
 isolated CLI measurement above separates its cost. Logs are
 build/cli-shared-final-{lint,tests,size,vm}.log. The intermediate missing
 refresh_emoji integration was resolved by the other agent's font commit.
+
+The namespace migration was rechecked on both guests: all three `v7-` keys
+appear with their defaults and extension documentation in `+show-config --docs`;
+CLI overrides and `+explain-config` succeed. Unprefixed `bidi`, `bidi-base` and
+`conpty` fail validation as unknown keys and no longer have extension docs.

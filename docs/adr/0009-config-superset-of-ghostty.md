@@ -24,18 +24,28 @@ insertion order, with duplicate/cycle detection. Tilde-prefixed include paths
 use `%USERPROFILE%` on Windows. `?` suppresses missing-file
 diagnostics. Empty values reset implemented scalar settings; repeatable entries
 are preserved in order. Comments occupy whole lines, so `#RRGGBB` is a value.
-CLI `--key=value` uses the same keys. Legacy bidi CLI forms remain supported.
+CLI `--key=value` uses the same keys. The documented space-separated bidi CLI
+forms are `--v7-bidi VALUE` and `--v7-bidi-base VALUE`. The developer override `--no-bidi` remains unchanged.
 
 Diagnostics go to the existing stderr/debug output. `voyager7 +show-config PATH`
 writes the loaded entries and diagnostics into a reviewable UTF-8 file and exits.
 This alpha report is an input replay, not a full dump of effective defaults.
 Startup limits are 128 includes, 1 MiB per file and 4096 entries/diagnostics.
 
-Voyager7 extensions are documented here rather than masquerading as Ghostty
-settings: `bidi = implicit|off` (default implicit) and
-`bidi-base = auto|ltr|rtl` (default auto), per ADR 0007. Future extensions must
-have descriptive kebab-case names and document their defaults and interaction
-with Ghostty equivalents.
+Every Voyager7-only configuration key must start with `v7-`, reserving Ghostty's
+key namespace for Ghostty semantics. The generated Ghostty inventory must not
+contain any `v7-` keys; tests enforce both rules against the implemented inventory.
+CLI config forms use the same names. No unprefixed legacy aliases are accepted:
+`bidi`, `bidi-base` and `conpty` are unknown keys under the normal warning policy.
+
+Voyager7 extensions are `v7-bidi = implicit|off` (default implicit),
+`v7-bidi-base = auto|ltr|rtl` (default auto), per ADR 0007, and
+`v7-conpty = auto|bundled|system` (default auto), per ADR 0012. Future extensions
+must use descriptive kebab-case names after `v7-` and document their defaults
+and interaction with Ghostty equivalents. If Ghostty later adds an equivalent
+key, accept Ghostty's key with Ghostty's semantics and keep ours as an alias.
+A Ghostty key with different semantics must retain those semantics independently
+of the Voyager7 extension.
 
 ## Selection and clipboard policy
 

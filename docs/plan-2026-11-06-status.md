@@ -486,7 +486,7 @@ ADR 0012 records the owner-approved optional Microsoft 1.25.260930003 sidecar,
 recommended by the installer. `cargo xtask sidecar` writes pinned SHA-verified
 x64 binaries and MIT notice under `build/sidecar/conpty/`. Runtime discovery is
 restricted to executable siblings on build 17763+, with full-path DLL loading,
-zero flags and kernel32 fallback on every startup error. `conpty=auto` is the
+zero flags and kernel32 fallback on every startup error. `v7-conpty=auto` is the
 default; `bundled` also permits fallback; `system` bypasses the sidecar. Diagnostic
 messages identify the provider and fallback reason. Standalone-min remains one exe.
 
@@ -520,3 +520,27 @@ exceeding the unchanged **35 ms** gate. That sidecar timing acceptance remains
 open. Extra Win7 retries encountered the packaging test's foreground system-error
 dialog; the light-poll Win7 retry passed. No threshold was relaxed and no approved
 golden was changed.
+
+## Voyager7 configuration namespace (2026-11-07)
+
+The owner's namespace decision is implemented: `v7-bidi`, `v7-bidi-base` and
+`v7-conpty` are the only Voyager7-only keys. All interaction keys belong to the
+generated pinned Ghostty inventory. Defaults remain implicit, auto and auto.
+Startup, validation, explanations, effective config output and `--docs` use the
+new names, with no legacy aliases. Documented bidi CLI forms were renamed;
+`--no-bidi` remains a developer override, and diagnostic/replay flags are unchanged.
+ADR 0009 records how future equivalent Ghostty keys retain Ghostty semantics.
+
+The shared extension inventory is used by startup and CLI classification.
+`implemented_inventory_reserves_voyager7_namespace` tests both it and the
+interaction inventory against generated Ghostty keys, requiring `v7-` exactly
+for non-Ghostty keys and rejecting upstream collisions. Tests also check reset,
+precedence and unknown-key behavior for the old names. A repository search
+excluding vendor and build found old config names only in intentional rejection
+tests and documentation explaining the migration. Approved goldens are unchanged.
+
+Validation passed: `cargo xtask lint`, `cargo test --workspace`,
+`cargo xtask size` (3,617,280 bytes), and `cargo xtask check-imports`.
+`cargo xtask vm-cli` and `cargo xtask vm-smoke` passed on both Win7 and Win10,
+including 46 replay fixtures per guest. These were the only VM tasks run for
+this migration; no interactive desktop suite was run.

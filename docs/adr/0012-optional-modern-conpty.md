@@ -24,10 +24,11 @@ See `docs/tui-parity-2026-11-07.md` for the exact loss intervals and qualificati
 This evidence supports shipping the sidecar; it does not certify actual Claude
 Code or Codex sessions.
 
-The Voyager7 extension `conpty = auto|bundled|system` defaults to `auto`, following
-ADR 0009's warning/reset/include/CLI rules. `auto` and `bundled` try the optional
-sidecar and permit system fallback. `system` always uses kernel32. Empty resets
-to auto. `+explain-config conpty` documents this policy.
+The Voyager7 extension `v7-conpty = auto|bundled|system` defaults to `auto`, following
+ADR 0009's `v7-` namespace and warning/reset/include/CLI rules.
+Use `--v7-conpty=system` on the CLI; unprefixed `conpty` is unknown.
+`auto` and `bundled` try the optional sidecar and permit system fallback.
+`system` always uses kernel32. Empty resets to auto. `+explain-config v7-conpty` documents this policy.
 
 On Windows build 17763 or later, discover both siblings using the executable's
 absolute filename. Load the DLL with full-path LoadLibraryExW and dependency

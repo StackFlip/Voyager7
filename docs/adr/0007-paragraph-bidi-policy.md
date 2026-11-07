@@ -29,7 +29,7 @@ Approved by the owner on 2026-11-06.
   wrap flags). Its base direction is right-to-left only when it contains a strong
   right-to-left letter and no strong left-to-right letter; box-drawing and block
   characters (U+2500..U+259F) count as strong left-to-right so tables keep their
-  columns. Everything else is left-to-right. The setting `bidi-base` (`auto`,
+  columns. Everything else is left-to-right. The setting `v7-bidi-base` (`auto`,
   `ltr`, `rtl`) overrides the rule.
 - The alternate screen is always left-to-right per row: full-screen programs own
   their cell coordinates. Rows marked as a shell prompt by OSC 133 are
@@ -59,8 +59,8 @@ Approved by the owner on 2026-11-06.
 
 ## Implementation notes
 
-The configuration file is selected with `--config PATH`; its keys are `bidi =
-implicit | off` and `bidi-base = auto | ltr | rtl`. CLI `--bidi`, `--bidi-base`
+The configuration file is selected with `--config PATH`; its keys are `v7-bidi =
+implicit | off` and `v7-bidi-base = auto | ltr | rtl`. CLI `--v7-bidi`, `--v7-bidi-base`
 override the file, and `--no-bidi` takes precedence. No general configuration
 loader existed before this change.
 
