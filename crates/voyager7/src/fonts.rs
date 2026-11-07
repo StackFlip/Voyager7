@@ -41,20 +41,15 @@ fn configure_inner(screen: &Screen, path: &str) -> Result<Engine, ()> {
     platform::debug(&format!("primary-family={family} font-path={path}\n"));
     let mut engine = Engine::from_shared(primary.clone(), Limits::default()).map_err(|_| ())?;
     engine.set_monospace_family(&family);
-    let mut discovery = emoji_catalog(screen);
+    let clusters = screen.font_clusters()?;
+    let mut discovery = emoji_catalog(&clusters);
     let strict = discovery
         .as_ref()
         .is_some_and(|d| has_color_sidecar(&d.index));
     let mut loaded = Vec::<String>::new();
     loaded.push(path.into());
-    let mut resolved = Vec::<String>::new();
     let mut mappings = Vec::new();
-    for cell in &screen.cells {
-        let cluster = &cell.text;
-        if cluster.is_empty() || resolved.contains(cluster) {
-            continue;
-        }
-        resolved.push(cluster.clone());
+    for cluster in &clusters {
         if covered(primary.as_ref().as_ref(), 0, cluster, strict) {
             if v7_text::discovery::emoji_symbol(cluster) {
                 engine
@@ -93,7 +88,7 @@ fn configure_inner(screen: &Screen, path: &str) -> Result<Engine, ()> {
             break;
         }
     }
-    bind_unresolved(screen, &mut engine, &family)?;
+    bind_unresolved(&clusters, &mut engine, &family)?;
     Ok(engine)
 }
 
@@ -218,9 +213,7 @@ fn emoji_probe(screen: &Screen) {
 /// Resolve newly arriving emoji only when their presentation has not been bound.
 pub fn refresh_emoji(screen: &Screen, engine: &mut Engine) -> Result<bool, ()> {
     if screen
-        .cells
-        .iter()
-        .any(|c| v7_text::discovery::emoji_symbol(&c.text) && !engine.has_cluster_family(&c.text))
+        .any_cluster(|c| v7_text::discovery::emoji_symbol(c) && !engine.has_cluster_family(c))?
     {
         let arguments = platform::arguments();
         let primary = arguments
@@ -234,22 +227,19 @@ pub fn refresh_emoji(screen: &Screen, engine: &mut Engine) -> Result<bool, ()> {
     Ok(false)
 }
 
-fn bind_unresolved(screen: &Screen, engine: &mut Engine, family: &str) -> Result<(), ()> {
-    for cell in &screen.cells {
-        if v7_text::discovery::emoji_symbol(&cell.text) && !engine.has_cluster_family(&cell.text) {
-            engine
-                .set_cluster_family(&cell.text, family)
-                .map_err(|_| ())?;
+fn bind_unresolved(clusters: &[String], engine: &mut Engine, family: &str) -> Result<(), ()> {
+    for cluster in clusters {
+        if v7_text::discovery::emoji_symbol(cluster) && !engine.has_cluster_family(cluster) {
+            engine.set_cluster_family(cluster, family).map_err(|_| ())?;
         }
     }
     Ok(())
 }
 
-fn emoji_catalog(screen: &Screen) -> Option<Discovery> {
-    screen
-        .cells
+fn emoji_catalog(clusters: &[String]) -> Option<Discovery> {
+    clusters
         .iter()
-        .any(|c| v7_text::discovery::emoji_presentation(&c.text))
+        .any(|c| v7_text::discovery::emoji_presentation(c))
         .then(discover)
 }
 fn covered(data: &[u8], index: u32, cluster: &str, strict: bool) -> bool {

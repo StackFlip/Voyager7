@@ -113,3 +113,25 @@ fn tall_surface_captures_and_updates_last_row() -> Result<(), Box<dyn std::error
     }
     Ok(())
 }
+
+#[test]
+fn emoji_font_resolution_reassembles_vt_cells() -> Result<(), Box<dyn std::error::Error>> {
+    let mut terminal = v7_vt::Terminal::new(80, 12)?;
+    terminal.write("👨‍👩‍👧‍👦 🇱🇧 👍🏽 🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}".as_bytes());
+    let mut state = v7_vt::render::RenderState::new()?;
+    state.update(&mut terminal)?;
+    let screen = screen::Screen::capture(&mut state).map_err(|()| "capture")?;
+    assert!(screen.cells.iter().any(|c| c.text == "🇱"));
+    let clusters = screen.font_clusters().map_err(|()| "clusters")?;
+    for expected in [
+        "👨‍👩‍👧‍👦",
+        "🇱🇧",
+        "👍🏽",
+        "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    ] {
+        assert!(clusters.iter().any(|c| c == expected), "{expected}");
+    }
+    assert!(!clusters.iter().any(|c| c == "🇱" || c == "🏽"));
+    assert!(screen.any_cluster(|c| c == "🇱🇧").map_err(|()| "scan")?);
+    Ok(())
+}

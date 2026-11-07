@@ -150,3 +150,47 @@ impl Screen {
         }
     }
 }
+
+impl Screen {
+    // Ghostty can allocate several VT cells to one Unicode grapheme. Reassemble
+    // logical text before resolving fonts, retaining the VT's cell allocation.
+    pub fn any_cluster(&self, mut predicate: impl FnMut(&str) -> bool) -> Result<bool, ()> {
+        use v7_text::UnicodeSegmentation;
+        let mut bytes = [0_u8; 16 * 1024];
+        for row in self.cells.chunks_exact(usize::from(self.cols)) {
+            let mut len = 0;
+            for cell in row.iter().filter(|c| c.wide != 2 && c.wide != 3) {
+                let text = if cell.text.is_empty() {
+                    " "
+                } else {
+                    &cell.text
+                };
+                let end = len + text.len();
+                bytes
+                    .get_mut(len..end)
+                    .ok_or(())?
+                    .copy_from_slice(text.as_bytes());
+                len = end;
+            }
+            let text = core::str::from_utf8(bytes.get(..len).ok_or(())?).map_err(|_| ())?;
+            if text.graphemes(true).any(&mut predicate) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    pub fn font_clusters(&self) -> Result<Vec<String>, ()> {
+        let mut clusters = Vec::new();
+        let overflow = self.any_cluster(|text| {
+            if clusters.iter().any(|s: &String| s == text) {
+                return false;
+            }
+            if clusters.len() == 4096 || text.len() > 256 {
+                return true;
+            }
+            clusters.push(text.into());
+            false
+        })?;
+        if overflow { Err(()) } else { Ok(clusters) }
+    }
+}
