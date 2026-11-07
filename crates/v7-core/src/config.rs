@@ -78,7 +78,11 @@ impl Config {
             .rfind(['/', '\\'])
             .and_then(|i| path.get(..=i))
             .unwrap_or("");
-        for line in text.lines().take(ENTRIES_MAX) {
+        for line in text
+            .trim_start_matches('\u{feff}')
+            .lines()
+            .take(ENTRIES_MAX)
+        {
             let line = line.trim();
             if !line.is_empty() && !line.starts_with('#') {
                 if let Some((key, value)) = line.split_once('=') {

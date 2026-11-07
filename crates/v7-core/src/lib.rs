@@ -437,7 +437,10 @@ pub fn logical_hit(
     Some(cell)
 }
 
+pub mod bindings;
 pub mod config;
+pub mod config_edit;
+pub mod inspector;
 pub mod interaction;
 
 pub mod win32_input;
