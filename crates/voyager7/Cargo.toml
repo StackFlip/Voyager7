@@ -23,3 +23,6 @@ bench = false
 
 [lints]
 workspace = true
+
+[features]
+conpty-experiment = ["v7-backend-conpty/experiment"]

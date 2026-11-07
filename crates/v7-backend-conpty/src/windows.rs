@@ -33,23 +33,72 @@ struct Api {
     create: Create,
     resize: Resize,
     close: Close,
+    #[cfg(feature = "experiment")]
+    module: Option<Module>,
 }
 impl Api {
     fn load() -> Option<Self> {
+        // SAFETY: kernel32 lives for the process lifetime.
+        unsafe { Self::from_module(GetModuleHandleW(w!("kernel32.dll")), false) }
+    }
+    unsafe fn from_module(
+        module: windows_sys::Win32::Foundation::HMODULE,
+        sidecar: bool,
+    ) -> Option<Self> {
         // SAFETY: kernel32 is loaded for the process lifetime. Signatures match Win32.
         unsafe {
-            let module = GetModuleHandleW(w!("kernel32.dll"));
             Some(Self {
+                #[cfg(feature = "experiment")]
+                module: None,
                 create: core::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(
-                    GetProcAddress(module, c"CreatePseudoConsole".as_ptr().cast())?,
+                    GetProcAddress(
+                        module,
+                        if sidecar {
+                            c"ConptyCreatePseudoConsole"
+                        } else {
+                            c"CreatePseudoConsole"
+                        }
+                        .as_ptr()
+                        .cast(),
+                    )?,
                 ),
                 resize: core::mem::transmute::<unsafe extern "system" fn() -> isize, Resize>(
-                    GetProcAddress(module, c"ResizePseudoConsole".as_ptr().cast())?,
+                    GetProcAddress(
+                        module,
+                        if sidecar {
+                            c"ConptyResizePseudoConsole"
+                        } else {
+                            c"ResizePseudoConsole"
+                        }
+                        .as_ptr()
+                        .cast(),
+                    )?,
                 ),
                 close: core::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(
-                    GetProcAddress(module, c"ClosePseudoConsole".as_ptr().cast())?,
+                    GetProcAddress(
+                        module,
+                        if sidecar {
+                            c"ConptyClosePseudoConsole"
+                        } else {
+                            c"ClosePseudoConsole"
+                        }
+                        .as_ptr()
+                        .cast(),
+                    )?,
                 ),
             })
+        }
+    }
+}
+#[cfg(feature = "experiment")]
+#[derive(Debug)]
+struct Module(windows_sys::Win32::Foundation::HMODULE);
+#[cfg(feature = "experiment")]
+impl Drop for Module {
+    fn drop(&mut self) {
+        // SAFETY: All consoles have closed before the owning API is dropped.
+        unsafe {
+            windows_sys::Win32::Foundation::FreeLibrary(self.0);
         }
     }
 }
@@ -134,7 +183,51 @@ impl ConPty {
         window: HWND,
         flags: u32,
     ) -> Result<Self, u32> {
-        let api = Api::load().ok_or(50_u32)?;
+        Self::start_api(
+            command,
+            cols,
+            rows,
+            window,
+            flags,
+            Api::load().ok_or(50_u32)?,
+        )
+    }
+    /// Load an explicit absolute DLL path for measurement; never selected by production.
+    /// # Errors
+    /// Returns loader, export resolution or child startup errors.
+    #[cfg(feature = "experiment")]
+    pub fn start_with_library(
+        command: &str,
+        cols: u16,
+        rows: u16,
+        flags: u32,
+        path: &str,
+    ) -> Result<Self, u32> {
+        let path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: NUL terminated explicit path; owned module outlives every API call.
+        let module = Module(unsafe {
+            windows_sys::Win32::System::LibraryLoader::LoadLibraryExW(
+                path.as_ptr(),
+                ptr::null_mut(),
+                0x100 | 0x800,
+            )
+        });
+        if module.0.is_null() {
+            return Err(unsafe { GetLastError() });
+        }
+        // SAFETY: Export signatures match the documented ConPTY ABI.
+        let mut api = unsafe { Api::from_module(module.0, true) }.ok_or(127_u32)?;
+        api.module = Some(module);
+        Self::start_api(command, cols, rows, ptr::null_mut(), flags, api)
+    }
+    fn start_api(
+        command: &str,
+        cols: u16,
+        rows: u16,
+        window: HWND,
+        flags: u32,
+        api: Api,
+    ) -> Result<Self, u32> {
         let input_trace = v7_platform_windows::Trace::argument("--diag-input")?;
         let (input_read, input) = pipe()?;
         let (output, output_write) = pipe()?;

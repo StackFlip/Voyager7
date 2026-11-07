@@ -4,7 +4,17 @@ use alloc::{format, string::String};
 use v7_backend_conpty::ConPty;
 use v7_vt::Terminal;
 
+#[cfg(feature = "conpty-experiment")]
+#[path = "conpty_experiment.rs"]
+mod experiment;
 pub fn run() -> Result<(), ()> {
+    #[cfg(feature = "conpty-experiment")]
+    if platform::arguments()
+        .iter()
+        .any(|a| a == "--tui-experiment")
+    {
+        return experiment::run();
+    }
     for flags in [0, 2, 4, 6] {
         probe_flags(flags)?;
     }
@@ -14,8 +24,8 @@ pub fn run() -> Result<(), ()> {
 }
 fn probe_flags(flags: u32) -> Result<(), ()> {
     let mut terminal = Terminal::new(80, 24).map_err(|_| ())?;
-    let mut child = ConPty::start_with_flags("cmd.exe /k", 80, 24, core::ptr::null_mut(), flags)
-        .map_err(|_| ())?;
+    let mut child =
+        start_flags("cmd.exe /k", 80, 24, core::ptr::null_mut(), flags).map_err(|_| ())?;
     let mut trace = String::new();
     pump(&mut child, &mut terminal, &mut trace, 50)?;
     child.write(b"echo FLAG-MARKER\r").map_err(|_| ())?;
@@ -39,7 +49,7 @@ fn probe_flags(flags: u32) -> Result<(), ()> {
 }
 fn powershell() -> Result<(), ()> {
     let mut terminal = Terminal::new(80, 24).map_err(|_| ())?;
-    let mut child = ConPty::start(
+    let mut child = start(
         "powershell.exe -NoLogo -NoProfile",
         80,
         24,
@@ -115,7 +125,7 @@ fn pump(
 fn protocols() -> Result<(), ()> {
     let mut terminal = Terminal::new(80, 24).map_err(|_| ())?;
     let command = "powershell.exe -NoLogo -NoProfile -Command \"[Console]::Write([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('DQpDQVNFOmFsdGVybmF0ZQ0KG1s/MTA0OWhBTFQbWz8xMDQ5bA0KQ0FTRTpwYXN0ZQ0KG1s/MjAwNGgNCkNBU0U6Zm9jdXMNChtbPzEwMDRoDQpDQVNFOnN5bmMNChtbPzIwMjZoU1lOQxtbPzIwMjZsDQpDQVNFOmtpdHR5DQobWz4xdQ0KQ0FTRTpsaW5rDQobXTg7O2h0dHBzOi8vZXhhbXBsZS5vcmcHTElOSxtdODs7Bw0KQ0FTRTpjbGlwYm9hcmQNChtdNTI7YztWamN0UTB4SlVBPT0HDQpDQVNFOmNvbG9yDQobWzM4OzI7MTM7NTc7OTFtQ09MT1IbW20NCkNBU0U6bW91c2UNChtbPzEwMDA7MTAwNmgNCkNBU0U6Y3Vyc29yDQobWzUgcQ0KQ0FTRTp0aXRsZQ0KG10yO1Y3LVRJVExFBw0KQ0FTRTpxdWVyeQ0KG1tjG1s2bg0KRE9ORQ0K')))\"";
-    let mut child = ConPty::start(command, 80, 24, core::ptr::null_mut()).map_err(|_| ())?;
+    let mut child = start(command, 80, 24, core::ptr::null_mut()).map_err(|_| ())?;
     let mut trace = String::new();
     pump(&mut child, &mut terminal, &mut trace, 100)?;
     platform::write_file("C:\\v7\\tui-protocols.txt", trace.as_bytes()).map_err(|_| ())?;
@@ -128,7 +138,7 @@ fn protocols() -> Result<(), ()> {
 fn live_numbered() -> Result<(), ()> {
     let mut terminal = Terminal::new(80, 24).map_err(|_| ())?;
     terminal.set_resize_pull_scrollback(false).map_err(|_| ())?;
-    let mut child = ConPty::start("powershell.exe -NoLogo -NoProfile -Command \"1..240 | ForEach-Object { [Console]::WriteLine(('N{0:0000}' -f $_)); Start-Sleep -Milliseconds 5 }\"",80,24,core::ptr::null_mut()).map_err(|_| ())?;
+    let mut child = start("powershell.exe -NoLogo -NoProfile -Command \"1..240 | ForEach-Object { [Console]::WriteLine(('N{0:0000}' -f $_)); Start-Sleep -Milliseconds 5 }\"",80,24,core::ptr::null_mut()).map_err(|_| ())?;
     let mut trace = String::new();
     for step in 0..300 {
         if step < 240 && step % 4 == 0 {
@@ -159,4 +169,30 @@ fn live_numbered() -> Result<(), ()> {
         return Err(());
     }
     Ok(())
+}
+
+fn start(
+    command: &str,
+    cols: u16,
+    rows: u16,
+    window: *mut core::ffi::c_void,
+) -> Result<ConPty, u32> {
+    start_flags(command, cols, rows, window, 0)
+}
+fn start_flags(
+    command: &str,
+    cols: u16,
+    rows: u16,
+    window: *mut core::ffi::c_void,
+    flags: u32,
+) -> Result<ConPty, u32> {
+    #[cfg(feature = "conpty-experiment")]
+    if let Some(path) = platform::arguments()
+        .windows(2)
+        .find(|a| a.first().is_some_and(|v| v == "--conpty-library"))
+        .and_then(|a| a.get(1))
+    {
+        return ConPty::start_with_library(command, cols, rows, flags, path);
+    }
+    ConPty::start_with_flags(command, cols, rows, window, flags)
 }
