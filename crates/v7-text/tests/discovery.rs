@@ -327,3 +327,35 @@ fn newer_fallthrough(index: &Index, color: &[u8]) {
         "older system face must fall through by cmap"
     );
 }
+
+#[test]
+#[ignore = "requires cargo xtask sidecar; compares cmap-only and shaped flag coverage"]
+fn real_noto_flags_reject_a_face_with_only_component_glyphs() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../build/sidecar/fonts/NotoColorEmoji.ttf");
+    let font = std::fs::read(path).unwrap();
+    let mut components = font.clone();
+    let directory = components
+        .windows(4)
+        .position(|tag| tag == b"GSUB")
+        .unwrap();
+    // Remove sequence ligatures while retaining the real font's component cmap.
+    components[directory..directory + 4].copy_from_slice(b"TEST");
+    for flag in [
+        "🇱🇧",
+        "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    ] {
+        assert!(
+            v7_text::discovery::supports(&components, 0, flag),
+            "historical absent-sidecar cmap coverage"
+        );
+        assert!(
+            !v7_text::discovery::supports_emoji(&components, 0, flag),
+            "split component glyphs must fall through"
+        );
+        assert!(
+            v7_text::discovery::supports_emoji(&font, 0, flag),
+            "Noto must cover the full flag"
+        );
+    }
+}

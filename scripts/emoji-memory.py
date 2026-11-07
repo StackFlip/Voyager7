@@ -5,6 +5,8 @@ Run after cargo xtask sidecar and a Windows release build; requires zig in PATH.
 import os
 import pathlib
 import re
+import shutil
+import hashlib
 import subprocess
 import sys
 
@@ -15,6 +17,9 @@ OUT.mkdir(exist_ok=True)
 
 
 def prepare():
+    shutil.copyfile(os.environ.get('VOYAGER7_MEASURE_EXE', 'target/x86_64-pc-windows-gnu/release/voyager7.exe'), OUT / 'voyager7.exe')
+    payload = (OUT / 'voyager7.exe').read_bytes()
+    print('measured executable:', len(payload), hashlib.sha256(payload).hexdigest(), flush=True)
     source = pathlib.Path('xtask/src/memory_probe.c').read_text()
     desktop = pathlib.Path('xtask/src/desktop_probe.c').read_text()
     source = source.replace('#include "desktop_probe.c"', desktop).replace('w18', 'emoji')
@@ -46,7 +51,7 @@ def guests():
     for domain in ['win7', 'win10']:
         vm.DOM = domain
         vm.run(r'if not exist C:\v7\emoji mkdir C:\v7\emoji')
-        vm.push('target/x86_64-pc-windows-gnu/release/voyager7.exe', r'C:\v7\emoji\voyager7.exe')
+        vm.push(str(OUT / 'voyager7.exe'), r'C:\v7\emoji\voyager7.exe')
         vm.push_dir('build/sidecar/fonts', r'C:\v7\emoji\fonts')
         for name in ['probe.exe', 'task.xml', 'run.cmd', 'emoji.vt']:
             vm.push(str(OUT / name), 'C:\\v7\\emoji\\' + name)
