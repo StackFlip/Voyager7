@@ -116,6 +116,15 @@ fn write_bytes(handle: HANDLE, bytes: &[u8]) -> Result<(), u32> {
 /// # Errors
 /// Returns the Windows error when launching fails.
 pub fn editor(command: &str, path: &str) -> Result<(), u32> {
+    editor_launch(command, path, true)
+}
+/// Launch the editor without suspending the GUI message loop.
+/// # Errors
+/// Returns a process creation failure.
+pub fn editor_detached(command: &str, path: &str) -> Result<(), u32> {
+    editor_launch(command, path, false)
+}
+fn editor_launch(command: &str, path: &str, wait: bool) -> Result<(), u32> {
     let text: String = alloc::format!("{command} \"{path}\"");
     let mut wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     // SAFETY: Both C structs permit zero initialization; cb is filled before use.
@@ -144,7 +153,9 @@ pub fn editor(command: &str, path: &str) -> Result<(), u32> {
     }
     // SAFETY: Both handles were returned by CreateProcessW and are owned here.
     unsafe {
-        WaitForSingleObject(process.hProcess, INFINITE);
+        if wait {
+            WaitForSingleObject(process.hProcess, INFINITE);
+        }
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
     }

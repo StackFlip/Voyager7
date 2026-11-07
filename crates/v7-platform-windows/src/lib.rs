@@ -74,3 +74,6 @@ pub mod cli;
 
 #[cfg(windows)]
 mod config_ui;
+
+#[cfg(windows)]
+pub mod settings_ui;

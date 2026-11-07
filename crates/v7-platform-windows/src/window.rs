@@ -17,6 +17,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::core::w;
 
 // One Surface/window per UI thread. WndProc also sees sent/reentrant modal messages.
+// An owned modal loop may consume WM_QUIT after destroying the terminal.
+static CLOSED: AtomicBool = AtomicBool::new(false);
 static CONFIG_COMMAND: AtomicU32 = AtomicU32::new(0);
 static DAMAGE: AtomicU32 = AtomicU32::new(0);
 static SIZING: AtomicBool = AtomicBool::new(false);
@@ -72,6 +74,7 @@ pub struct Window {
     backend_wake: bool,
     command: Option<v7_core::bindings::Action>,
     notice: HWND,
+    settings: HWND,
     pub mouse: Option<crate::Mouse>,
 }
 impl Window {
@@ -162,6 +165,7 @@ impl Window {
         // ownership and message dispatch stay on this thread for the entire lifetime.
         unsafe {
             SMOKE.store(smoke, Ordering::Relaxed);
+            CLOSED.store(false, Ordering::Relaxed);
             DAMAGE.store(0, Ordering::Relaxed);
             let instance = GetModuleHandleW(ptr::null());
             if instance.is_null() {
@@ -207,6 +211,7 @@ impl Window {
                 backend_wake: false,
                 command: None,
                 notice: ptr::null_mut(),
+                settings: ptr::null_mut(),
                 mouse: None,
             })
         }
@@ -268,6 +273,18 @@ impl Window {
     pub fn command(&self) -> Option<v7_core::bindings::Action> {
         self.command
     }
+    /// # Errors
+    /// Returns configuration loading or Settings creation failures.
+    pub fn open_settings(
+        &mut self,
+        loader: crate::settings_ui::Loader,
+        validate: crate::settings_ui::Validator,
+        open_file: fn() -> Result<(), alloc::string::String>,
+    ) -> Result<(), alloc::string::String> {
+        self.settings =
+            crate::settings_ui::open(self.handle, self.settings, loader, open_file, validate)?;
+        Ok(())
+    }
     pub fn config_menu(&self, bindings: &v7_core::bindings::Bindings) {
         crate::config_ui::menu(self.handle, bindings);
     }
@@ -303,14 +320,32 @@ impl Window {
                     if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
                         crate::desktop::trace_mark(0);
                     }
+                    let dialog = crate::settings_ui::dialog(self.settings, &message);
+                    if CLOSED.load(Ordering::Relaxed) {
+                        return Ok(None);
+                    }
+                    if dialog {
+                        self.input.resolve(&MSG::default());
+                        self.mouse = None;
+                        self.command = None;
+                        return Ok(Some(self.events()));
+                    }
                     TranslateMessage(&raw const message);
                     self.backend_wake = message.message == 0x8001;
                     if self.backend_wake {
                         DAMAGE.fetch_or(BACKEND_WAKE, Ordering::Relaxed);
                     }
-                    self.input.resolve(&message);
-                    self.mouse = crate::mouse::resolve(&message);
+                    if message.hwnd == self.handle {
+                        self.input.resolve(&message);
+                        self.mouse = crate::mouse::resolve(&message);
+                    } else {
+                        self.input.resolve(&MSG::default());
+                        self.mouse = None;
+                    }
                     DispatchMessageW(&raw const message);
+                    if CLOSED.load(Ordering::Relaxed) {
+                        return Ok(None);
+                    }
                     let command = CONFIG_COMMAND.swap(0, Ordering::Relaxed);
                     self.command = crate::config_ui::COMMANDS
                         .iter()
@@ -394,6 +429,7 @@ unsafe extern "system" fn window_proc(
                 0
             }
             WM_DESTROY => {
+                CLOSED.store(true, Ordering::Relaxed);
                 PostQuitMessage(0);
                 0
             }

@@ -62,13 +62,13 @@ The older form voyager7 --list-fonts <file> writes a detailed font report to
 [list-keybinds] List the keyboard shortcuts
 List Voyager7's keybindings in config file syntax.
 
-Voyager7 does not read keybind settings from the config file yet, so this
-always prints the four built-in bindings: Ctrl+Shift+C and Ctrl+Insert copy
-the selection, and Ctrl+Shift+V and Shift+Insert paste.
+Voyager7 loads effective keybindings from configuration. Ctrl+, opens the native
+Settings window; Ctrl+Shift+, reloads configuration. Settings provides staged
+key/value editing, Reload configuration and Open configuration file commands.
 
 Options:
 
-  --default  Print the default keybindings. Currently the same output.
+  --default  Print the default keybindings, ignoring configuration.
   --docs     Accepted for Ghostty compatibility; it has no effect, as in
              Ghostty.
   --plain    Accepted for Ghostty compatibility; output is always plain.

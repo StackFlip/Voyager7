@@ -8,6 +8,14 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Native {
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string c,string t);
+ [DllImport("user32.dll",EntryPoint="GetWindowThreadProcessId")] static extern uint WindowProcess(IntPtr window,out uint id);
+ public static IntPtr Settings(int process) {
+  IntPtr after=IntPtr.Zero;
+  for(int i=0;i<128;i++) { after=FindWindowEx(IntPtr.Zero,after,"Voyager7Settings",null); if(after==IntPtr.Zero)break;uint id;WindowProcess(after,out id);if(id==(uint)process)return after; }
+  return IntPtr.Zero;
+ }
+
  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,IntPtr id);
  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a,uint b,bool attach);
@@ -109,7 +117,7 @@ try {
  Check ((Label 4128) -eq "Open configuration file`tCtrl+O") 'bad config preserves bindings'
  foreach ($mode in @('settings','menu','binding')) {
   $old=@(Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object {$_.Id})
-  if ($mode -eq 'settings') { Chord 188 $false } elseif ($mode -eq 'binding') { Chord 79 $false } else { $null=[Native]::PostMessage($h,0x0112,[IntPtr](4128),[IntPtr]::Zero);Start-Sleep -Seconds 3 }
+  if ($mode -eq 'settings') { Chord 188 $false; $settings=[Native]::Settings($p.Id); Check ($settings -ne [IntPtr]::Zero) 'Settings opens'; $null=[Native]::SendMessage($settings,0x0111,[IntPtr](108),[IntPtr]::Zero);Start-Sleep -Seconds 3; $null=[Native]::PostMessage($settings,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) } elseif ($mode -eq 'binding') { Chord 79 $false } else { $null=[Native]::PostMessage($h,0x0112,[IntPtr](4128),[IntPtr]::Zero);Start-Sleep -Seconds 3 }
   $new=@(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object {$old -notcontains $_.Id});$editors+=$new
   Check ($new.Count -eq 1) "$mode launches editor"
   foreach ($e in $new) { $null=$e.CloseMainWindow();$null=$e.WaitForExit(10000) }

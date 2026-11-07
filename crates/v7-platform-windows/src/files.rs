@@ -147,3 +147,62 @@ impl Trace {
         Ok(())
     }
 }
+
+/// Write a private temporary file, flush it, then atomically replace the target.
+pub(crate) fn replace_config(path: &str, bytes: &[u8]) -> Result<(), u32> {
+    use windows_sys::Win32::{
+        Storage::FileSystem::{
+            CREATE_NEW, DeleteFileW, FlushFileBuffers, MOVEFILE_REPLACE_EXISTING,
+            MOVEFILE_WRITE_THROUGH, MoveFileExW,
+        },
+        System::Threading::GetCurrentProcessId,
+    };
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    // SAFETY: Temporary file is exclusively created; handles and strings remain
+    // valid through synchronous I/O. Rename is on the same filesystem.
+    unsafe {
+        let temp = wide(&alloc::format!("{path}.{}.tmp", GetCurrentProcessId()));
+        let name = wide(path);
+        let handle = CreateFileW(
+            temp.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            core::ptr::null(),
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            core::ptr::null_mut(),
+        );
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(GetLastError());
+        }
+        let file = File(handle);
+        let mut written = 0;
+        let count = u32::try_from(bytes.len()).map_err(|_| 87_u32)?;
+        let success = WriteFile(
+            file.0,
+            bytes.as_ptr(),
+            count,
+            &raw mut written,
+            core::ptr::null_mut(),
+        ) != 0
+            && written == count
+            && FlushFileBuffers(file.0) != 0;
+        let error = GetLastError();
+        drop(file);
+        if !success {
+            DeleteFileW(temp.as_ptr());
+            return Err(error);
+        }
+        if MoveFileExW(
+            temp.as_ptr(),
+            name.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        ) == 0
+        {
+            let error = GetLastError();
+            DeleteFileW(temp.as_ptr());
+            return Err(error);
+        }
+        Ok(())
+    }
+}

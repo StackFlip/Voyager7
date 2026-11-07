@@ -5,52 +5,7 @@ mod values;
 pub use values::Settings;
 impl Settings {
     pub fn load(arguments: &[String]) -> Result<Self, String> {
-        let mut config = v7_core::config::Config::default();
-        config.home(&crate::platform::fonts::environment("USERPROFILE"));
-        let explicit = arguments
-            .iter()
-            .position(|a| a == "--config")
-            .map(|i| {
-                arguments
-                    .get(i + 1)
-                    .ok_or_else(|| String::from("missing config argument"))
-            })
-            .transpose()?;
-        if let Some(path) = explicit {
-            let bytes = crate::platform::read_file(path).map_err(|e| format!("config: {e}"))?;
-            config.file(path, &bytes);
-        } else {
-            let root = crate::platform::fonts::environment("APPDATA");
-            if !root.is_empty() {
-                for name in ["config", "config.ghostty"] {
-                    let path = format!("{root}\\Voyager7\\{name}");
-                    match crate::platform::read_file(&path) {
-                        Ok(bytes) => config.file(&path, &bytes),
-                        Err(2 | 3) => {}
-                        Err(_) => config.diagnostic(format!("{path}: cannot read config")),
-                    }
-                }
-            }
-        }
-        let mut args = arguments.iter();
-        while let Some(arg) = args.next() {
-            if let Some(entry) = arg.strip_prefix("--").filter(|a| a.contains('=')) {
-                config.entry(entry, "");
-            } else if arg == "--v7-bidi" || arg == "--v7-bidi-base" {
-                config.entry(
-                    &format!(
-                        "{}={}",
-                        arg.trim_start_matches('-'),
-                        args.next()
-                            .ok_or_else(|| String::from("missing config argument"))?
-                    ),
-                    "",
-                );
-            } else if arg == "--config" {
-                let _ = args.next();
-            }
-        }
-        config.includes(crate::platform::read_file);
+        let config = load_config(arguments, crate::platform::read_file)?;
         report(&config, arguments)?;
         let mut settings = Self::from_config(config)?;
         if arguments.iter().any(|a| a == "--no-bidi") {
@@ -61,6 +16,62 @@ impl Settings {
         }
         Ok(settings)
     }
+}
+
+fn load_config(
+    arguments: &[String],
+    mut read: impl FnMut(&str) -> Result<alloc::vec::Vec<u8>, u32>,
+) -> Result<v7_core::config::Config, String> {
+    let mut config = v7_core::config::Config::default();
+    config.home(&crate::platform::fonts::environment("USERPROFILE"));
+    let explicit = arguments
+        .iter()
+        .position(|a| a == "--config")
+        .map(|i| {
+            arguments
+                .get(i + 1)
+                .ok_or_else(|| String::from("missing config argument"))
+        })
+        .transpose()?;
+    if let Some(path) = explicit {
+        let bytes = read(path).map_err(|e| format!("config: {e}"))?;
+        config.file(path, &bytes);
+    } else {
+        let root = crate::platform::fonts::environment("APPDATA");
+        if !root.is_empty() {
+            for name in ["config", "config.ghostty"] {
+                let path = format!("{root}\\Voyager7\\{name}");
+                match read(&path) {
+                    Ok(bytes) => config.file(&path, &bytes),
+                    Err(2 | 3) => {}
+                    Err(_) => config.diagnostic(format!("{path}: cannot read config")),
+                }
+            }
+        }
+    }
+    let mut args = arguments.iter();
+    while let Some(arg) = args.next() {
+        if let Some(entry) = arg.strip_prefix("--").filter(|a| a.contains('=')) {
+            config.entry(entry, "");
+        } else if arg == "--v7-bidi" || arg == "--v7-bidi-base" {
+            config.entry(
+                &format!(
+                    "{}={}",
+                    arg.trim_start_matches('-'),
+                    args.next()
+                        .ok_or_else(|| String::from("missing config argument"))?
+                ),
+                "",
+            );
+        } else if arg == "--config" {
+            let _ = args.next();
+        }
+    }
+    config.includes(read);
+    if arguments.iter().any(|a| a == "--no-bidi") {
+        config.entry("v7-bidi=off", "");
+    }
+    Ok(config)
 }
 
 fn report(config: &v7_core::config::Config, arguments: &[String]) -> Result<(), String> {
@@ -80,4 +91,49 @@ fn report(config: &v7_core::config::Config, arguments: &[String]) -> Result<(), 
             .map_err(|_| String::from("report failed"))?;
     }
     Ok(())
+}
+
+/// Snapshot used by the native Settings editor; source paths come from the parser.
+#[cfg(windows)]
+pub fn editor() -> Result<(v7_core::settings_editor::Editor, String), String> {
+    let args = crate::platform::arguments();
+    let path = args
+        .iter()
+        .position(|a| a == "--config")
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+        .map_or_else(crate::cli::config::default_path, Ok)?;
+    let original = match crate::platform::read_file(&path) {
+        Ok(b) => Some(b),
+        Err(2 | 3) => None,
+        Err(e) => return Err(format!("read config: {e}")),
+    };
+    let config = load_config(&args, crate::platform::read_file)?;
+    let mut model = v7_core::settings_editor::Editor::new(
+        &config,
+        crate::cli::config::defaults_entries(),
+        original,
+    );
+    for row in &mut model.rows {
+        row.documentation = crate::cli::config::documentation(&row.key)?;
+    }
+    Ok((model, path))
+}
+
+#[cfg(windows)]
+pub fn open_file() -> Result<(), String> {
+    let (_, path) = editor()?;
+    crate::cli::config::edit_path_detached(&path)
+}
+
+#[cfg(windows)]
+pub fn validate_editor(path: &str, text: &str) -> Result<(), String> {
+    let config = load_config(&crate::platform::arguments(), |name| {
+        if name == path {
+            Ok(text.as_bytes().to_vec())
+        } else {
+            crate::platform::read_file(name)
+        }
+    })?;
+    Settings::from_config(config).map(|_| ())
 }

@@ -49,8 +49,7 @@ pub fn render(
         None
     };
     if let Some(window) = &window {
-        window.config_menu(&settings.bindings);
-        window.set_client_size(width, height).map_err(|_| ())?;
+        configure_window(window, &settings.bindings, (width, height))?;
     }
     let mut renderer = Renderer::new(
         window.as_ref().map(platform::Window::handle),
@@ -60,6 +59,7 @@ pub fn render(
     )
     .map_err(|code| platform::debug(&format!("D3D create {code:08x}\n")))?;
     renderer.sync_interval = 0;
+    initial_focus(window.as_ref(), &mut screen, state.cursor.shape);
     let mut frame = Frame::new(width, height, session.bidi, &screen);
     frame.base_setting = session.bidi_base;
     frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
@@ -101,6 +101,23 @@ pub fn render(
     }
     Ok(())
 }
+fn configure_window(
+    window: &platform::Window,
+    bindings: &v7_core::bindings::Bindings,
+    size: (u32, u32),
+) -> Result<(), ()> {
+    window.config_menu(bindings);
+    window.set_client_size(size.0, size.1).map_err(|_| ())
+}
+
+// Offscreen exports retain the approved cursor appearance. Native first frames
+// use the same focus policy as updates, avoiding an immediate corrective frame.
+fn initial_focus(window: Option<&platform::Window>, screen: &mut Screen, shape: u32) {
+    if let Some(window) = window {
+        screen.cursor.shape = cursor_shape(window.focused(), shape);
+    }
+}
+
 fn verify_cached_frames(
     frame: &mut Frame,
     screen: &mut Screen,
@@ -341,7 +358,12 @@ impl Presentation {
     ) {
         use v7_core::bindings::Action;
         let result = match action {
-            Action::Settings | Action::Open => crate::cli::config::edit(),
+            Action::Settings => window.open_settings(
+                crate::settings::editor,
+                crate::settings::validate_editor,
+                crate::settings::open_file,
+            ),
+            Action::Open => crate::cli::config::edit_detached(),
             Action::Reload => self.reload(window, terminal, input, mouse, session),
             Action::Copy => {
                 mouse.copy(window, terminal, false);

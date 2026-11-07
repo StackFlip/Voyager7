@@ -20,7 +20,7 @@ pub fn run(action: &str, args: &[String]) -> Result<(), String> {
         _ => show(args),
     }
 }
-fn default_path() -> Result<String, String> {
+pub fn default_path() -> Result<String, String> {
     let root = platform::fonts::environment("APPDATA");
     if root.is_empty() {
         return Err("APPDATA is unset".into());
@@ -28,28 +28,51 @@ fn default_path() -> Result<String, String> {
     Ok(format!("{root}\\Voyager7\\config"))
 }
 pub fn edit() -> Result<(), String> {
-    let path = default_path()?;
+    edit_path(&default_path()?)
+}
+pub fn edit_path(path: &str) -> Result<(), String> {
+    edit_path_with(path, true)
+}
+pub fn edit_detached() -> Result<(), String> {
+    edit_path_with(&default_path()?, false)
+}
+pub fn edit_path_detached(path: &str) -> Result<(), String> {
+    edit_path_with(path, false)
+}
+fn edit_path_with(path: &str, wait: bool) -> Result<(), String> {
     let directory = path.rsplit_once('\\').ok_or("invalid config path")?.0;
     platform::fonts::create_directory(directory);
-    match platform::read_file(&path) {
+    match platform::read_file(path) {
         Ok(_) => {}
         Err(2 | 3) => {
-            platform::write_file(&path, b"").map_err(|e| format!("create config: {e}"))?;
+            platform::write_file(path, b"").map_err(|e| format!("create config: {e}"))?;
         }
         Err(e) => return Err(format!("read config: {e}")),
     }
     let editor = platform::fonts::environment("EDITOR");
-    platform::cli::editor(
+    let launch = if wait {
+        platform::cli::editor
+    } else {
+        platform::cli::editor_detached
+    };
+    launch(
         if editor.is_empty() {
             "notepad.exe"
         } else {
             &editor
         },
-        &path,
+        path,
     )
     .map_err(|e| format!("editor: Windows error {e}"))
 }
 pub fn load(args: &[String], defaults: bool) -> Result<Config, String> {
+    load_using(args, defaults, platform::read_file)
+}
+pub fn load_using(
+    args: &[String],
+    defaults: bool,
+    mut read: impl FnMut(&str) -> Result<Vec<u8>, u32>,
+) -> Result<Config, String> {
     let mut config = Config::default();
     config.home(&platform::fonts::environment("USERPROFILE"));
     if defaults {
@@ -61,13 +84,12 @@ pub fn load(args: &[String], defaults: bool) -> Result<Config, String> {
             .and_then(|i| args.get(i + 1))
             .map(String::as_str)
     }) {
-        let bytes =
-            platform::read_file(path).map_err(|e| format!("{path}: cannot read config ({e})"))?;
+        let bytes = read(path).map_err(|e| format!("{path}: cannot read config ({e})"))?;
         config.file(path, &bytes);
     } else {
         let path = default_path()?;
         for path in [path.clone(), format!("{path}.ghostty")] {
-            match platform::read_file(&path) {
+            match read(&path) {
                 Ok(bytes) => config.file(&path, &bytes),
                 Err(2 | 3) => {}
                 Err(e) => config.diagnostic(format!("{path}: cannot read config ({e})")),
@@ -84,7 +106,21 @@ pub fn load(args: &[String], defaults: bool) -> Result<Config, String> {
             config.entry(entry, "");
         }
     }
-    config.includes(platform::read_file);
+    for (index, arg) in args.iter().enumerate() {
+        if ["--v7-bidi", "--v7-bidi-base"].contains(&arg.as_str())
+            && let Some(value) = args.get(index + 1)
+        {
+            config.entry(&format!("{}={value}", arg.trim_start_matches("--")), "");
+        }
+    }
+    config.includes(&mut read);
+    if args.iter().any(|a| a == "--no-bidi") {
+        config.entry("v7-bidi=off", "");
+    }
+    validate(&mut config);
+    Ok(config)
+}
+fn validate(config: &mut Config) {
     let mut keys = Vec::from(v7_core::interaction::KEYS);
     keys.extend_from_slice(v7_core::config::EXTENSION_KEYS);
     keys.extend_from_slice(v7_core::colors::KEYS);
@@ -111,7 +147,6 @@ pub fn load(args: &[String], defaults: bool) -> Result<Config, String> {
             config.diagnostic(format!("{key}: invalid value: {val}"));
         }
     }
-    Ok(config)
 }
 fn diagnostics(config: &Config) -> Result<(), String> {
     for diagnostic in &config.diagnostics {
@@ -181,33 +216,10 @@ fn show(args: &[String]) -> Result<(), String> {
         output(&report)
     }
 }
-fn defaults_entries() -> Vec<(String, String)> {
-    // Only settings Voyager7 implements are effective defaults (ADR 0010).
-    let interaction = v7_core::interaction::Interaction::default();
-    let text = format!(
-        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nv7-legacy-default-colors=true\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\n",
-        interaction.clear_typing,
-        interaction.clear_copy,
-        interaction.reporting,
-        interaction.shift_capture,
-        interaction.discrete,
-        interaction.precision,
-        interaction.trim,
-        interaction.paste_protection,
-        interaction.bracketed_safe,
-        interaction.right_click,
-        interaction.clipboard_read,
-        interaction.clipboard_write,
-        interaction.clipboard_limit
-    );
-    let mut entries: Vec<_> = text
-        .lines()
-        .filter_map(|l| l.split_once('='))
-        .map(|(k, v)| (k.into(), v.into()))
-        .collect();
-    entries.extend(v7_core::colors::Colors::default().entries());
-    entries
+pub fn defaults_entries() -> Vec<(String, String)> {
+    v7_core::settings_editor::defaults_entries()
 }
+
 fn explain(args: &[String]) -> Result<(), String> {
     let name = value(args, "option")
         .or_else(|| value(args, "keybind"))
@@ -264,4 +276,9 @@ fn extension(key: &str) -> Option<&'static str> {
         ),
         _ => None,
     }
+}
+
+pub fn documentation(key: &str) -> Result<String, String> {
+    let docs = unpack(include_bytes!("data/config-docs.z"))?;
+    Ok(lookup(&docs, key).unwrap_or("").into())
 }

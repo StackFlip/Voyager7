@@ -15,10 +15,28 @@ pub fn edit_matching(
     identity: Option<&str>,
     value: Option<&str>,
 ) -> Option<String> {
+    edit_values(
+        source,
+        key,
+        identity,
+        value.map(|v| alloc::vec![v]).as_deref(),
+    )
+}
+/// Replace a repeatable key as an ordered list at its final existing position.
+#[must_use]
+pub fn edit_list(source: &str, key: &str, values: &[&str]) -> Option<String> {
+    edit_values(source, key, None, Some(values))
+}
+fn edit_values(
+    source: &str,
+    key: &str,
+    identity: Option<&str>,
+    values: Option<&[&str]>,
+) -> Option<String> {
     if source.len() > crate::config::FILE_BYTES_MAX
         || key.is_empty()
         || key.contains(['=', '\r', '\n', '#'])
-        || value.is_some_and(|v| v.contains(['\r', '\n', '\0']))
+        || values.is_some_and(|values| values.iter().any(|v| v.contains(['\r', '\n', '\0'])))
     {
         return None;
     }
@@ -52,26 +70,30 @@ pub fn edit_matching(
         if !matches(line) {
             result.push_str(line);
         } else if Some(index) == last
-            && let Some(value) = value
+            && let Some(values) = values
         {
-            result.push_str(key);
-            result.push_str(" = ");
-            result.push_str(value);
-            if line.ends_with('\n') {
-                result.push_str(newline);
+            for (i, value) in values.iter().enumerate() {
+                result.push_str(key);
+                result.push_str(" = ");
+                result.push_str(value);
+                if i + 1 < values.len() || line.ends_with('\n') {
+                    result.push_str(newline);
+                }
             }
         }
     }
     if last.is_none()
-        && let Some(value) = value
+        && let Some(values) = values
     {
         if !source.is_empty() && !source.ends_with('\n') {
             result.push_str(newline);
         }
-        result.push_str(key);
-        result.push_str(" = ");
-        result.push_str(value);
-        result.push_str(newline);
+        for value in values {
+            result.push_str(key);
+            result.push_str(" = ");
+            result.push_str(value);
+            result.push_str(newline);
+        }
     }
     (result.len() <= crate::config::FILE_BYTES_MAX).then_some(result)
 }

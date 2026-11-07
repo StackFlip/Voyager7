@@ -158,7 +158,8 @@ names retain the MIT credit in licenses/Ghostty-MIT.txt.
 Keybindings, transactional reload, live font configuration and the native system
 menu are now wired into the application. See [Part A](../step6a-2026-11-07.md)
 for the grammar, action/default table and live/restart inventory. The approved
-Ctrl+, default opens `v7_open_settings`; until Part B this opens the config file.
+Ctrl+, default opens `v7_open_settings`, now implemented by the native
+[Part B Settings editor](../step6b-2026-11-07.md).
 Errors appear in a nonactivating native diagnostic window. Inspector toggle is
 reserved as a bindable no-op until Part C. The former statement that all font
 keys are unsupported is superseded for font-family/font-size/font-feature.

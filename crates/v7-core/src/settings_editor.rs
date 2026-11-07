@@ -1,0 +1,274 @@
+//! Bounded staging model for the native Settings window.
+extern crate alloc;
+use crate::{
+    bindings::Bindings, colors::Colors, config::Config, font_config::FontConfig,
+    interaction::Interaction,
+};
+use alloc::{format, string::String, vec::Vec};
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub key: String,
+    pub value: String,
+    pub source: String,
+    pub documentation: String,
+    pub staged: Option<Option<String>>,
+}
+#[derive(Debug)]
+pub struct Editor {
+    pub rows: Vec<Row>,
+    pub original: Option<Vec<u8>>,
+}
+#[must_use]
+pub fn choices(key: &str) -> &'static [&'static str] {
+    match key {
+        "v7-bidi" => &["implicit", "off"],
+        "v7-bidi-base" => &["auto", "ltr", "rtl"],
+        "v7-conpty" => &["auto", "bundled", "system"],
+        "mouse-shift-capture" => &["false", "true", "always", "never"],
+        "copy-on-select" => &["none", "clipboard", "primary", "both", "true", "false"],
+        "clipboard-read" | "clipboard-write" => &["allow", "deny", "ask"],
+        "right-click-action" => &["copy-or-paste", "copy", "paste", "ignore", "context-menu"],
+        "v7-legacy-default-colors"
+        | "selection-clear-on-typing"
+        | "selection-clear-on-copy"
+        | "mouse-reporting"
+        | "clipboard-trim-trailing-spaces"
+        | "clipboard-paste-protection"
+        | "clipboard-paste-bracketed-safe" => &["true", "false"],
+        _ => &[],
+    }
+}
+#[must_use]
+pub fn repeatable(key: &str) -> bool {
+    ["palette", "keybind", "font-family", "font-feature"].contains(&key)
+}
+#[must_use]
+pub fn valid(key: &str, text: &str) -> bool {
+    if text.len() > crate::config::FILE_BYTES_MAX || text.contains('\0') {
+        return false;
+    }
+    let mut colors = Colors::default();
+    let mut font = FontConfig::default();
+    let mut bindings = Bindings::default();
+    let mut interaction = Interaction::default();
+    let values: Vec<_> = if repeatable(key) {
+        text.lines().collect()
+    } else {
+        alloc::vec![text]
+    };
+    values.iter().all(|value| {
+        if value.contains(['\r', '\n']) {
+            return false;
+        }
+        if crate::colors::KEYS.contains(&key) {
+            colors.set(key, value)
+        } else if crate::font_config::KEYS.contains(&key) {
+            font.set(key, value)
+        } else if crate::interaction::KEYS.contains(&key) {
+            interaction.set(key, value)
+        } else if key == "keybind" {
+            bindings.set(value)
+        } else {
+            value.is_empty() || choices(key).contains(value)
+        }
+    })
+}
+impl Editor {
+    pub fn new(
+        config: &Config,
+        defaults: Vec<(String, String)>,
+        original: Option<Vec<u8>>,
+    ) -> Self {
+        let mut rows: Vec<Row> = Vec::new();
+        for (key, value) in defaults {
+            let value = value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .map_or_else(|| value.clone(), String::from);
+            if let Some(row) = rows.iter_mut().find(|r| r.key == key) {
+                row.value.push('\n');
+                row.value.push_str(&value);
+            } else {
+                rows.push(Row {
+                    key,
+                    value,
+                    source: "default".into(),
+                    documentation: String::new(),
+                    staged: None,
+                });
+            }
+        }
+        for row in &mut rows {
+            let default = row.value.clone();
+            let mut seen = false;
+            for (i, (key, value)) in config
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, (k, _))| k == &row.key)
+            {
+                if repeatable(key) && seen && !value.is_empty() {
+                    row.value.push('\n');
+                    row.value.push_str(value);
+                } else {
+                    row.value = if value.is_empty() {
+                        default.clone()
+                    } else {
+                        value.clone()
+                    };
+                }
+                seen = true;
+                let source = config.sources.get(i).map_or("", String::as_str);
+                let source = if source.is_empty() {
+                    "CLI override"
+                } else {
+                    source
+                };
+                if !repeatable(key) {
+                    row.source = source.into();
+                } else if !row.source.contains(source) {
+                    row.source = if row.source == "default" {
+                        source.into()
+                    } else {
+                        format!("{}; {source}", row.source)
+                    };
+                }
+            }
+        }
+        for row in &mut rows {
+            if choices(&row.key) == ["true", "false"] {
+                row.value = match row.value.as_str() {
+                    "1" | "t" | "T" => String::from("true"),
+                    "0" | "f" | "F" => String::from("false"),
+                    _ => row.value.clone(),
+                };
+            }
+        }
+        effective_lists(config, &mut rows);
+        rows.sort_by(|a, b| a.key.cmp(&b.key));
+        Self { rows, original }
+    }
+    #[must_use]
+    pub fn dirty(&self) -> bool {
+        self.rows.iter().any(|r| r.staged.is_some())
+    }
+    #[must_use]
+    pub fn changed(&self, current: Option<&[u8]>) -> bool {
+        self.original.as_deref() != current
+    }
+    /// # Errors
+    /// Returns invalid staged values, UTF-8 or output exceeding the config limit.
+    pub fn render(&self) -> Result<String, String> {
+        let mut text: String = core::str::from_utf8(self.original.as_deref().unwrap_or_default())
+            .map_err(|_| String::from("Invalid UTF-8"))?
+            .into();
+        for row in &self.rows {
+            let Some(value) = &row.staged else {
+                continue;
+            };
+            if let Some(value) = value
+                && !valid(&row.key, value)
+            {
+                return Err(format!("{}: invalid value", row.key));
+            }
+            text = edit_row(&text, &row.key, value.as_deref()).ok_or("Config edit failed")?;
+        }
+        if text.len() > crate::config::FILE_BYTES_MAX {
+            return Err("Config exceeds 1 MiB".into());
+        }
+        Ok(text)
+    }
+}
+
+fn effective_lists(config: &Config, rows: &mut [Row]) {
+    let mut colors = Colors::default();
+    let mut bindings = Bindings::default();
+    for (k, v) in &config.entries {
+        if crate::colors::KEYS.contains(&k.as_str()) {
+            colors.set(k, v);
+        }
+        if k == "keybind" {
+            bindings.set(v);
+        }
+    }
+    for row in rows {
+        if crate::colors::KEYS.contains(&row.key.as_str()) {
+            row.value = colors
+                .entries()
+                .into_iter()
+                .filter(|(k, _)| k == &row.key)
+                .map(|(_, v)| v)
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        if row.key == "keybind" {
+            row.value = String::from("clear\n")
+                + &bindings
+                    .entries()
+                    .map(|(t, a)| format!("{t}={}", a.name()))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+        }
+    }
+}
+
+#[must_use]
+pub fn defaults_entries() -> Vec<(String, String)> {
+    // Only settings Voyager7 implements are effective defaults (ADR 0010).
+    let interaction = crate::interaction::Interaction::default();
+    let text = format!(
+        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nv7-legacy-default-colors=true\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\n",
+        interaction.clear_typing,
+        interaction.clear_copy,
+        interaction.reporting,
+        interaction.shift_capture,
+        interaction.discrete,
+        interaction.precision,
+        interaction.trim,
+        interaction.paste_protection,
+        interaction.bracketed_safe,
+        interaction.right_click,
+        interaction.clipboard_read,
+        interaction.clipboard_write,
+        interaction.clipboard_limit
+    );
+    let mut entries: Vec<_> = text
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.into(), v.into()))
+        .collect();
+    entries.extend(crate::colors::Colors::default().entries());
+    for (k, v) in [
+        ("font-family", ""),
+        ("font-size", "12"),
+        ("font-feature", ""),
+        ("keybind", ""),
+    ] {
+        entries.push((k.into(), v.into()));
+    }
+    entries
+}
+
+// The editor holds parser values, so protect whitespace and literal outer
+// quotes from the file parser's trimming and one-pair quote removal.
+fn serialized(value: &str) -> String {
+    if value.trim() != value || (value.starts_with('"') && value.ends_with('"')) {
+        format!("\"{value}\"")
+    } else {
+        value.into()
+    }
+}
+fn edit_row(text: &str, key: &str, value: Option<&str>) -> Option<String> {
+    if repeatable(key)
+        && let Some(value) = value
+    {
+        let values = value.lines().map(serialized).collect::<Vec<_>>();
+        crate::config_edit::edit_list(
+            text,
+            key,
+            &values.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+    } else {
+        crate::config_edit::edit(text, key, value.map(serialized).as_deref())
+    }
+}

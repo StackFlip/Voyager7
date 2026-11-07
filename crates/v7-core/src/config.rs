@@ -23,6 +23,8 @@ const FILES_MAX: usize = 128;
 pub struct Config {
     pub entries: Vec<(String, String)>,
     pub diagnostics: Vec<String>,
+    /// Source path aligned with entries; empty denotes a CLI override.
+    pub sources: Vec<String>,
     includes: Vec<(String, bool)>,
     home: String,
 }
@@ -63,6 +65,7 @@ impl Config {
             }
         } else {
             self.entries.push((key.to_string(), value.to_string()));
+            self.sources.push(String::new());
         }
     }
     pub fn file(&mut self, path: &str, bytes: &[u8]) {
@@ -78,6 +81,7 @@ impl Config {
             .rfind(['/', '\\'])
             .and_then(|i| path.get(..=i))
             .unwrap_or("");
+        let start = self.entries.len();
         for line in text
             .trim_start_matches('\u{feff}')
             .lines()
@@ -96,6 +100,9 @@ impl Config {
                     self.entry(line, directory);
                 }
             }
+        }
+        for source in self.sources.iter_mut().skip(start) {
+            *source = path.to_string();
         }
     }
     /// Load deferred includes in insertion order, including newly discovered ones.
