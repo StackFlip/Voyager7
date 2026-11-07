@@ -1,0 +1,131 @@
+# Add read-only Inspector queries to the existing terminal_get API.
+# Hosts need keyboard and cursor-page allocation metadata without depending on
+# internal Zig layouts. Additive keys only; no terminal behavior changes.
+--- a/src/terminal/c/terminal.zig
++++ b/src/terminal/c/terminal.zig
+@@ -1921,6 +1921,22 @@
+     }
+ };
+ 
++/// Read-only diagnostics for the cursor's active page, matching the Inspector.
++/// Sized so future additions need not break existing C callers.
++pub const TerminalPageInfo = extern struct {
++    size: usize = @sizeOf(TerminalPageInfo),
++    memory_bytes: usize = 0,
++    vm_pages: usize = 0,
++    unique_styles: usize = 0,
++    grapheme_entries: usize = 0,
++    capacity_columns: usize = 0,
++    capacity_rows: usize = 0,
++    capacity_styles: usize = 0,
++    capacity_grapheme_bytes: usize = 0,
++    columns: usize = 0,
++    rows: usize = 0,
++};
++
+ /// C: GhosttyTerminalData
+ pub const TerminalData = enum(c_int) {
+     invalid = 0,
+@@ -1966,12 +1982,17 @@
+     clipboard_write_max_bytes = 40,
+     mouse_shape = 41,
+     memory_usage = 42,
++    modify_other_keys_2 = 43,
++    active_page = 44,
++    screen_max_bytes = 45,
++    viewport_location = 46,
+ 
+     /// Output type expected for querying the data of the given kind.
+     pub fn OutType(comptime self: TerminalData) type {
+         return switch (self) {
+             .invalid => void,
+             .cols, .rows, .cursor_x, .cursor_y => size.CellCountInt,
++            .modify_other_keys_2,
+             .cursor_pending_wrap,
+             .cursor_visible,
+             .mouse_tracking,
+@@ -2011,6 +2032,9 @@
+             .selection => selection_c.CSelection,
+             .mode => ModeConfig,
+             .memory_usage => TerminalMemoryUsage,
++            .active_page => TerminalPageInfo,
++            .screen_max_bytes => usize,
++            .viewport_location => lib.String,
+         };
+     }
+ };
+@@ -2151,6 +2175,26 @@
+             out.value = t.modes.get(mode);
+         },
+         .cursor_at_prompt => out.* = t.cursorIsAtPrompt(),
++        .modify_other_keys_2 => out.* = t.flags.modify_other_keys_2,
++        .screen_max_bytes => out.* = t.screens.active.pages.limits.max(.bytes),
++        .viewport_location => out.* = .init(@as([]const u8, @tagName(t.screens.active.pages.viewport))),
++        .active_page => {
++            if (out.size < @sizeOf(TerminalPageInfo)) return .invalid_value;
++            const page = t.screens.active.cursor.page_pin.node.pageIfResident() orelse return .no_value;
++            out.* = .{
++                .size = out.size,
++                .memory_bytes = page.memory.len,
++                .vm_pages = page.memory.len / std.heap.page_size_min,
++                .unique_styles = page.styles.count(),
++                .grapheme_entries = page.graphemeCount(),
++                .capacity_columns = page.capacity.cols,
++                .capacity_rows = page.capacity.rows,
++                .capacity_styles = page.styles.layout.cap,
++                .capacity_grapheme_bytes = page.capacity.grapheme_bytes,
++                .columns = page.size.cols,
++                .rows = page.size.rows,
++            };
++        },
+         .memory_usage => {
+             // A smaller size means the caller doesn't have every field of
+             // the first version of this struct, so reject it. A larger size
+--- a/include/ghostty/vt/terminal.h
++++ b/include/ghostty/vt/terminal.h
+@@ -769,6 +769,28 @@
+ } GhosttyTerminalMemoryUsage;
+ 
+ /**
++ * Read-only cursor-page diagnostics for terminal inspectors. These expose the
++ * same allocation and usage metadata as Ghostty's Inspector without exposing
++ * internal page pointers or changing terminal behavior. VM pages use the
++ * target's minimum VM page size; grapheme capacity is in bytes.
++ * Initialize size with GHOSTTY_INIT_SIZED. A smaller struct is rejected;
++ * a larger caller's trailing bytes are preserved.
++ */
++typedef struct {
++  size_t size;
++  size_t memory_bytes;
++  size_t vm_pages;
++  size_t unique_styles;
++  size_t grapheme_entries;
++  size_t capacity_columns;
++  size_t capacity_rows;
++  size_t capacity_styles;
++  size_t capacity_grapheme_bytes;
++  size_t columns;
++  size_t rows;
++} GhosttyTerminalPageInfo;
++
++/**
+  * Callback function type for bell.
+  *
+  * Called when the terminal receives a BEL character (0x07).
+@@ -3210,6 +3232,16 @@
+    * Output type: GhosttyTerminalMemoryUsage *
+    */
+   GHOSTTY_TERMINAL_DATA_MEMORY_USAGE = 42,
++
++  /** Xterm modifyOtherKeys mode 2 flag (bool *). */
++  GHOSTTY_TERMINAL_DATA_MODIFY_OTHER_KEYS_2 = 43,
++  /** Cursor's active page metadata (GhosttyTerminalPageInfo *). */
++  GHOSTTY_TERMINAL_DATA_ACTIVE_PAGE = 44,
++  /** Active screen effective page-storage limit, not total process memory
++   * (size_t *). Includes the minimum needed for the visible screen. */
++  GHOSTTY_TERMINAL_DATA_SCREEN_MAX_BYTES = 45,
++  /** Viewport anchoring mode: active, top, or pin (GhosttyString *). */
++  GHOSTTY_TERMINAL_DATA_VIEWPORT_LOCATION = 46,
+   GHOSTTY_TERMINAL_DATA_MAX_VALUE = GHOSTTY_ENUM_MAX_VALUE,
+ } GhosttyTerminalData;
+ 

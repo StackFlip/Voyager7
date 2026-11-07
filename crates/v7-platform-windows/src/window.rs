@@ -303,7 +303,14 @@ impl Window {
         crate::inspector_ui::controls(self.inspector)
     }
     #[must_use]
-    pub fn inspector_pointer(&self, geometry: v7_core::Geometry) -> alloc::string::String {
+    pub fn inspector_pointer(
+        &self,
+        geometry: v7_core::Geometry,
+    ) -> (
+        alloc::string::String,
+        alloc::string::String,
+        alloc::string::String,
+    ) {
         use windows_sys::Win32::{
             Foundation::POINT,
             Graphics::Gdi::ScreenToClient,
@@ -322,14 +329,20 @@ impl Window {
                 || alloc::string::String::from("outside grid"),
                 |c| alloc::format!("row {}, column {}", c.row.0, c.column.0),
             );
-            alloc::format!(
-                "{}, {} px; {}; left {}, right {}, middle {}",
-                p.x,
-                p.y,
+            let buttons = match (GetKeyState(1) < 0, GetKeyState(2) < 0, GetKeyState(4) < 0) {
+                (false, false, false) => "No buttons pressed",
+                (true, false, false) => "Left button pressed",
+                (false, true, false) => "Right button pressed",
+                (false, false, true) => "Middle button pressed",
+                (true, true, false) => "Left and right buttons pressed",
+                (true, false, true) => "Left and middle buttons pressed",
+                (false, true, true) => "Right and middle buttons pressed",
+                (true, true, true) => "Left, right and middle buttons pressed",
+            };
+            (
                 grid,
-                GetKeyState(1) < 0,
-                GetKeyState(2) < 0,
-                GetKeyState(4) < 0
+                alloc::format!("{}, {} px", p.x, p.y),
+                alloc::string::String::from(buttons),
             )
         }
     }

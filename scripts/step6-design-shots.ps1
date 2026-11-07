@@ -143,7 +143,7 @@ try {
  function Panel($index,$name) { $null=[Native]::SendMessage($nav,0x0186,[IntPtr]$index,[IntPtr]::Zero);$null=[Native]::SendMessage($inspector,0x0111,[IntPtr](100+65536),$nav);Start-Sleep -Seconds 2;[Native]::Focus($nav);Start-Sleep -Milliseconds 400;Shot $name $inspector 8 }
  Panel 0 'inspector-screen'
  $null=[Native]::PostMessage($h,0x0201,[IntPtr]1,[IntPtr](5+28*65536));$null=[Native]::PostMessage($h,0x0202,[IntPtr]::Zero,[IntPtr](5+28*65536));Start-Sleep -Seconds 1
- Panel 2 'inspector-cell'
+ Panel 5 'inspector-cell'
  Keys $h @(@(88,0x2d),@(89,0x15))
  $null=[Native]::PostMessage($h,0x8003,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 2
  Panel 3 'inspector-keyboard'

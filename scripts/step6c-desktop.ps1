@@ -100,7 +100,7 @@ try {
  # Inject diagnostic output with Inspector open (same cold fixture path as Part A).
  $null=[Native]::PostMessage($h,0x8003,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 2
  $null=[Native]::PostMessage($h,0x0201,[IntPtr]1,[IntPtr](5+5*65536));$null=[Native]::PostMessage($h,0x0202,[IntPtr]::Zero,[IntPtr](5+5*65536));Start-Sleep -Seconds 1
- Panel 2 'cell';Check ((Content).Contains("Foreground`t#FF0000`tRGB #FF0000")) 'Cell RGB source and resolved red';Check ((Content).Contains("Codepoints`tU+0052")) 'Cell grapheme R';Check ((Content).Contains("Width`tNarrow, 1 column")) 'Cell width in words'
+ Panel 5 'cell';Check ((Content).Contains("Foreground`t#FF0000`tRGB #FF0000")) 'Cell RGB source and resolved red';Check ((Content).Contains("Codepoints`tU+0052")) 'Cell grapheme R';Check ((Content).Contains("Width`tNarrow, 1 column")) 'Cell width in words'
  [Native]::Focus($h);[Native]::keybd_event(88,45,0,[UIntPtr]::Zero);[Native]::keybd_event(88,45,2,[UIntPtr]::Zero);Start-Sleep -Seconds 2
  Panel 3 'keyboard';Check ((Content) -match "(?m)\tkey_x \(VK 58, scan 2D\)\t.*\tencoded preview \(no PTY\)\t78$") 'Keyboard exact encoded x preview';Check ((Content).Contains("`tinspector:toggle`tconsumed`t")) 'Opening shortcut matched action recorded'
  Panel 4 'io';Check ((Content).Contains("`tRX`tDECSET 2004 ")) 'I/O split decoder mode';Check ((Content).Contains('ESC[?2004h')) 'I/O raw sequence bytes';Check ((Content).Contains("`tSGR 38;2;255;0;0`t")) 'I/O decoded RGB'

@@ -66,7 +66,7 @@ default, Reload, Open, Apply. Escape and Close confirm before discarding edits.
 
 ## Terminal Inspector
 
-A gray navigation pane (Screen, Backend, Cell picker, Keyboard, Terminal I/O) and
+A gray navigation pane (Screen, Backend, Modes, Keyboard, Terminal I/O, Cells, Surface Info) and
 a white content pane with the panel name, a one-sentence description and the
 panel's rows. Producers now return data rather than debug strings: `v7-vt` returns
 `ScreenReport`/`CellReport`, ConPTY returns `Report`, and the panels are built
@@ -77,7 +77,7 @@ with the portable row protocol in `v7_core::inspector_view`.
   the mode number (`?2004`, ANSI `4`) and an On/Off indicator.
 - Backend: Provider, Modules (paths in monospace), Child process and
   Compatibility sections.
-- Cell picker: position, text, codepoints, width in words (“Narrow, 1 column”),
+- Cells: position, text, codepoints, width in words (“Narrow, 1 column”),
   foreground and background swatches with resolved hex and source (“RGB #FF5F5F”,
   “Palette index 2”, “Default”), underline style by name, attributes as On/Off,
   the hyperlink, and the font with its coverage probe.

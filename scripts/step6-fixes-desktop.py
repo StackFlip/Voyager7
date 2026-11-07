@@ -11,14 +11,14 @@ import time
 spec = importlib.util.spec_from_file_location('vm', 'scripts/win7vm.py')
 vm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vm)
-base = pathlib.Path('build/step6-fixes')
+base = pathlib.Path(__import__('os').environ.get('VOYAGER7_INSPECTOR_OUTPUT', 'build/step6-fixes'))
 base.mkdir(parents=True, exist_ok=True)
 xml = r"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal id="Author"><UserId>Sal</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><ExecutionTimeLimit>PT8M</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File C:\v7\fixes\shots.ps1</Arguments></Exec></Actions></Task>
 """
 (base / 'task.xml').write_text(xml, encoding='utf-16')
 names = ['notice', 'paste-confirmation', 'settings-maximized', 'themed-buttons', 'settings-color', 'settings-palette', 'settings-keybind', 'settings-error',
-         'inspector-screen', 'inspector-modes', 'inspector-surface', 'inspector-cell', 'inspector-keyboard', 'inspector-io',
+         'inspector-nav', 'inspector-screen-keyboard', 'inspector-screen-active-page', 'inspector-screen', 'inspector-modes', 'inspector-surface', 'inspector-cell', 'inspector-keyboard', 'inspector-io',
          'inspector-backend', 'inspector-keyboard-live', 'inspector-io-live',
          'inspector-backend-live']
 domains = [d for d in __import__('sys').argv[1:]] or ['win7', 'win10']

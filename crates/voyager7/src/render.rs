@@ -327,9 +327,9 @@ impl Presentation {
         let text = match panel {
             0 => crate::inspector::Inspector::screen(terminal, &self.state, self.geometry, window),
             1 => crate::inspector::Inspector::backend(input.backend.as_ref()),
-            2 => self.inspector_cell(terminal, inspector),
+            2 => crate::inspector::Inspector::modes(terminal),
             3 => inspector.keyboard(),
-            5 => crate::inspector::Inspector::modes(terminal),
+            5 => self.inspector_cell(terminal, inspector),
             6 => crate::inspector::Inspector::surface(
                 self.geometry,
                 window,

@@ -122,7 +122,7 @@ $processes=@()
 try {
  $esc=[char]27
  $fixture="$esc[?2004h$esc[1;34mVoyager7$esc[0m fixes fixture`r`n$esc[38;2;255;95;95mRGB red$esc[0m  $esc[32mpalette green$esc[0m  $esc[4mplain underline$esc[0m`r`nC:\Users\Sal>"
- [IO.File]::WriteAllText("$base\fixture.vt",$fixture)
+ [IO.File]::WriteAllText("$base\fixture.vt",$fixture+[char]27+'[>4;2m')
  [IO.File]::WriteAllText("$base\update.vt","$esc[?1049h$esc[2J$esc[H$esc]0;Inspector demo$esc\$esc[38;2;255;95;95mR$esc[0m")
  [IO.File]::WriteAllText("$base\config","# Voyager7 fixes screenshots`r`nbackground = #282c34`r`nfont-size = 12`r`n")
  # 1. Configuration notice over the terminal.
@@ -182,17 +182,42 @@ try {
  function Panel($index,$name) { $null=[Native]::SendMessage($nav,0x0186,[IntPtr]$index,[IntPtr]::Zero);$null=[Native]::SendMessage($inspector,0x0111,[IntPtr](100+65536),$nav);Start-Sleep -Seconds 2;[Native]::Focus($inspector);[Native]::Focus($nav);Start-Sleep -Milliseconds 400;Shot $name $inspector 8 }
  ResizeCheck $inspector @(101,100,110,111)
  Panel 0 'inspector-screen'
- Panel 5 'inspector-modes'
+ $order=@();for($i=0;$i -lt 7;$i++){$t=New-Object Text.StringBuilder 4096;$null=[Native]::ReadText($nav,0x0189,[IntPtr]$i,$t);$order+=$t.ToString()}
+ Assert (($order -join '|') -eq 'Screen|Backend|Modes|Keyboard|Terminal I/O|Cells|Surface Info') 'W44 exact panel order'
+ Shot 'inspector-nav' $inspector 8
+ # Real list-box keyboard navigation still follows the new order.
+ $null=[Native]::PostMessage($nav,0x0100,[IntPtr]40,[IntPtr]::Zero);Start-Sleep -Milliseconds 500
+ Assert ([Native]::SendMessage($nav,0x0188,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 1) 'W44 keyboard navigation'
+ Panel 0 'inspector-screen'
+ $content=[Native]::GetDlgItem($inspector,101)
+ $count=[Native]::SendMessage($content,0x018b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+ $rows=@();for($i=0;$i -lt $count;$i++){$t=New-Object Text.StringBuilder 4096;$null=[Native]::ReadText($content,0x0189,[IntPtr]$i,$t);$rows+=$t.ToString()}
+ $all=$rows -join "`n";Note $all
+ Assert ($all.Contains("Xterm modify keys`tMode 2")) 'W44 modifyOtherKeys mode 2'
+ foreach($field in @('Memory size','VM pages','Unique styles','Grapheme entries','Capacity columns','Capacity rows','Capacity unique styles','Capacity grapheme bytes','Size columns','Size rows','Screen page memory limit')) {
+  Assert ($all -match ([regex]::Escape($field)+"`t[0-9]+")) ("W44 real "+$field)
+ }
+ Assert ($all -match "Viewport location`t(active|top|pin)") 'W44 viewport location'
+ foreach($section in @('Keyboard','Active Page')) {
+  $index=[Array]::IndexOf($rows,$section)
+  $null=[Native]::SendMessage($content,0x0197,[IntPtr]$index,[IntPtr]::Zero);Start-Sleep -Milliseconds 500
+  Shot ('inspector-screen-'+($section -replace ' ','-').ToLower()) $inspector 8
+ }
+ Panel 2 'inspector-modes'
  $content=[Native]::GetDlgItem($inspector,101);$count=[Native]::SendMessage($content,0x018b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32();$found=$false
  for($i=0;$i -lt $count;$i++){ $text=New-Object Text.StringBuilder 4096;$null=[Native]::ReadText($content,0x0189,[IntPtr]$i,$text);if($text.ToString() -match '\?2004\s+On'){$found=$true} }
  Assert $found 'Modes reports ?2004 On'
  Panel 6 'inspector-surface'
+ $rows=@();$count=[Native]::SendMessage($content,0x018b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+ for($i=0;$i -lt $count;$i++){$t=New-Object Text.StringBuilder 4096;$null=[Native]::ReadText($content,0x0189,[IntPtr]$i,$t);$rows+=$t.ToString()}
+ Assert (($rows -join "`n").Contains("Buttons`tNo buttons pressed")) 'W44 human button wording'
+ Note ($rows -join "`n")
  $text=New-Object Text.StringBuilder 4096;$null=[Native]::ReadText($content,0x0189,[IntPtr]1,$text)
  $client=New-Object Native+Rect;$null=[Native]::GetClientRect($h,[ref]$client)
  Assert ($text.ToString() -match ('Screen size\s+'+[string]$client.Right+'.+'+[string]$client.Bottom+' px')) 'Surface dimensions match terminal client' 
  Panel 0 'inspector-screen' 
  $null=[Native]::PostMessage($h,0x0201,[IntPtr]1,[IntPtr](5+28*65536));$null=[Native]::PostMessage($h,0x0202,[IntPtr]::Zero,[IntPtr](5+28*65536));Start-Sleep -Seconds 1
- Panel 2 'inspector-cell'
+ Panel 5 'inspector-cell'
  Panel 6 'inspector-surface'
  Keys $h @(@(88,0x2d),@(89,0x15))
  $null=[Native]::PostMessage($h,0x8003,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 2

@@ -44,8 +44,8 @@ The approved owner-drawn lists retain the W42 look rather than changing widget
 families. No approved golden or upstream vendor/patch source was changed.
 
 Inspector
-Modes is a separate panel (index 5; existing panel
-indices are unchanged). It shows all 43 entries from the pinned upstream
+Modes was added at index 5 in W43. W44 reorders the panels to Screen, Backend,
+Modes (2), Keyboard, Terminal I/O, Cells (5), Surface Info (6). It shows all 43 entries from the pinned upstream
 src/terminal/modes.zig table, plus Voyager7's observed ?9001, with mode number,
 name and on/off indicator. A source-inventory test detects upstream additions.
 Backend remains available. Screen retains a mode summary.
@@ -65,7 +65,7 @@ location was already available and remains displayed. Kitty Graphics clearly
 says Not supported by Voyager7 yet: scripts/build-vt.sh defaults KITTY_GRAPHICS
 to false, so no graphics protocol/rendering support is claimed.
 
-Not available, with reasons
+Not available in W43, with reasons (superseded by W44 patch 0005)
 - xterm modifyOtherKeys state: the public API can configure a key encoder from
   the terminal, but offers no state getter for this flag.
 - Active Page memory size, VM pages, unique styles, grapheme entries, capacity

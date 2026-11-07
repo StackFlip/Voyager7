@@ -28,6 +28,18 @@ impl Terminal {
             let _ = self.get(9, &mut scroll);
             report.viewport_offset = scroll[1];
             let _ = self.get(8, &mut report.kitty_flags);
+            let _ = self.get(43, &mut report.modify_other_keys_2);
+            report.page.size = size_of::<PageInfo>();
+            report.page_available = self.get(44, &mut report.page).is_ok();
+            let _ = self.get(45, &mut report.screen_max_bytes);
+            let mut location = ffi::StringView::default();
+            if self.get(46, &mut location).is_ok() && !location.pointer.is_null() {
+                report.viewport_location = String::from_utf8_lossy(core::slice::from_raw_parts(
+                    location.pointer,
+                    location.len,
+                ))
+                .into();
+            }
             let mut limit = 0_usize;
             if self.get(34, &mut limit).is_ok() {
                 report.memory_limit = Some(limit);
@@ -139,7 +151,7 @@ fn source(color: &ffi::AlignedColor) -> ColorSource {
         _ => ColorSource::Default,
     }
 }
-/// Public terminal.h sized memory report; page internals are not exposed.
+/// Public terminal.h sized memory report.
 #[repr(C)]
 #[derive(Debug, Default)]
 pub struct MemoryUsage {
@@ -147,6 +159,22 @@ pub struct MemoryUsage {
     pub compression_supported: bool,
     pub primary: [u64; 6],
     pub alternate: [u64; 6],
+}
+/// Read-only cursor-page metadata from patch 0005's sized C ABI.
+#[repr(C)]
+#[derive(Debug, Default)]
+pub struct PageInfo {
+    pub size: usize,
+    pub memory_bytes: usize,
+    pub vm_pages: usize,
+    pub unique_styles: usize,
+    pub grapheme_entries: usize,
+    pub capacity_columns: usize,
+    pub capacity_rows: usize,
+    pub capacity_styles: usize,
+    pub capacity_grapheme_bytes: usize,
+    pub columns: usize,
+    pub rows: usize,
 }
 /// Screen state that is not part of the render snapshot.
 #[derive(Debug, Default)]
@@ -156,6 +184,11 @@ pub struct ScreenReport {
     pub scrollback_rows: usize,
     pub viewport_offset: u64,
     pub kitty_flags: u8,
+    pub modify_other_keys_2: bool,
+    pub page: PageInfo,
+    pub page_available: bool,
+    pub screen_max_bytes: usize,
+    pub viewport_location: String,
     pub memory: MemoryUsage,
     pub memory_available: bool,
     pub memory_limit: Option<usize>,
@@ -191,4 +224,43 @@ unsafe extern "C" {
         capacity: usize,
         len: *mut usize,
     ) -> i32;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_info_size_contract() -> Result<(), crate::Error> {
+        #[repr(C)]
+        struct Extended {
+            page: PageInfo,
+            canary: usize,
+        }
+
+        let terminal = Terminal::new(40, 8)?;
+        let mut small = PageInfo {
+            size: size_of::<PageInfo>() - 1,
+            memory_bytes: 123,
+            ..PageInfo::default()
+        };
+        // SAFETY: The output is fully allocated, even though its declared size is short.
+        assert!(unsafe { terminal.get(44, &mut small) }.is_err());
+        assert_eq!(small.memory_bytes, 123);
+        let mut large = Extended {
+            page: PageInfo {
+                size: size_of::<Extended>(),
+                ..PageInfo::default()
+            },
+            canary: 0x1234,
+        };
+        // SAFETY: The extended allocation starts with the documented C struct.
+        unsafe {
+            terminal.get(44, &mut large)?;
+        }
+        assert_eq!(large.canary, 0x1234);
+        assert_eq!(large.page.size, size_of::<Extended>());
+        assert_eq!(large.page.columns, 40);
+        Ok(())
+    }
 }

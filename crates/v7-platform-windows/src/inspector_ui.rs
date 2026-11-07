@@ -52,8 +52,8 @@ const PANELS: [(&str, &str); 7] = [
         "The pseudoconsole provider and the child process it runs.",
     ),
     (
-        "Cell picker",
-        "Click a cell in the terminal to see its text, colors, style and font.",
+        "Modes",
+        "All modes in the pinned libghostty-vt mode table, plus Voyager7 Win32 input.",
     ),
     (
         "Keyboard",
@@ -64,8 +64,8 @@ const PANELS: [(&str, &str); 7] = [
         "Output received from the application, decoded, newest last. Pause and Clear apply to Keyboard and Terminal I/O.",
     ),
     (
-        "Modes",
-        "All modes in the pinned libghostty-vt mode table, plus Voyager7 Win32 input.",
+        "Cells",
+        "Click a cell in the terminal to see its text, colors, style and font.",
     ),
     (
         "Surface Info",

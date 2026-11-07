@@ -214,7 +214,10 @@ impl Inspector {
             &format!("{font_points} pt / {} px", font_points * 4.0 / 3.0),
         );
         sheet.heading("Mouse");
-        sheet.field("Hover / click state", &window.inspector_pointer(geometry));
+        let (grid, point, buttons) = window.inspector_pointer(geometry);
+        sheet.field("Hover grid", &grid);
+        sheet.field("Hover point", &point);
+        sheet.field("Buttons", &buttons);
         if let Some(p) = inspector.last_click {
             sheet.field("Last click point", &format!("{}, {} px", p.x.0, p.y.0));
         } else {
@@ -315,8 +318,12 @@ fn screen_details(sheet: &mut Sheet, report: &v7_vt::ScreenReport) {
         },
     );
     sheet.field(
-        "xterm modifyOtherKeys",
-        "Not available (no public C API getter)",
+        "Xterm modify keys",
+        if report.modify_other_keys_2 {
+            "Mode 2"
+        } else {
+            "Off"
+        },
     );
     sheet.heading("Kitty Graphics");
     sheet.note("Not supported by Voyager7 yet (libghostty-vt built without Kitty graphics).");
@@ -344,22 +351,40 @@ fn screen_details(sheet: &mut Sheet, report: &v7_vt::ScreenReport) {
             |limit| format!("{limit} bytes"),
         ),
     );
+    sheet.field(
+        "Screen page memory limit",
+        &format!("{} bytes", report.screen_max_bytes),
+    );
+    sheet.field("Viewport location", &report.viewport_location);
+    sheet.field(
+        "Total terminal memory limit",
+        "Not available (only page-storage and subsystem limits exist)",
+    );
+    active_page(sheet, report);
+}
+
+fn active_page(sheet: &mut Sheet, report: &v7_vt::ScreenReport) {
     sheet.heading("Active Page");
-    for name in [
-        "Memory size",
-        "VM pages",
-        "Unique styles",
-        "Grapheme entries",
-        "Capacity columns",
-        "Capacity rows",
-        "Capacity unique styles",
-        "Capacity grapheme bytes",
-        "Size columns",
-        "Size rows",
+    let page = &report.page;
+    for (name, value) in [
+        ("Memory size", page.memory_bytes),
+        ("VM pages", page.vm_pages),
+        ("Unique styles", page.unique_styles),
+        ("Grapheme entries", page.grapheme_entries),
+        ("Capacity columns", page.capacity_columns),
+        ("Capacity rows", page.capacity_rows),
+        ("Capacity unique styles", page.capacity_styles),
+        ("Capacity grapheme bytes", page.capacity_grapheme_bytes),
+        ("Size columns", page.columns),
+        ("Size rows", page.rows),
     ] {
         sheet.field(
             name,
-            "Not available (page internals are not exposed by the C API)",
+            &if report.page_available {
+                format!("{value}")
+            } else {
+                String::from("Not available (active-page getter failed)")
+            },
         );
     }
 }
