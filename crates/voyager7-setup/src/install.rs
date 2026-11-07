@@ -14,19 +14,59 @@ use windows_sys::Win32::{
 };
 #[cfg(feature = "decode")]
 const MAX_PAYLOAD: usize = 32 * 1024 * 1024;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    CurrentUser,
+    AllUsers,
+}
+impl Scope {
+    pub fn other(self) -> Self {
+        if self == Self::AllUsers {
+            Self::CurrentUser
+        } else {
+            Self::AllUsers
+        }
+    }
+    pub fn default_directory(self) -> String {
+        if self == Self::AllUsers {
+            format!("{}\\Voyager7", util::env("ProgramW6432"))
+        } else {
+            format!("{}\\Programs\\Voyager7", util::env("LOCALAPPDATA"))
+        }
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Options {
     pub directory: String,
+    pub scope: Scope,
     pub choices: [bool; 5],
     pub settings: bool,
+    pub cleanup_parent: u32,
 }
 impl Options {
     pub fn load(args: &[String]) -> Self {
-        let previous = registry::read(registry::KEY, "InstallLocation");
-        let saved = registry::read(registry::KEY, "Choices");
+        let own = util::own_path();
+        let uninstall = own.to_ascii_lowercase().ends_with("\\uninstall.exe");
+        let scope = if args.iter().any(|a| a == "/ALLUSERS")
+            || (uninstall
+                && registry::read(Scope::AllUsers, registry::KEY, "InstallLocation")
+                    .eq_ignore_ascii_case(own.rsplit_once('\\').map_or("", |(dir, _)| dir)))
+        {
+            Scope::AllUsers
+        } else {
+            Scope::CurrentUser
+        };
+        let previous = registry::read(scope, registry::KEY, "InstallLocation");
+        let saved = registry::read(scope, registry::KEY, "Choices");
         let mut result = Self {
+            scope,
+            cleanup_parent: args
+                .iter()
+                .find_map(|a| a.strip_prefix("/waitpid="))
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0),
             directory: if previous.is_empty() {
-                format!("{}\\Programs\\Voyager7", util::env("LOCALAPPDATA"))
+                scope.default_directory()
             } else {
                 previous
             },
@@ -53,6 +93,11 @@ impl Options {
                 result.directory = path.to_string();
             }
         }
+        if let Some(flags) = args.iter().find_map(|a| a.strip_prefix("/choices=")) {
+            for (choice, flag) in result.choices.iter_mut().zip(flags.bytes()) {
+                *choice = flag == b'1';
+            }
+        }
         if let Some(choice) = result.choices.get_mut(4) {
             *choice &= util::modern_console();
         }
@@ -62,6 +107,23 @@ impl Options {
 pub fn execute(options: &Options, uninstall: bool) -> Result<(), u32> {
     let path = &options.directory;
     validate(path)?;
+    if !uninstall
+        && !registry::read(options.scope.other(), registry::KEY, "InstallLocation").is_empty()
+    {
+        return Err(1638);
+    }
+    if options.scope == Scope::AllUsers && !util::elevated()? {
+        return util::run_elevated(options);
+    }
+    let _lock = util::SetupLock::acquire()?;
+    if !uninstall
+        && !registry::read(options.scope.other(), registry::KEY, "InstallLocation").is_empty()
+    {
+        return Err(1638);
+    }
+    if !uninstall && options.scope == Scope::AllUsers {
+        registry::check_user_installs()?;
+    }
     unlocked(path)?;
     if uninstall {
         return remove(options);
@@ -95,8 +157,16 @@ pub fn execute(options: &Options, uninstall: bool) -> Result<(), u32> {
         Ok(())
     })?;
     v7_platform_windows::write_file(&format!("{path}\\uninstall.exe"), stub)?;
-    shortcut(path, options.choices.get(2).copied().unwrap_or(false))?;
-    registry::path(path, options.choices.get(3).copied().unwrap_or(false))?;
+    shortcut(
+        options.scope,
+        path,
+        options.choices.get(2).copied().unwrap_or(false),
+    )?;
+    registry::path(
+        options.scope,
+        path,
+        options.choices.get(3).copied().unwrap_or(false),
+    )?;
     register(options, installed_bytes)
 }
 fn unlocked(directory: &str) -> Result<(), u32> {
@@ -139,29 +209,34 @@ fn register(options: &Options, bytes: usize) -> Result<(), u32> {
         ("UninstallString", &command),
         ("QuietUninstallString", &format!("{command} /S")),
     ] {
-        registry::write(registry::KEY, name, value)?;
+        registry::write(options.scope, registry::KEY, name, value)?;
     }
     let choices: String = options
         .choices
         .iter()
         .map(|b| if *b { '1' } else { '0' })
         .collect();
-    registry::write(registry::KEY, "Choices", &choices)?;
+    registry::write(options.scope, registry::KEY, "Choices", &choices)?;
     registry::number(
+        options.scope,
         "EstimatedSize",
         u32::try_from(bytes.div_ceil(1024)).map_err(|_| 13_u32)?,
     )?;
-    registry::number("NoModify", 1)?;
-    registry::number("NoRepair", 1)
+    registry::number(options.scope, "NoModify", 1)?;
+    registry::number(options.scope, "NoRepair", 1)
 }
-fn shortcut(directory: &str, enabled: bool) -> Result<(), u32> {
+fn shortcut(scope: Scope, directory: &str, enabled: bool) -> Result<(), u32> {
     let folder = format!(
         "{}\\Microsoft\\Windows\\Start Menu\\Programs",
-        util::env("APPDATA")
+        util::env(if scope == Scope::AllUsers {
+            "ProgramData"
+        } else {
+            "APPDATA"
+        })
     );
     // Migrate the original flat layout even when shortcuts are disabled.
-    util::delete(&format!("{folder}\\Voyager7.lnk"));
-    let folder = format!("{folder}\\Voyager7");
+    util::delete(&format!("{folder}\\{}.lnk", registry::PRODUCT_FOLDER));
+    let folder = format!("{folder}\\{}", registry::PRODUCT_FOLDER);
     let launcher = format!("{folder}\\Voyager7.lnk");
     let uninstaller = format!("{folder}\\Uninstall Voyager7.lnk");
     if !enabled {
@@ -180,8 +255,8 @@ fn shortcut(directory: &str, enabled: bool) -> Result<(), u32> {
 }
 fn remove(options: &Options) -> Result<(), u32> {
     let path = &options.directory;
-    registry::path(path, false)?;
-    shortcut(path, false)?;
+    registry::path(options.scope, path, false)?;
+    shortcut(options.scope, path, false)?;
     for name in [
         "voyager7.exe",
         "voyager7.com",
@@ -210,8 +285,8 @@ fn remove(options: &Options) -> Result<(), u32> {
             RemoveDirectoryW(wide(&format!("{}\\Voyager7", util::env("APPDATA"))).as_ptr());
         }
     }
-    registry::remove();
-    schedule_removal(path)
+    registry::remove(options.scope);
+    schedule_removal(path, options.cleanup_parent)
 }
 fn validate(path: &str) -> Result<(), u32> {
     if voyager7_setup::destination_valid(path) {
@@ -220,9 +295,13 @@ fn validate(path: &str) -> Result<(), u32> {
         Err(87)
     }
 }
-fn schedule_removal(path: &str) -> Result<(), u32> {
+fn schedule_removal(path: &str, parent: u32) -> Result<(), u32> {
     // A tiny copy waits for this process, including an interactive Finish state.
-    let pid = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() };
+    let pid = if parent == 0 {
+        unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() }
+    } else {
+        parent
+    };
     let temporary = format!("{}\\Voyager7-cleanup-{pid}.exe", util::env("TEMP"));
     validate(&temporary)?;
     v7_platform_windows::write_file(

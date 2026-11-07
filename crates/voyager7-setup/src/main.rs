@@ -29,9 +29,18 @@ fn run() -> u32 {
     }
     if args.iter().skip(1).any(|a| {
         !a.starts_with("/D=")
+            && !a
+                .strip_prefix("/waitpid=")
+                .is_some_and(|s| s.parse::<u32>().is_ok_and(|pid| pid > 0))
+            && !(a
+                .strip_prefix("/choices=")
+                .is_some_and(|s| s.len() == 5 && s.bytes().all(|b| b == b'0' || b == b'1')))
             && !matches!(
                 a.as_str(),
-                "/S" | "/nofonts"
+                "/ALLUSERS"
+                    | "/CURRENTUSER"
+                    | "/S"
+                    | "/nofonts"
                     | "/noemoji"
                     | "/noshortcut"
                     | "/nopath"
@@ -39,6 +48,9 @@ fn run() -> u32 {
                     | "/settings"
             )
     }) {
+        return 87;
+    }
+    if args.iter().any(|a| a == "/ALLUSERS") && args.iter().any(|a| a == "/CURRENTUSER") {
         return 87;
     }
     let uninstall = util::own_path()

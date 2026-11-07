@@ -1,8 +1,61 @@
-//! Package acceptance runs via Sal's `InteractiveToken`, never SYSTEM's HKCU.
+//! Package acceptance uses SYSTEM scratch resources; vm-shells retains its
+//! separately requested interactive shell interoperability suite.
 use crate::{TaskResult, check_imports, run, vm_command};
 use std::{fs, process::Command};
+/// SYSTEM/session-0 only: never schedules work on the owner's desktop.
 pub fn vm_package() -> TaskResult {
-    run_package(false)
+    fs::create_dir_all("build/vm-package")?;
+    run(Command::new("cargo")
+        .env("VOYAGER7_SETUP_TEST_ID", "acceptance")
+        .args([
+            "build",
+            "--release",
+            "--target",
+            crate::TARGET,
+            "-p",
+            "voyager7-setup",
+            "--features",
+            "acceptance",
+        ]))?;
+    run(Command::new("python3").args(["-c", "import pathlib,struct; p=pathlib.Path; data=p('dist/Voyager7-Setup.exe').read_bytes(); n=struct.unpack_from('<Q',data,len(data)-16)[0]; p('build/vm-package/setup.exe').write_bytes(p('target/x86_64-pc-windows-gnu/release/voyager7-setup.exe').read_bytes()+data[-n-16:])"]))?;
+    check_imports(&[
+        "build/vm-package/setup.exe".into(),
+        "target/x86_64-pc-windows-gnu/release/setup-path-probe.exe".into(),
+    ])?;
+    for domain in ["win7", "win10"] {
+        run(vm_command(domain).args([
+            "exec",
+            r"if not exist C:\v7\scope-check mkdir C:\v7\scope-check",
+        ]))?;
+        for (local, remote) in [
+            ("build/vm-package/setup.exe", "setup.exe"),
+            (
+                "target/x86_64-pc-windows-gnu/release/setup-path-probe.exe",
+                "path-probe.exe",
+            ),
+            ("scripts/check-package-headless.js", "check.js"),
+        ] {
+            run(vm_command(domain).args(["push", local, &format!(r"C:\v7\scope-check\{remote}")]))?;
+        }
+        let result = run(vm_command(domain).args([
+            "exec",
+            r"cscript //nologo C:\v7\scope-check\check.js > C:\v7\scope-check\report.txt 2>&1",
+            "--timeout",
+            "240",
+        ]));
+        let log = format!("build/vm-package/{domain}-headless.log");
+        run(vm_command(domain).args(["pull", r"C:\v7\scope-check\report.txt", &log]))?;
+        println!("{domain}: {}", fs::read_to_string(&log)?);
+        result?;
+        let uninstaller = format!("build/vm-package/{domain}-uninstall.exe");
+        run(vm_command(domain).args([
+            "pull",
+            r"C:\v7\scope-check\uninstall-copy.exe",
+            &uninstaller,
+        ]))?;
+        check_imports(&[uninstaller])?;
+    }
+    Ok(())
 }
 pub fn vm_shells() -> TaskResult {
     run_package(true)

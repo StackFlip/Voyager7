@@ -10,6 +10,13 @@ name = "voyager7-setup"
 test = false
 bench = false
 
+[[bin]]
+name = "setup-path-probe"
+path = "src/path_probe.rs"
+required-features = ["acceptance"]
+test = false
+bench = false
+
 [dependencies]
 v7-platform-windows = { path = "../v7-platform-windows" }
 miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }
@@ -21,3 +28,4 @@ workspace = true
 [features]
 default = ["decode"]
 decode = []
+acceptance = []

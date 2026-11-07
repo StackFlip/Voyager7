@@ -138,7 +138,7 @@ lint/tests before committing and carries the required co-author trailer.
 
 ## Open limits
 
-- Standalone-full, all-users installation and signing remain pending (ADR 0011).
+- Standalone-full and signing remain pending (ADR 0011). All-users scope is implemented below.
 - Setup is synchronous on the dialog thread, with start/finish progress rather
   than byte-level progress. Disk-full/registry failures have no transactional rollback.
 - Moving to another directory does not migrate/remove the previous directory.
@@ -184,3 +184,100 @@ sizes/hashes and desktop file-delivery receipts are in
 `build/bugs-package-final.log` and `build/bugs-delivery.log`. Desktop delivery is
 file copying only: neither installer is launched there. Existing historical
 artifact hashes above describe the earlier acceptance build.
+
+
+## All-users scope and PATH follow-up
+
+This follow-up supersedes the original per-user-only scope and the original
+`vm-package` desktop test procedure. The current `cargo xtask vm-package` runs
+only through the guest agent as SYSTEM in session 0. It never schedules an
+interactive task, captures a desktop, or injects input. `vm-shells` remains a
+separate desktop-token suite and was not run for this change.
+
+The asInvoker setup defaults to Just me. All users selects 64-bit Program Files,
+HKLM Uninstall, common Start Menu and system PATH. Executing that choice requests
+runas elevation only when needed, forwarding the chosen directory, exact options
+and settings flag. The parent waits for status; Finish launches with the parent's
+original token. The installed machine uninstaller detects scope from its own
+location and HKLM registration and uses the same elevation path. `/ALLUSERS` and
+`/CURRENTUSER` select scope silently; passing both returns 87.
+
+Cross-scope attempts refuse with error 1638 and an explicit interactive message to
+uninstall the other copy first. Before elevation, the caller's HKCU is checked;
+after elevation, machine installation checks loaded and signed-out local profile
+hives. A profile that cannot be inspected blocks installation. Concurrent setup
+mutations refuse with 1618. Config remains per user.
+
+PATH root cause: the existing registry write was successful. Both guests read back
+the new directory in REG_EXPAND_SZ; their already-running parent retained exactly
+its old process PATH. WM_SETTINGCHANGE cannot rewrite a process environment, and
+the previous setup launched Finish's child without refreshing its own PATH.
+The new shipping refresh combines machine/user registry PATH, expands variables
+and calls SetEnvironmentVariableW. It runs after changes and again before Finish
+launch (also covering machine workers). An acceptance-only probe deliberately sets
+its process PATH to `C:\stale-path`, calls that shipping function, records the
+result, and launches `cmd.exe /d /c voyager7 +version` by bare name. Exit 0 on both
+VMs proves the child can resolve the installed helper. Existing shells still need
+restarting or a manual environment refresh.
+
+Headless acceptance uses a separately compiled setup stub with the compile-time
+`VOYAGER7_SETUP_TEST_ID` set. The only behavioral differences are registration name
+`Voyager7-Acceptance` and Start Menu folder `Voyager7-Acceptance`; the shipping
+payload is appended unchanged. `cargo xtask package` explicitly removes that build
+environment variable, so delivery uses the normal product names. The path probe
+requires the acceptance feature and is never packaged.
+
+Scratch writes on each guest:
+
+- `C:\v7\scope-check` (setup, probe, script, logs, environment backups and temporary user install).
+- `C:\Program Files\Voyager7-Acceptance` (machine install, removed after acceptance).
+- SYSTEM's HKCU and HKLM `Software\Microsoft\Windows\CurrentVersion\Uninstall\Voyager7-Acceptance` (removed).
+- SYSTEM's scratch APPDATA at `C:\v7\scope-check\roaming`; common Start Menu
+  `Programs\Voyager7-Acceptance` (both managed link folders removed).
+- SYSTEM's user PATH and system PATH, exported before testing and restored in a
+  finally block; an originally absent user PATH value is deleted after restoration.
+
+Sal's existing binaries, HKCU registration, per-user Start Menu and user PATH were
+not changed. Machine-scope detection reads profile registrations without writing
+them. Desktop delivery below copies a file only. The first test run left a scratch
+foreign file open in JScript, making its cleanup fail; closing the stream fixed
+the test. That known scratch folder was removed before rerunning. A second test
+assertion used presence of System32 conpty.dll instead of OS build; it was corrected.
+Neither failure involved the owner's install. A final Win7 regression then exposed
+an existing memory bug: the local RtlGetVersion buffer was OSVERSIONINFOW (276
+bytes) but advertised the 284-byte EX size. A session-0 debugger recorded
+STATUS_HEAP_CORRUPTION (0xc0000374); stage probes narrowed it to option loading's
+version query. The size now comes from size_of of the actual structure, avoiding
+the eight-byte overwrite. Temporary diagnostic source/logging was removed before
+the final gates. No interactive desktop debugging was used.
+
+Both guests pass full user/machine silent install, same-version upgrades, retained
+choices, exact shortcut targets/empty arguments, user/system PATH presence and
+type, refreshed child environment, cross-scope refusal in both directions,
+option disabling/re-enabling, OS-dependent ConPTY installation, uninstall cleanup
+and preservation of a foreign file. A native parent probe also runs the machine
+uninstaller with the original-parent PID handoff, confirms cleanup leaves the
+image until that parent exits, then verifies deletion after exit. Copied uninstallers, setup and probe pass
+Win7 import checks. Logs: `build/scope-vm.log`,
+`build/vm-package/{win7,win10}-headless.log`. Workspace lint and tests (including
+approved goldens) pass; no golden was changed. Logs: `build/scope-lint.log`,
+`build/scope-tests.log`, `build/scope-probe-lint.log`, `build/scope-package.log`.
+
+Owner hand tests still required on both desktops: scope radio keyboard/tab
+navigation and directory switching; UAC consent, cancellation/retry and relaunch
+for install and uninstall (including cleanup after the original Finish window closes); preservation of options across that relaunch; Finish
+launch remaining unelevated; and reopening a shell after PATH changes. On Win7,
+verify no ConPTY checkbox/note or unused row; on Win10 verify the checkbox is
+present. SYSTEM acceptance exercises the already-elevated machine path and the
+exact-choice handoff, not a UAC prompt or the interactive Finish action.
+
+Final artifact sizes: setup stub **59,392**, installer **13,771,420**,
+standalone-min **3,629,568** (1,370,432 below the gate), portable ZIP **13,712,162**
+bytes. The stub remains CRT-free and is 8,192 bytes above the prior 51,200 baseline.
+The final package and file-only desktop delivery receipts are recorded in
+`build/scope-package-final.log` and `build/scope-delivery.log`.
+
+The final shipping setup SHA-256 is
+`237630a5464ec44317a55bf789ac03e5ad5c1ddabe76bce65997a9eec11ea5d0`.
+The identical file is copied to `C:\Users\Sal\Desktop\Voyager7-Setup.exe`
+on both guests, with certutil SHA-256 readback. It is not launched there.

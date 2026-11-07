@@ -1,0 +1,93 @@
+// QEMU guest agent SYSTEM/session 0 only. No interactive token or desktop access.
+var sh = new ActiveXObject('WScript.Shell'), fs = new ActiveXObject('Scripting.FileSystemObject');
+var root = 'C:\\v7\\scope-check', key = 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Voyager7-Acceptance';
+var machineEnv = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment';
+var userEnv = 'HKCU\\Environment';
+var common = sh.ExpandEnvironmentStrings('%ProgramData%') + '\\Microsoft\\Windows\\Start Menu\\Programs\\Voyager7-Acceptance';
+var peruser = root + '\\roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Voyager7-Acceptance';
+var userDest = root + '\\user', allDest = sh.ExpandEnvironmentStrings('%ProgramW6432%') + '\\Voyager7-Acceptance';
+function assert(b, s) { if (!b) throw new Error(s); }
+function rc(cmd) { return sh.Run(cmd, 0, true); }
+function run(cmd) { var code = rc(cmd); assert(code === 0, cmd + ': exit ' + code); }
+function exists(k) { try { sh.RegRead(k + '\\InstallLocation'); return true; } catch(e) { return false; } }
+function pathType(key) { var p = sh.Exec('reg.exe query '+quote(key)+' /v Path'); var out = p.StdOut.ReadAll(); assert(out.indexOf('REG_EXPAND_SZ')>=0, 'PATH registry type'); WScript.Echo(out); }
+function quote(s) { return '"' + s + '"'; }
+function links(folder, dest) {
+    var names = ['Voyager7', 'Uninstall Voyager7'], targets = ['voyager7.exe', 'uninstall.exe'];
+    for (var i=0; i<2; i++) {
+        var link = sh.CreateShortcut(folder + '\\' + names[i] + '.lnk');
+        assert(link.TargetPath.toLowerCase() === (dest + '\\' + targets[i]).toLowerCase() && link.Arguments === '', 'link ' + names[i]);
+    }
+}
+function install(scope, dest, flags) { return root + '\\setup.exe /S /' + scope + ' ' + quote('/D=' + dest) + ' ' + flags; }
+// Refuse to overwrite any pre-existing scratch resources.
+assert(!exists('HKCU\\'+key) && !exists('HKLM\\'+key), 'scratch registration already exists');
+assert(!fs.FolderExists(common) && !fs.FolderExists(allDest) && !fs.FolderExists(userDest), 'scratch folders already exist');
+var oldSystem = sh.RegRead(machineEnv+'\\Path');
+var oldUser = '', hadUser = false;
+try { oldUser = sh.RegRead(userEnv+'\\Path'); hadUser = true; } catch(e) {}
+run('reg.exe export '+quote(machineEnv)+' '+root+'\\machine-env.reg /y');
+var hadEnv = rc('reg.exe export '+quote(userEnv)+' '+root+'\\user-env.reg /y') === 0;
+sh.Environment('PROCESS')('APPDATA') = root+'\\roaming';
+// Deliberately stale inherited PATH: registry writes cannot change this parent.
+var inherited = sh.Environment('PROCESS')('PATH');
+try {
+    var cmd = install('CURRENTUSER', userDest, '');
+    run(cmd); links(peruser, userDest);
+    pathType(userEnv);
+    assert(fs.FileExists(userDest+'\\fonts\\CascadiaMono.ttf') && fs.FileExists(userDest+'\\fonts\\NotoColorEmoji.ttf'), 'full font files');
+    assert(exists('HKCU\\'+key), 'HKCU missing');
+    assert(sh.RegRead(userEnv+'\\Path').toLowerCase().indexOf(userDest.toLowerCase())>=0, 'user PATH missing');
+    assert(sh.Environment('PROCESS')('PATH') === inherited, 'unexpected parent environment change');
+    WScript.Echo('Registry user PATH contains install; pre-existing parent PATH stays unchanged (broadcast cannot refresh it).');
+    run(root+'\\path-probe.exe '+quote(root+'\\user-path.txt'));
+    var report = fs.OpenTextFile(root+'\\user-path.txt',1); WScript.Echo(report.ReadAll()); report.Close();
+    assert(rc(install('ALLUSERS',allDest,'')) === 1638, 'cross-scope machine install not refused');
+    fs.CopyFile(userDest+'\\uninstall.exe',root+'\\uninstall-copy.exe',true);
+    run(cmd); links(peruser,userDest);
+    run(quote(userDest+'\\uninstall.exe')+' /S');
+    WScript.Sleep(1500);
+    assert(!exists('HKCU\\'+key) && !fs.FolderExists(peruser) && !fs.FileExists(userDest+'\\uninstall.exe'), 'user uninstall leftovers');
+    cmd = install('ALLUSERS', allDest, '');
+    run(cmd); links(common, allDest);
+    pathType(machineEnv);
+    assert(sh.RegRead('HKLM\\'+key+'\\InstallLocation') === allDest, 'HKLM destination');
+    assert(sh.RegRead(machineEnv+'\\Path').toLowerCase().indexOf(allDest.toLowerCase())>=0, 'system PATH missing');
+    run(root+'\\path-probe.exe '+quote(root+'\\machine-path.txt'));
+    report = fs.OpenTextFile(root+'\\machine-path.txt',1); WScript.Echo(report.ReadAll()); report.Close();
+    assert(rc(install('CURRENTUSER',userDest,'')) === 1638, 'cross-scope user install not refused');
+    // Same-scope upgrade and retained choices; settings are kept.
+    var foreign = fs.CreateTextFile(allDest+'\\foreign.txt',true); foreign.WriteLine('preserve'); foreign.Close();
+    run(cmd+' /nofonts /noemoji /noconpty'); links(common,allDest);
+    run(cmd);
+    assert(sh.RegRead('HKLM\\'+key+'\\Choices') === '00110', 'retained choices');
+    run(cmd+' /noshortcut /nopath');
+    assert(!fs.FolderExists(common), 'disabled common shortcut remains');
+    assert(sh.RegRead(machineEnv+'\\Path').toLowerCase().indexOf(allDest.toLowerCase())<0, 'disabled system PATH remains');
+    // Reenable using the exact-choice handoff used by elevated relaunch.
+    run(cmd+' /choices=11111'); links(common,allDest);
+    assert(fs.FileExists(allDest+'\\conpty.dll') === (parseInt(sh.RegRead('HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\CurrentBuildNumber'),10) >= 17763), 'OS-dependent ConPTY files');
+    run(root+'\\path-probe.exe /cleanup-parent '+quote(allDest));
+    WScript.Echo('Original-parent cleanup wait passed.');
+    WScript.Sleep(1500);
+    assert(!exists('HKLM\\'+key) && !fs.FolderExists(common) && !fs.FileExists(allDest+'\\uninstall.exe'), 'machine uninstall leftovers');
+    assert(sh.RegRead(machineEnv+'\\Path').toLowerCase().indexOf(allDest.toLowerCase())<0, 'uninstall system PATH remains');
+    assert(fs.FileExists(allDest+'\\foreign.txt'), 'foreign file removed');
+    fs.DeleteFile(allDest+'\\foreign.txt'); fs.DeleteFolder(allDest);
+    WScript.Echo('ALL HEADLESS PACKAGE CHECKS PASSED: both scopes, cross-scope refusal, full install, upgrade, retained choices, shortcuts, PATH, uninstall, foreign-file preservation.');
+} finally {
+    // Best-effort scratch uninstall before restoring exactly the saved environment.
+    if (fs.FileExists(userDest+'\\uninstall.exe')) rc(quote(userDest+'\\uninstall.exe')+' /S');
+    if (fs.FileExists(allDest+'\\uninstall.exe')) rc(quote(allDest+'\\uninstall.exe')+' /S');
+    rc('reg.exe delete HKCU\\'+key+' /f'); rc('reg.exe delete HKLM\\'+key+' /f');
+    WScript.Sleep(1500);
+    if (fs.FileExists(allDest+'\\foreign.txt')) fs.DeleteFile(allDest+'\\foreign.txt');
+    if (fs.FolderExists(allDest)) fs.DeleteFolder(allDest);
+    run('reg.exe import '+root+'\\machine-env.reg');
+    if (hadEnv) run('reg.exe import '+root+'\\user-env.reg');
+    if (!hadUser) rc('reg.exe delete '+quote(userEnv)+' /v Path /f');
+    assert(sh.RegRead(machineEnv+'\\Path') === oldSystem, 'system PATH restoration');
+    if (hadUser) assert(sh.RegRead(userEnv+'\\Path') === oldUser, 'user PATH restoration');
+    assert(!exists('HKCU\\'+key) && !exists('HKLM\\'+key) && !fs.FolderExists(common) && !fs.FolderExists(peruser), 'scratch registration/links cleanup');
+    WScript.Echo('RESTORE AUDIT PASSED: original system/user PATH, no scratch registration or links.');
+}

@@ -4,18 +4,20 @@ use std::{fs, process::Command};
 const RELEASE: &str = "target/x86_64-pc-windows-gnu/release";
 pub fn package() -> TaskResult {
     crate::sidecar::sidecar()?;
-    run(Command::new("cargo").args([
-        "build",
-        "--release",
-        "--target",
-        TARGET,
-        "-p",
-        "voyager7",
-        "-p",
-        "voyager7-console",
-        "-p",
-        "voyager7-setup",
-    ]))?;
+    run(Command::new("cargo")
+        .env_remove("VOYAGER7_SETUP_TEST_ID")
+        .args([
+            "build",
+            "--release",
+            "--target",
+            TARGET,
+            "-p",
+            "voyager7",
+            "-p",
+            "voyager7-console",
+            "-p",
+            "voyager7-setup",
+        ]))?;
     check_imports(&[
         EXE.into(),
         format!("{RELEASE}/voyager7-console.exe"),

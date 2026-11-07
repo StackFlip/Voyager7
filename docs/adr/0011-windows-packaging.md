@@ -6,7 +6,7 @@ owner-approved: true
 
 # Windows packaging
 
-The alpha has a native, per-user installer and a portable ZIP. The three intended
+The alpha has a native installer with per-user and all-users scopes and a portable ZIP. The three intended
 executable deliverables are:
 
 - `Voyager7-Setup.exe`: our Rust, CRT-free native Win32 installer with a compressed
@@ -65,16 +65,36 @@ work continues; completed acceptance must remove them.
 
 ## Installer scope
 
-The alpha installs into `%LOCALAPPDATA%\Programs\Voyager7` by default. All-users
-installation is **pending**, including elevation, machine PATH and HKLM ownership.
+The default “Just me” scope installs into `%LOCALAPPDATA%\Programs\Voyager7`.
+“All users” installs into 64-bit `%ProgramW6432%\Voyager7`, registers under HKLM,
+creates the same two links in the common Start Menu product folder, and updates
+system PATH under `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`.
+Per-user scope continues to use HKCU, the user's Start Menu and user PATH.
+The manifest remains asInvoker: only executing an all-users install/uninstall
+requests `ShellExecuteExW` with `runas`, and only if the process is not already
+elevated. The original UI waits for the child's status and keeps its original
+token for Finish/Launch. Directory, exact checkbox choices and settings-removal
+choice are carried to the elevated silent worker. Cancelling UAC returns 1223.
+Cleanup after an elevated uninstall waits for the original unelevated UI process
+to exit, so its open image cannot block deletion. The installed uninstaller infers machine scope by matching its own directory
+against HKLM InstallLocation; its Start Menu link needs no arguments.
+
+Cross-scope installation is refused with Windows error 1638: uninstall the other
+copy first. The unelevated process checks its own HKCU before relaunch; the elevated
+machine worker also checks every local profile (loaded HKU hives, otherwise a
+read-only process-private RegLoadAppKey hive). An uninspectable profile refuses
+the operation rather than risking a duplicate. A global setup handle prevents
+concurrent setup mutations (1618). Per-user settings/config locations are unchanged.
 The native dialog uses common-controls v6, an asInvoker manifest and system-DPI
 scaling. Its state is guarded against reentrant Win32 callbacks. Font groups,
 Start menu shortcut and user PATH default on. Choices and installation directory
-are retained in the HKCU Uninstall registration on upgrade.
+are retained in the selected scope's Uninstall registration on upgrade.
 No terminal is silently killed: locked executables fail silently with a nonzero
 status, or offer Retry/Cancel in the dialog.
 
-`/S` suppresses UI; `/D=<absolute directory>`, `/nofonts`, `/noemoji`,
+`/S` suppresses setup UI; `/ALLUSERS` selects machine scope and `/CURRENTUSER`
+selects the default user scope (the two flags together are invalid). UAC may still
+require consent for a non-elevated silent machine operation. `/D=<absolute directory>`, `/nofonts`, `/noemoji`,
 `/noshortcut`, `/nopath`, `/noconpty` override defaults or retained choices. Quote
 the complete `/D=...` argument when it contains spaces. Exit 0 means success, 13 malformed
 payload, 87 invalid arguments/destination, and other values are Windows errors
@@ -82,7 +102,8 @@ payload, 87 invalid arguments/destination, and other values are Windows errors
 
 The modern-console checkbox reads “Modern console host (recommended)”, defaults
 on, and is offered only on build 17763 or newer, queried through RtlGetVersion.
-Older systems show a short requirement explanation and never install those files.
+Older systems show neither the checkbox nor its requirement note, reclaim the row,
+and never install those files.
 The unmodified Microsoft.Windows.Console.ConPTY 1.25.260930003 binaries are copied
 beside voyager7.exe. `cargo xtask sidecar` fetches and verifies package/member
 SHA-256 pins, placing them in `build/sidecar/conpty/`; packaging consumes that output.
@@ -91,8 +112,14 @@ The Microsoft binaries target Windows 10 1809 and deliberately do not pass the
 Win7 import gate; setup, uninstall and the helper must pass it on both systems.
 Standalone-min neither contains nor embeds these sidecars.
 
+After each PATH change, setup rebuilds its own process PATH from expanded machine
+and user registry values, as well as broadcasting WM_SETTINGCHANGE. Finish refreshes
+again before launching the terminal, including after an elevated worker completes.
+Registry writes/broadcasts do not refresh existing process environments; already-open
+shells must be restarted or refreshed.
+
 The small stub is copied as `uninstall.exe`, without its compressed payload.
-It removes managed binaries, fonts, shortcut, PATH entry and HKCU registration.
+It removes managed binaries, fonts, shortcut, PATH entry and registration in the installation scope.
 A small temporary copy waits for the uninstaller process to exit, then removes
 its image and the empty directory. A hidden system command removes that temporary
 copy after it exits. Leaving the interactive Finish state open cannot race
@@ -108,7 +135,7 @@ zlib checks integrity. All records are validated before installation writes begi
 `cargo xtask decoder-size` compares identical CRT-free no_std probes: deflate
 adds 12,800 bytes, and lzma-rust2 0.25.0 XZ adds 38,912. The shipping stub's
 actual incremental deflate cost is 12,288 bytes after LTO/padding. XZ -9e saves
-about 1 MB of payload, while deflate keeps the native stub at 51,200 bytes and
+about 1 MB of payload, while deflate keeps the original native stub at 51,200 bytes (59,392 after scope/elevation support) and
 reuses the existing bounded decoder. This alpha chooses the smaller stub and
 accepts the larger download. The XZ probe is not a shipping dependency.
 Launch/setup use size optimization; the terminal's optimization is unchanged.

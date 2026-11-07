@@ -9,15 +9,15 @@ use windows_sys::Win32::{
     UI::{
         Controls::{ICC_PROGRESS_CLASS, INITCOMMONCONTROLSEX, InitCommonControlsEx, PBM_SETPOS},
         WindowsAndMessaging::{
-            BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, CREATESTRUCTW,
-            CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-            ES_AUTOHSCROLL, GWLP_USERDATA, GetDlgItem, GetDlgItemTextW, GetMessageW,
-            GetWindowLongPtrW, IDC_ARROW, IDRETRY, IsDialogMessageW, LoadCursorW, MB_ICONERROR,
-            MB_RETRYCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOWNORMAL,
-            SendDlgItemMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, ShowWindow,
-            TranslateMessage, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_SETFONT,
-            WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
-            WS_TABSTOP, WS_VISIBLE,
+            BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON, BS_DEFPUSHBUTTON,
+            CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
+            DispatchMessageW, ES_AUTOHSCROLL, GWLP_USERDATA, GetDlgItem, GetDlgItemTextW,
+            GetMessageW, GetWindowLongPtrW, IDC_ARROW, IDRETRY, IsDialogMessageW, LoadCursorW,
+            MB_ICONERROR, MB_RETRYCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW,
+            SW_SHOWNORMAL, SendDlgItemMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
+            ShowWindow, TranslateMessage, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_NCCREATE,
+            WM_SETFONT, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_GROUP, WS_MINIMIZEBOX,
+            WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
         },
     },
 };
@@ -77,7 +77,7 @@ pub fn show(options: Options, uninstall: bool) -> u32 {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             scale(600),
-            scale(410),
+            scale(window_height(uninstall)),
             core::ptr::null_mut(),
             core::ptr::null_mut(),
             instance,
@@ -132,6 +132,33 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                     }
                     2 => {
                         DestroyWindow(window);
+                    }
+                    40 | 41 => {
+                        if let Ok(mut state) = (*pointer).try_borrow_mut() {
+                            let scope = if w & 0xffff == 41 {
+                                install::Scope::AllUsers
+                            } else {
+                                install::Scope::CurrentUser
+                            };
+                            if !state.finished && !state.uninstall && scope != state.options.scope {
+                                state.options.scope = scope;
+                                let saved = crate::registry::read(
+                                    scope,
+                                    crate::registry::KEY,
+                                    "InstallLocation",
+                                );
+                                state.options.directory = if saved.is_empty() {
+                                    scope.default_directory()
+                                } else {
+                                    saved
+                                };
+                                SetDlgItemTextW(
+                                    window,
+                                    11,
+                                    wide(&state.options.directory).as_ptr(),
+                                );
+                            }
+                        }
                     }
                     12 => {
                         browse(window);
@@ -206,6 +233,7 @@ fn layout(window: HWND, state: &State) {
         [464, 54, 100, 26],
         12,
     );
+    scope_controls(window, state);
     choices(window, state);
     console_choice(window, state);
     control(
@@ -214,7 +242,7 @@ fn layout(window: HWND, state: &State) {
         "msctls_progress32",
         "",
         0,
-        [24, 264, 540, 18],
+        [24, content_bottom(state), 540, 18],
         30,
     );
     control(
@@ -227,7 +255,7 @@ fn layout(window: HWND, state: &State) {
             "Install"
         },
         WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
-        [350, 304, 100, 30],
+        [350, content_bottom(state) + 40, 100, 30],
         1,
     );
     control(
@@ -236,9 +264,40 @@ fn layout(window: HWND, state: &State) {
         "BUTTON",
         "Cancel",
         WS_TABSTOP,
-        [464, 304, 100, 30],
+        [464, content_bottom(state) + 40, 100, 30],
         2,
     );
+}
+fn scope_controls(window: HWND, state: &State) {
+    if !state.uninstall {
+        for (id, label, x, selected) in [
+            (
+                40,
+                "&Just me",
+                24,
+                state.options.scope == install::Scope::CurrentUser,
+            ),
+            (
+                41,
+                "&All users (administrator)",
+                200,
+                state.options.scope == install::Scope::AllUsers,
+            ),
+        ] {
+            let radio = control(
+                window,
+                state.font,
+                "BUTTON",
+                label,
+                WS_TABSTOP | BS_AUTORADIOBUTTON as u32 | if id == 40 { WS_GROUP } else { 0 },
+                [x, 88, if id == 40 { 160 } else { 340 }, 24],
+                id,
+            );
+            unsafe {
+                SendMessageW(radio, BM_SETCHECK, usize::from(selected), 0);
+            }
+        }
+    }
 }
 fn choices(window: HWND, state: &State) {
     if state.uninstall {
@@ -267,8 +326,8 @@ fn choices(window: HWND, state: &State) {
                 state.font,
                 "BUTTON",
                 label,
-                WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-                [24, 94 + i32::try_from(index).unwrap_or(0) * 30, 520, 24],
+                WS_TABSTOP | BS_AUTOCHECKBOX as u32 | if index == 0 { WS_GROUP } else { 0 },
+                [24, 124 + i32::try_from(index).unwrap_or(0) * 30, 520, 24],
                 id,
             );
             unsafe {
@@ -285,6 +344,7 @@ fn choices(window: HWND, state: &State) {
 fn action(window: HWND, state: &mut State) {
     if state.finished {
         if !state.uninstall && unsafe { SendDlgItemMessageW(window, 25, BM_GETCHECK, 0, 0) } == 1 {
+            crate::registry::refresh_process_path();
             util::launch(&format!("{}\\voyager7.exe", state.options.directory));
         }
         unsafe {
@@ -305,7 +365,11 @@ fn action(window: HWND, state: &mut State) {
                 break;
             }
             Err(code) => {
-                let message = if code == 32 || code == 5 {
+                let message = if code == 1638 {
+                    "Voyager7 is installed in the other scope. Uninstall that copy before changing scope.".into()
+                } else if code == 1223 {
+                    "Administrator approval was cancelled. Retry to request approval again.".into()
+                } else if code == 32 {
                     "Close Voyager7, then choose Retry.".into()
                 } else {
                     format!("Setup failed (Windows error {code}). Retry or cancel.")
@@ -339,7 +403,7 @@ fn console_choice(window: HWND, state: &State) {
             "BUTTON",
             "Modern console host (recommended)",
             WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            [24, 214, 520, 24],
+            [24, 244, 520, 24],
             24,
         );
         unsafe {
@@ -350,16 +414,24 @@ fn console_choice(window: HWND, state: &State) {
                 0,
             );
         }
+    }
+}
+fn window_height(uninstall: bool) -> i32 {
+    if uninstall {
+        276
+    } else if util::modern_console() {
+        410
     } else {
-        control(
-            window,
-            state.font,
-            "STATIC",
-            "Modern console host requires Windows 10 version 1809 or later.",
-            0,
-            [24, 214, 540, 32],
-            14,
-        );
+        380
+    }
+}
+fn content_bottom(state: &State) -> i32 {
+    if state.uninstall {
+        150
+    } else if util::modern_console() {
+        284
+    } else {
+        254
     }
 }
 fn read_options(window: HWND, state: &mut State) {
@@ -389,7 +461,7 @@ fn finish(window: HWND, state: &mut State) {
         SendDlgItemMessageW(window, 30, PBM_SETPOS, 100, 0);
         SetDlgItemTextW(window, 10, windows_sys::core::w!("Finished"));
         SetDlgItemTextW(window, 1, windows_sys::core::w!("Finish"));
-        for id in [11, 12, 14, 20, 21, 22, 23, 24] {
+        for id in [11, 12, 14, 20, 21, 22, 23, 24, 40, 41] {
             ShowWindow(GetDlgItem(window, id), 0);
         }
         if !state.uninstall {
