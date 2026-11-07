@@ -2,6 +2,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <psapi.h>
+#include <tlhelp32.h>
+#ifdef V7_TIMING
+#define PROVIDER_CONFIG L" --config C:\\v7\\w18\\timing.conf "
+#else
+#define PROVIDER_CONFIG L" "
+#endif
 #include <stdint.h>
 static const WCHAR stats_path[] = L"C:\\v7\\w18\\stats.bin";
 static HANDLE log_file;
@@ -88,6 +94,26 @@ static void idle_and_burst(void) {
     check(stats[0] >= dispatches + 241, "mouse/null batch fully drained");
     check(stats[1] == frames && stats[7] == uploads && stats[6] == builds, "mouse/null burst: zero frames/builds/uploads");
     check(GetTickCount() - start < 100, "mouse/null acknowledgement < 100 ms");
+}
+// The loader retains conpty.dll only for a successfully started bundled backend.
+static void provider_used(void) {
+    if (!GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreatePseudoConsole")) {
+        text("provider-used=unavailable\r\n"); return;
+    }
+    HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPMODULE|TH32CS_SNAPMODULE32,child.dwProcessId);
+    MODULEENTRY32W module; module.dwSize=sizeof(module);
+    int bundled=0, enumerated=0;
+    if(snapshot!=INVALID_HANDLE_VALUE) {
+        if(Module32FirstW(snapshot,&module)) {
+            enumerated=1;
+            do { if(lstrcmpiW(module.szModule,L"conpty.dll")==0) bundled=1; } while(Module32NextW(snapshot,&module));
+        }
+        CloseHandle(snapshot);
+    }
+    text(enumerated ? (bundled ? "provider-used=bundled (loaded conpty.dll)\r\n" : "provider-used=system (no conpty.dll loaded)\r\n") : "provider-used=unknown (module enumeration failed)\r\n");
+#ifdef V7_TIMING
+    check(enumerated,"provider module enumeration");
+#endif
 }
 static void stages(void) {
     LARGE_INTEGER frequency; QueryPerformanceFrequency(&frequency);
@@ -341,8 +367,8 @@ static void clipboard_policy_checks(void) {
 static void mouse_checks(void) {
     int live=GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"CreatePseudoConsole")!=0;
     STARTUPINFOW startup={0}; startup.cb=sizeof(startup);
-    WCHAR replay[]=L"C:\\v7\\w18\\voyager7.exe --warp --config C:\\v7\\w18\\mouse.conf --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --replay C:\\v7\\w18\\mouse.vt --cols 80 --rows 24";
-    WCHAR interactive[]=L"C:\\v7\\w18\\voyager7.exe --warp --config C:\\v7\\w18\\mouse.conf --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --diag-input C:\\v7\\w18\\sent.bin --diag-keys C:\\v7\\w18\\keys.bin --shell C:\\v7\\w18\\mouse-fixture.exe";
+    WCHAR replay[]=L"C:\\v7\\w18\\voyager7.exe" PROVIDER_CONFIG L"--warp --config C:\\v7\\w18\\mouse.conf --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --replay C:\\v7\\w18\\mouse.vt --cols 80 --rows 24";
+    WCHAR interactive[]=L"C:\\v7\\w18\\voyager7.exe" PROVIDER_CONFIG L"--warp --config C:\\v7\\w18\\mouse.conf --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --diag-input C:\\v7\\w18\\sent.bin --diag-keys C:\\v7\\w18\\keys.bin --shell C:\\v7\\w18\\mouse-fixture.exe";
     DeleteFileW(L"C:\\v7\\w18\\receipt.bin");
     if (!CreateProcessW(0,live?interactive:replay,0,0,FALSE,0,0,L"C:\\v7\\w18",&startup,&child)) { check(0,"mouse fixture launch"); return; }
     for(unsigned i=0; i<1000 && !window; ++i) { EnumWindows(find_window,0); Sleep(10); }
@@ -418,14 +444,14 @@ static void mouse_checks(void) {
 void mainCRTStartup(void) {
     log_file = CreateFileW(L"C:\\v7\\w18\\desktop.log", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
     STARTUPINFOW startup = {0}; startup.cb = sizeof(startup);
-    WCHAR command[] = L"C:\\v7\\w18\\voyager7.exe --warp --diag-file C:\\v7\\w18\\stats.bin --shell cmd.exe";
+    WCHAR command[] = L"C:\\v7\\w18\\voyager7.exe" PROVIDER_CONFIG L"--warp --diag-file C:\\v7\\w18\\stats.bin --shell cmd.exe";
     if (!CreateProcessW(0, command, 0, 0, FALSE, 0, 0, L"C:\\v7\\w18", &startup, &child)) {
         check(0, "create child"); CloseHandle(log_file); ExitProcess(1);
     }
     for (unsigned i = 0; i < 1000 && !window; ++i) { EnumWindows(find_window, 0); Sleep(10); }
     if (window) {
         Sleep(2500);
-        idle_and_burst(); surface_change(); move_and_resize(); minimize_restore();
+        provider_used(); idle_and_burst(); surface_change(); move_and_resize(); minimize_restore();
         if (query()) { report("final"); check(stats[3] < 50000, "all desktop Presents < 50 ms"); }
     } else check(0, "visible desktop window");
     close_child();

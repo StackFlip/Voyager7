@@ -544,3 +544,41 @@ Validation passed: `cargo xtask lint`, `cargo test --workspace`,
 `cargo xtask vm-cli` and `cargo xtask vm-smoke` passed on both Win7 and Win10,
 including 46 replay fixtures per guest. These were the only VM tasks run for
 this migration; no interactive desktop suite was run.
+
+## ConPTY desktop timing comparison (2026-11-07)
+
+Measurement only: `cargo xtask vm-desktop --only=win10 --conpty=alternating --runs=10` runs ten bundled/system pairs (ABAB); individual providers also accept `--conpty=bundled|system --runs=N`. Default invocation retains its two-VM gate and thresholds. Timing mode deploys the pinned sidecar into `C:\v7\w18`, selects the provider through an explicit config, checks the running child's module inventory, and removes the timing sidecar/config afterward. No installed Voyager7 files or product behavior changed.
+
+Built from a clean export of **058ae53** plus only the xtask edits, excluding concurrent CLI work. The exact executable is retained at `build/vm-desktop/timing/measured-voyager7.exe`, SHA-256 `038f275040bf4f0a8f51007ca78a91df811df650709b74357f3005ec69466fe8`. All 20 requested providers matched the loaded-module observation; bundled retains `conpty.dll` only after successful startup.
+
+All times below are milliseconds. Submission is receive → present-return. p90 uses nearest rank (ninth sorted sample of ten).
+
+| Actual provider | Submit median / p90 / max | Compositor median / p90 / max | Latency pass | Full probe pass |
+|---|---:|---:|---:|---:|
+| bundled | 35.466 / 42.280 / 53.705 | 79.292 / 92.480 / 92.807 | 0/10 | 0/10 |
+| system | 36.311 / 44.903 / 46.065 | 76.565 / 98.721 / 110.860 | 0/10 | 0/10 |
+
+Stage **median / p90** durations, computed per run before aggregation (stage medians do not sum to the total median):
+
+| Interval | Bundled | System |
+|---|---:|---:|
+| Receive → pipe write end | 0.115 / 0.166 | 0.385 / 2.193 |
+| Pipe write end → output read end | 0.906 / 4.923 | 4.038 / 6.041 |
+| Read end → publish | 0.001 / 0.001 | 0.001 / 0.001 |
+| Publish → UI drain | 0.952 / 4.369 | 0.685 / 9.123 |
+| UI drain → parse end | 0.018 / 0.027 | 0.004 / 0.005 |
+| Parse end → dirty end | 0.317 / 0.332 | 0.313 / 0.678 |
+| Dirty end → frame build end | 5.865 / 10.273 | 4.330 / 7.905 |
+| Build end → paint start | 0.000 / 0.000 | 0.000 / 0.000 |
+| Paint start → Present return | 23.283 / 31.373 | 21.803 / 27.152 |
+| Present return → compositor diagnostic completion | 41.443 / 51.918 | 41.091 / 56.759 |
+
+Host contention limits the result: start/end 1-minute load ranged **19.56–27.15 on 12 logical CPUs**. Starting-load medians were 23.63 bundled / 22.815 system. Win10 QEMU PID 91864 had `ps` lifetime CPU averages 47.1–47.6% (not per-run utilization). Every log records both readings before and after the probe. The owner's unrelated workloads continued; none were paused.
+
+Bundled completion has a +2.727 ms difference of medians; paired bundled-minus-system differences have median +8.495 ms, with bundled slower in **6/10 pairs**. Its output arrives about 3.132 ms earlier at the median, while build and paint/Present are about 1.535 and 1.480 ms longer. The post-Present diagnostic interval is nearly equal (41.443 / 41.091 ms). The distributions overlap widely; these samples do **not establish a consistent bundled regression or an OpenConsole coalescing/frame-pacing cause**. Large delays occur in our frame/paint/Present path and the compositor bound for both providers, under substantial host load. A quiet, counterbalanced/randomized-order repeat and GPU/DWM tracing would be needed to resolve a small provider effect; physical scanout is still unmeasured. No gate or production scheduling policy was changed.
+
+All 20 measured runs failed both the 17 ms submission and 35 ms compositor limits. Additional full-probe failures: three runs exceeded the all-Presents 50 ms assertion (two also exceeded the earlier maximum-Present assertion), and system pair 3 exceeded the mouse/null acknowledgment limit. No measured run had keyboard focus/clipboard failures.
+
+Raw logs: `build/vm-desktop/timing/win10-{01..10}-{bundled,system}.log`. `runs.csv` records every original stage offset, derived interval, actual provider, host/QEMU readings and failures; `summary.json` records median/p90/max for every interval. Excluded logs are retained separately: `pilot/` (2, timing config initially shadowed the mouse fixture config), `search-affected/` (6, Search held foreground), `start-affected/` (1, Start flyout held foreground), and `before-load-metadata/` (12, restarted to satisfy per-run host metadata). Interrupted in-flight attempts are not samples. All ten reported pairs were collected afresh after both flyouts were dismissed and metadata was added.
+
+Validation: clean-export `cargo xtask lint` and `cargo test --workspace` pass; main-checkout attempts initially hit concurrent CLI formatting/generated-data work. Win7 imports pass for the executable and both helpers. One final default `cargo xtask vm-desktop` invocation (no retries): Win7 **32 PASS / 0 FAIL**, submission **14.675 ms**, host load **18.33 → 25.83**; Win10 **51 PASS / 1 FAIL**, observed **system** provider, submission **39.287 ms**, compositor **65.929 ms**, host load **25.83 → 21.25**. The default Win10 desktop gate failed on timing only (submit 39.287 ms, compositor 65.929 ms), under host load 25.83 → 21.25 from unrelated owner workloads; all functional assertions pass. Default logs remain `build/vm-desktop/{win7,win10}.log`. The default gate is **not clean** and must be rerun under quiet conditions by the orchestrator. The owner explicitly approved committing this measurement-only change with the timing failures documented.

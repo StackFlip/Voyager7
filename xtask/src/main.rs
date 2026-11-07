@@ -72,7 +72,7 @@ fn dispatch() -> TaskResult {
         Some("vm-smoke") => vm_smoke(),
         Some("vm-cli") => cli::vm_cli(),
         Some("vm-tui") => vm_tui(),
-        Some("vm-desktop") => desktop::vm_desktop(),
+        Some("vm-desktop") => desktop::vm_desktop(args),
         Some("vm-memory") => desktop::vm_memory(),
         Some("shaders") => shaders(),
         Some("vm-render") => fonts::vm_render(),
