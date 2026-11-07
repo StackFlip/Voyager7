@@ -210,3 +210,34 @@ The CLI recognizes all pinned Ghostty `+action` names. Use `+help` or
 `--docs`. The temporary `+boo` animation and generated documentation contain
 MIT data from Ghostty; see [licenses](licenses/README.md) and
 [ADR 0010](docs/adr/0010-cli-superset-of-ghostty.md).
+
+## Windows alpha packages
+
+Build release packages with `cargo xtask package` (Rust, Zig, LLVM resource tools,
+Python 3 and curl). Outputs go to `dist/`:
+
+- Run `Voyager7-Setup.exe` for a per-user install, defaulting to
+  `%LOCALAPPDATA%\Programs\Voyager7`. Fonts, a Start menu shortcut and user PATH
+  are enabled by default. On Windows 10 build 17763 or later, the recommended
+  modern console host is enabled too. Updates retain your choices and settings.
+  Uninstall through Programs and Features / Apps & Features; settings are kept
+  unless you explicitly select their removal. Alpha packages are unsigned.
+- Extract `voyager7-<version>-win64.zip` to use the portable package. Keep
+  `voyager7.com` beside `voyager7.exe`, the optional `fonts/` directory, and the
+  included license notices. The modern `conpty.dll` and `OpenConsole.exe` are
+  optional Windows 10 1809+ sidecars; older Windows uses its supported backend.
+- `voyager7-<version>-win64-standalone-min.exe` is the bare executable, without
+  bundled fonts or ConPTY. The standalone-full executable is still pending.
+
+Use `voyager7 +version` through the `.com` helper for synchronous cmd and
+PowerShell output, exit codes, pipes and redirection. Ordinary `voyager7` GUI
+startup returns immediately. CLI actions also support Nushell and Git Bash,
+including mintty pipes. Direct exe CLI use still supports `start /wait`.
+New shells see the installer-updated PATH; already-open shells retain their
+existing environment.
+
+Silent install: `Voyager7-Setup.exe /S`, optionally followed by a quoted
+`"/D=C:\path to\Voyager7"`, `/nofonts`, `/noemoji`, `/noshortcut`, `/nopath`,
+or `/noconpty`. Silent uninstall: `uninstall.exe /S`; add `/settings` only to
+remove the known user config files too. See
+[ADR 0011](docs/adr/0011-windows-packaging.md) for scope and alpha limits.

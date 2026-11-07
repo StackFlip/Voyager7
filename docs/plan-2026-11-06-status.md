@@ -459,6 +459,27 @@ still needs real-TUI/native-input checks, particularly after mode 9001, and
 Bug 2 remains unresolved unless the desktop attempt reproduces it. No binaries
 are committed or shipped by this experiment.
 
+## Native Windows packaging (2026-11-07)
+
+ADR 0011 records the CRT-free console helper, native per-user installer and
+reproducible portable ZIP / standalone-min outputs. `cargo xtask package` reuses
+pinned font and modern ConPTY sidecars. The installer saves choices under HKCU,
+creates a native shell shortcut, updates user PATH and broadcasts Environment
+changes; its payload-free uninstaller preserves settings by default. The modern
+console option is recommended and default on for build 17763+, suppressed on
+older Windows, and can be disabled with `/noconpty`. Runtime loading belongs to
+the separate ConPTY change.
+
+`cargo xtask vm-package` uses Sal's interactive desktop token for installation
+and registry checks, captures the native dialog, exercises the COM helper from
+cmd and PowerShell, checks upgrade/config preservation and uninstall cleanup.
+`cargo xtask vm-shells` adds pinned Win10 Git Bash (mintty/conhost) and Nushell
+checks, including actual suffix resolution and bounded redirected boo output.
+Detailed measurements and final guest results are in
+[packaging acceptance](packaging-acceptance-2026-11-07.md).
+Standalone-full with uncompressed image-backed fonts, all-users installs and
+signing remain pending. Approved rendering goldens are unchanged.
+
 ## Production optional ConPTY and Win32 input (2026-11-07)
 
 ADR 0012 records the owner-approved optional Microsoft 1.25.260930003 sidecar,

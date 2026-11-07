@@ -1,0 +1,133 @@
+---
+status: accepted
+date: 2026-11-07
+owner-approved: true
+---
+
+# Windows packaging
+
+The alpha has a native, per-user installer and a portable ZIP. The three intended
+executable deliverables are:
+
+- `Voyager7-Setup.exe`: our Rust, CRT-free native Win32 installer with a compressed
+  payload appended after the PE image. No external installer framework is used.
+- `voyager7-<version>-win64-standalone-min.exe`: the bare GUI executable, without
+  fonts. This is the artifact subject to the existing 5,000,000-byte gate.
+- `voyager7-<version>-win64-standalone-full.exe`: **pending**. TODO after the emoji
+  sidecar work: embed fonts uncompressed in PE read-only sections. Font bytes must
+  remain image-backed, add no private copy, and expose exactly the same family,
+  fallback, presentation, color and shaping behavior as sidecar faces. No full
+  artifact is produced until those contracts are implemented and measured.
+
+`voyager7-<version>-win64.zip` carries `voyager7.exe`, `voyager7.com`, `fonts/`
+and license/notice files. It also includes Microsoft's optional modern ConPTY
+sidecars (`conpty.dll`, `OpenConsole.exe`) and their MIT notice. `cargo xtask package`
+reuses the SHA-256-pinned `cargo xtask sidecar` downloads, fixed ZIP timestamps,
+order and attributes, normalized PE COFF timestamps, and a version from the
+workspace. Reproduction assumes the same Rust, Zig, Python and
+zlib versions and source tree; it does not depend on filesystem timestamps.
+
+## Console launcher
+
+`voyager7.exe` keeps its GUI subsystem. The console-subsystem Rust helper is
+shipped as `voyager7.com` beside it. Default PATHEXT resolves COM before EXE.
+CLI actions, help/version and diagnostic probes wait for the executable in the
+helper's own directory. The original UTF-16 argument tail is preserved. Standard
+handles are duplicated as inheritable and passed via STARTF_USESTDHANDLES; console
+writes, file redirection and pipes share the same executable implementation.
+The helper handles Ctrl+C/Break itself while the child receives the console's
+original event, avoiding duplicate delivery, and returns the child's exit code.
+Ordinary GUI startup uses DETACHED_PROCESS and returns immediately. The exe's
+existing attach-to-parent path continues to support `start /wait voyager7.exe`.
+
+## Shell interoperability
+
+The exe uses valid inherited output handles first. It attaches only when output
+has no usable handle. An invalid console stream is retried once after attaching,
+while retaining valid file/pipe streams and stdin. This also covers a console
+stdout paired with a redirected stderr. No console is ever allocated for actions.
+
+Win10 acceptance pins Portable Git for Windows 2.51.2 and Nushell 0.109.1 by
+SHA-256 (see `xtask/src/package_shells.rs`). Actual twin .exe/.com resolution probes
+confirm Git Bash selects .exe in both mintty and conhost, while Nushell selects
+.com through the default PATHEXT order; reversing PATHEXT to put .exe first
+changes Nushell's selection to .exe. cmd and PowerShell also select .com.
+The tested actions include version, help, unsupported-action exit 1, head pipelines
+and file redirection. The temporary boo player sends one finite, undelayed cycle
+to pipes/files; closing a pipe terminates output rather than hanging. A real
+console supports its interactive animation. The modern Git build is tested on
+Win10 only; a separate Cygwin installation is not part of this matrix.
+
+`cargo xtask vm-shells` downloads pinned archives into ignored build/ storage,
+runs through Sal's interactive token, then removes the extracted shells and
+archives from the guest. Failed runs can retain the verified archives while
+work continues; completed acceptance must remove them.
+
+## Installer scope
+
+The alpha installs into `%LOCALAPPDATA%\Programs\Voyager7` by default. All-users
+installation is **pending**, including elevation, machine PATH and HKLM ownership.
+The native dialog uses common-controls v6, an asInvoker manifest and system-DPI
+scaling. Its state is guarded against reentrant Win32 callbacks. Font groups,
+Start menu shortcut and user PATH default on. Choices and installation directory
+are retained in the HKCU Uninstall registration on upgrade.
+No terminal is silently killed: locked executables fail silently with a nonzero
+status, or offer Retry/Cancel in the dialog.
+
+`/S` suppresses UI; `/D=<absolute directory>`, `/nofonts`, `/noemoji`,
+`/noshortcut`, `/nopath`, `/noconpty` override defaults or retained choices. Quote
+the complete `/D=...` argument when it contains spaces. Exit 0 means success, 13 malformed
+payload, 87 invalid arguments/destination, and other values are Windows errors
+(e.g. 32 for an executable still running). GUI Cancel closes the dialog.
+
+The modern-console checkbox reads “Modern console host (recommended)”, defaults
+on, and is offered only on build 17763 or newer, queried through RtlGetVersion.
+Older systems show a short requirement explanation and never install those files.
+The unmodified Microsoft.Windows.Console.ConPTY 1.25.260930003 binaries are copied
+beside voyager7.exe. `cargo xtask sidecar` fetches and verifies package/member
+SHA-256 pins, placing them in `build/sidecar/conpty/`; packaging consumes that output.
+The runtime preference and fallback are owned by the ConPTY implementation.
+The Microsoft binaries target Windows 10 1809 and deliberately do not pass the
+Win7 import gate; setup, uninstall and the helper must pass it on both systems.
+Standalone-min neither contains nor embeds these sidecars.
+
+The small stub is copied as `uninstall.exe`, without its compressed payload.
+It removes managed binaries, fonts, shortcut, PATH entry and HKCU registration.
+A small temporary copy waits for the uninstaller process to exit, then removes
+its image and the empty directory. A hidden system command removes that temporary
+copy after it exits. Leaving the interactive Finish state open cannot race
+cleanup. Unrecognized files are retained. Config under `%APPDATA%\Voyager7`
+is kept unless “Also remove settings” is explicitly selected (`/settings` for
+silent uninstall). Only the two known config files are then removed; unrelated
+user data is retained.
+
+The payload uses zlib/deflate and the already-used no_std miniz_oxide decoder,
+with a 32 MiB decompression cap, 64-record cap, bounded record lengths and path
+validation. The trailer specifies the compressed length and a format signature;
+zlib checks integrity. All records are validated before installation writes begin.
+`cargo xtask decoder-size` compares identical CRT-free no_std probes: deflate
+adds 12,800 bytes, and lzma-rust2 0.25.0 XZ adds 38,912. The shipping stub's
+actual incremental deflate cost is 12,288 bytes after LTO/padding. XZ -9e saves
+about 1 MB of payload, while deflate keeps the native stub at 51,200 bytes and
+reuses the existing bounded decoder. This alpha chooses the smaller stub and
+accepts the larger download. The XZ probe is not a shipping dependency.
+Launch/setup use size optimization; the terminal's optimization is unchanged.
+Compression measurements and exact toolchains are in the
+[acceptance report](../packaging-acceptance-2026-11-07.md). Installer changes
+allocate only during explicit setup work, not the terminal's steady-state paths
+(ADR 0005).
+
+These alpha artifacts are unsigned. The owner accepts SmartScreen's “unknown
+publisher” warning for now. Signing and its release-key lifecycle are pending.
+
+## Limits before broader distribution
+
+There is no transactional rollback for disk-full or registry failures after file
+replacement. Install/uninstall run synchronously on the dialog thread; progress
+indicates start/completion rather than bytes. The installer rejects relative,
+UNC, drive-root, dot-segment, overlong and shell-metacharacter destinations.
+Moving an existing installation to a new directory does not migrate/delete the
+old directory.
+A complete dependency-license inventory and the project's own license decision
+remain pending; the packaged LICENSE is an explicit distribution-status notice,
+not a new license grant. These are alpha limitations, not completed features.
