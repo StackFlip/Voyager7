@@ -3,6 +3,9 @@
 mod cli;
 mod desktop;
 mod fonts;
+mod package;
+mod package_shells;
+mod package_vm;
 mod policy_gpu;
 mod render;
 mod sidecar;
@@ -54,6 +57,9 @@ fn dispatch() -> TaskResult {
                 .arg("scripts/build-vt.sh")
                 .env("TARGETS", targets))
         }
+        Some("vm-shells") => package_vm::vm_shells(),
+        Some("vm-package") => package_vm::vm_package(),
+        Some("package") => package::package(),
         Some("size") => size::size(),
         Some("sidecar") => sidecar::sidecar(),
         Some("lint") => lint(),

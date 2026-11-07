@@ -1,0 +1,13 @@
+Voyager7 alpha distribution
+
+This distribution does not grant a license to Voyager7's original source code.
+See the repository for its licensing status. The following third-party notices
+apply to the bundled components and data:
+
+Ghostty CLI documentation, color data, boo frames and libghostty-vt: MIT;
+see NOTICE. Microsoft ConPTY sidecars: MIT; see Microsoft-ConPTY-MIT.txt.
+Fonts are distributed under the SIL Open Font License;
+see fonts/LICENSE, fonts/NotoEmoji-OFL.txt and fonts/NotoEmoji-Mono-OFL.txt.
+
+Rust dependencies retain their upstream licenses. This alpha packaging notice
+is not a replacement for a complete dependency license inventory.

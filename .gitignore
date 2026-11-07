@@ -4,3 +4,5 @@ zig-out/
 __pycache__/
 .scratch/
 /target/
+
+/dist/

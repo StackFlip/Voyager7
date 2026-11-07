@@ -1,0 +1,77 @@
+//! Deterministic ZIP and appended, bounded zlib payloads for the native setup.
+use crate::{EXE, TARGET, TaskResult, check_imports, run};
+use std::{fs, process::Command};
+const RELEASE: &str = "target/x86_64-pc-windows-gnu/release";
+pub fn package() -> TaskResult {
+    crate::sidecar::sidecar()?;
+    run(Command::new("cargo").args([
+        "build",
+        "--release",
+        "--target",
+        TARGET,
+        "-p",
+        "voyager7",
+        "-p",
+        "voyager7-console",
+        "-p",
+        "voyager7-setup",
+    ]))?;
+    check_imports(&[
+        EXE.into(),
+        format!("{RELEASE}/voyager7-console.exe"),
+        format!("{RELEASE}/voyager7-setup.exe"),
+    ])?;
+    crate::size::size()?;
+    fs::create_dir_all("dist")?;
+    run(Command::new("python3").args(["-c", ARCHIVES, env!("CARGO_PKG_VERSION")]))
+}
+const ARCHIVES: &str = r"
+import pathlib, struct, sys, zipfile, zlib, lzma, hashlib
+root = pathlib.Path('.')
+release = root / 'target/x86_64-pc-windows-gnu/release'
+dist = root / 'dist'
+version = sys.argv[1]
+def pe(data):
+    data = bytearray(data)
+    offset = struct.unpack_from('<I', data, 60)[0]
+    data[offset + 8:offset + 12] = bytes(4)
+    return bytes(data)
+files = [('voyager7.exe', 0, pe((release / 'voyager7.exe').read_bytes())),
+         ('voyager7.com', 0, pe((release / 'voyager7-console.exe').read_bytes())),
+         ('LICENSE', 0, (root / 'licenses/Distribution.txt').read_bytes()),
+         ('NOTICE', 0, (root / 'licenses/Ghostty-MIT.txt').read_bytes())]
+conpty = root / 'build/sidecar/conpty'
+for name, expected in [('conpty.dll', 'feeef341d891643c62d30b6b07800bc70f0bc148f44cb8c3bee84aa557ae805a'), ('OpenConsole.exe', '3d66b23d0a71bb8eed2b77edc8b9df9bf54ce6c8fb74c863a30e760997f80586')]:
+    data = (conpty / name).read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected: raise SystemExit('ConPTY hash mismatch: ' + name)
+    files.append((name, 3, data))
+files.append(('Microsoft-ConPTY-MIT.txt', 3, (conpty / 'LICENSE.txt').read_bytes()))
+notice = files[3][2] + b'\nMicrosoft.Windows.Console.ConPTY 1.25.260930003: Copyright (c) Microsoft Corporation, MIT. See Microsoft-ConPTY-MIT.txt.\n'
+files[3] = ('NOTICE', 0, notice)
+for path in sorted((root / 'build/sidecar/fonts').iterdir()):
+    category = 1 if path.name in ('CascadiaMono.ttf', 'LICENSE') else 2
+    files.append(('fonts/' + path.name, category, path.read_bytes()))
+with zipfile.ZipFile(dist / f'voyager7-{version}-win64.zip', 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+    for name, category, data in files:
+        info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.create_system = 0
+        info.external_attr = 0x20
+        archive.writestr(info, data, compresslevel=9)
+(dist / f'voyager7-{version}-win64-standalone-min.exe').write_bytes(files[0][2])
+stub = pe((release / 'voyager7-setup.exe').read_bytes())
+(root / 'build/Voyager7-Setup-stub.exe').write_bytes(stub)
+(root / 'build/voyager7.com').write_bytes(files[1][2])
+for fonts, output in [(True, dist / 'Voyager7-Setup.exe'), (False, root / 'build/Voyager7-Setup-nofonts.exe')]:
+    raw = bytearray()
+    for name, category, data in files:
+        if category in (1, 2) and not fonts: continue
+        name = name.replace('/', chr(92)).encode()
+        raw += struct.pack('<HIB', len(name), len(data), category) + name + data
+    packed = zlib.compress(raw, 9)
+    output.write_bytes(stub + packed + struct.pack('<Q', len(packed)) + b'V7PKG001')
+    xz = lzma.compress(raw, preset=9 | lzma.PRESET_EXTREME)
+    print(f'fonts={fonts}: raw {len(raw)}, deflate {len(packed)}, xz -9e {len(xz)}, stub {len(stub)}')
+for path in sorted(dist.iterdir()):
+    print(f'{path}: {path.stat().st_size} bytes sha256={hashlib.sha256(path.read_bytes()).hexdigest()}')
+";
