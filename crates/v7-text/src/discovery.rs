@@ -118,9 +118,14 @@ pub fn platform_families(cluster: &str) -> &'static [&'static str] {
         &["Microsoft YaHei", "SimSun", "MS Gothic", "Malgun Gothic"]
     } else if cluster
         .chars()
-        .any(|c| matches!(c as u32, 0x600..=0x8ff | 0xfb50..=0xfeff))
+        // Arabic presentation forms A and B; FE00..FE6F holds variation
+        // selectors (VS15/VS16) and other non-Arabic blocks.
+        .any(|c| matches!(c as u32, 0x600..=0x8ff | 0xfb50..=0xfdff | 0xfe70..=0xfeff))
     {
         &["Segoe UI", "Tahoma"]
+    } else if cluster.contains('\u{fe0e}') {
+        // VS15 asks for text presentation: monochrome symbols first.
+        &["Segoe UI Symbol", "Segoe UI Emoji", "Segoe UI"]
     } else {
         &["Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI"]
     }
@@ -128,8 +133,10 @@ pub fn platform_families(cluster: &str) -> &'static [&'static str] {
 /// Configured family, Consolas and explicit user fallbacks remain authoritative.
 /// Emoji then uses installed Segoe UI Emoji. With a Noto sidecar but no system
 /// color face, Noto Color Emoji precedes monochrome platform fonts (Win7).
-/// Otherwise platform and installed faces precede the Noto sidecars; text uses
-/// monochrome Noto last. Without Noto sidecars the historical order is unchanged.
+/// Otherwise emoji tries the platform list, then Noto Color Emoji, then other
+/// installed faces; text tries platform and installed faces, then monochrome
+/// Noto last. Without Noto sidecars the order is unchanged, except that VS15/VS16
+/// clusters now use the symbol/emoji platform list rather than the Arabic one.
 /// # Panics
 /// Panics if index or user-family caps are exceeded.
 #[must_use]
@@ -164,6 +171,11 @@ pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]
     }
     for family in platform_families(cluster) {
         append_family(index, cluster, family, false, &mut out);
+    }
+    // Arbitrary installed faces are not the system emoji preference. Trying
+    // them before Noto cost ~10 ms per unique flag on Win10 (41 faces shaped).
+    if emoji && noto {
+        append_family(index, cluster, "Noto Color Emoji", true, &mut out);
     }
     for sidecar in [false, true] {
         for (i, face) in index.faces.iter().enumerate() {

@@ -193,7 +193,7 @@ fn noto_sidecars_follow_cluster_presentation_without_changing_absent_policy() {
             .collect();
         assert_eq!(
             names,
-            if cluster.contains(['\u{fe0e}', '\u{fe0f}']) {
+            if cluster.contains('\u{fe0e}') {
                 ["Consolas", "User", "Segoe UI Symbol", "Segoe UI Emoji"]
             } else {
                 ["Consolas", "User", "Segoe UI Emoji", "Segoe UI Symbol"]
@@ -292,6 +292,49 @@ fn emoji_index() -> Index {
         })
         .collect(),
     }
+}
+
+#[test]
+fn noto_color_precedes_arbitrary_installed_faces_for_emoji_only() {
+    let mut index = emoji_index();
+    let mut other = index.faces[0].clone();
+    other.family = "Other".into();
+    index.faces.push(other);
+    let names = |cluster: &str| -> Vec<String> {
+        candidates(&index, cluster, "Primary", &[])
+            .into_iter()
+            .map(|i| index.faces[i].family.clone())
+            .collect()
+    };
+    for cluster in ["😀", "🇱🇧"] {
+        assert_eq!(
+            names(cluster),
+            [
+                "Primary",
+                "Consolas",
+                "Segoe UI Emoji",
+                "Segoe UI Symbol",
+                "Noto Color Emoji",
+                "User",
+                "Other",
+                "Noto Emoji"
+            ],
+            "{cluster}"
+        );
+    }
+    assert_eq!(
+        names("♥\u{fe0e}"),
+        [
+            "Primary",
+            "Consolas",
+            "Segoe UI Symbol",
+            "Segoe UI Emoji",
+            "User",
+            "Other",
+            "Noto Emoji",
+            "Noto Color Emoji"
+        ]
+    );
 }
 
 #[test]
