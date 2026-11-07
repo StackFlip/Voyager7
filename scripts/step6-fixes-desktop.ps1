@@ -1,3 +1,4 @@
+param([switch]$InspectorOnly)
 $ErrorActionPreference='Stop'
 $base='C:\v7\fixes'
 $report="$base\report.txt"
@@ -126,6 +127,7 @@ try {
  [IO.File]::WriteAllText("$base\fixture.vt",$fixture+[char]27+'[>4;2m')
  [IO.File]::WriteAllText("$base\update.vt","$esc[?1049h$esc[2J$esc[H$esc]0;Inspector demo$esc\$esc[38;2;255;95;95mR$esc[0m")
  [IO.File]::WriteAllText("$base\config","# Voyager7 fixes screenshots`r`nbackground = #282c34`r`nfont-size = 12`r`n")
+ if (-not $InspectorOnly) {
  # 1. Configuration notice over the terminal.
  if ($live) { $p=Launch '--shell "cmd.exe /k echo Voyager7 configuration notice" --config C:\v7\fixes\config --warp' } else { $p=Launch '--replay C:\v7\fixes\fixture.vt --config C:\v7\fixes\config --warp' }
  $processes+=$p;$h=$p.MainWindowHandle
@@ -173,6 +175,7 @@ try {
  Shot 'themed-buttons' ([Native]::GetDlgItem($settings,2)) 6
  $null=[Native]::PostMessage($settings,0x0010,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 1
  $null=$p.CloseMainWindow();$null=$p.WaitForExit(15000)
+ }
  # 3. Inspector over a replay with RGB and palette colors.
  $p=Launch '--replay C:\v7\fixes\fixture.vt --diag-vt C:\v7\fixes\update.vt --diag-file C:\v7\fixes\diag --warp';$processes+=$p;$h=$p.MainWindowHandle
  $null=[Native]::SetWindowPos($h,[IntPtr]::Zero,20,20,560,300,0x14)

@@ -679,7 +679,8 @@ fn replace(w: HWND, s: &mut State, rows: Vec<(char, String)>, resized: bool) {
         if structural {
             let mut client = RECT::default();
             GetClientRect(list, &raw mut client);
-            InvalidateRect(list, &raw const client, 0);
+            // Panel switches and shrinking models must erase the now-empty tail.
+            InvalidateRect(list, &raw const client, 1);
             s.invalidated = s.invalidated.saturating_add(1);
         } else {
             for &index in &diff.changed {

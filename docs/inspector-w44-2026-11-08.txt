@@ -1,0 +1,163 @@
+W44 Inspector implementation — 2026-11-08
+
+Patch 0005 adds four read-only query keys to ghostty_terminal_get/get_multi:
+43 modify_other_keys_2 (bool), 44 active_page (sized GhosttyTerminalPageInfo),
+45 screen_max_bytes (size_t), 46 viewport_location (borrowed GhosttyString).
+There are no new exported function symbols or changes to terminal behavior.
+Existing exports automatically dispatch the additive keys. The patch changes only
+src/terminal/c/terminal.zig and include/ghostty/vt/terminal.h; the raw vendor
+submodule is unchanged. scripts/prepare-ghostty-src.sh applies 0001–0005 in order
+for scripts/build-vt.sh and the prepared Zig test tree. Cargo build.rs links the
+explicitly built archives. Patch header explains the embedding use case.
+Pinned vendor revision: c7f68a7f48c6a5b357689eb8c2328bc2dab5d8ed.
+
+The keyboard query is flags.modify_other_keys_2, the same flag Ghostty uses for
+Screen / Keyboard / Xterm modify keys. It reports Mode 2 or Off. Active Page
+means the cursor's page_pin.node.pageIfResident(), not the page at the top of the viewport.
+Memory size is page.memory.len; VM pages divides it by std.heap.page_size_min.
+Styles and graphemes use styles.count() and graphemeCount(). Capacity comes from
+page.capacity (columns, rows, grapheme bytes) and styles.layout.cap. Size comes
+from page.size. These are read-only queries and never decompress scrollback.
+
+Screen page memory limit is active.pages.limits.max(.bytes), exactly the value
+used in Ghostty's internalStateTable; it is an effective page-storage limit,
+including the visible-screen minimum. It is distinct from the configured primary
+scrollback byte budget and is not a total process or terminal allocation budget.
+Viewport location is the active/top/pin tag of active.pages.viewport. The existing
+numeric viewport offset is retained.
+
+Newly available: Xterm modify keys; all ten formerly unavailable Active Page
+rows; effective screen page memory limit; viewport anchoring location.
+Still unavailable: Total terminal memory limit, labelled with the reason that
+upstream has page-storage and subsystem limits rather than an aggregate limit.
+Kitty Graphics remains explicitly unsupported in Voyager7's default build.
+
+Navigation order and zero-based indices: Screen 0, Backend 1, Modes 2, Keyboard 3,
+Terminal I/O 4, Cells 5, Surface Info 6. Existing picker behavior and event capture
+indices are preserved. Probes and the current descriptions use the new order.
+Surface Info separates Hover grid, Hover point and Buttons. All eight button
+combinations have human wording; Last click grid/point retain None before a pick.
+W42/W43 owner-drawn controls, row protocol, timer and closed-Inspector behavior
+are unchanged. Approved goldens are unchanged.
+
+FFI tests cover default state, mode 2 enable/disable, two styles, combining e +
+U+0301, page capacities, VM page arithmetic, alternate-screen isolation, 100 new
+rows, viewport pin/top/active transitions, and rejected short/preserved oversized
+C output buffers. Corpus tests continue comparing existing goldens.
+
+Reproduction (inside the dev shell)
+- cargo xtask build-vt
+- cd build/ghostty-src; zig build test-lib-vt -Demit-lib-vt=true
+  -Demit-test-exe=true -Doptimize=Debug -j1
+  -Dtest-filter="get memory_usage size rule" -Dtest-filter="get_multi"
+- cargo xtask lint; cargo test --workspace; cargo xtask size
+- cargo xtask check-imports; cargo xtask vm-smoke; cargo xtask vm-cli
+- flock build/vm.lock python3 scripts/step6a-desktop.py (then step6b, step6c)
+- flock build/vm.lock python3 scripts/inspector-w44-desktop.py
+
+The initial optimized Zig test invocation omitted emit-test-exe, which existing
+patch 0002 requires to enable slow_runtime_safety for test-only helpers. Final
+Zig validation uses the documented test option above; no test source or safety
+check was disabled. Initial development logs are retained with initial/first names.
+
+The full optimized upstream test compile was stopped after more than twelve
+minutes of compilation. The full Debug attempt was then stopped after reaching upstream
+get memory_usage (4,000 history rows under integrity checks). Final Zig checks
+focus on the sized memory ABI and get_multi dispatch. Shipping libraries and the
+application remain optimized release builds. Full upstream Zig suite completion
+is not claimed; Rust workspace and FFI regression tests remain required.
+
+
+Additional owner fixes: hover source and incremental repaint
+Hover grid/point are cached only from WM_MOUSEMOVE delivered to the terminal
+client. TrackMouseEvent(TME_LEAVE) generates WM_MOUSELEAVE, which clears the
+hover cache to "Not over terminal". Captured motion outside client bounds also
+clears it. Reopening starts with no hover until the next terminal mouse event.
+Buttons come from terminal client mouse-event wParam bits, never global polling;
+last picks remain exclusively terminal button-event driven. Inspector movement
+cannot update the terminal hover cache. Tracking/query work stays closed-gated.
+
+The list-box row model now diffs every row, replaces only changed native strings
+at their own indices, appends new history rows, and retains the overlapping suffix
+when the bounded history drops old events. Selection and scroll anchors survive
+updates. Panel switches, actual row-height changes and following a scrolling
+history repaint their affected viewport; stable property updates invalidate only
+changed visible row rectangles. Native mutation redraw is suppressed and its
+incidental invalidation is replaced with the saved previous update region plus
+the actual damage. No LB_RESETCONTENT is used. Unchanged headings and descriptions
+receive no SetWindowText. Each owner-drawn row is painted through a memory bitmap
+before one BitBlt, without background erasure on data refresh.
+
+Read-only diagnostic message 0x8044 reports cumulative row edits (wParam 0),
+explicit invalidated rectangles (1), last changed-row bit mask (2), and actual
+content row draw calls (3). The desktop probe moves the real cursor over the
+terminal, verifies only hover rows change/draw, preserves a selected row, then
+moves over Inspector and verifies that values/counters remain unchanged after
+WM_MOUSELEAVE. Portable tests cover event-only hover, leave and outside-capture
+handling, one changed property row, unchanged rows, appends (including duplicate
+rows), bounded rolling histories and clearing.
+
+
+Final acceptance and artifacts
+Implementation commits: 60d697c (getters, navigation and wording), 2a89d8a
+(event-driven hover and incremental buffered row painting). The final follow-up
+also clears the empty list-box tail on structural changes and records this
+report. All commits are on main and carry the requested co-author trailer;
+no branch or push was used.
+
+Patch footprint: 44 added Zig lines and 32 added C header lines (76 additions,
+0 deletions, 2 files). Four additive terminal_get/get_multi keys, one sized page
+metadata type, no additional exported function symbols. Applies cleanly to the
+pinned raw vendor revision and in sequence after 0001–0004 during both builds.
+
+Standalone-min: 3,898,880 bytes versus W43 3,891,200 bytes: +7,680 bytes (+0.20%),
+below 5,000,000. No approved golden was edited; existing corpus comparisons pass.
+
+Passed: lint; 226 Rust workspace tests; focused Zig sized-memory/get_multi ABI
+tests; size; Win7 imports; vm-smoke (46 fixtures per VM and backend checks);
+vm-cli; Part A/B/C desktop acceptance on both VMs; W44 Inspector acceptance on
+both VMs. Full upstream Zig suite completion is not claimed (see scope above).
+The final W44 rerun uses -InspectorOnly; Parts A/B/C ran separately on both VMs.
+
+Both VM reports record edited rows=2, invalidated rectangles=2, painted rows=2,
+and row mask=768 (only Hover grid and Hover point). Selection survives that
+refresh. After WM_MOUSELEAVE, further movement over Inspector changes no rows,
+requests no invalidation and causes no content draw. Keyboard and Terminal I/O
+both pass append, selection preservation and scroll preservation checks.
+Final screenshot review verifies the structural blank-tail clearing on both VMs.
+
+Authoritative gate codes: /home/sal/dev/Voyager7/build/inspector-w44/gates.json.
+Logs: lint.log, tests.log, zig-tests.log, size.log, imports.log, smoke.log, cli.log,
+part-a.log, part-b.log, part-c.log, w44.log and package.log in that directory.
+Reports: win7-report.txt and win10-report.txt. Earlier probe logs include a
+PowerShell single-item nested-array error; the corrected probe passes both VMs.
+
+Screenshots (absolute paths; Screen, navigation and Surface captures visually
+inspected, including the active hover and terminal-leave states):
+/home/sal/dev/Voyager7/build/inspector-w44/win7-inspector-screen-keyboard.png
+/home/sal/dev/Voyager7/build/inspector-w44/win7-inspector-screen-active-page.png
+/home/sal/dev/Voyager7/build/inspector-w44/win7-inspector-nav.png
+/home/sal/dev/Voyager7/build/inspector-w44/win7-inspector-surface.png
+/home/sal/dev/Voyager7/build/inspector-w44/win7-inspector-hover-terminal.png
+/home/sal/dev/Voyager7/build/inspector-w44/win7-inspector-hover-left.png
+/home/sal/dev/Voyager7/build/inspector-w44/win10-inspector-screen-keyboard.png
+/home/sal/dev/Voyager7/build/inspector-w44/win10-inspector-screen-active-page.png
+/home/sal/dev/Voyager7/build/inspector-w44/win10-inspector-nav.png
+/home/sal/dev/Voyager7/build/inspector-w44/win10-inspector-surface.png
+/home/sal/dev/Voyager7/build/inspector-w44/win10-inspector-hover-terminal.png
+/home/sal/dev/Voyager7/build/inspector-w44/win10-inspector-hover-left.png
+
+Package and delivery
+nix develop -c cargo xtask package passed. Installer:
+/home/sal/dev/Voyager7/dist/Voyager7-Setup.exe
+13,914,870 bytes; SHA-256:
+921b4475c30425e3430599d7ddacd48f8cbb1a0b20c0ac794d185a8b804bedae
+Copied to C:\Users\Sal\Desktop\Voyager7-Setup.exe on both Win7 and Win10.
+certutil on each guest reports the same SHA-256 as the host artifact. No installer
+was run by this task. Copy/checksum evidence: build/inspector-w44/installer-copy.log.
+The packaged standalone-min remains 3,898,880 bytes.
+
+Final cleanup: both guests have no Voyager7 or Notepad processes; Voyager7Fixes
+and Voyager7Step6A/B/C scheduled tasks are absent. Evidence: inventory.log.
+All entries in build/inspector-w44/gates.json are zero; the zig-tests entry is
+explicitly the focused ABI scope described above. No timing threshold was changed.
