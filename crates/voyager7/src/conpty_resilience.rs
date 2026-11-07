@@ -192,7 +192,7 @@ fn start_flags(
         .find(|a| a.first().is_some_and(|v| v == "--conpty-library"))
         .and_then(|a| a.get(1))
     {
-        return ConPty::start_with_library(command, cols, rows, flags, path);
+        return ConPty::start_with_library(command, cols, rows, window, flags, path);
     }
     ConPty::start_with_flags(command, cols, rows, window, flags)
 }

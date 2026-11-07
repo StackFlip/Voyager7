@@ -10,7 +10,7 @@ root=pathlib.Path('build/conpty-experiment')
 vm.run(r'mkdir C:\v7\conpty 2>nul')
 vm.push('target/x86_64-pc-windows-gnu/release/voyager7.exe',r'C:\v7\experiment.exe')
 for f in ['conpty.dll','OpenConsole.exe']:vm.push(str(root/f),'C:\\v7\\conpty\\'+f)
-for name,policy,extra in [('inbox-baseline','baseline',' --extra-probes'),('inbox-reverse','reverse',''),('inbox-drain','drain',''),('inbox-defer','defer',''),('new-baseline','baseline',' --extra-probes'),('new-quirk','baseline',' --quirk')]:
+for name,policy,extra in [('inbox-baseline','baseline',' --extra-probes'),('inbox-reverse','reverse',''),('inbox-drain','drain',''),('inbox-defer','defer',''),('inbox-no-reflow','no-reflow',''),('new-baseline','baseline',' --extra-probes'),('new-quirk','baseline',' --quirk')]:
  d=root/name;d.mkdir(exist_ok=True)
  lib=r' --conpty-library C:\v7\conpty\conpty.dll' if name.startswith('new') else ''
  rc,out,err=vm.run(r'C:\v7\experiment.exe --conpty-smoke --tui-stress --tui-experiment --policy '+policy+lib+extra,600)

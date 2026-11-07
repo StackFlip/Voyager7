@@ -162,6 +162,8 @@ pub struct ConPty {
     waiter: Handle,
     shared: Box<Shared>,
     input_trace: Option<v7_platform_windows::Trace>,
+    #[cfg(feature = "experiment")]
+    output_trace: Option<v7_platform_windows::Trace>,
 }
 impl ConPty {
     #[must_use]
@@ -183,6 +185,14 @@ impl ConPty {
         window: HWND,
         flags: u32,
     ) -> Result<Self, u32> {
+        #[cfg(feature = "experiment")]
+        if let Some(path) = v7_platform_windows::arguments()
+            .windows(2)
+            .find(|a| a.first().is_some_and(|v| v == "--conpty-library"))
+            .and_then(|a| a.get(1))
+        {
+            return Self::start_with_library(command, cols, rows, window, flags, path);
+        }
         Self::start_api(
             command,
             cols,
@@ -200,6 +210,7 @@ impl ConPty {
         command: &str,
         cols: u16,
         rows: u16,
+        window: HWND,
         flags: u32,
         path: &str,
     ) -> Result<Self, u32> {
@@ -218,7 +229,7 @@ impl ConPty {
         // SAFETY: Export signatures match the documented ConPTY ABI.
         let mut api = unsafe { Api::from_module(module.0, true) }.ok_or(127_u32)?;
         api.module = Some(module);
-        Self::start_api(command, cols, rows, ptr::null_mut(), flags, api)
+        Self::start_api(command, cols, rows, window, flags, api)
     }
     fn start_api(
         command: &str,
@@ -243,6 +254,8 @@ impl ConPty {
             api,
             console,
             input_trace,
+            #[cfg(feature = "experiment")]
+            output_trace: v7_platform_windows::Trace::argument("--diag-output")?,
             input,
             child: Handle::default(),
             reader: Handle::default(),
@@ -347,6 +360,10 @@ impl ConPty {
                 .get(read % CAP)
                 .map_or(0, |b| b.load(Ordering::Relaxed));
             read = read.wrapping_add(1);
+        }
+        #[cfg(feature = "experiment")]
+        if let Some(trace) = &mut self.output_trace {
+            let _ = trace.record(output.get(..count).unwrap_or_default());
         }
         self.shared.read.store(read, Ordering::Release);
         count
