@@ -16,6 +16,17 @@ pub fn prepare() -> TaskResult {
         ("xtask/src/package_check.sh", "check.sh"),
         ("xtask/src/package_check.nu", "check.nu"),
     ] {
+        if remote == "git.7z.exe" || remote == "nu.zip" {
+            let status = vm_command("win10")
+                .args([
+                    "exec",
+                    &format!(r"if exist C:\v7\package\{remote} (exit /b 0) else (exit /b 1)"),
+                ])
+                .output()?;
+            if status.status.success() {
+                continue;
+            }
+        }
         run(vm_command("win10").args(["push", local, &format!(r"C:\v7\package\{remote}")]))?;
     }
     Ok(())

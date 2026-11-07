@@ -95,7 +95,8 @@ fn guest(domain: &str, shells: bool) -> TaskResult {
     check_imports(&[uninstaller])?;
     let local = format!("build/vm-package/{domain}.log");
     run(vm_command(domain).args(["pull", r"C:\v7\package\report.txt", &local]))?;
-    let report = fs::read_to_string(&local)?;
+    let bytes = fs::read(&local)?;
+    let report = String::from_utf8_lossy(&bytes);
     println!("{domain}: {report}");
     if !report.contains("ALL PACKAGE CHECKS PASSED") {
         return Err(format!("{domain}: package checks failed").into());

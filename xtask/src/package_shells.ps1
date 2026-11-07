@@ -2,12 +2,19 @@ $ErrorActionPreference = 'Stop'
 $base = 'C:\v7\package'
 function Run($file, $arguments) {
  $info = New-Object Diagnostics.ProcessStartInfo
- $info.FileName = $file; $info.Arguments = $arguments; $info.UseShellExecute = $false
+ $info.FileName = $file; $info.Arguments = $arguments; $info.UseShellExecute = $false; $info.RedirectStandardError = $true; $info.StandardErrorEncoding = [Text.Encoding]::UTF8
  $p = [Diagnostics.Process]::Start($info)
+ $errors = $p.StandardError.ReadToEndAsync()
  if (!$p.WaitForExit(60000)) { $p.Kill(); $p.WaitForExit(); throw "FAIL shell timeout: $file" }
- if ($p.ExitCode -ne 0) { throw "FAIL shell status $($p.ExitCode): $file" }
+ $text = $errors.Result
+ if ($text) { Log $text }
+ if ($p.ExitCode -ne 0) { throw "FAIL shell status $($p.ExitCode): $file; $text" }
 }
+$env:NO_COLOR = '1'
+$completed = $false
 try {
+ Check ((Get-FileHash "$base\git.7z.exe" -Algorithm SHA256).Hash -eq 'f5764d546ff9a2511b50ec4e20424c5f4669de1695abc3fa4128e7f7d4a7b2cd') 'Portable Git guest SHA-256'
+ Check ((Get-FileHash "$base\nu.zip" -Algorithm SHA256).Hash -eq '9e349288ce5b17ca514e0b3aeab64f50919a1a713c27c9e28c902c2cc7df50cf') 'Nushell guest SHA-256'
  Run "$base\git.7z.exe" "-y -o$base\git"
  Add-Type -AssemblyName System.IO.Compression.FileSystem
  [IO.Compression.ZipFile]::ExtractToDirectory("$base\nu.zip", "$base\nu")
@@ -23,15 +30,16 @@ try {
  Run $nu "--no-config-file $base\check.nu"
  foreach ($mode in @('conhost','mintty')) {
   Check ((Get-Content "$base\$mode.log") -match "PASS $mode") "$mode Bash suite"
-  Add-Content $report (Get-Content "$base\$mode.log")
+  Log (Get-Content "$base\$mode.log")
  }
  Check ((Get-Content "$base\nu-version.txt") -match 'Voyager7') 'Nushell version'
  Check ((Get-Content "$base\nu-help.txt") -match 'Usage') 'Nushell help'
  Check ((Get-Content "$base\nu-pipe.txt") -match 'Voyager7') 'Nushell pipe'
  Check ((Get-Content "$base\nu.log") -match 'PASS Nushell') 'Nushell suite'
- Add-Content $report (Get-Content "$base\nu-resolution.txt")
- Add-Content $report (Get-Content "$base\nu-which.txt")
+ Log (Get-Content "$base\nu-resolution.txt")
+ Log (Get-Content "$base\nu-which.txt")
+ $completed = $true
 } finally {
  foreach ($folder in @('git','nu','installed')) { if (Test-Path "$base\$folder") { Remove-Item -Recurse -Force "$base\$folder" } }
- foreach ($archive in @('git.7z.exe','nu.zip')) { if (Test-Path "$base\$archive") { Remove-Item -Force "$base\$archive" } }
+ if ($completed) { foreach ($archive in @('git.7z.exe','nu.zip')) { if (Test-Path "$base\$archive") { Remove-Item -Force "$base\$archive" } } }
 }

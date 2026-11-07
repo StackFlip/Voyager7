@@ -12,12 +12,12 @@ use windows_sys::Win32::{
             BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, CREATESTRUCTW,
             CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
             ES_AUTOHSCROLL, GWLP_USERDATA, GetDlgItem, GetDlgItemTextW, GetMessageW,
-            GetWindowLongPtrW, IDC_ARROW, IDRETRY, LoadCursorW, MB_ICONERROR, MB_RETRYCANCEL, MSG,
-            MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOWNORMAL, SendDlgItemMessageW,
-            SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, ShowWindow, TranslateMessage,
-            WM_COMMAND, WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_SETFONT, WNDCLASSW, WS_BORDER,
-            WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
-            WS_VISIBLE,
+            GetWindowLongPtrW, IDC_ARROW, IDRETRY, IsDialogMessageW, LoadCursorW, MB_ICONERROR,
+            MB_RETRYCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOWNORMAL,
+            SendDlgItemMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, ShowWindow,
+            TranslateMessage, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_SETFONT,
+            WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+            WS_TABSTOP, WS_VISIBLE,
         },
     },
 };
@@ -93,6 +93,9 @@ pub fn show(options: Options, uninstall: bool) -> u32 {
             let status = GetMessageW(&raw mut message, core::ptr::null_mut(), 0, 0);
             if status <= 0 {
                 return u32::from(status < 0);
+            }
+            if IsDialogMessageW(window, &raw const message) != 0 {
+                continue;
             }
             TranslateMessage(&raw const message);
             DispatchMessageW(&raw const message);

@@ -5,8 +5,8 @@ use windows_sys::Win32::{
     Storage::FileSystem::{GetFileType, WriteFile},
     System::{
         Console::{
-            AttachConsole, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
-            WriteConsoleW,
+            AttachConsole, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+            STD_OUTPUT_HANDLE, SetStdHandle, WriteConsoleW,
         },
         Threading::{
             CreateProcessW, INFINITE, PROCESS_INFORMATION, STARTUPINFOW, WaitForSingleObject,
@@ -23,7 +23,7 @@ pub fn attach() {
                 return;
             }
         }
-        AttachConsole(u32::MAX);
+        attach_parent();
     }
 }
 /// Write UTF-8 to pipes and UTF-16 to consoles.
@@ -38,6 +38,25 @@ pub fn output(message: &str, error: bool) -> Result<(), u32> {
             STD_OUTPUT_HANDLE
         })
     };
+    match output_handle(handle, message) {
+        Err(6) => {
+            // A GUI child may inherit an unusable console handle alongside a
+            // valid stderr pipe. Attach only after this stream rejects it.
+            attach_parent();
+            // SAFETY: Read the newly attached process-owned standard handle.
+            let handle = unsafe {
+                GetStdHandle(if error {
+                    STD_ERROR_HANDLE
+                } else {
+                    STD_OUTPUT_HANDLE
+                })
+            };
+            output_handle(handle, message)
+        }
+        result => result,
+    }
+}
+fn output_handle(handle: HANDLE, message: &str) -> Result<(), u32> {
     let mut mode = 0;
     // SAFETY: mode is writable. A failure identifies redirected byte output.
     if unsafe { GetConsoleMode(handle, &raw mut mode) } != 0 {
@@ -204,6 +223,37 @@ impl Drop for Animation {
                         Y: self.origin.1,
                     },
                 );
+            }
+        }
+    }
+}
+
+fn attach_parent() {
+    // SAFETY: Handles are borrowed. Save valid streams before AttachConsole can
+    // replace them; invalid console handles must be replaced, not restored.
+    unsafe {
+        let saved = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|kind| {
+            let handle = GetStdHandle(kind);
+            let kind_file = GetFileType(handle);
+            let mut mode = 0;
+            let mut written = 0;
+            let usable = kind_file == 1
+                || kind_file == 3
+                || (kind_file == 2
+                    && (GetConsoleMode(handle, &raw mut mode) != 0
+                        || WriteFile(
+                            handle,
+                            b"".as_ptr(),
+                            0,
+                            &raw mut written,
+                            core::ptr::null_mut(),
+                        ) != 0));
+            (kind, handle, usable)
+        });
+        AttachConsole(u32::MAX);
+        for (kind, handle, usable) in saved {
+            if usable {
+                SetStdHandle(kind, handle);
             }
         }
     }

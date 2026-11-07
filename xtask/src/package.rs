@@ -51,6 +51,8 @@ files[3] = ('NOTICE', 0, notice)
 for path in sorted((root / 'build/sidecar/fonts').iterdir()):
     category = 1 if path.name in ('CascadiaMono.ttf', 'LICENSE') else 2
     files.append(('fonts/' + path.name, category, path.read_bytes()))
+if len(files) > 64 or any(len(data) > 16 * 1024 * 1024 for _, _, data in files):
+    raise SystemExit('package exceeds runtime record/file limits')
 with zipfile.ZipFile(dist / f'voyager7-{version}-win64.zip', 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
     for name, category, data in files:
         info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
@@ -68,7 +70,9 @@ for fonts, output in [(True, dist / 'Voyager7-Setup.exe'), (False, root / 'build
         if category in (1, 2) and not fonts: continue
         name = name.replace('/', chr(92)).encode()
         raw += struct.pack('<HIB', len(name), len(data), category) + name + data
+    if len(raw) > 32 * 1024 * 1024: raise SystemExit('payload exceeds decoder cap')
     packed = zlib.compress(raw, 9)
+    if len(stub) + len(packed) + 16 > 16 * 1024 * 1024: raise SystemExit('setup exceeds file reader cap')
     output.write_bytes(stub + packed + struct.pack('<Q', len(packed)) + b'V7PKG001')
     xz = lzma.compress(raw, preset=9 | lzma.PRESET_EXTREME)
     print(f'fonts={fonts}: raw {len(raw)}, deflate {len(packed)}, xz -9e {len(xz)}, stub {len(stub)}')

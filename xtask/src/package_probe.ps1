@@ -4,26 +4,33 @@ $target = "$env:LOCALAPPDATA\Programs\Voyager7-package-test"
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Voyager7'
 $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Voyager7.lnk"
 $report = "$base\report.txt"
-function Check($condition, $label) { if (!$condition) { throw "FAIL $label" }; Add-Content $report "PASS $label" }
+function Log($text) { Add-Content -Path $report -Value $text -Encoding UTF8 }
+function Check($condition, $label) { if (!$condition) { throw "FAIL $label" }; Log "PASS $label" }
 function Setup($arguments) { $p = Start-Process "$base\Setup.exe" -ArgumentList $arguments -Wait -PassThru; Check ($p.ExitCode -eq 0) "setup $arguments exit $($p.ExitCode)" }
 $modern = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber -ge 17763
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class PackageWindows {
+ public struct Rect { public int Left, Top, Right, Bottom; }
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+ [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
 }
 '@
 $stale = [PackageWindows]::FindWindow($null, 'Setup.exe - System Error')
-if ($stale -ne [IntPtr]::Zero) { $null = [PackageWindows]::PostMessage($stale, 16, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Seconds 1 }
+if ($stale -ne [IntPtr]::Zero) {
+ $desktop = New-Object -ComObject WScript.Shell
+ if ($desktop.AppActivate('Setup.exe - System Error')) { $desktop.SendKeys('{ENTER}'); Start-Sleep -Seconds 1 }
+}
 $createdConfig = $false
 $config = "$env:APPDATA\Voyager7\config"
 function Close-OwnedGui {
  $owned = @(Get-Process voyager7 -ErrorAction SilentlyContinue | Where-Object { try { $_.MainModule.FileName -eq "$target\voyager7.exe" } catch { $false } })
  foreach ($window in $owned) { $null = $window.CloseMainWindow(); $null = $window.WaitForExit(10000) }
 }
-Set-Content $report "User $env:USERNAME"
+Set-Content -Encoding UTF8 $report "User $env:USERNAME"
 try {
  Check ($env:USERNAME -eq 'Sal') 'interactive user Sal'
  if ((Test-Path $key) -and ((Get-ItemProperty $key).InstallLocation -eq $target)) {
@@ -37,10 +44,15 @@ try {
  Check (!$dialog.HasExited) 'interactive setup remains open'
  Add-Type -AssemblyName System.Windows.Forms
  Add-Type -AssemblyName System.Drawing
- $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
- $bitmap = New-Object Drawing.Bitmap $bounds.Width,$bounds.Height
+ $dialog.Refresh()
+ $bounds = New-Object PackageWindows+Rect
+ Check ([PackageWindows]::GetWindowRect($dialog.MainWindowHandle, [ref]$bounds)) 'native dialog bounds'
+ $bitmap = New-Object Drawing.Bitmap ($bounds.Right - $bounds.Left),($bounds.Bottom - $bounds.Top)
  $graphics = [Drawing.Graphics]::FromImage($bitmap)
- $graphics.CopyFromScreen($bounds.Location,[Drawing.Point]::Empty,$bounds.Size)
+ $dc = $graphics.GetHdc()
+ $printed = [PackageWindows]::PrintWindow($dialog.MainWindowHandle,$dc,0)
+ $graphics.ReleaseHdc($dc)
+ Check $printed 'native dialog capture'
  $bitmap.Save("$base\dialog.png",[Drawing.Imaging.ImageFormat]::Png)
  $graphics.Dispose(); $bitmap.Dispose()
  $null = $dialog.CloseMainWindow()
@@ -56,7 +68,11 @@ try {
  $shell = New-Object -ComObject WScript.Shell
  Check ($shell.CreateShortcut($shortcut).TargetPath -eq "$target\voyager7.exe") 'shortcut resolves to executable'
  Check (((Get-ItemProperty 'HKCU:\Environment').Path -split ';') -contains $target) 'user PATH'
- Check ((Get-ItemProperty $key).InstallLocation -eq $target) 'uninstall registration'
+ $registration = Get-ItemProperty $key
+ Check ($registration.InstallLocation -eq $target) 'uninstall registration'
+ Check (($registration.DisplayName -eq 'Voyager7') -and $registration.DisplayVersion -and $registration.Publisher) 'uninstall display metadata'
+ Check (($registration.EstimatedSize -gt 0) -and ($registration.DisplayIcon -eq "$target\voyager7.exe")) 'uninstall size and icon'
+ Check (($registration.UninstallString -match 'uninstall.exe') -and ($registration.QuietUninstallString -match '/S')) 'uninstall commands'
  $cmd = "@echo off`r`nset PATH=$target;%PATH%`r`necho BEFORE> $base\order.txt`r`nvoyager7 +version >> $base\order.txt`r`nif errorlevel 1 exit /b 1`r`necho AFTER>> $base\order.txt`r`nvoyager7 +unknown >nul 2>nul`r`nif not errorlevel 1 exit /b 2`r`nvoyager7 +version | findstr Voyager7 > $base\pipe.txt`r`nexit /b %errorlevel%`r`n"
  [IO.File]::WriteAllText("$base\cli.cmd", $cmd)
  $p = Start-Process cmd.exe -ArgumentList "/d /c $base\cli.cmd" -Wait -PassThru
@@ -67,11 +83,16 @@ try {
  $p = Start-Process cmd.exe -ArgumentList "/d /c start /wait $target\voyager7.exe +version > $base\exe.txt" -Wait -PassThru
  Check ($p.ExitCode -eq 0) 'exe with start /wait exit' 
  $env:PATH = "$target;$env:PATH"
- Add-Content $report "PowerShell resolver: $(@(Get-Command voyager7)[0].Definition); PATHEXT=$env:PATHEXT"
+ Log "PowerShell resolver: $(@(Get-Command voyager7)[0].Definition); PATHEXT=$env:PATHEXT"
  $output = & "$target\voyager7.com" +version
  Check (($LASTEXITCODE -eq 0) -and ($output -match 'Voyager7')) 'PowerShell explicit helper' 
  $output = & voyager7 +version
  Check (($LASTEXITCODE -eq 0) -and ($output -match 'Voyager7')) 'PowerShell helper'
+ $mixedInfo = New-Object Diagnostics.ProcessStartInfo
+ $mixedInfo.FileName = "$target\voyager7.exe"; $mixedInfo.Arguments = '+version'; $mixedInfo.UseShellExecute = $false; $mixedInfo.RedirectStandardError = $true
+ $mixed = [Diagnostics.Process]::Start($mixedInfo)
+ Check ($mixed.WaitForExit(10000)) 'mixed console/pipe exe exits'
+ Check ($mixed.ExitCode -eq 0) 'exe console stdout with redirected stderr'
  if ($modern -and (Test-Path "$base\git.7z.exe")) { . "$base\shells.ps1" }
  $info = New-Object Diagnostics.ProcessStartInfo
  $info.FileName = "$target\voyager7.com"
@@ -127,8 +148,8 @@ try {
  Check ($uninstallDialog.WaitForExit(10000)) 'interactive Finish exits'
  Start-Sleep -Seconds 4
  Check (!(Test-Path $target)) 'second uninstall cleanup'
- Add-Content $report 'ALL PACKAGE CHECKS PASSED'
-} catch { Add-Content $report $_.Exception.ToString() }
+ Log 'ALL PACKAGE CHECKS PASSED'
+} catch { Log $_.Exception.ToString() }
 finally {
  if ($uninstallDialog -and !$uninstallDialog.HasExited) { $null = $uninstallDialog.CloseMainWindow(); $null = $uninstallDialog.WaitForExit(10000) }
  Close-OwnedGui
