@@ -151,3 +151,14 @@ Sources (pin c7f68a7f48c6a5b357689eb8c2328bc2dab5d8ed):
 [renderer defaults](https://github.com/ghostty-org/ghostty/blob/c7f68a7f48c6a5b357689eb8c2328bc2dab5d8ed/src/renderer/generic.zig).
 All parsing, configuration and rendering code is ours. Factual values and X11
 names retain the MIT credit in licenses/Ghostty-MIT.txt.
+
+
+## Step 6 Part A update
+
+Keybindings, transactional reload, live font configuration and the native system
+menu are now wired into the application. See [Part A](../step6a-2026-11-07.md)
+for the grammar, action/default table and live/restart inventory. The approved
+Ctrl+, default opens `v7_open_settings`; until Part B this opens the config file.
+Errors appear in a nonactivating native diagnostic window. Inspector toggle is
+reserved as a bindable no-op until Part C. The former statement that all font
+keys are unsupported is superseded for font-family/font-size/font-feature.

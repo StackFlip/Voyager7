@@ -17,6 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::core::w;
 
 // One Surface/window per UI thread. WndProc also sees sent/reentrant modal messages.
+static CONFIG_COMMAND: AtomicU32 = AtomicU32::new(0);
 static DAMAGE: AtomicU32 = AtomicU32::new(0);
 static SIZING: AtomicBool = AtomicBool::new(false);
 static SMOKE: AtomicBool = AtomicBool::new(false);
@@ -69,6 +70,8 @@ pub struct Window {
     handle: HWND,
     input: crate::input::Input,
     backend_wake: bool,
+    command: Option<v7_core::bindings::Action>,
+    notice: HWND,
     pub mouse: Option<crate::Mouse>,
 }
 impl Window {
@@ -202,6 +205,8 @@ impl Window {
                 handle: window,
                 input: crate::input::Input::default(),
                 backend_wake: false,
+                command: None,
+                notice: ptr::null_mut(),
                 mouse: None,
             })
         }
@@ -259,6 +264,33 @@ impl Window {
     pub fn sizing(&self) -> bool {
         SIZING.load(Ordering::Relaxed)
     }
+    #[must_use]
+    pub fn command(&self) -> Option<v7_core::bindings::Action> {
+        self.command
+    }
+    pub fn config_menu(&self, bindings: &v7_core::bindings::Bindings) {
+        crate::config_ui::menu(self.handle, bindings);
+    }
+    pub fn config_notice(&mut self, text: &str, error: bool) {
+        // SAFETY: This window owns its diagnostic window, on this thread.
+        unsafe {
+            if !self.notice.is_null()
+                && windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(self.notice) != 0
+            {
+                DestroyWindow(self.notice);
+            }
+        }
+        if text.is_empty() {
+            self.notice = ptr::null_mut();
+            return;
+        }
+        let message = if error {
+            crate::config_ui::message(text)
+        } else {
+            alloc::string::String::from(text)
+        };
+        self.notice = crate::config_ui::notice(self.handle, &message);
+    }
     fn dispatch_next(&mut self) -> Result<Option<Events>, u32> {
         assert!(!self.handle.is_null());
         // SAFETY: The window and message dispatch remain on their creating thread.
@@ -279,6 +311,11 @@ impl Window {
                     self.input.resolve(&message);
                     self.mouse = crate::mouse::resolve(&message);
                     DispatchMessageW(&raw const message);
+                    let command = CONFIG_COMMAND.swap(0, Ordering::Relaxed);
+                    self.command = crate::config_ui::COMMANDS
+                        .iter()
+                        .find(|(id, _, _)| u32::try_from(*id) == Ok(command))
+                        .map(|(_, a, _)| *a);
                     Ok(Some(self.events()))
                 }
             }
@@ -296,6 +333,14 @@ unsafe extern "system" fn window_proc(
     // is initialized by BeginPaint and passed back unchanged to EndPaint.
     unsafe {
         match message {
+            0x0112
+                if crate::config_ui::COMMANDS
+                    .iter()
+                    .any(|(id, _, _)| *id == word & 0xfff0) =>
+            {
+                CONFIG_COMMAND.store(u32::try_from(word & 0xfff0).unwrap_or(0), Ordering::Relaxed);
+                0
+            }
             WM_PAINT => {
                 let mut paint: PAINTSTRUCT = core::mem::zeroed();
                 BeginPaint(window, &raw mut paint);

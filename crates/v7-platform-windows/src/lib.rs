@@ -71,3 +71,6 @@ pub use input::{confirm_clipboard, set_clipboard_owner};
 
 #[cfg(windows)]
 pub mod cli;
+
+#[cfg(windows)]
+mod config_ui;

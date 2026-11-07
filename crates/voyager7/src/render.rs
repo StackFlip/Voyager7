@@ -9,7 +9,6 @@ use v7_text::bidi::{Base, BaseSetting, Classes, classify, paragraph_base};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
 // Physical padding remains fixed across display scales.
 const PADDING: u32 = 4;
-pub const IMPLICIT_BIDI: bool = true;
 
 #[derive(Clone, Copy)]
 pub struct Session<'a> {
@@ -31,13 +30,14 @@ pub fn render(
     start: i64,
     session: Session<'_>,
 ) -> Result<(), ()> {
+    let settings = crate::settings::Settings::load(&platform::arguments()).map_err(|_| ())?;
     let sprites = session.sprites;
     let mut state = v7_vt::render::RenderState::new().map_err(|_| ())?;
     state.update(terminal).map_err(|_| ())?;
     let mut screen = Screen::capture(&mut state)?;
-    let mut engine = crate::fonts::configure(&screen, font)?;
-    let attrs = Attrs::new().family(Family::Monospace);
-    let geometry = geometry(&screen, &mut engine, &attrs)?;
+    let mut engine = crate::fonts::configured(&screen, font, &settings.font)?;
+    let attrs = crate::fonts::attrs(&settings.font);
+    let geometry = geometry_size(&screen, &mut engine, &attrs, settings.font.size * 4.0 / 3.0)?;
     let rect = geometry.grid_rect();
     let width =
         u32::try_from(rect.right.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
@@ -49,6 +49,7 @@ pub fn render(
         None
     };
     if let Some(window) = &window {
+        window.config_menu(&settings.bindings);
         window.set_client_size(width, height).map_err(|_| ())?;
     }
     let mut renderer = Renderer::new(
@@ -86,6 +87,8 @@ pub fn render(
             window,
             terminal,
             Presentation {
+                settings,
+                attrs,
                 renderer,
                 frame,
                 screen,
@@ -180,6 +183,8 @@ fn diagnostic_write(terminal: &mut v7_vt::Terminal, arguments: &[String]) -> Res
     Ok(())
 }
 struct Presentation {
+    settings: crate::settings::Settings,
+    attrs: Attrs<'static>,
     renderer: Renderer,
     frame: Frame,
     screen: Screen,
@@ -193,17 +198,8 @@ fn window_loop(
     mut scene: Presentation,
     session: Session<'_>,
 ) -> Result<(), ()> {
-    let mut input = crate::backend::SurfaceInput::new(
-        &window,
-        terminal,
-        scene.screen.cols,
-        scene.screen.rows,
-        session.shell,
-        (session.conpty, session.legacy_default_colors),
-    )?;
-    install_clipboard(terminal, &window, session)?;
-    input.settings = session.interaction.clone();
-    let mut mouse = crate::mouse::Input::new(session.interaction.clone())?;
+    let (mut input, mut mouse) = scene.surface_input(&window, terminal, session)?;
+    let mut consumed = v7_core::bindings::Presses::default();
     let arguments = platform::arguments();
     let diagnostic = diagnostic_path(&arguments);
     let (mut dispatches, mut builds, mut changed) = (0_u64, 1_u64, false);
@@ -220,7 +216,14 @@ fn window_loop(
             };
             events.merge(event);
             dispatches += 1;
-            let (updated, exited) = scene.input(&mut mouse, &window, terminal, &mut input)?;
+            let (updated, exited) = scene.dispatch_input(
+                &mut window,
+                terminal,
+                &mut input,
+                &mut mouse,
+                session,
+                &mut consumed,
+            )?;
             changed |= updated;
             if exited {
                 return Ok(());
@@ -242,19 +245,15 @@ fn window_loop(
             && size.1 > 0
             && !window.sizing()
         {
-            let resized = scene.resize(size, terminal, &mut input, session)?;
-            if resized {
-                mouse.refresh(terminal, &scene.screen)?;
-                scene.frame.selection = mouse.selection;
-                builds += 1;
-            }
-            let dirty = scene.update(terminal, changed, window.focused(), session)?;
-            if dirty {
-                builds += 1;
-            }
-            if dirty || events.exposed() || resized {
-                scene.paint()?;
-            }
+            builds += scene.present_changes(
+                size,
+                terminal,
+                &mut input,
+                &mut mouse,
+                session,
+                changed,
+                (events.exposed(), window.focused()),
+            )?;
             changed = false;
         }
         if events.diagnostic()
@@ -266,6 +265,206 @@ fn window_loop(
     }
 }
 impl Presentation {
+    fn surface_input(
+        &self,
+        window: &platform::Window,
+        terminal: &mut v7_vt::Terminal,
+        session: Session<'_>,
+    ) -> Result<(crate::backend::SurfaceInput, crate::mouse::Input), ()> {
+        let mut input = crate::backend::SurfaceInput::new(
+            window,
+            terminal,
+            self.screen.cols,
+            self.screen.rows,
+            session.shell,
+            (session.conpty, session.legacy_default_colors),
+        )?;
+        install_clipboard(terminal, window, session)?;
+        input.settings = session.interaction.clone();
+        let mouse = crate::mouse::Input::new(session.interaction.clone())?;
+        Ok((input, mouse))
+    }
+
+    fn dispatch_input(
+        &mut self,
+        window: &mut platform::Window,
+        terminal: &mut v7_vt::Terminal,
+        input: &mut crate::backend::SurfaceInput,
+        mouse: &mut crate::mouse::Input,
+        session: Session<'_>,
+        consumed: &mut v7_core::bindings::Presses,
+    ) -> Result<(bool, bool), ()> {
+        let (skip, action) = bound_action(window, &self.settings.bindings, consumed);
+        if let Some(action) = action {
+            self.action(action, window, terminal, input, mouse, session);
+        }
+        let (updated, exited) = self.input(mouse, window, terminal, input, skip)?;
+        Ok((updated || action.is_some(), exited))
+    }
+
+    #[allow(clippy::too_many_arguments)] // All inputs belong to this single presentation transaction.
+    fn present_changes(
+        &mut self,
+        size: (u32, u32),
+        terminal: &mut v7_vt::Terminal,
+        input: &mut crate::backend::SurfaceInput,
+        mouse: &mut crate::mouse::Input,
+        session: Session<'_>,
+        changed: bool,
+        visibility: (bool, bool),
+    ) -> Result<u64, ()> {
+        let mut builds = 0;
+        let resized = self.resize(size, terminal, input, session)?;
+        if resized {
+            mouse.refresh(terminal, &self.screen)?;
+            self.frame.selection = mouse.selection;
+            builds += 1;
+        }
+        let dirty = self.update(terminal, changed, visibility.1, session)?;
+        if dirty {
+            builds += 1;
+        }
+        if dirty || visibility.0 || resized {
+            self.paint()?;
+        }
+        Ok(builds)
+    }
+
+    fn action(
+        &mut self,
+        action: v7_core::bindings::Action,
+        window: &mut platform::Window,
+        terminal: &mut v7_vt::Terminal,
+        input: &mut crate::backend::SurfaceInput,
+        mouse: &mut crate::mouse::Input,
+        session: Session<'_>,
+    ) {
+        use v7_core::bindings::Action;
+        let result = match action {
+            Action::Settings | Action::Open => crate::cli::config::edit(),
+            Action::Reload => self.reload(window, terminal, input, mouse, session),
+            Action::Copy => {
+                mouse.copy(window, terminal, false);
+                Ok(())
+            }
+            Action::Paste => input.backend.as_mut().map_or(Ok(()), |b| {
+                crate::backend::paste(b, terminal, &input.settings)
+                    .map(|_| ())
+                    .map_err(|()| String::from("paste failed"))
+            }),
+            Action::Inspector | Action::Ignore => Ok(()),
+        };
+        if let Err(error) = result {
+            window.config_notice(&error, true);
+        }
+    }
+    fn reload(
+        &mut self,
+        window: &mut platform::Window,
+        terminal: &mut v7_vt::Terminal,
+        input: &mut crate::backend::SurfaceInput,
+        mouse: &mut crate::mouse::Input,
+        session: Session<'_>,
+    ) -> Result<(), String> {
+        let next = crate::settings::Settings::load(&platform::arguments())?;
+        let mut engine = crate::fonts::configured(&self.screen, "", &next.font)
+            .map_err(|()| String::from("cannot configure font"))?;
+        let attrs = crate::fonts::attrs(&next.font);
+        let geometry = geometry_size(
+            &self.screen,
+            &mut engine,
+            &attrs,
+            next.font.size * 4.0 / 3.0,
+        )
+        .map_err(|()| String::from("invalid font geometry"))?;
+        let size = window
+            .client_size()
+            .map_err(|_| String::from("client size failed"))?;
+        let grid =
+            resized_grid(size.0, size.1, geometry).map_err(|()| String::from("invalid grid"))?;
+        let restart = next.conpty != session.conpty;
+        terminal
+            .set_colors(&next.colors)
+            .map_err(|_| String::from("colors failed"))?;
+        terminal
+            .resize(grid.0, grid.1)
+            .map_err(|_| String::from("grid resize failed"))?;
+        input
+            .resize(grid.0, grid.1, terminal)
+            .map_err(|()| String::from("backend resize failed"))?;
+        input.settings = next.interaction.clone();
+        mouse.settings = next.interaction.clone();
+        if let Some(backend) = &mut input.backend {
+            backend.set_legacy_default_colors(next.legacy_default_colors);
+        }
+        install_clipboard(
+            terminal,
+            window,
+            Session {
+                interaction: &next.interaction,
+                ..session
+            },
+        )
+        .map_err(|()| String::from("clipboard failed"))?;
+        self.settings = next;
+        self.engine = engine;
+        self.attrs = attrs;
+        self.state =
+            v7_vt::render::RenderState::new().map_err(|_| String::from("capture failed"))?;
+        self.state
+            .update(terminal)
+            .map_err(|_| String::from("capture failed"))?;
+        self.screen =
+            Screen::capture(&mut self.state).map_err(|()| String::from("capture failed"))?;
+        self.geometry = geometry_size(
+            &self.screen,
+            &mut self.engine,
+            &self.attrs,
+            self.settings.font.size * 4.0 / 3.0,
+        )
+        .map_err(|()| String::from("geometry failed"))?;
+        mouse
+            .refresh(terminal, &self.screen)
+            .map_err(|()| String::from("selection refresh failed"))?;
+        self.rebuild(size, session.sprites, mouse.selection)?;
+        window.config_menu(&self.settings.bindings);
+        let mut notice = self.settings.diagnostics.clone();
+        if restart {
+            notice.push_str("\r\nv7-conpty: restart required");
+        }
+        window.config_notice(&notice, false);
+        Ok(())
+    }
+
+    fn rebuild(
+        &mut self,
+        size: (u32, u32),
+        sprites: bool,
+        selection: crate::selection::Selection,
+    ) -> Result<(), String> {
+        self.frame = Frame::new(size.0, size.1, self.settings.implicit, &self.screen);
+        self.frame.base_setting = self.settings.base;
+        self.frame.selection = selection;
+        self.frame
+            .build(
+                &self.screen,
+                self.geometry,
+                &mut self.engine,
+                &self.attrs,
+                sprites,
+            )
+            .map_err(|()| String::from("frame failed"))?;
+        self.renderer
+            .configure(
+                &self.frame.atlas,
+                &self.frame.color_atlas,
+                &self.frame.instances,
+            )
+            .map_err(|_| String::from("atlas failed"))?;
+        self.paint().map_err(|()| String::from("paint failed"))?;
+        Ok(())
+    }
+
     fn paint(&mut self) -> Result<(), ()> {
         platform::desktop::trace_mark(7);
         platform::desktop::trace_mark(8);
@@ -281,9 +480,10 @@ impl Presentation {
         window: &platform::Window,
         terminal: &mut v7_vt::Terminal,
         input: &mut crate::backend::SurfaceInput,
+        bound: bool,
     ) -> Result<(bool, bool), ()> {
         let previous = mouse.selection;
-        let skip_key = mouse.key(window, terminal);
+        let skip_key = mouse.key(window, terminal) || bound;
         let mut scrolled = window.input().is_some() && !skip_key;
         if scrolled {
             terminal.scroll(None);
@@ -434,10 +634,10 @@ impl Presentation {
             self.frame = Frame::new(
                 self.frame.width,
                 self.frame.height,
-                session.bidi,
+                self.settings.implicit,
                 &self.screen,
             );
-            self.frame.base_setting = session.bidi_base;
+            self.frame.base_setting = self.settings.base;
             self.frame.selection = selection;
             self.screen.dirty.fill(true);
         }
@@ -456,14 +656,14 @@ impl Presentation {
             self.screen.dirty.fill(false);
         }
         platform::desktop::trace_mark(11);
-        let attrs = Attrs::new().family(Family::Monospace);
+        let attrs = &self.attrs;
         live_frame(
             &mut self.renderer,
             &mut self.frame,
             &self.screen,
             self.geometry,
             &mut self.engine,
-            &attrs,
+            attrs,
             session.sprites,
         )?;
         self.frame.selection_dirty = false;
@@ -481,7 +681,7 @@ impl Presentation {
             return Ok(false);
         }
         let grid = resized_grid(size.0, size.1, self.geometry)?;
-        let attrs = Attrs::new().family(Family::Monospace);
+        let attrs = &self.attrs;
         if grid == (self.screen.cols, self.screen.rows) {
             self.renderer.resize(size.0, size.1).map_err(|_| ())?;
             self.frame.viewport(size)?;
@@ -495,15 +695,21 @@ impl Presentation {
         input.resize(grid.0, grid.1, terminal)?;
         self.state.update(terminal).map_err(|_| ())?;
         self.screen = Screen::capture(&mut self.state)?;
-        self.geometry = geometry(&self.screen, &mut self.engine, &attrs)?;
+        self.geometry = geometry_size(
+            &self.screen,
+            &mut self.engine,
+            attrs,
+            self.settings.font.size * 4.0 / 3.0,
+        )?;
         self.renderer.resize(size.0, size.1).map_err(|_| ())?;
         self.frame
-            .resize(size.0, size.1, &mut self.screen, session.bidi);
+            .resize(size.0, size.1, &mut self.screen, self.settings.implicit);
+        self.frame.base_setting = self.settings.base;
         self.frame.build(
             &self.screen,
             self.geometry,
             &mut self.engine,
-            &attrs,
+            attrs,
             session.sprites,
         )?;
         self.renderer
@@ -566,7 +772,15 @@ fn cursor_shape(focused: bool, shape: u32) -> u32 {
 }
 
 fn geometry(screen: &Screen, engine: &mut Engine, attrs: &Attrs<'_>) -> Result<Geometry, ()> {
-    let metrics = engine.font_metrics(attrs, 16.0).ok_or(())?;
+    geometry_size(screen, engine, attrs, 16.0)
+}
+fn geometry_size(
+    screen: &Screen,
+    engine: &mut Engine,
+    attrs: &Attrs<'_>,
+    size: f32,
+) -> Result<Geometry, ()> {
+    let metrics = engine.font_metrics(attrs, size).ok_or(())?;
     Ok(Geometry::new(
         v7_core::FontMetrics {
             advance: LogicalPx(f64::from(metrics.advance)),
@@ -1915,4 +2129,18 @@ fn rgba([r, g, b]: [u8; 3]) -> [f32; 4] {
         f32::from(b) / 255.0,
         1.0,
     ]
+}
+
+fn bound_action(
+    window: &platform::Window,
+    bindings: &v7_core::bindings::Bindings,
+    consumed: &mut v7_core::bindings::Presses,
+) -> (bool, Option<v7_core::bindings::Action>) {
+    if let Some(action) = window.command() {
+        return (true, Some(action));
+    }
+    if let Some(key) = window.input() {
+        return consumed.dispatch(bindings, v7_core::input::translate(key));
+    }
+    (false, window.command())
 }

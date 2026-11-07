@@ -116,7 +116,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let (mut input, mut expected, mut output) = (None, None, None);
     let mut font = "";
     let (mut warp, mut smoke, mut sprites) = (false, false, true);
-    let settings = settings::Settings::load(arguments)?;
+    let settings = settings::Settings::load(arguments).map_err(|_| ())?;
     let (mut cols, mut rows) = (40, 12);
     let mut args = arguments.iter().skip(1);
     while let Some(flag) = args.next() {

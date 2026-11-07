@@ -21,17 +21,11 @@ pub fn key(
     encoder: &mut v7_vt::key::Encoder,
     terminal: &v7_vt::Terminal,
     input: v7_core::input::WindowsKey<'_>,
-    settings: &v7_core::interaction::Interaction,
+    _settings: &v7_core::interaction::Interaction,
 ) -> Result<bool, ()> {
     use v7_vt::key::{Action, Event, Key};
     let windows_input = input;
     let input = v7_core::input::translate(input);
-    if input.action != v7_core::input::Action::Release
-        && ((input.key.code() == Key::V.code() && input.mods & 7 == 3)
-            || (input.key.code() == Key::INSERT.code() && input.mods & 7 == 1))
-    {
-        return paste(backend, terminal, settings);
-    }
     if terminal.mode(9001) {
         let mut bytes = [0; 1024];
         let count = v7_core::win32_input::encode(windows_input, &mut bytes).ok_or(())?;

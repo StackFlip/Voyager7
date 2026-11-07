@@ -1,14 +1,11 @@
 extern crate alloc;
 #[path = "../../crates/voyager7/src/settings.rs"]
 mod settings;
-mod render {
-    pub const IMPLICIT_BIDI: bool = true;
-}
 mod platform {
+    pub fn debug(_: &str) {}
     pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), u32> {
         std::fs::write(path, bytes).map_err(|_| 1_u32)
     }
-    pub fn debug(_: &str) {}
     pub mod fonts {
         pub fn environment(_: &str) -> String {
             String::new()
@@ -23,7 +20,7 @@ mod platform {
 fn display_configuration_and_cli_precedence() -> Result<(), Box<dyn std::error::Error>> {
     use v7_text::bidi::BaseSetting;
     assert!(settings::Settings::load(&["--config".into()]).is_err());
-    let defaults = settings::Settings::load(&[]).map_err(|()| "defaults")?;
+    let defaults = settings::Settings::load(&[]).map_err(|_| "defaults")?;
     assert!(defaults.implicit);
     assert_eq!(defaults.base, BaseSetting::Auto);
     let path = std::env::temp_dir().join(format!(
@@ -35,7 +32,7 @@ fn display_configuration_and_cli_precedence() -> Result<(), Box<dyn std::error::
         "# Arabic policy\nv7-bidi = off\nv7-bidi-base = rtl\n",
     )?;
     let mut args = vec!["--config".into(), path.to_str().ok_or("path")?.into()];
-    let config = settings::Settings::load(&args).map_err(|()| "config")?;
+    let config = settings::Settings::load(&args).map_err(|_| "config")?;
     assert!(!config.implicit);
     assert_eq!(config.base, BaseSetting::Rtl);
     args.extend([
@@ -44,15 +41,11 @@ fn display_configuration_and_cli_precedence() -> Result<(), Box<dyn std::error::
         "--v7-bidi-base".into(),
         "ltr".into(),
     ]);
-    let cli = settings::Settings::load(&args).map_err(|()| "CLI")?;
+    let cli = settings::Settings::load(&args).map_err(|_| "CLI")?;
     assert!(cli.implicit);
     assert_eq!(cli.base, BaseSetting::Ltr);
     args.push("--no-bidi".into());
-    assert!(
-        !settings::Settings::load(&args)
-            .map_err(|()| "off")?
-            .implicit
-    );
+    assert!(!settings::Settings::load(&args).map_err(|_| "off")?.implicit);
     for text in [
         "v7-bidi = yes",
         "v7-bidi-base = first",
@@ -60,7 +53,10 @@ fn display_configuration_and_cli_precedence() -> Result<(), Box<dyn std::error::
         "bidi off",
     ] {
         std::fs::write(&path, text)?;
-        assert!(settings::Settings::load(&args).is_ok());
+        assert_eq!(
+            settings::Settings::load(&args).is_err(),
+            text.starts_with("v7-")
+        );
     }
     std::fs::write(&path, "#".repeat(65537))?;
     assert!(settings::Settings::load(&args).is_ok());
@@ -83,11 +79,11 @@ fn equals_cli_reset_and_report() -> Result<(), Box<dyn std::error::Error>> {
     ];
     assert!(
         settings::Settings::load(&args)
-            .map_err(|()| "config")?
+            .map_err(|_| "config")?
             .implicit
     );
     let report = std::fs::read_to_string(&path)?;
-    assert_eq!(report.matches("not supported yet").count(), 1);
+    assert!(report.contains("font-family = B"));
     std::fs::remove_file(path)?;
     Ok(())
 }
@@ -100,7 +96,7 @@ fn extensions_reset_and_unprefixed_keys_do_not_change_settings() -> Result<(), &
         "--v7-bidi-base=rtl".into(),
         "--v7-conpty=system".into(),
     ])
-    .map_err(|()| "configured")?;
+    .map_err(|_| "configured")?;
     assert!(!configured.implicit);
     assert_eq!(configured.base, BaseSetting::Rtl);
     assert_eq!(configured.conpty, "system");
@@ -115,7 +111,7 @@ fn extensions_reset_and_unprefixed_keys_do_not_change_settings() -> Result<(), &
         "--bidi-base=rtl".into(),
         "--conpty=system".into(),
     ])
-    .map_err(|()| "reset")?;
+    .map_err(|_| "reset")?;
     assert!(reset.implicit);
     assert_eq!(reset.base, BaseSetting::Auto);
     assert_eq!(reset.conpty, "auto");

@@ -27,7 +27,7 @@ fn default_path() -> Result<String, String> {
     }
     Ok(format!("{root}\\Voyager7\\config"))
 }
-fn edit() -> Result<(), String> {
+pub fn edit() -> Result<(), String> {
     let path = default_path()?;
     let directory = path.rsplit_once('\\').ok_or("invalid config path")?.0;
     platform::fonts::create_directory(directory);
@@ -49,7 +49,7 @@ fn edit() -> Result<(), String> {
     )
     .map_err(|e| format!("editor: Windows error {e}"))
 }
-fn load(args: &[String], defaults: bool) -> Result<Config, String> {
+pub fn load(args: &[String], defaults: bool) -> Result<Config, String> {
     let mut config = Config::default();
     config.home(&platform::fonts::environment("USERPROFILE"));
     if defaults {
@@ -88,11 +88,17 @@ fn load(args: &[String], defaults: bool) -> Result<Config, String> {
     let mut keys = Vec::from(v7_core::interaction::KEYS);
     keys.extend_from_slice(v7_core::config::EXTENSION_KEYS);
     keys.extend_from_slice(v7_core::colors::KEYS);
+    keys.push("keybind");
+    keys.extend_from_slice(v7_core::font_config::KEYS);
     config.classify(&keys);
+    let mut bindings = v7_core::bindings::Bindings::default();
+    let mut font = v7_core::font_config::FontConfig::default();
     let mut interaction = v7_core::interaction::Interaction::default();
     let mut colors = v7_core::colors::Colors::default();
     for (key, val) in config.entries.clone() {
         let valid = match key.as_str() {
+            "keybind" => bindings.set(&val),
+            k if v7_core::font_config::KEYS.contains(&k) => font.set(k, &val),
             "v7-bidi" => ["", "implicit", "off"].contains(&val.as_str()),
             "v7-legacy-default-colors" => ["", "true", "false"].contains(&val.as_str()),
             "v7-conpty" => ["", "auto", "bundled", "system"].contains(&val.as_str()),

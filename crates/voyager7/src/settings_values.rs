@@ -1,0 +1,114 @@
+use alloc::{format, string::String};
+use core::fmt::Write;
+use v7_text::bidi::BaseSetting;
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub bindings: v7_core::bindings::Bindings,
+    pub font: v7_core::font_config::FontConfig,
+    pub diagnostics: String,
+    pub colors: v7_core::colors::Colors,
+    pub interaction: v7_core::interaction::Interaction,
+    pub implicit: bool,
+    pub legacy_default_colors: bool,
+    pub conpty: &'static str,
+    pub base: BaseSetting,
+}
+impl Settings {
+    pub fn from_config(mut config: v7_core::config::Config) -> Result<Self, String> {
+        let mut implemented = alloc::vec::Vec::from(v7_core::config::EXTENSION_KEYS);
+        implemented.extend_from_slice(v7_core::interaction::KEYS);
+        implemented.extend_from_slice(v7_core::colors::KEYS);
+        implemented.extend_from_slice(v7_core::font_config::KEYS);
+        implemented.push("keybind");
+        config.classify(&implemented);
+        if config
+            .entries
+            .iter()
+            .any(|(k, v)| k == "right-click-action" && v == "context-menu")
+        {
+            config.diagnostic(String::from(
+                "right-click-action=context-menu: not supported yet",
+            ));
+        }
+        let mut settings = Self::defaults();
+        let mut errors = config
+            .diagnostics
+            .iter()
+            .filter(|d| !d.contains("not supported yet") && !d.contains("unknown key"))
+            .cloned()
+            .collect::<alloc::vec::Vec<_>>();
+        for (key, value) in &config.entries {
+            if settings.set(key, value).is_err() {
+                if key == "keybind"
+                    && value.rsplit_once('=').is_some_and(|(_, a)| {
+                        !v7_core::bindings::Action::ALL
+                            .iter()
+                            .any(|known| known.name() == a)
+                            && a != "unbind"
+                    })
+                {
+                    writeln!(settings.diagnostics, "{key}: unsupported action: {value}")
+                        .map_err(|_| String::from("diagnostic failed"))?;
+                } else {
+                    errors.push(format!("{key}: invalid value: {value}"));
+                }
+            }
+        }
+        for diagnostic in &config.diagnostics {
+            settings.diagnostics.push_str(diagnostic);
+            settings.diagnostics.push('\n');
+        }
+        if !errors.is_empty() {
+            return Err(errors.join("\n"));
+        }
+        Ok(settings)
+    }
+    pub fn defaults() -> Self {
+        Self {
+            bindings: v7_core::bindings::Bindings::default(),
+            font: v7_core::font_config::FontConfig::default(),
+            diagnostics: String::new(),
+            colors: v7_core::colors::Colors::default(),
+            interaction: v7_core::interaction::Interaction::default(),
+            implicit: true,
+            base: BaseSetting::Auto,
+            conpty: "auto",
+            legacy_default_colors: true,
+        }
+    }
+    fn set(&mut self, key: &str, value: &str) -> Result<(), ()> {
+        if key == "keybind" {
+            return self.bindings.set(value).then_some(()).ok_or(());
+        }
+        if v7_core::font_config::KEYS.contains(&key) {
+            return self.font.set(key, value).then_some(()).ok_or(());
+        }
+        if v7_core::colors::KEYS.contains(&key) {
+            return self.colors.set(key, value).then_some(()).ok_or(());
+        }
+        if v7_core::interaction::KEYS.contains(&key) {
+            return if self.interaction.set(key, value) {
+                Ok(())
+            } else {
+                Err(())
+            };
+        }
+        match (key, value) {
+            ("v7-legacy-default-colors", "" | "true") => self.legacy_default_colors = true,
+            ("v7-legacy-default-colors", "false") => self.legacy_default_colors = false,
+            ("v7-conpty", "auto" | "") => self.conpty = "auto",
+            ("v7-conpty", "bundled") => self.conpty = "bundled",
+            ("v7-conpty", "system") => self.conpty = "system",
+            ("v7-bidi", "implicit" | "") => self.implicit = true,
+            ("v7-bidi", "off") => self.implicit = false,
+            ("v7-bidi-base", "auto" | "") => self.base = BaseSetting::Auto,
+            ("v7-bidi-base", "ltr") => self.base = BaseSetting::Ltr,
+            ("v7-bidi-base", "rtl") => self.base = BaseSetting::Rtl,
+            ("v7-bidi" | "v7-bidi-base" | "v7-conpty" | "v7-legacy-default-colors", _) => {
+                return Err(());
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}

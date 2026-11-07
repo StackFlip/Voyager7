@@ -10,7 +10,7 @@ extern crate alloc;
 
 use alloc::string::String;
 use alloc::vec::Vec;
-pub use cosmic_text::{Attrs, Family, fontdb};
+pub use cosmic_text::{Attrs, Family, FeatureTag, FontFeatures, fontdb};
 use cosmic_text::{Buffer, FontSystem, Hinting, LayoutGlyph, Metrics, Shaping, SwashCache, Wrap};
 pub use unicode_segmentation::UnicodeSegmentation;
 

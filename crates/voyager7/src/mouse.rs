@@ -36,7 +36,7 @@ impl Input {
         self.selection.end = visible.map_or(0, |(a, b)| if reversed { a } else { b });
         Ok(())
     }
-    fn copy(&mut self, window: &platform::Window, terminal: &v7_vt::Terminal, automatic: bool) {
+    pub fn copy(&mut self, window: &platform::Window, terminal: &v7_vt::Terminal, automatic: bool) {
         let result = terminal
             .selected_text(self.settings.trim)
             .map_err(|_| ())
@@ -87,14 +87,9 @@ impl Input {
         {
             self.selection.clear();
         }
-        let copy = (key.key.code() == v7_vt::key::Key::C.code() && key.mods & 7 == 3)
-            || (key.key.code() == v7_vt::key::Key::INSERT.code() && key.mods & 7 == 2);
-        if copy && key.action != v7_core::input::Action::Release {
-            self.copied_key = Some(key.key.code());
-            self.copy(window, terminal, false);
-        }
-        copy
+        false
     }
+
     pub fn event(
         &mut self,
         event: platform::Mouse,

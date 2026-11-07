@@ -198,7 +198,7 @@ fn start_flags(
     {
         return ConPty::start_with_library(command, cols, rows, window, flags, path);
     }
-    let settings = crate::settings::Settings::load(&platform::arguments()).map_err(|()| 87_u32)?;
+    let settings = crate::settings::Settings::load(&platform::arguments()).map_err(|_| 87_u32)?;
     let preference = match settings.conpty {
         "system" => v7_backend_conpty::Preference::System,
         "bundled" => v7_backend_conpty::Preference::Bundled,

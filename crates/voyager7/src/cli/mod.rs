@@ -1,6 +1,6 @@
 //! One-way CLI compatibility with pinned Ghostty. No window is created here.
 mod boo;
-mod config;
+pub mod config;
 mod help;
 mod inventory;
 mod presentation;
@@ -69,14 +69,32 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
         "list-fonts" => fonts(args),
         "show-face" => faces(args),
         "list-colors" => output(v7_core::colors::X11),
-        "list-keybinds" => output(
-            "keybind = ctrl+shift+c=copy_to_clipboard\nkeybind = ctrl+insert=copy_to_clipboard\nkeybind = ctrl+shift+v=paste_from_clipboard\nkeybind = shift+insert=paste_from_clipboard\n",
-        ),
-        "list-actions" => output(if flag(args, "docs", false)? {
-            "# Copy the current selection to the Windows clipboard.\ncopy_to_clipboard\n\n# Paste the Windows clipboard with configured protection.\npaste_from_clipboard\n"
-        } else {
-            "copy_to_clipboard\npaste_from_clipboard\n"
-        }),
+        "list-keybinds" => {
+            let config = config::load(args, flag(args, "default", false)?)?;
+            let mut bindings = v7_core::bindings::Bindings::default();
+            for (key, value) in config.entries {
+                if key == "keybind" {
+                    bindings.set(&value);
+                }
+            }
+            let mut text = String::new();
+            for (trigger, action) in bindings.entries() {
+                text.push_str("keybind = ");
+                text.push_str(trigger);
+                text.push('=');
+                text.push_str(action.name());
+                text.push('\n');
+            }
+            output(&text)
+        }
+        "list-actions" => {
+            let mut text = String::new();
+            for action in v7_core::bindings::Action::ALL {
+                text.push_str(action.name());
+                text.push('\n');
+            }
+            output(&text)
+        }
         "boo" => boo::run(),
         _ => Err(unsupported(&format!("+{action}"))),
     }

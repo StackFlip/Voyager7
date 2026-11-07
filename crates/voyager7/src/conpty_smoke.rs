@@ -162,7 +162,9 @@ fn color_probe() -> Result<(), ()> {
         )
         .map_err(|_| ())?;
         child.set_legacy_default_colors(
-            crate::settings::Settings::load(&platform::arguments())?.legacy_default_colors,
+            crate::settings::Settings::load(&platform::arguments())
+                .map_err(|_| ())?
+                .legacy_default_colors,
         );
         let mut trace = alloc::vec::Vec::new();
         for input in [

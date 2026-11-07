@@ -297,3 +297,37 @@ fn has_color_sidecar(index: &Index) -> bool {
 pub fn covers(index: &Index, data: &[u8], face: u32, cluster: &str) -> bool {
     covered(data, face, cluster, has_color_sidecar(index))
 }
+
+pub fn configured(
+    screen: &Screen,
+    path: &str,
+    config: &v7_core::font_config::FontConfig,
+) -> Result<Engine, ()> {
+    if config.family.is_empty() || !path.is_empty() {
+        return configure(screen, path);
+    }
+    let discovery = discover();
+    let face = config.families.iter().find_map(|family| {
+        discovery
+            .index
+            .faces
+            .iter()
+            .filter(|f| f.family.eq_ignore_ascii_case(family))
+            .min_by_key(|f| {
+                u32::from((f.style & 0x7fff).abs_diff(400))
+                    + if f.style & 0x8000 != 0 { 1000 } else { 0 }
+            })
+    });
+    configure(screen, face.map_or("", |f| f.path.as_str()))
+}
+pub fn attrs(config: &v7_core::font_config::FontConfig) -> v7_text::Attrs<'static> {
+    let mut features = v7_text::FontFeatures::new();
+    for (tag, value) in &config.features {
+        if let Ok(tag) = <&[u8; 4]>::try_from(tag.as_bytes()) {
+            features.set(v7_text::FeatureTag::new(tag), *value);
+        }
+    }
+    v7_text::Attrs::new()
+        .family(v7_text::Family::Monospace)
+        .font_features(features)
+}

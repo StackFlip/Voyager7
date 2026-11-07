@@ -76,3 +76,9 @@ through win7vm.py on both guests, using the VM lock internally. It checks help
 for every action, implemented invocations, unknown actions/options, validation
 errors, redirection, pipes, and PowerShell redirection. See the status document
 for measured executable size and acceptance results.
+
+
+Step 6 Part A replaces the fixed copy/paste inventories: `+list-keybinds` reports
+the application's effective table (`--default` skips files), and `+list-actions`
+reports all seven implemented/reserved dispatch actions. See the
+[Part A inventory](../step6a-2026-11-07.md).
