@@ -1,8 +1,8 @@
 # Inbox ConPTY TUI investigation, 2026-11-07
 
 This is an evidence ledger, not a certification that Claude Code or Codex works.
-The owner VM is Windows 10 19045.6456. Win7 has no Backend. The executable uses
-a production optional Microsoft ConPTY sidecar on build 17763+, with kernel32
+The owner VM is Windows 10 19045.6456. Win7 has no Backend. The executable now supports
+an optional Microsoft ConPTY sidecar on build 17763+, with kernel32
 fallback and flags zero (ADR 0012). The earlier sections below retain W27
 measurement history; the production follow-up records the new implementation.
 
@@ -11,7 +11,7 @@ measurement history; the production follow-up records the new implementation.
 `cargo xtask vm-tui` runs the shared replay and selection checks on both guests,
 then ConPTY probes on Win10. Output artifacts are pulled to `build/tui-*.txt`.
 `trace` records bytes received from ConPTY; `grid` records Ghostty's logical
-screen and history. The diagnostic desktop snapshot additionally writes
+screen and history. The diagnostic desktop snapshot with `--diag-capture` additionally writes
 `.vt.txt`, `.screen.txt` and `.bmp` beside `--diag-file`, capturing VT state,
 renderer input and GPU output together. These files are diagnostic artifacts,
 not approved goldens.
@@ -373,3 +373,67 @@ repeat count and sided modifiers. Mode-off uses the unchanged Ghostty encoder.
 Host tests cover Shift/locks, Ctrl, AltGr, dead keys, Unicode surrogate pairs,
 Ctrl+C versus Ctrl+Break, insufficient capacity and fragmented negotiation.
 Native VM proof and final gate measurements are recorded below after execution.
+
+
+### Production acceptance measurements
+
+The first production matrix and expanded matrix each pass **10/10** sidecar
+storms. The expanded system matrix passes **0/10**, retaining **197–212/240**;
+its protocol, flag and both PSReadLine probes pass independently. The matrix
+requires a fresh `tui-probes.txt` PASS receipt, so a non-storm failure cannot be
+accepted as expected inbox loss. Artifacts: `build/tui-{auto,system}-results.txt`,
+`build/tui-{auto,system}-probes.txt`, `build/production-vm-tui-final.log`.
+
+`build/tui-native.txt` reports **KEYS exact PASS** and **MOUSE received**. The
+CRT-free fixture compares actual ReadConsoleInputW records against four expected
+records: Shift+A down with repeat 3, A release, AltGr+euro, and a dead key with
+Unicode zero. It checks virtual key, scan code, Unicode, down/up, repeat and
+control-state fields. Mouse records now arrive through modern ConPTY; the older
+inbox fixture did not receive them. The standalone sidecar smoke also passes
+encoded input, output, child exit and failed-child cleanup. A corrupt-DLL check
+reports fallback error **0xc1** and passes through kernel32. Win7 with both real
+sidecar files present reports ConPTY unavailable and remains usable.
+
+| Required gate | Win7 | Win10 |
+| --- | --- | --- |
+| vm-tui shared replay/selection | Pass | Pass |
+| vm-tui optional sidecar | Unsupported OS | 10/10 strict storms; exact native keys and mouse received |
+| vm-tui forced system | No Backend | 0/10 strict storms, known inbox limit; other live probes pass |
+| vm-smoke | Pass, 46 replays | Pass, 46 replays; system and separate sidecar smoke pass |
+| vm-cli | Pass | Pass |
+| vm-desktop (original system suite) | Pass | Pass |
+| vm-render | Pass | Pass |
+| check-imports | Pass | Same CRT-free Win7-compatible executable |
+
+`cargo xtask lint`, feature-enabled Windows clippy, and `cargo test --workspace`
+(with `RUST_TEST_THREADS=1`) pass. The approved host goldens remain identical;
+no approved golden or vendor file was modified. `cargo xtask size` reports
+**3,617,280 bytes**, below 5,000,000; the optional binaries add 1,208,984 bytes
+outside standalone-min.
+
+Additional sidecar desktop testing exposed fixture assumptions: focus can arrive
+before paste, mode 1003 can remain enabled after mode 1000 is disabled, and Ctrl+C
+now uses a Win32 record instead of a literal ETX at the pipe boundary. The fixture
+now waits for the paste payload, disables all three tracking modes for local
+selection checks, and recognizes the exact Ctrl+C record. All functional sidecar
+clipboard/selection/mouse checks then pass. Additional timing acceptance remains
+open. Polling statistics previously also synchronously captured the VT/grid/BMP
+triplet on every query. That readback/file work interfered with timing: the
+sidecar's output was published in 0.36 ms but not drained until about 15 ms.
+Triplet captures now require explicit `--diag-capture`; ordinary `--diag-file`
+statistics stay cheap. With light polling, the measured drain is **2,518 us**,
+submit **14,514 us** (passes 17 ms), idle CPU and all functional checks pass,
+but compositor completion is **42,984 us** (fails 35 ms). The fixture also now
+posts a physical X down/up with VK/scan metadata rather than a standalone
+WM_CHAR. No threshold was relaxed. Artifact:
+`build/production-desktop-light-poll.log`. Earlier heavy-capture runs counted
+one 15.625 ms CPU quantum during idle and measured 24,105 / 57,937 us submit /
+compositor completion. These failures are retained, not relabeled as passes.
+Win7 extra retries were obstructed by a packaging-test `Setup.exe - System
+Error` foreground dialog; the original system run and the light-poll Win7 retry
+passed. The **sidecar desktop compositor timing gate remains open**.
+
+Real Claude Code/Codex sessions and wrapped-line storms remain unverified. The
+owner's PSReadLine Bug 2 remains unreproduced, despite both headless probes
+passing. Synchronized-output presentation hold, title application and hyperlink
+activation remain the separate parity gaps listed above.

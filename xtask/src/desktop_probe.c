@@ -145,8 +145,9 @@ static void surface_change(void) {
     QueryPerformanceCounter(&posted);
     DWORD start = GetTickCount();
     if (live) {
-        const char *command = "x";
-        for (unsigned i = 0; command[i]; ++i) PostMessageW(window, WM_CHAR, command[i], 1);
+        // Exercise a physical key, including the metadata required by mode 9001.
+        PostMessageW(window, WM_KEYDOWN, 'X', MAKELPARAM(1,45));
+        PostMessageW(window, WM_KEYUP, 'X', MAKELPARAM(1,45) | ((LPARAM)3<<30));
     } else PostMessageW(window, WM_APP + 3, 0, 0);
     for (unsigned i = 0; i < 50; ++i) {
         if (!query()) return;
@@ -292,7 +293,8 @@ static void set_modes(const char *value, DWORD n) {
     PostMessageW(window,WM_APP+3,0,0); Sleep(150);
 }
 static void clipboard_policy_checks(void) {
-    set_modes("\x1b[?1000l\x1b[?2004h",16);
+    const char local_selection_modes[]="\x1b[?1000;1002;1003l\x1b[?2004h";
+    set_modes(local_selection_modes,sizeof(local_selection_modes)-1);
     copy_row(0);
     check(clipboard_equals(L"mouse selection"),"selection prepared before Ctrl+Insert");
     clipboard_put(L"sentinel"); chord(VK_CONTROL,VK_INSERT);
@@ -319,7 +321,8 @@ static void clipboard_policy_checks(void) {
     unsigned pastes=0;
     for(DWORD i=0;i+27<=n;++i) if(contains(bytes+i,27,"\x1b[200~mouse selection\x1b[201~",27)) ++pastes;
     check(pastes>=2,"Shift+Insert pastes selected text");
-    check(contains(bytes,n,"\x03",1),"Ctrl+C sends interrupt byte to application");
+    const char win32_ctrl_c[]="\x1b[67;46;3;1;8;1_";
+    check(contains(bytes,n,"\x03",1) || contains(bytes,n,win32_ctrl_c,sizeof(win32_ctrl_c)-1),"Ctrl+C sends interrupt input to application");
     check(contains(bytes,n,"sentinel",8),"typing clears selection and right click pastes");
     clipboard_put(L"first\nsecond"); set_modes("\x1b[?2004l",8);
     chord(VK_SHIFT,VK_INSERT);

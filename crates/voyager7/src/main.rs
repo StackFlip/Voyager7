@@ -116,7 +116,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let (mut cols, mut rows) = (40, 12);
     let mut args = arguments.iter().skip(1);
     while let Some(flag) = args.next() {
-        if flag == "--no-bidi" || (flag.starts_with("--") && flag.contains('=')) {
+        if skip_replay_flag(flag) {
             continue;
         }
         if flag == "--no-sprites" {
@@ -202,4 +202,9 @@ fn compare(actual: &str, golden: &[u8], expected: &str) -> Result<(), ()> {
         }
     }
     Err(())
+}
+
+fn skip_replay_flag(flag: &str) -> bool {
+    ["--no-bidi", "--diag-capture"].contains(&flag)
+        || (flag.starts_with("--") && flag.contains('='))
 }

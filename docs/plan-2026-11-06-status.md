@@ -486,3 +486,16 @@ accepting expected system storm failure. Final gate measurements follow in the
 TUI evidence ledger. Actual Claude Code/Codex sessions, wrapped-line storms and
 the owner's unreproduced PSReadLine Bug 2 remain open; these fixtures do not
 certify those applications. Approved goldens and vendor source are unchanged.
+
+ConPTY final gate evidence: `docs/tui-parity-2026-11-07.md` records both VM suites,
+the expanded 10/10 sidecar versus 0/10 system storm matrix, exact native key and
+mouse receipt, corrupt-DLL fallback, and **3,617,280-byte** standalone executable.
+Required baseline smoke/CLI/desktop/render/import/size checks pass. Additional
+sidecar desktop functional checks pass after correcting fixture focus/mouse-mode
+assumptions. Expensive VT/grid/BMP captures now require `--diag-capture` so normal
+statistics polling does not delay input. Light polling passes idle CPU and the
+17 ms submission bound, but measured compositor completion is **42,984 us**,
+exceeding the unchanged **35 ms** gate. That sidecar timing acceptance remains
+open. Extra Win7 retries encountered the packaging test's foreground system-error
+dialog; the light-poll Win7 retry passed. No threshold was relaxed and no approved
+golden was changed.

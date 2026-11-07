@@ -259,7 +259,7 @@ fn window_loop(
             && let Some(path) = &diagnostic
         {
             scene.snapshot(path, dispatches, builds)?;
-            scene.snapshot_grid(path, terminal)?;
+            scene.snapshot_grid(path, terminal, &arguments)?;
         }
     }
 }
@@ -372,7 +372,15 @@ impl Presentation {
         )
     }
 
-    fn snapshot_grid(&self, path: &[u16], terminal: &v7_vt::Terminal) -> Result<(), ()> {
+    fn snapshot_grid(
+        &self,
+        path: &[u16],
+        terminal: &v7_vt::Terminal,
+        arguments: &[String],
+    ) -> Result<(), ()> {
+        if !arguments.iter().any(|a| a == "--diag-capture") {
+            return Ok(());
+        }
         let path = String::from_utf16(path.strip_suffix(&[0]).unwrap_or(path)).map_err(|_| ())?;
         let dump = terminal.dump().map_err(|_| ())?;
         platform::write_file(&format!("{path}.vt.txt"), dump.as_bytes()).map_err(|_| ())?;

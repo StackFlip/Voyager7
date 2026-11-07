@@ -12,8 +12,20 @@ void mainCRTStartup(void) {
     if (file != INVALID_HANDLE_VALUE) { ReadFile(file, data, sizeof(data), &n, 0); CloseHandle(file); WriteFile(out, data, n, &n, 0); }
     const char bracket[] = "\x1b[?2004h"; WriteFile(out, bracket, sizeof(bracket)-1, &n, 0);
     HANDLE receipt = CreateFileW(L"C:\\v7\\w18\\receipt.bin", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, CREATE_ALWAYS, 0, 0);
-    if (ReadFile(in, data, sizeof(data), &n, 0) && n) {
+    // Focus notifications can arrive before paste with modern ConPTY. Wait for
+    // the actual paste payload before changing the fixture's console input mode.
+    BOOL pasted = FALSE;
+    for (unsigned attempt=0; attempt<256 && !pasted; ++attempt) {
+        if (!ReadFile(in, data, sizeof(data), &n, 0) || !n) break;
         DWORD written; WriteFile(receipt, data, n, &written, 0); FlushFileBuffers(receipt);
+        const char expected[]="mouse selection";
+        for (DWORD i=0; i+sizeof(expected)-1<=n; ++i) {
+            unsigned j=0; while(j<sizeof(expected)-1 && data[i+j]==expected[j]) ++j;
+            if(j==sizeof(expected)-1) pasted=TRUE;
+        }
+    }
+    if (pasted) {
+        DWORD written;
         const char enable[] = "\x1b[?1000h\x1b[?1006h";
         WriteFile(out, enable, sizeof(enable)-1, &written, 0);
         SetConsoleMode(in, 0x90);
