@@ -87,6 +87,7 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
         return 1;
     };
     let session = render::Session {
+        conpty: settings.conpty,
         interaction: &settings.interaction,
         sprites: !arguments.iter().any(|a| a == "--no-sprites"),
         bidi: settings.implicit,
@@ -110,9 +111,7 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
 fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let (mut input, mut expected, mut output) = (None, None, None);
     let mut font = "";
-    let mut warp = false;
-    let mut smoke = false;
-    let mut sprites = true;
+    let (mut warp, mut smoke, mut sprites) = (false, false, true);
     let settings = settings::Settings::load(arguments)?;
     let (mut cols, mut rows) = (40, 12);
     let mut args = arguments.iter().skip(1);
@@ -168,6 +167,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
             smoke,
             start,
             render::Session {
+                conpty: settings.conpty,
                 interaction: &settings.interaction,
                 sprites,
                 bidi: settings.implicit,

@@ -2,6 +2,8 @@ use v7_core::input::{Action, Key, Modifiers, Sides, Text, WindowsKey, translate}
 
 fn key(vk: u16, scan: u8) -> WindowsKey<'static> {
     WindowsKey {
+        control_character: None,
+        repeat_count: 1,
         virtual_key: vk,
         scan_code: scan,
         extended: false,

@@ -242,6 +242,8 @@ fn windows_event(input: windows_input::WindowsKey<'_>) -> Event<'_> {
 fn windows_layouts_to_bytes() {
     use windows_input::{Action as WinAction, Modifiers, Sides, Text, WindowsKey};
     let mut input = WindowsKey {
+        control_character: None,
+        repeat_count: 1,
         virtual_key: 0x51,
         scan_code: 0x10,
         extended: false,

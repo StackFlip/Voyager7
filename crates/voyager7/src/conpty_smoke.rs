@@ -38,6 +38,8 @@ pub fn run() -> Result<(), ()> {
             &mut encoder,
             &terminal,
             WindowsKey {
+                control_character: None,
+                repeat_count: 1,
                 virtual_key: if character == '\r' { 13 } else { 0 },
                 scan_code: 0,
                 extended: false,

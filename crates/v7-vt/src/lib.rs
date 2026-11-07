@@ -8,6 +8,7 @@ mod dump;
 mod ffi;
 mod options;
 pub mod render;
+mod win32_mode;
 use alloc::string::String;
 use core::{ffi::c_void, ptr};
 pub use options::Options;
@@ -27,6 +28,7 @@ fn check(code: i32) -> Result<(), Error> {
 #[derive(Debug)]
 pub struct Terminal {
     raw: *mut c_void,
+    win32_mode: win32_mode::Mode,
     selection_pins: [*mut c_void; 2],
     _allocator: alloc::boxed::Box<ffi::Allocator>,
     replies: alloc::boxed::Box<Replies>,
@@ -55,6 +57,7 @@ impl Terminal {
         assert!(!raw.is_null());
         let mut terminal = Self {
             raw,
+            win32_mode: win32_mode::Mode::default(),
             selection_pins: [ptr::null_mut(); 2],
             _allocator: allocator,
             replies: alloc::boxed::Box::new(Replies {
@@ -111,6 +114,9 @@ impl Terminal {
     /// Read a DEC private mode using the pinned public C API.
     #[must_use]
     pub fn mode(&self, mode: u16) -> bool {
+        if mode == 9001 {
+            return self.win32_mode.enabled;
+        }
         let mut value = ffi::Mode { mode, value: false };
         // SAFETY: Data tag 37 takes GhosttyTerminalModeConfig.
         unsafe { self.get(37, &mut value).is_ok() && value.value }
@@ -127,6 +133,7 @@ impl Terminal {
         Ok(screen)
     }
     pub fn write(&mut self, bytes: &[u8]) {
+        self.win32_mode.write(bytes);
         // SAFETY: The terminal is uniquely borrowed and the input lives through the call.
         unsafe {
             ffi::ghostty_terminal_vt_write(self.raw, bytes.as_ptr(), bytes.len());

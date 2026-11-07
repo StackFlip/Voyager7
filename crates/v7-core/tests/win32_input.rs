@@ -1,0 +1,69 @@
+use v7_core::{
+    input::{Action, Modifiers, Sides, Text, WindowsKey},
+    win32_input::encode,
+};
+fn event() -> WindowsKey<'static> {
+    WindowsKey {
+        control_character: None,
+        repeat_count: 1,
+        virtual_key: 65,
+        scan_code: 30,
+        extended: false,
+        action: Action::Press,
+        modifiers: Modifiers::default(),
+        text: Text::Committed("a"),
+        unshifted: Some('a'),
+    }
+}
+fn wire(key: WindowsKey<'_>) -> String {
+    let mut bytes = [0; 256];
+    let count = encode(key, &mut bytes).unwrap_or(0);
+    String::from_utf8_lossy(bytes.get(..count).unwrap_or_default()).into_owned()
+}
+#[test]
+fn records_and_modifiers() {
+    let mut key = event();
+    assert_eq!(wire(key), "\x1b[65;30;97;1;0;1_");
+    key.action = Action::Release;
+    key.text = Text::None;
+    assert_eq!(wire(key), "\x1b[65;30;0;0;0;1_");
+    key.action = Action::Repeat;
+    key.repeat_count = 7;
+    key.extended = true;
+    key.modifiers = Modifiers {
+        shift: Sides::Both,
+        ctrl: Sides::Both,
+        alt: Sides::Both,
+        caps_lock: true,
+        num_lock: true,
+        ..Modifiers::default()
+    };
+    assert_eq!(wire(key), "\x1b[65;30;1;1;447;7_");
+    assert!(encode(key, &mut [0; 2]).is_none());
+}
+#[test]
+fn altgr_dead_keys_and_unicode() {
+    let mut key = event();
+    key.modifiers.ctrl = Sides::Left;
+    key.modifiers.alt = Sides::Right;
+    key.modifiers.altgr = true;
+    key.text = Text::Committed("€");
+    assert_eq!(wire(key), "\x1b[65;30;8364;1;9;1_");
+    key.text = Text::Preedit;
+    assert_eq!(wire(key), "\x1b[65;30;0;1;9;1_");
+    key.text = Text::Committed("😀");
+    assert_eq!(wire(key), "\x1b[65;30;55357;1;9;1_\x1b[65;30;56832;1;9;1_");
+}
+#[test]
+fn ctrl_c_and_break_remain_distinct_records() {
+    let mut key = event();
+    key.virtual_key = 67;
+    key.scan_code = 46;
+    key.modifiers.ctrl = Sides::Left;
+    key.text = Text::None;
+    assert_eq!(wire(key), "\x1b[67;46;3;1;8;1_");
+    key.virtual_key = 3;
+    key.scan_code = 70;
+    key.extended = true;
+    assert_eq!(wire(key), "\x1b[3;70;3;1;264;1_");
+}

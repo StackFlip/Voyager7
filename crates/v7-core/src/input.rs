@@ -245,6 +245,8 @@ impl Sides {
         }
     }
 }
+// Independent lock/AltGr flags mirror keyboard state.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Modifiers {
     pub shift: Sides,
@@ -253,11 +255,15 @@ pub struct Modifiers {
     pub win: Sides,
     pub caps_lock: bool,
     pub num_lock: bool,
+    pub scroll_lock: bool,
     /// Layout-confirmed `AltGr`; consumes synthetic left Ctrl and right Alt.
     pub altgr: bool,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct WindowsKey<'a> {
+    pub repeat_count: u16,
+    /// Original C0 character from `WM_CHAR`, before Ghostty normalization.
+    pub control_character: Option<u16>,
     pub virtual_key: u16,
     pub scan_code: u8,
     pub extended: bool,

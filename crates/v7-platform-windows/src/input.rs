@@ -10,6 +10,7 @@ use windows_sys::Win32::UI::{
 };
 #[derive(Debug, Default)]
 pub(crate) struct Input {
+    repeat_count: u16,
     key: u16,
     scan: u8,
     extended: bool,
@@ -70,6 +71,7 @@ impl Input {
         ) {
             return;
         }
+        self.repeat_count = u16::try_from(message.lParam & 0xffff).unwrap_or(1);
         self.key = u16::try_from(message.wParam).unwrap_or(0);
         self.scan = u8::try_from((message.lParam >> 16) & 255).unwrap_or(0);
         self.extended = message.lParam & (1 << 24) != 0;
@@ -89,6 +91,7 @@ impl Input {
                 win: sides(0x5b, 0x5c),
                 caps_lock: GetKeyState(0x14) & 1 != 0,
                 num_lock: GetKeyState(0x90) & 1 != 0,
+                scroll_lock: GetKeyState(0x91) & 1 != 0,
                 altgr: false,
             };
             self.unshifted = char::from_u32(
@@ -163,6 +166,11 @@ impl Input {
     pub(crate) fn event(&self) -> Option<WindowsKey<'_>> {
         let action = self.action?;
         let text = core::str::from_utf8(self.text.get(..self.len)?).ok()?;
+        let control_character = text
+            .chars()
+            .next()
+            .filter(|c| c.is_control())
+            .and_then(|c| u16::try_from(u32::from(c)).ok());
         // Ctrl text is encoded from the layout's unmodified character, never WM_CHAR's C0.
         let text = if text.chars().any(char::is_control) {
             ""
@@ -170,6 +178,8 @@ impl Input {
             text
         };
         Some(WindowsKey {
+            control_character,
+            repeat_count: self.repeat_count.max(1),
             virtual_key: self.key,
             scan_code: self.scan,
             extended: self.extended,

@@ -33,7 +33,6 @@ struct Api {
     create: Create,
     resize: Resize,
     close: Close,
-    #[cfg(feature = "experiment")]
     module: Option<Module>,
 }
 impl Api {
@@ -48,7 +47,6 @@ impl Api {
         // SAFETY: kernel32 is loaded for the process lifetime. Signatures match Win32.
         unsafe {
             Some(Self {
-                #[cfg(feature = "experiment")]
                 module: None,
                 create: core::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(
                     GetProcAddress(
@@ -90,10 +88,8 @@ impl Api {
         }
     }
 }
-#[cfg(feature = "experiment")]
 #[derive(Debug)]
 struct Module(windows_sys::Win32::Foundation::HMODULE);
-#[cfg(feature = "experiment")]
 impl Drop for Module {
     fn drop(&mut self) {
         // SAFETY: All consoles have closed before the owning API is dropped.
@@ -193,16 +189,44 @@ impl ConPty {
         {
             return Self::start_with_library(command, cols, rows, window, flags, path);
         }
-        Self::start_api(
+        Self::start_selected(command, cols, rows, window, flags, Preference::Auto)
+    }
+    /// Start with the configured provider, falling back on every sidecar startup error.
+    /// # Errors
+    /// Returns the system provider's startup error if neither provider starts.
+    pub fn start_selected(
+        command: &str,
+        cols: u16,
+        rows: u16,
+        window: HWND,
+        flags: u32,
+        preference: Preference,
+    ) -> Result<Self, u32> {
+        if preference != Preference::System {
+            match bundled_api()
+                .and_then(|api| Self::start_api(command, cols, rows, window, flags, api))
+            {
+                Ok(backend) => {
+                    v7_platform_windows::debug("ConPTY: bundled Microsoft 1.25.260930003\n");
+                    return Ok(backend);
+                }
+                Err(error) => v7_platform_windows::debug(&alloc::format!(
+                    "ConPTY: bundled unavailable/startup failed ({error:#x}); falling back to system\n"
+                )),
+            }
+        }
+        let backend = Self::start_api(
             command,
             cols,
             rows,
             window,
             flags,
             Api::load().ok_or(50_u32)?,
-        )
+        )?;
+        v7_platform_windows::debug("ConPTY: system kernel32 (inbox)\n");
+        Ok(backend)
     }
-    /// Load an explicit absolute DLL path for measurement; never selected by production.
+    /// Explicit-path diagnostics use the same module owner and startup path.
     /// # Errors
     /// Returns loader, export resolution or child startup errors.
     #[cfg(feature = "experiment")]
@@ -214,22 +238,14 @@ impl ConPty {
         flags: u32,
         path: &str,
     ) -> Result<Self, u32> {
-        let path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
-        // SAFETY: NUL terminated explicit path; owned module outlives every API call.
-        let module = Module(unsafe {
-            windows_sys::Win32::System::LibraryLoader::LoadLibraryExW(
-                path.as_ptr(),
-                ptr::null_mut(),
-                0x100 | 0x800,
-            )
-        });
-        if module.0.is_null() {
-            return Err(unsafe { GetLastError() });
-        }
-        // SAFETY: Export signatures match the documented ConPTY ABI.
-        let mut api = unsafe { Api::from_module(module.0, true) }.ok_or(127_u32)?;
-        api.module = Some(module);
-        Self::start_api(command, cols, rows, window, flags, api)
+        Self::start_api(
+            command,
+            cols,
+            rows,
+            window,
+            flags,
+            load_library(&path.encode_utf16().chain(Some(0)).collect::<Vec<_>>())?,
+        )
     }
     fn start_api(
         command: &str,
@@ -545,4 +561,74 @@ unsafe extern "system" fn waiter(context: *mut core::ffi::c_void) -> u32 {
     shared.pending.store(false, Ordering::Release);
     shared.wake();
     0
+}
+
+/// Voyager7 provider preference. Bundled requests still permit system fallback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Preference {
+    #[default]
+    Auto,
+    Bundled,
+    System,
+}
+fn load_library(path: &[u16]) -> Result<Api, u32> {
+    // SAFETY: Caller supplies an absolute, NUL-terminated path. Restrict dependent
+    // DLL resolution to this directory and System32, never the current directory.
+    let module = Module(unsafe {
+        windows_sys::Win32::System::LibraryLoader::LoadLibraryExW(
+            path.as_ptr(),
+            ptr::null_mut(),
+            0x100 | 0x800,
+        )
+    });
+    if module.0.is_null() {
+        return Err(unsafe { GetLastError() });
+    }
+    // SAFETY: The pinned sidecar exports these ABI-compatible entry points.
+    let mut api = unsafe { Api::from_module(module.0, true) }.ok_or(127_u32)?;
+    api.module = Some(module);
+    Ok(api)
+}
+fn bundled_api() -> Result<Api, u32> {
+    // RtlGetVersion is resolved at runtime, avoiding manifest-version lies and
+    // introducing no Windows 10 imports. OSVERSIONINFOW is five DWORDs + WCHAR[128].
+    let mut version = [0_u32; 69];
+    *version.first_mut().ok_or(87_u32)? = 276;
+    // SAFETY: ntdll is process resident; buffer has the OSVERSIONINFOW ABI.
+    unsafe {
+        let module = GetModuleHandleW(w!("ntdll.dll"));
+        let address = GetProcAddress(module, c"RtlGetVersion".as_ptr().cast()).ok_or(50_u32)?;
+        let get_version = core::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            unsafe extern "system" fn(*mut u32) -> i32,
+        >(address);
+        if get_version(version.as_mut_ptr()) < 0 || version.get(3).copied().unwrap_or(0) < 17763 {
+            return Err(50);
+        }
+    }
+    let mut path = vec![0_u16; 32768];
+    // SAFETY: Writable module filename buffer, checked for truncation.
+    let count = unsafe {
+        windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW(
+            ptr::null_mut(),
+            path.as_mut_ptr(),
+            32768,
+        )
+    } as usize;
+    if count == 0 || count >= path.len() {
+        return Err(87);
+    }
+    path.truncate(count);
+    let end = path.iter().rposition(|&c| c == 92).ok_or(87_u32)? + 1;
+    path.truncate(end);
+    path.extend("OpenConsole.exe".encode_utf16().chain(Some(0)));
+    // SAFETY: Absolute terminated sibling filename, no search involved.
+    if unsafe { windows_sys::Win32::Storage::FileSystem::GetFileAttributesW(path.as_ptr()) }
+        == u32::MAX
+    {
+        return Err(2);
+    }
+    path.truncate(end);
+    path.extend("conpty.dll".encode_utf16().chain(Some(0)));
+    load_library(&path)
 }

@@ -13,6 +13,7 @@ pub fn sidecar() -> TaskResult {
     fetch(RELEASE, ARCHIVE)?;
     fetch(LICENSE, LICENSE_PATH)?;
     noto()?;
+    conpty()?;
     run(Command::new("python3")
         .arg("-c")
         .arg(
@@ -99,4 +100,32 @@ print(f'{name}: {len(data)} bytes; SHA-256 {actual}')
         ]))?;
     }
     Ok(())
+}
+
+/// Pinned unmodified Microsoft binaries and the MIT notice for redistribution.
+fn conpty() -> TaskResult {
+    const URL: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/1.25.260930003/microsoft.windows.console.conpty.1.25.260930003.nupkg";
+    const PACKAGE: &str = "build/Microsoft.Windows.Console.ConPTY.1.25.260930003.nupkg";
+    fetch(URL, PACKAGE)?;
+    run(Command::new("python3").args([
+        "-c",
+        r"
+import hashlib, pathlib, sys, zipfile
+package = pathlib.Path(sys.argv[1]).read_bytes()
+if hashlib.sha256(package).hexdigest() != '02b07b349af66d801159bdf9e440d4a1ce78bb951f37fc8609731665afdae7ee':
+    sys.exit('ConPTY package SHA-256 mismatch; refusing extraction')
+output = pathlib.Path('build/sidecar/conpty')
+output.mkdir(parents=True, exist_ok=True)
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    for source, name, expected in [
+        ('runtimes/win-x64/native/conpty.dll', 'conpty.dll', 'feeef341d891643c62d30b6b07800bc70f0bc148f44cb8c3bee84aa557ae805a'),
+        ('build/native/runtimes/x64/OpenConsole.exe', 'OpenConsole.exe', '3d66b23d0a71bb8eed2b77edc8b9df9bf54ce6c8fb74c863a30e760997f80586')]:
+        data = archive.read(source)
+        if hashlib.sha256(data).hexdigest() != expected:
+            sys.exit(f'ConPTY member SHA-256 mismatch: {name}')
+        (output / name).write_bytes(data)
+        print(f'{output / name}: {len(data)} bytes; SHA-256 {expected}')
+(output / 'LICENSE.txt').write_bytes(pathlib.Path('licenses/ConPTY-MIT.txt').read_bytes())
+", PACKAGE,
+    ]))
 }

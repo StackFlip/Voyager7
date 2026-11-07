@@ -5,6 +5,7 @@ use v7_text::bidi::BaseSetting;
 pub struct Settings {
     pub interaction: v7_core::interaction::Interaction,
     pub implicit: bool,
+    pub conpty: &'static str,
     pub base: BaseSetting,
 }
 impl Settings {
@@ -46,7 +47,7 @@ impl Settings {
             }
         }
         config.includes(crate::platform::read_file);
-        let mut implemented = alloc::vec!["bidi", "bidi-base"];
+        let mut implemented = alloc::vec!["bidi", "bidi-base", "conpty"];
         implemented.extend_from_slice(v7_core::interaction::KEYS);
         config.classify(&implemented);
         if config
@@ -62,6 +63,7 @@ impl Settings {
             interaction: v7_core::interaction::Interaction::default(),
             implicit: crate::render::IMPLICIT_BIDI,
             base: BaseSetting::Auto,
+            conpty: "auto",
         };
         for (key, value) in &config.entries {
             if settings.set(key, value).is_err() {
@@ -86,12 +88,15 @@ impl Settings {
             };
         }
         match (key, value) {
+            ("conpty", "auto" | "") => self.conpty = "auto",
+            ("conpty", "bundled") => self.conpty = "bundled",
+            ("conpty", "system") => self.conpty = "system",
             ("bidi", "implicit" | "") => self.implicit = crate::render::IMPLICIT_BIDI,
             ("bidi", "off") => self.implicit = false,
             ("bidi-base", "auto" | "") => self.base = BaseSetting::Auto,
             ("bidi-base", "ltr") => self.base = BaseSetting::Ltr,
             ("bidi-base", "rtl") => self.base = BaseSetting::Rtl,
-            ("bidi" | "bidi-base", _) => return Err(()),
+            ("bidi" | "bidi-base" | "conpty", _) => return Err(()),
             _ => {}
         }
         Ok(())

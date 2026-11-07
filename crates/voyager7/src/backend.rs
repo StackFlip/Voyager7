@@ -24,12 +24,21 @@ pub fn key(
     settings: &v7_core::interaction::Interaction,
 ) -> Result<bool, ()> {
     use v7_vt::key::{Action, Event, Key};
+    let windows_input = input;
     let input = v7_core::input::translate(input);
     if input.action != v7_core::input::Action::Release
         && ((input.key.code() == Key::V.code() && input.mods & 7 == 3)
             || (input.key.code() == Key::INSERT.code() && input.mods & 7 == 1))
     {
         return paste(backend, terminal, settings);
+    }
+    if terminal.mode(9001) {
+        let mut bytes = [0; 1024];
+        let count = v7_core::win32_input::encode(windows_input, &mut bytes).ok_or(())?;
+        backend
+            .write(bytes.get(..count).ok_or(())?)
+            .map_err(|_| ())?;
+        return Ok(input.is_typing(count != 0));
     }
     let mut fallback = [0; 4];
     let text = if input.text.is_empty() && input.mods & 2 != 0 {
@@ -117,10 +126,25 @@ impl SurfaceInput {
         cols: u16,
         rows: u16,
         shell: Option<&str>,
+        preference: &str,
     ) -> Result<Self, ()> {
         let backend = if let Some(shell) = shell.filter(|_| ConPty::available()) {
             terminal.set_resize_pull_scrollback(false).map_err(|_| ())?;
-            Some(ConPty::start(shell, cols, rows, window.handle()).map_err(|_| ())?)
+            Some(
+                ConPty::start_selected(
+                    shell,
+                    cols,
+                    rows,
+                    window.handle(),
+                    0,
+                    match preference {
+                        "system" => v7_backend_conpty::Preference::System,
+                        "bundled" => v7_backend_conpty::Preference::Bundled,
+                        _ => v7_backend_conpty::Preference::Auto,
+                    },
+                )
+                .map_err(|_| ())?,
+            )
         } else {
             None
         };
