@@ -199,6 +199,20 @@ fn diagnostic_write(terminal: &mut v7_vt::Terminal, arguments: &[String]) -> Res
     }
     Ok(())
 }
+fn capture_diagnostic(input: &mut crate::backend::SurfaceInput, arguments: &[String]) {
+    if let Some(inspector) = &mut input.inspector
+        && let Some(path) = arguments
+            .iter()
+            .position(|a| a == "--diag-vt")
+            .and_then(|i| arguments.get(i + 1))
+        && let Ok(bytes) = platform::read_file(path)
+    {
+        inspector.io.record(String::from(
+            "Diagnostic fixture injection (RX decoder test; not PTY traffic)",
+        ));
+        inspector.receive(&bytes);
+    }
+}
 struct Presentation {
     settings: crate::settings::Settings,
     attrs: Attrs<'static>,
@@ -246,12 +260,16 @@ fn window_loop(
                 return Ok(());
             }
         }
+        if window.inspector_open() {
+            scene.refresh_inspector(&window, terminal, &mut input);
+        }
         events.merge(window.events());
         if events.composition() {
             scene.renderer.sync_interval = 0;
         }
         if diagnostic.is_some() && events.surface() {
             diagnostic_write(terminal, &arguments)?;
+            capture_diagnostic(&mut input, &arguments);
             mouse.refresh(terminal, &scene.screen)?;
             scene.frame.selection = mouse.selection;
             changed = true;
@@ -282,6 +300,71 @@ fn window_loop(
     }
 }
 impl Presentation {
+    fn refresh_inspector(
+        &mut self,
+        window: &platform::Window,
+        terminal: &v7_vt::Terminal,
+        input: &mut crate::backend::SurfaceInput,
+    ) {
+        let Some(inspector) = &mut input.inspector else {
+            return;
+        };
+        let (panel, paused, clear) = window.inspector_controls();
+        inspector.keys.paused = paused;
+        inspector.io.paused = paused;
+        inspector.raw.paused = paused;
+        if inspector.clear != clear {
+            inspector.clear = clear;
+            inspector.keys.clear();
+            inspector.io.clear();
+            inspector.raw.clear();
+        }
+        if platform::fonts::elapsed_us(inspector.refresh) < 100_000 {
+            return;
+        }
+        inspector.refresh = platform::fonts::ticks();
+        let text = match panel {
+            0 => crate::inspector::Inspector::screen(terminal, &self.state, self.geometry, window),
+            1 => crate::inspector::Inspector::backend(input.backend.as_ref()),
+            2 => self.inspector_cell(terminal, inspector),
+            3 => inspector.keys.text(),
+            _ => inspector.io.text(),
+        };
+        if inspector.last != text {
+            window.inspector_update(&text);
+            inspector.last = text;
+        }
+    }
+    fn inspector_cell(
+        &mut self,
+        terminal: &v7_vt::Terminal,
+        inspector: &mut crate::inspector::Inspector,
+    ) -> String {
+        let Some(c) = inspector.picked else {
+            return String::from(
+                "Click a terminal cell to inspect it. Mouse input is captured while the Inspector is open.",
+            );
+        };
+        let info = terminal
+            .inspector_cell(c.column.0, c.row.0)
+            .unwrap_or_else(|_| String::from("Cell unavailable"));
+        let Some(cell) = self
+            .screen
+            .cells
+            .get(usize::from(c.row.0) * usize::from(self.screen.cols) + usize::from(c.column.0))
+        else {
+            return info;
+        };
+        if inspector.font_key != cell.text {
+            inspector.font_key.clone_from(&cell.text);
+            inspector.font_info =
+                crate::fonts::inspector_face(&cell.text, &mut self.engine, &self.attrs);
+        }
+        format!(
+            "{info}\nResolved RGB foreground: {:?} background: {:?}\n{}",
+            cell.foreground, cell.background, inspector.font_info
+        )
+    }
     fn surface_input(
         &self,
         window: &platform::Window,
@@ -314,6 +397,10 @@ impl Presentation {
         let (skip, action) = bound_action(window, &self.settings.bindings, consumed);
         if let Some(action) = action {
             self.action(action, window, terminal, input, mouse, session);
+        }
+        input.inspector_visibility(window.inspector_open());
+        if let Some(inspector) = &mut input.inspector {
+            inspector.matched = action.map_or_else(String::new, |a| format!("{a:?}"));
         }
         let (updated, exited) = self.input(mouse, window, terminal, input, skip)?;
         Ok((updated || action.is_some(), exited))
@@ -374,7 +461,8 @@ impl Presentation {
                     .map(|_| ())
                     .map_err(|()| String::from("paste failed"))
             }),
-            Action::Inspector | Action::Ignore => Ok(()),
+            Action::Inspector => window.toggle_inspector(),
+            Action::Ignore => Ok(()),
         };
         if let Err(error) = result {
             window.config_notice(&error, true);
@@ -532,7 +620,17 @@ impl Presentation {
                     self.frame.inverse_maps.get(usize::from(c.row.0))?,
                 )
             });
-            scrolled |= mouse.event(event, cell, window, &self.screen, terminal, input)?;
+            if let Some(inspector) = &mut input.inspector {
+                if event.wheel == 0 {
+                    if event.action == 0 {
+                        inspector.picked = cell;
+                    }
+                } else {
+                    scrolled |= mouse.event(event, cell, window, &self.screen, terminal, input)?;
+                }
+            } else {
+                scrolled |= mouse.event(event, cell, window, &self.screen, terminal, input)?;
+            }
         }
         if previous != mouse.selection {
             terminal

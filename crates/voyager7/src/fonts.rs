@@ -331,3 +331,43 @@ pub fn attrs(config: &v7_core::font_config::FontConfig) -> v7_text::Attrs<'stati
         .family(v7_text::Family::Monospace)
         .font_features(features)
 }
+
+/// Cold Inspector probe using the active engine plus the CLI fallback policy.
+pub fn inspector_face(text: &str, engine: &mut Engine, attrs: &v7_text::Attrs<'_>) -> String {
+    let mut mask = [0_u8; 64];
+    if text.chars().count() == 1
+        && text
+            .chars()
+            .next()
+            .is_some_and(|cp| v7_text::sprite::rasterize(cp, 8, 8, &mut mask))
+    {
+        return String::from("Rendered by Voyager7 internal sprites (+show-face policy).");
+    }
+    let mut run = v7_text::GlyphRun::new(256);
+    engine.shape(text, attrs, 16.0, &mut run);
+    let mut result = String::from("Rendered face(s): ");
+    for glyph in run.glyphs() {
+        let _ = write!(result, "{} ", engine.face_name(glyph));
+    }
+    result.push_str("\nDiscovery candidates (coverage probe, +show-face policy):\n");
+    let index = cli_index();
+    for i in candidates(&index, text, "Cascadia Mono", &[])
+        .into_iter()
+        .take(64)
+    {
+        if let Some(face) = index.faces.get(i) {
+            let covered = platform::fonts::map(&face.path)
+                .is_ok_and(|data| covers(&index, data.as_ref().as_ref(), face.index, text));
+            let _ = writeln!(
+                result,
+                "{}: {}",
+                face.family,
+                if covered { "covered" } else { "missing" }
+            );
+            if covered {
+                break;
+            }
+        }
+    }
+    result
+}

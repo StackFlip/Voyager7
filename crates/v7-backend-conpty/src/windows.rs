@@ -151,6 +151,8 @@ impl Shared {
 #[derive(Debug)]
 pub struct ConPty {
     legacy_colors: bool,
+    flags: u32,
+    command: alloc::string::String,
     colors: crate::legacy_colors::LegacyColors,
     queued: [u8; 10],
     queued_count: usize,
@@ -167,6 +169,65 @@ pub struct ConPty {
     output_trace: Option<v7_platform_windows::Trace>,
 }
 impl ConPty {
+    #[must_use]
+    pub fn inspector(&self) -> alloc::string::String {
+        // SAFETY: The child and optional library are owned and live here.
+        unsafe {
+            let pid = windows_sys::Win32::System::Threading::GetProcessId(self.child.0);
+            if self.api.module.is_none() {
+                return alloc::format!(
+                    "ConPTY provider: system\nconpty.dll path/version: not loaded (kernel32 API)\nOpenConsole.exe path/version: not used (OS-managed console host)\nPseudoconsole flags: {:#x}\nChild command: {}\nPID: {pid}\nv7-legacy-default-colors active: {}\nRewrite count: {}",
+                    self.flags,
+                    self.command,
+                    self.legacy_colors,
+                    self.colors.rewrites
+                );
+            }
+            let mut path = vec![0_u16; 32768];
+            let module = self
+                .api
+                .module
+                .as_ref()
+                .map_or(core::ptr::null_mut(), |m| m.0);
+            let n = windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW(
+                module,
+                path.as_mut_ptr(),
+                32768,
+            );
+            let dll = alloc::string::String::from_utf16_lossy(
+                path.get(..usize::try_from(n).unwrap_or(0))
+                    .unwrap_or_default(),
+            );
+            let companion = dll
+                .rsplit_once('\\')
+                .map_or_else(alloc::string::String::new, |(dir, _)| {
+                    alloc::format!("{dir}\\OpenConsole.exe")
+                });
+            let versions = alloc::format!(
+                "conpty.dll version: {}\nOpenConsole.exe path: {companion}\nOpenConsole.exe version: {}\n",
+                v7_platform_windows::file_version(&dll),
+                v7_platform_windows::file_version(&companion)
+            );
+            alloc::format!(
+                "{versions}ConPTY provider: {}\nModule path: {}\nPseudoconsole flags: {:#x}\nChild: {}\nPID: {}\nv7-legacy-default-colors active: {}\nRewrite count: {}\n",
+                if self.api.module.is_some() {
+                    "bundled"
+                } else {
+                    "system"
+                },
+                if self.api.module.is_some() {
+                    dll.as_str()
+                } else {
+                    "kernel32.dll (system)"
+                },
+                self.flags,
+                self.command,
+                pid,
+                self.legacy_colors,
+                self.colors.rewrites
+            )
+        }
+    }
     #[must_use]
     pub fn available() -> bool {
         Api::load().is_some()
@@ -275,6 +336,8 @@ impl ConPty {
         }
         let mut backend = Self {
             legacy_colors: api.module.is_some(),
+            flags,
+            command: command.into(),
             colors: crate::legacy_colors::LegacyColors::default(),
             queued: [0; 10],
             queued_count: 0,

@@ -4,6 +4,7 @@ const DEFAULTS: &[u8] = b"\x1b[39;49m";
 #[derive(Debug, Default)]
 pub struct LegacyColors {
     matched: usize,
+    pub rewrites: u64,
 }
 impl LegacyColors {
     /// Consume one byte, returning at most ten bytes. Only a possible pair prefix waits.
@@ -22,6 +23,7 @@ impl LegacyColors {
         let length = self.matched + 1;
         let bytes = candidate.get(..length).unwrap_or_default();
         if bytes == PAIR {
+            self.rewrites = self.rewrites.saturating_add(1);
             output
                 .get_mut(..DEFAULTS.len())
                 .unwrap_or_else(|| unreachable!())

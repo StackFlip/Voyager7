@@ -169,6 +169,15 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// Resolve the font recorded on an actual shaped glyph.
+    #[must_use]
+    pub fn face_name(&self, glyph: &Glyph) -> String {
+        self.fonts
+            .db()
+            .face(glyph.font_id())
+            .map_or_else(String::new, |face| face.post_script_name.clone())
+    }
+
     /// # Errors
     /// Returns an error for invalid fonts or data exceeding the configured caps.
     /// # Panics

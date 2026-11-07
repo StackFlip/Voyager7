@@ -112,6 +112,7 @@ pub struct SurfaceInput {
     pub backend: Option<ConPty>,
     encoder: v7_vt::key::Encoder,
     focused: bool,
+    pub inspector: Option<alloc::boxed::Box<crate::inspector::Inspector>>,
 }
 impl SurfaceInput {
     pub fn new(
@@ -151,7 +152,11 @@ impl SurfaceInput {
             backend,
             encoder: v7_vt::key::Encoder::new().map_err(|_| ())?,
             focused: window.focused(),
+            inspector: None,
         })
+    }
+    pub fn inspector_visibility(&mut self, open: bool) {
+        sync_inspector(&mut self.inspector, open);
     }
     pub fn tick(
         &mut self,
@@ -163,6 +168,7 @@ impl SurfaceInput {
             .input()
             .is_some_and(|key| v7_core::input::translate(key).composing);
         let Some(backend) = &mut self.backend else {
+            self.preview_key(window, terminal, skip_key)?;
             return Ok((false, false));
         };
         if window.focused() != self.focused {
@@ -177,14 +183,69 @@ impl SurfaceInput {
         }
         if let Some(input) = window.input().filter(|_| !skip_key) {
             terminal.scroll(None);
-            self.typed = key(backend, &mut self.encoder, terminal, input, &self.settings)?;
+            if let Some(inspector) = &mut self.inspector {
+                let mut observed = Observed {
+                    backend,
+                    inspector,
+                    key: input,
+                    encoding: if terminal.mode(9001) {
+                        "win32-input-mode"
+                    } else if terminal.inspector_kitty_flags() != 0 {
+                        "kitty"
+                    } else {
+                        "legacy"
+                    },
+                };
+                self.typed = key(
+                    &mut observed,
+                    &mut self.encoder,
+                    terminal,
+                    input,
+                    &self.settings,
+                )?;
+            } else {
+                self.typed = key(backend, &mut self.encoder, terminal, input, &self.settings)?;
+            }
         }
-        let changed = drain(backend, terminal) || (window.input().is_some() && !skip_key);
+        let changed = drain_inspected(
+            backend,
+            terminal,
+            self.inspector.as_deref_mut(),
+            window,
+            skip_key,
+        ) || (window.input().is_some() && !skip_key);
         if window.backend_wake() {
             backend.rearm();
         }
         replies(backend, terminal)?;
         Ok((changed, backend.exit_code().is_some()))
+    }
+    fn preview_key(
+        &mut self,
+        window: &crate::platform::Window,
+        terminal: &v7_vt::Terminal,
+        skip: bool,
+    ) -> Result<(), ()> {
+        if let Some(inspector) = &mut self.inspector
+            && let Some(event) = window.input()
+        {
+            if skip {
+                inspector.key(event, "consumed", &[]);
+            } else {
+                let mut sink = NoBackend {
+                    inspector,
+                    key: event,
+                };
+                key(
+                    &mut sink,
+                    &mut self.encoder,
+                    terminal,
+                    event,
+                    &self.settings,
+                )?;
+            }
+        }
+        Ok(())
     }
     pub fn arrow(&mut self, terminal: &v7_vt::Terminal, up: bool) -> Result<(), ()> {
         use v7_vt::key::{Action, Event, Key};
@@ -240,4 +301,78 @@ fn replies(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> Result<
     };
     let count = terminal.replies(bytes).map_err(|_| ())?;
     backend.write(bytes.get(..count).ok_or(())?).map_err(|_| ())
+}
+
+struct Observed<'a> {
+    backend: &'a mut ConPty,
+    inspector: &'a mut crate::inspector::Inspector,
+    key: v7_core::input::WindowsKey<'a>,
+    encoding: &'static str,
+}
+impl Backend for Observed<'_> {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), u32> {
+        let result = self.backend.write(bytes);
+        if result.is_ok() {
+            self.inspector.key(self.key, self.encoding, bytes);
+        }
+        result
+    }
+    fn drain(&mut self, bytes: &mut [u8]) -> usize {
+        self.backend.drain(bytes)
+    }
+    fn resize(&mut self, c: u16, r: u16) -> Result<(), u32> {
+        self.backend.resize(c, r)
+    }
+}
+
+struct NoBackend<'a> {
+    inspector: &'a mut crate::inspector::Inspector,
+    key: v7_core::input::WindowsKey<'a>,
+}
+impl Backend for NoBackend<'_> {
+    fn write(&mut self, b: &[u8]) -> Result<(), u32> {
+        self.inspector.key(self.key, "encoded preview (no PTY)", b);
+        Ok(())
+    }
+    fn drain(&mut self, _: &mut [u8]) -> usize {
+        0
+    }
+    fn resize(&mut self, _: u16, _: u16) -> Result<(), u32> {
+        Ok(())
+    }
+}
+
+fn drain_inspected(
+    backend: &mut ConPty,
+    terminal: &mut v7_vt::Terminal,
+    inspector: Option<&mut crate::inspector::Inspector>,
+    window: &crate::platform::Window,
+    skip: bool,
+) -> bool {
+    let Some(inspector) = inspector else {
+        return drain(backend, terminal);
+    };
+    if skip && let Some(key) = window.input() {
+        inspector.key(key, "consumed", &[]);
+    }
+    let mut bytes = [0; 8192];
+    let mut changed = false;
+    for _ in 0..4 {
+        let n = backend.drain(&mut bytes);
+        if let Some(b) = bytes.get(..n) {
+            inspector.receive(b);
+            terminal.write(b);
+        }
+        changed |= n != 0;
+        if n < bytes.len() {
+            break;
+        }
+    }
+    changed
+}
+
+fn sync_inspector(state: &mut Option<alloc::boxed::Box<crate::inspector::Inspector>>, open: bool) {
+    if open != state.is_some() {
+        *state = open.then(|| alloc::boxed::Box::new(crate::inspector::Inspector::default()));
+    }
 }

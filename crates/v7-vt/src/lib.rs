@@ -346,3 +346,4 @@ impl Terminal {
         Ok(())
     }
 }
+pub mod inspector;

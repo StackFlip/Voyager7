@@ -77,3 +77,45 @@ mod config_ui;
 
 #[cfg(windows)]
 pub mod settings_ui;
+
+#[cfg(windows)]
+mod inspector_ui;
+
+/// Read a bounded native file version resource for diagnostics.
+#[cfg(windows)]
+#[must_use]
+pub fn file_version(path: &str) -> alloc::string::String {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+    };
+    let path: alloc::vec::Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: API inputs are terminated; resource output and fixed structure are validated.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(path.as_ptr(), core::ptr::null_mut());
+        if size == 0 || size > 1024 * 1024 {
+            return "unavailable".into();
+        }
+        let mut bytes = alloc::vec![0_u8;size as usize];
+        let mut value = core::ptr::null_mut();
+        let mut len = 0;
+        if GetFileVersionInfoW(path.as_ptr(), 0, size, bytes.as_mut_ptr().cast()) == 0
+            || VerQueryValueW(
+                bytes.as_ptr().cast(),
+                windows_sys::core::w!("\\"),
+                &raw mut value,
+                &raw mut len,
+            ) == 0
+            || usize::try_from(len).unwrap_or(0) < core::mem::size_of::<VS_FIXEDFILEINFO>()
+        {
+            return "unavailable".into();
+        }
+        let v = core::ptr::read_unaligned(value.cast::<VS_FIXEDFILEINFO>());
+        alloc::format!(
+            "{}.{}.{}.{}",
+            v.dwFileVersionMS >> 16,
+            v.dwFileVersionMS & 65535,
+            v.dwFileVersionLS >> 16,
+            v.dwFileVersionLS & 65535
+        )
+    }
+}

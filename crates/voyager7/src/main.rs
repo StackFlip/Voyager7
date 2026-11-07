@@ -7,6 +7,7 @@ mod cli;
 mod clipboard;
 mod conpty_smoke;
 mod fonts;
+mod inspector;
 mod memory;
 mod mouse;
 mod render;

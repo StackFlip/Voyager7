@@ -75,6 +75,7 @@ pub struct Window {
     command: Option<v7_core::bindings::Action>,
     notice: HWND,
     settings: HWND,
+    inspector: HWND,
     pub mouse: Option<crate::Mouse>,
 }
 impl Window {
@@ -212,6 +213,7 @@ impl Window {
                 command: None,
                 notice: ptr::null_mut(),
                 settings: ptr::null_mut(),
+                inspector: ptr::null_mut(),
                 mouse: None,
             })
         }
@@ -285,8 +287,43 @@ impl Window {
             crate::settings_ui::open(self.handle, self.settings, loader, open_file, validate)?;
         Ok(())
     }
+    /// Toggle the one terminal-owned Inspector.
+    /// # Errors
+    /// Returns native window creation failures.
+    pub fn toggle_inspector(&mut self) -> Result<(), alloc::string::String> {
+        self.inspector = crate::inspector_ui::toggle(self.handle, self.inspector)?;
+        Ok(())
+    }
+    #[must_use]
+    pub fn inspector_open(&self) -> bool {
+        crate::inspector_ui::visible(self.inspector)
+    }
+    #[must_use]
+    pub fn inspector_controls(&self) -> (usize, bool, isize) {
+        crate::inspector_ui::controls(self.inspector)
+    }
+    #[must_use]
+    pub fn inspector_window_size(&self) -> (i32, i32) {
+        let mut rect = windows_sys::Win32::Foundation::RECT::default();
+        // SAFETY: Read-only query of this live window on its UI thread.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(self.handle, &raw mut rect);
+        }
+        (rect.right - rect.left, rect.bottom - rect.top)
+    }
+    pub fn inspector_update(&self, text: &str) {
+        crate::inspector_ui::update(self.inspector, text);
+    }
     pub fn config_menu(&self, bindings: &v7_core::bindings::Bindings) {
         crate::config_ui::menu(self.handle, bindings);
+        // SAFETY: The system menu belongs to this live window.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::CheckMenuItem(
+                windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMenu(self.handle, 0),
+                0x1030,
+                if self.inspector_open() { 8 } else { 0 },
+            );
+        }
     }
     pub fn config_notice(&mut self, text: &str, error: bool) {
         // SAFETY: This window owns its diagnostic window, on this thread.
@@ -320,7 +357,8 @@ impl Window {
                     if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
                         crate::desktop::trace_mark(0);
                     }
-                    let dialog = crate::settings_ui::dialog(self.settings, &message);
+                    let dialog = crate::settings_ui::dialog(self.settings, &message)
+                        || crate::inspector_ui::dialog(self.inspector, &message);
                     if CLOSED.load(Ordering::Relaxed) {
                         return Ok(None);
                     }
