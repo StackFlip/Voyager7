@@ -8,6 +8,9 @@ use crate::{backend, platform};
 use v7_backend_conpty::ConPty;
 use v7_core::input::{Action, Modifiers, Text, WindowsKey};
 pub fn run() -> Result<(), ()> {
+    if platform::arguments().iter().any(|a| a == "--boo-screen") {
+        return boo_screen();
+    }
     if platform::arguments().iter().any(|a| a == "--boo-pacing") {
         return boo_pacing();
     }
@@ -244,5 +247,95 @@ fn boo_pacing() -> Result<(), ()> {
             .map_err(|_| ())?;
         }
     }
+    Ok(())
+}
+
+// Capture and replay with the same VT core used by the live terminal.
+fn boo_screen() -> Result<(), ()> {
+    use alloc::{format, vec::Vec};
+    use v7_backend_conpty::Preference;
+    for (provider, preference) in [
+        ("bundled", Preference::Bundled),
+        ("system", Preference::System),
+    ] {
+        for (cols, rows) in [(120, 49), (110, 45)] {
+            let mut child = ConPty::start_selected(
+                "cmd.exe /d /q /c echo PRIMARY-SCREEN-MARKER & ping -n 2 127.0.0.1 >nul & C:\\v7\\boo-after.exe +boo",
+                cols,
+                rows,
+                core::ptr::null_mut(),
+                0,
+                preference,
+            )
+            .map_err(|_| ())?;
+            let mut trace = Vec::new();
+            let mut bytes = alloc::vec![0; 32768];
+            let start = platform::fonts::ticks();
+            let mut escaped = false;
+            while platform::fonts::elapsed_us(start) < 4_000_000 {
+                let count = child.drain(&mut bytes);
+                trace.extend_from_slice(bytes.get(..count).ok_or(())?);
+                if !escaped && platform::fonts::elapsed_us(start) > 2_500_000 {
+                    child.write(b"\x1b").map_err(|_| ())?;
+                    escaped = true;
+                }
+                platform::pause_ms(1);
+            }
+            let path = format!("C:\\v7\\boo-screen-{provider}-{cols}");
+            platform::write_file(&format!("{path}.bin"), &trace).map_err(|_| ())?;
+            replay_boo_screen(&trace, cols, rows, &path)?;
+        }
+    }
+    Ok(())
+}
+fn replay_boo_screen(trace: &[u8], cols: u16, rows: u16, path: &str) -> Result<(), ()> {
+    use alloc::format;
+    // Inbox ConPTY consumes 1049 and emits a full primary-screen repaint;
+    // bundled ConPTY forwards it. Both must restore identical cells/history.
+    let forwards = trace.windows(8).any(|w| w == b"\x1b[?1049h");
+    let enter: &[u8] = if forwards {
+        b"\x1b[?1049h"
+    } else {
+        // Inbox clears the switched buffer before forwarding the first frame
+        // bracket. Snapshot at its cursor-hide update, before that clear.
+        b"\x1b[25l"
+    };
+    let leave: &[u8] = if forwards {
+        b"\x1b[?1049l"
+    } else {
+        b"\x1b[?2026l"
+    };
+    let begin = trace
+        .windows(enter.len())
+        .position(|w| w == enter)
+        .ok_or(())?;
+    let end = trace
+        .windows(leave.len())
+        .rposition(|w| w == leave)
+        .ok_or(())?;
+    let mut terminal = v7_vt::Terminal::new(cols, rows).map_err(|_| ())?;
+    terminal.write(trace.get(..begin).ok_or(())?);
+    let before = terminal.dump().map_err(|_| ())?;
+    terminal.write(trace.get(begin..end).ok_or(())?);
+    let playing = terminal.dump().map_err(|_| ())?;
+    terminal.write(trace.get(end..).ok_or(())?);
+    let after = terminal.dump().map_err(|_| ())?;
+    for (name, dump) in [
+        ("before", &before),
+        ("playing", &playing),
+        ("after", &after),
+    ] {
+        platform::write_file(&format!("{path}-{name}.txt"), dump.as_bytes()).map_err(|_| ())?;
+    }
+    // Compare every cell/style and scrollback; cursor visibility is restored in
+    // a later console update and is independently checked by the native fixture.
+    if before.split_once("row ").map(|(_, rows)| rows)
+        != after.split_once("row ").map(|(_, rows)| rows)
+    {
+        return Err(());
+    }
+    platform::debug(&format!(
+        "boo screen {cols}x{rows}: primary cells/history equal after exit\n"
+    ));
     Ok(())
 }

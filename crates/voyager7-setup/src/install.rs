@@ -238,7 +238,7 @@ fn register(options: &Options, bytes: usize) -> Result<(), u32> {
     registry::number(options.scope, "NoRepair", 1)
 }
 fn shortcut(scope: Scope, directory: &str, enabled: bool) -> Result<(), u32> {
-    let folder = format!(
+    let programs = format!(
         "{}\\Microsoft\\Windows\\Start Menu\\Programs",
         util::env(if scope == Scope::AllUsers {
             "ProgramData"
@@ -246,19 +246,24 @@ fn shortcut(scope: Scope, directory: &str, enabled: bool) -> Result<(), u32> {
             "APPDATA"
         })
     );
-    // Migrate the original flat layout even when shortcuts are disabled.
-    util::delete(&format!("{folder}\\{}.lnk", registry::PRODUCT_FOLDER));
-    let folder = format!("{folder}\\{}", registry::PRODUCT_FOLDER);
+    // Clean both historical layouts on upgrade, disable and uninstall.
+    let flat = format!("{programs}\\{}.lnk", registry::PRODUCT_FOLDER);
+    util::delete(&flat);
+    let folder = format!("{programs}\\{}", registry::PRODUCT_FOLDER);
     let launcher = format!("{folder}\\Voyager7.lnk");
     let uninstaller = format!("{folder}\\Uninstall Voyager7.lnk");
+    util::delete(&launcher);
+    util::delete(&uninstaller);
+    // SAFETY: Remove only the empty managed folder; preserve foreign files.
+    unsafe {
+        RemoveDirectoryW(wide(&folder).as_ptr());
+    }
     if !enabled {
-        util::delete(&launcher);
-        util::delete(&uninstaller);
-        // SAFETY: Remove only the now-empty product folder; preserve foreign files.
-        unsafe {
-            RemoveDirectoryW(wide(&folder).as_ptr());
-        }
         return Ok(());
+    }
+    if util::flat_start_menu() {
+        util::mkdir(&programs)?;
+        return crate::shortcut::save(&format!("{directory}\\voyager7.exe"), &flat);
     }
     util::mkdir(&folder)?;
     crate::shortcut::save(&format!("{directory}\\voyager7.exe"), &launcher)?;

@@ -67,7 +67,7 @@ work continues; completed acceptance must remove them.
 
 The default “Just me” scope installs into `%LOCALAPPDATA%\Programs\Voyager7`.
 “All users” installs into 64-bit `%ProgramW6432%\Voyager7`, registers under HKLM,
-creates the same two links in the common Start Menu product folder, and updates
+creates OS-dependent links in the common Start Menu Programs directory, and updates
 system PATH under `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`.
 Per-user scope continues to use HKCU, the user's Start Menu and user PATH.
 The manifest remains asInvoker: only executing an all-users install/uninstall
@@ -78,6 +78,16 @@ choice are carried to the elevated silent worker. Cancelling UAC returns 1223.
 Cleanup after an elevated uninstall waits for the original unelevated UI process
 to exit, so its open image cannot block deletion. The installed uninstaller infers machine scope by matching its own directory
 against HKLM InstallLocation; its Start Menu link needs no arguments.
+
+Windows 7 creates a `Voyager7` folder in Programs with `Voyager7.lnk` and
+`Uninstall Voyager7.lnk`. Windows 8 and later (real version >= 6.2 from
+RtlGetVersion) create only a top-level `Voyager7.lnk`. Modern Start menus hide
+Uninstall-named links; their Uninstall action uses the registered UninstallString
+through Programs and Features / Settings instead. Both scopes use this policy.
+Every upgrade cleans both prior managed layouts before creating the current one;
+`/noshortcut` and uninstall clean both layouts. Empty product folders are removed,
+and foreign files are preserved. The acceptance product name also isolates the
+top-level link, so scratch testing cannot migrate the owner's installed links.
 
 Cross-scope installation is refused with Windows error 1638: uninstall the other
 copy first. The unelevated process checks its own HKCU before relaunch; the elevated

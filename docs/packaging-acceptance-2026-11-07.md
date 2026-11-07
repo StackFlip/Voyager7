@@ -282,3 +282,47 @@ The final shipping setup SHA-256 is
 `237630a5464ec44317a55bf789ac03e5ad5c1ddabe76bce65997a9eec11ea5d0`.
 The identical file is copied to `C:\Users\Sal\Desktop\Voyager7-Setup.exe`
 on both guests, with certutil SHA-256 readback. It is not launched there.
+
+## OS-dependent Start Menu and desktop isolation follow-up
+
+This supersedes the uniform product-folder layout above. Setup uses the real
+`RtlGetVersion` major/minor: Windows 7 keeps `Programs\Voyager7\Voyager7.lnk`
+and `Programs\Voyager7\Uninstall Voyager7.lnk`; Windows 8 and later (>= 6.2)
+create only `Programs\Voyager7.lnk`. Modern Start menus hide Uninstall-named
+shortcuts; their Uninstall action uses the registered UninstallString through
+Programs and Features / Settings. The policy applies to per-user and common
+Programs directories. Upgrades remove both managed prior layouts before creating
+the current one. `/noshortcut` and uninstall remove either layout, preserving
+foreign files in a product folder.
+
+The session-0 scratch suite seeds both layouts and checks migration, exact
+resolved targets and empty arguments for both installation scopes. It also
+checks user and machine `/noshortcut`, reenabling shortcuts, and uninstall with
+both legacy layouts present. Acceptance uses `Voyager7-Acceptance` for the
+product folder **and top-level link**, with isolated registration and scratch
+APPDATA. Sal's current all-users Win10 install and its existing Start Menu
+folder are untouched. Results are in `build/boo-screen-vm-package.log` and
+`build/vm-package/{win7,win10}-headless.log`.
+
+Default `cargo xtask vm-package` never registers the Sal InteractiveToken task
+and never reads desktop pixels. It verifies the SYSTEM token and renders the
+welcome, progress and completion dialogs before ShowWindow using acceptance-only
+WM_PRINT, pulling six BMPs to `build/vm-package/`. `vm-package --desktop` is the
+explicit opt-in to the older desktop dialog/CopyFromScreen suite; `vm-shells`
+remains a separate explicitly requested desktop suite. Neither was run here.
+Default acceptance checks installation behavior and native dialog rendering;
+interactive focus, compositor appearance, UAC and Finish remain desktop checks.
+
+Final checks pass on both guests, including the seeded mixed-layout migrations
+and restoration audits. All six WM_PRINT images were inspected. Workspace lint,
+workspace tests (approved goldens unchanged), size gate, Win7 import check,
+vm-smoke (46 fixtures per guest) and vm-cli pass. Logs use
+`build/boo-screen-{lint,tests,size,imports,smoke,cli,vm-package}.log`.
+
+The final standalone-min is **3,652,608 bytes** (1,347,392 under the limit), setup
+stub **68,096**, setup **13,793,047**, and portable ZIP **13,724,657** bytes.
+Final setup SHA-256:
+`50d064bd5f3d3119ca18b8173cb05a2fb14556497a27b986e93341b3ead16f97`.
+The installer is delivered as a file only to
+`C:\Users\Sal\Desktop\Voyager7-Setup.exe` on each VM, with certutil SHA-256
+readback recorded in `build/boo-screen-delivery.log`. It is not launched.

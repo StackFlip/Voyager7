@@ -5,24 +5,68 @@ var machineEnv = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Env
 var userEnv = 'HKCU\\Environment';
 var common = sh.ExpandEnvironmentStrings('%ProgramData%') + '\\Microsoft\\Windows\\Start Menu\\Programs\\Voyager7-Acceptance';
 var peruser = root + '\\roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Voyager7-Acceptance';
+var flatMenu = parseInt(sh.RegRead('HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\CurrentBuildNumber'),10) >= 9200;
 var userDest = root + '\\user', allDest = sh.ExpandEnvironmentStrings('%ProgramW6432%') + '\\Voyager7-Acceptance';
 function assert(b, s) { if (!b) throw new Error(s); }
 function rc(cmd) { return sh.Run(cmd, 0, true); }
-function run(cmd) { var code = rc(cmd); assert(code === 0, cmd + ': exit ' + code); }
+function run(cmd) {
+    WScript.Echo('RUN ' + cmd);
+    var code = rc(cmd);
+    // Back-to-back scratch upgrades can briefly meet an image-file sharing
+    // lock. Bound retries to this specific error; all other failures are final.
+    for (var retry = 0; code === 32 && retry < 5 && cmd.indexOf('setup.exe /S ') >= 0; retry++) {
+        WScript.Echo('Transient sharing violation; retry ' + (retry + 1));
+        WScript.Sleep(500);
+        code = rc(cmd);
+    }
+    assert(code === 0, cmd + ': exit ' + code);
+}
 function exists(k) { try { sh.RegRead(k + '\\InstallLocation'); return true; } catch(e) { return false; } }
 function pathType(key) { var p = sh.Exec('reg.exe query '+quote(key)+' /v Path'); var out = p.StdOut.ReadAll(); assert(out.indexOf('REG_EXPAND_SZ')>=0, 'PATH registry type'); WScript.Echo(out); }
 function quote(s) { return '"' + s + '"'; }
 function links(folder, dest) {
-    var names = ['Voyager7', 'Uninstall Voyager7'], targets = ['voyager7.exe', 'uninstall.exe'];
-    for (var i=0; i<2; i++) {
-        var link = sh.CreateShortcut(folder + '\\' + names[i] + '.lnk');
-        assert(link.TargetPath.toLowerCase() === (dest + '\\' + targets[i]).toLowerCase() && link.Arguments === '', 'link ' + names[i]);
+    if (flatMenu) {
+        var flat = sh.CreateShortcut(folder + '.lnk');
+        assert(fs.FileExists(folder + '.lnk') && flat.TargetPath.toLowerCase() === (dest + '\\voyager7.exe').toLowerCase() && flat.Arguments === '', 'flat launcher');
+        assert(!fs.FolderExists(folder), 'legacy folder remains');
+    } else {
+        assert(!fs.FileExists(folder + '.lnk'), 'flat legacy link remains');
+        var names = ['Voyager7', 'Uninstall Voyager7'], targets = ['voyager7.exe', 'uninstall.exe'];
+        for (var i=0; i<2; i++) {
+            var link = sh.CreateShortcut(folder + '\\' + names[i] + '.lnk');
+            assert(fs.FileExists(folder + '\\' + names[i] + '.lnk') && link.TargetPath.toLowerCase() === (dest + '\\' + targets[i]).toLowerCase() && link.Arguments === '', 'link ' + names[i]);
+        }
     }
 }
+function seedLayouts(folder, dest) {
+    if (!fs.FolderExists(folder)) fs.CreateFolder(folder);
+    var paths = [folder + '.lnk', folder + '\\Voyager7.lnk', folder + '\\Uninstall Voyager7.lnk'];
+    for (var i=0; i<paths.length; i++) {
+        var link = sh.CreateShortcut(paths[i]);
+        link.TargetPath = dest + (i===2 ? '\\uninstall.exe' : '\\voyager7.exe'); link.Save();
+    }
+}
+function noLinks(folder) { return !fs.FolderExists(folder) && !fs.FileExists(folder+'.lnk'); }
 function install(scope, dest, flags) { return root + '\\setup.exe /S /' + scope + ' ' + quote('/D=' + dest) + ' ' + flags; }
 // Refuse to overwrite any pre-existing scratch resources.
 assert(!exists('HKCU\\'+key) && !exists('HKLM\\'+key), 'scratch registration already exists');
-assert(!fs.FolderExists(common) && !fs.FolderExists(allDest) && !fs.FolderExists(userDest), 'scratch folders already exist');
+assert(!fs.FileExists(common+'.lnk') && !fs.FileExists(peruser+'.lnk') && !fs.FolderExists(common) && !fs.FolderExists(allDest) && !fs.FolderExists(userDest), 'scratch folders already exist');
+var identity = sh.Exec('whoami /user').StdOut.ReadAll();
+assert(identity.indexOf('S-1-5-18') >= 0, 'requires guest-agent SYSTEM token');
+WScript.Echo(identity);
+// Acceptance-only WM_PRINT renders the dialog and controls before ShowWindow;
+// no screen pixels are read and no window reaches the interactive desktop.
+for (var v = 0; v < 3; v++) {
+    var view = ['welcome', 'progress', 'done'][v];
+    var capture = root + '\\dialog-' + view + '.bmp';
+    if (fs.FileExists(capture)) fs.DeleteFile(capture);
+    sh.Environment('PROCESS')('VOYAGER7_SETUP_VIEW') = view;
+    sh.Environment('PROCESS')('VOYAGER7_SETUP_CAPTURE') = capture;
+    run(quote(root + '\\setup.exe'));
+    assert(fs.FileExists(capture) && fs.GetFile(capture).Size > 54, 'WM_PRINT ' + view);
+}
+sh.Environment('PROCESS').Remove('VOYAGER7_SETUP_VIEW');
+sh.Environment('PROCESS').Remove('VOYAGER7_SETUP_CAPTURE');
 var oldSystem = sh.RegRead(machineEnv+'\\Path');
 var oldUser = '', hadUser = false;
 try { oldUser = sh.RegRead(userEnv+'\\Path'); hadUser = true; } catch(e) {}
@@ -44,10 +88,14 @@ try {
     var report = fs.OpenTextFile(root+'\\user-path.txt',1); WScript.Echo(report.ReadAll()); report.Close();
     assert(rc(install('ALLUSERS',allDest,'')) === 1638, 'cross-scope machine install not refused');
     fs.CopyFile(userDest+'\\uninstall.exe',root+'\\uninstall-copy.exe',true);
+    seedLayouts(peruser,userDest);
     run(cmd); links(peruser,userDest);
+    run(cmd+' /noshortcut'); assert(noLinks(peruser), 'user disabled shortcut cleanup');
+    run(cmd+' /choices=11111'); links(peruser,userDest);
+    seedLayouts(peruser,userDest);
     run(quote(userDest+'\\uninstall.exe')+' /S');
     WScript.Sleep(1500);
-    assert(!exists('HKCU\\'+key) && !fs.FolderExists(peruser) && !fs.FileExists(userDest+'\\uninstall.exe'), 'user uninstall leftovers');
+    assert(!exists('HKCU\\'+key) && noLinks(peruser) && !fs.FileExists(userDest+'\\uninstall.exe'), 'user uninstall leftovers');
     cmd = install('ALLUSERS', allDest, '');
     run(cmd); links(common, allDest);
     pathType(machineEnv);
@@ -58,19 +106,21 @@ try {
     assert(rc(install('CURRENTUSER',userDest,'')) === 1638, 'cross-scope user install not refused');
     // Same-scope upgrade and retained choices; settings are kept.
     var foreign = fs.CreateTextFile(allDest+'\\foreign.txt',true); foreign.WriteLine('preserve'); foreign.Close();
+    seedLayouts(common,allDest);
     run(cmd+' /nofonts /noemoji /noconpty'); links(common,allDest);
     run(cmd);
     assert(sh.RegRead('HKLM\\'+key+'\\Choices') === '00110', 'retained choices');
     run(cmd+' /noshortcut /nopath');
-    assert(!fs.FolderExists(common), 'disabled common shortcut remains');
+    assert(noLinks(common), 'disabled common shortcut remains');
     assert(sh.RegRead(machineEnv+'\\Path').toLowerCase().indexOf(allDest.toLowerCase())<0, 'disabled system PATH remains');
     // Reenable using the exact-choice handoff used by elevated relaunch.
     run(cmd+' /choices=11111'); links(common,allDest);
     assert(fs.FileExists(allDest+'\\conpty.dll') === (parseInt(sh.RegRead('HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\CurrentBuildNumber'),10) >= 17763), 'OS-dependent ConPTY files');
+    seedLayouts(common,allDest);
     run(root+'\\path-probe.exe /cleanup-parent '+quote(allDest));
     WScript.Echo('Original-parent cleanup wait passed.');
     WScript.Sleep(1500);
-    assert(!exists('HKLM\\'+key) && !fs.FolderExists(common) && !fs.FileExists(allDest+'\\uninstall.exe'), 'machine uninstall leftovers');
+    assert(!exists('HKLM\\'+key) && noLinks(common) && !fs.FileExists(allDest+'\\uninstall.exe'), 'machine uninstall leftovers');
     assert(sh.RegRead(machineEnv+'\\Path').toLowerCase().indexOf(allDest.toLowerCase())<0, 'uninstall system PATH remains');
     assert(fs.FileExists(allDest+'\\foreign.txt'), 'foreign file removed');
     fs.DeleteFile(allDest+'\\foreign.txt'); fs.DeleteFolder(allDest);
@@ -88,6 +138,6 @@ try {
     if (!hadUser) rc('reg.exe delete '+quote(userEnv)+' /v Path /f');
     assert(sh.RegRead(machineEnv+'\\Path') === oldSystem, 'system PATH restoration');
     if (hadUser) assert(sh.RegRead(userEnv+'\\Path') === oldUser, 'user PATH restoration');
-    assert(!exists('HKCU\\'+key) && !exists('HKLM\\'+key) && !fs.FolderExists(common) && !fs.FolderExists(peruser), 'scratch registration/links cleanup');
+    assert(!exists('HKCU\\'+key) && !exists('HKLM\\'+key) && noLinks(common) && noLinks(peruser), 'scratch registration/links cleanup');
     WScript.Echo('RESTORE AUDIT PASSED: original system/user PATH, no scratch registration or links.');
 }

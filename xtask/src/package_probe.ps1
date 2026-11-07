@@ -1,13 +1,16 @@
+# Explicit --desktop / vm-shells only. Never invoked by default vm-package.
 $ErrorActionPreference = 'Stop'
 $base = 'C:\v7\package'
 $target = "$env:LOCALAPPDATA\Programs\Voyager7-package-test"
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Voyager7'
-$shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Voyager7.lnk"
+$programs = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"
+$shortcut = "$programs\Voyager7.lnk"
 $report = "$base\report.txt"
 function Log($text) { Add-Content -Path $report -Value $text -Encoding UTF8 }
 function Check($condition, $label) { if (!$condition) { throw "FAIL $label" }; Log "PASS $label" }
 function Setup($arguments) { $p = Start-Process "$base\Setup.exe" -ArgumentList $arguments -Wait -PassThru; Check ($p.ExitCode -eq 0) "setup $arguments exit $($p.ExitCode)" }
 $modern = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber -ge 17763
+if ([int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber -lt 9200) { $shortcut = "$programs\Voyager7\Voyager7.lnk" }
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;

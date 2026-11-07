@@ -47,6 +47,13 @@ pub fn vm_package() -> TaskResult {
         run(vm_command(domain).args(["pull", r"C:\v7\scope-check\report.txt", &log]))?;
         println!("{domain}: {}", fs::read_to_string(&log)?);
         result?;
+        for view in ["welcome", "progress", "done"] {
+            run(vm_command(domain).args([
+                "pull",
+                &format!(r"C:\v7\scope-check\dialog-{view}.bmp"),
+                &format!("build/vm-package/{domain}-{view}.bmp"),
+            ]))?;
+        }
         let uninstaller = format!("build/vm-package/{domain}-uninstall.exe");
         run(vm_command(domain).args([
             "pull",
@@ -56,6 +63,9 @@ pub fn vm_package() -> TaskResult {
         check_imports(&[uninstaller])?;
     }
     Ok(())
+}
+pub fn vm_package_desktop() -> TaskResult {
+    run_package(false)
 }
 pub fn vm_shells() -> TaskResult {
     run_package(true)

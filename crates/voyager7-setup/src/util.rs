@@ -55,6 +55,12 @@ pub fn delete(path: &str) {
 }
 
 pub fn modern_console() -> bool {
+    windows_version().is_some_and(|(_, _, build)| build >= 17763)
+}
+pub fn flat_start_menu() -> bool {
+    windows_version().is_some_and(|(major, minor, _)| (major, minor) >= (6, 2))
+}
+fn windows_version() -> Option<(u32, u32, u32)> {
     #[repr(C)]
     struct Version {
         size: u32,
@@ -70,12 +76,10 @@ pub fn modern_console() -> bool {
         let module = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(
             windows_sys::core::w!("ntdll.dll"),
         );
-        let Some(address) = windows_sys::Win32::System::LibraryLoader::GetProcAddress(
+        let address = windows_sys::Win32::System::LibraryLoader::GetProcAddress(
             module,
             c"RtlGetVersion".as_ptr().cast(),
-        ) else {
-            return false;
-        };
+        )?;
         let query: unsafe extern "system" fn(*mut Version) -> i32 = core::mem::transmute(address);
         let mut version = Version {
             // OSVERSIONINFOW is 276 bytes; 284 requests the EX layout and
@@ -87,7 +91,7 @@ pub fn modern_console() -> bool {
             platform: 0,
             service: [0; 128],
         };
-        query(&raw mut version) >= 0 && version.build >= 17763
+        (query(&raw mut version) >= 0).then_some((version.major, version.minor, version.build))
     }
 }
 

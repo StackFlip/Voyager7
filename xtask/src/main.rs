@@ -59,7 +59,11 @@ fn dispatch() -> TaskResult {
                 .env("TARGETS", targets))
         }
         Some("vm-shells") => package_vm::vm_shells(),
-        Some("vm-package") => package_vm::vm_package(),
+        Some("vm-package") => match args.next().as_deref() {
+            None => package_vm::vm_package(),
+            Some("--desktop") => package_vm::vm_package_desktop(),
+            _ => Err("usage: cargo xtask vm-package [--desktop]".into()),
+        },
         Some("package") => package::package(),
         Some("decoder-size") => decoder_size::decoder_size(),
         Some("size") => size::size(),

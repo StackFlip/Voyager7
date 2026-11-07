@@ -77,3 +77,17 @@ fn alternate_screen_resize_preserves_primary_history() {
             .any(|row| row.starts_with("primary-marker"))
     );
 }
+
+#[test]
+fn full_screen_animation_restores_all_primary_cells_and_cursor_after_resize() {
+    let mut terminal = Terminal::new(120, 49).unwrap();
+    terminal.write(b"\x1b[3;7H\x1b[32mPRIMARY\x1b[0m\x1b[7;11H");
+    let before = terminal.dump().unwrap();
+    terminal.write(b"\x1b[?1049h\x1b[?25l");
+    for (cols, rows) in [(120, 49), (110, 45), (90, 30), (120, 49)] {
+        terminal.resize(cols, rows).unwrap();
+        terminal.write(b"\x1b[?2026h\x1b[2J\x1b[5;11H\x1b[34mGHOST\x1b[0m\x1b[?2026l");
+    }
+    terminal.write(b"\x1b[?1049l\x1b[?25h");
+    assert_eq!(terminal.dump().unwrap(), before);
+}

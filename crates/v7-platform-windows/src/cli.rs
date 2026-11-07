@@ -166,6 +166,9 @@ unsafe extern "system" fn animation_control(event: u32) -> i32 {
 #[derive(Debug)]
 pub struct Animation {
     handle: HANDLE,
+    original: HANDLE,
+    viewport: Option<(i16, i16, i16, i16)>,
+    alternate: bool,
     origin: (i16, i16),
     console: bool,
     mode: u32,
@@ -196,6 +199,9 @@ impl Animation {
             }
             let mut result = Self {
                 handle,
+                original: handle,
+                viewport: None,
+                alternate: false,
                 origin: (info.dwCursorPosition.X, info.dwCursorPosition.Y),
                 console,
                 mode: 0,
@@ -220,15 +226,57 @@ impl Animation {
                     dwSize: cursor.dwSize,
                     bVisible: 0,
                 };
-                SetConsoleCursorInfo(handle, &raw const hidden);
+
                 result.timer = TimerResolution::new();
                 result.vt = SetConsoleMode(
                     handle,
                     result.mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN,
                 ) != 0;
+                result.enter_screen(&info)?;
+                SetConsoleCursorInfo(result.handle, &raw const hidden);
             }
             Ok(result)
         }
+    }
+    fn enter_screen(
+        &mut self,
+        info: &windows_sys::Win32::System::Console::CONSOLE_SCREEN_BUFFER_INFO,
+    ) -> Result<(), u32> {
+        // SAFETY: Console handles are owned by the guard; Drop unwinds partial setup.
+        unsafe {
+            if self.vt {
+                // Mark first so a partial write still attempts to leave the screen.
+                self.alternate = true;
+                write_units(
+                    self.handle,
+                    &"\x1b[?1049h".encode_utf16().collect::<Vec<_>>(),
+                )?;
+            } else {
+                use windows_sys::Win32::System::Console::{
+                    CONSOLE_TEXTMODE_BUFFER, CreateConsoleScreenBuffer,
+                    SetConsoleActiveScreenBuffer, SetConsoleScreenBufferSize, SetConsoleWindowInfo,
+                };
+                let buffer = CreateConsoleScreenBuffer(
+                    0xc000_0000,
+                    3,
+                    core::ptr::null(),
+                    CONSOLE_TEXTMODE_BUFFER,
+                    core::ptr::null(),
+                );
+                if buffer == INVALID_HANDLE_VALUE {
+                    return Err(GetLastError());
+                }
+                self.handle = buffer;
+                if SetConsoleScreenBufferSize(buffer, info.dwSize) == 0
+                    || SetConsoleWindowInfo(buffer, 1, &raw const info.srWindow) == 0
+                    || SetConsoleActiveScreenBuffer(buffer) == 0
+                {
+                    return Err(GetLastError());
+                }
+                self.alternate = true;
+            }
+        }
+        Ok(())
     }
     #[must_use]
     pub fn interactive(&self) -> bool {
@@ -270,23 +318,84 @@ impl Animation {
     /// Returns the console or redirected-output error.
     pub fn frame(&mut self, frame: &str) -> Result<(), u32> {
         use windows_sys::Win32::System::Console::{
-            CHAR_INFO, CHAR_INFO_0, COORD, SMALL_RECT, WriteConsoleOutputW,
+            COORD, FillConsoleOutputAttribute, FillConsoleOutputCharacterW,
+            GetConsoleScreenBufferInfo,
         };
         if !self.console {
             return output_handle(self.handle, &frame.replace(['\x01', '\x02'], ""));
         }
-        if self.vt {
-            let text = alloc::format!(
-                "\x1b[?2026h\x1b[H{}\x1b[0m\x1b[?2026l",
-                frame
-                    .trim_end_matches('\n')
-                    .replace('\x01', "\x1b[34m")
-                    .replace('\x02', "\x1b[39m")
-                    .replace('\n', "\r\n")
-            );
-            let units: Vec<u16> = text.encode_utf16().collect();
-            return write_units(self.handle, &units);
+        // SAFETY: Owned/borrowed console handle and writable output structure.
+        let mut info = unsafe { core::mem::zeroed() };
+        if unsafe { GetConsoleScreenBufferInfo(self.handle, &raw mut info) } == 0 {
+            return Err(unsafe { GetLastError() });
         }
+        let window = info.srWindow;
+        let width = window.Right - window.Left + 1;
+        let height = window.Bottom - window.Top + 1;
+        let viewport = (window.Left, window.Top, width, height);
+        let changed = self.viewport != Some(viewport);
+        self.viewport = Some(viewport);
+        let small = width < 100 || height < 41;
+        let x = window.Left + (width - 100).max(0) / 2;
+        let y = window.Top + (height - 41).max(0) / 2;
+        if self.vt {
+            use core::fmt::Write;
+            let mut text = String::from("\x1b[?2026h");
+            if changed {
+                text.push_str("\x1b[2J");
+            }
+            if small {
+                text.push_str("\x1b[HResize to 100x41");
+            } else {
+                // CUP is relative to the visible viewport. Explicit row placement
+                // avoids scrolling even when the art touches the bottom margin.
+                for (row, line) in frame.lines().enumerate() {
+                    let _ = write!(
+                        text,
+                        "\x1b[{};{}H{}",
+                        y - window.Top + 1 + i16::try_from(row).unwrap_or(0),
+                        x - window.Left + 1,
+                        line.replace('\x01', "\x1b[34m").replace('\x02', "\x1b[39m")
+                    );
+                }
+            }
+            text.push_str("\x1b[0m\x1b[?2026l");
+            return write_units(self.handle, &text.encode_utf16().collect::<Vec<_>>());
+        }
+        if changed {
+            let count =
+                u32::try_from(i32::from(info.dwSize.X) * i32::from(info.dwSize.Y)).unwrap_or(0);
+            let mut written = 0;
+            // SAFETY: Clear only our private screen buffer after a viewport change.
+            unsafe {
+                if FillConsoleOutputCharacterW(
+                    self.handle,
+                    32,
+                    count,
+                    COORD { X: 0, Y: 0 },
+                    &raw mut written,
+                ) == 0
+                    || FillConsoleOutputAttribute(
+                        self.handle,
+                        self.attributes,
+                        count,
+                        COORD { X: 0, Y: 0 },
+                        &raw mut written,
+                    ) == 0
+                {
+                    return Err(GetLastError());
+                }
+            }
+        }
+        if small {
+            return Ok(());
+        }
+        self.legacy_frame(frame, x, y)
+    }
+    fn legacy_frame(&self, frame: &str, x: i16, y: i16) -> Result<(), u32> {
+        use windows_sys::Win32::System::Console::{
+            CHAR_INFO, CHAR_INFO_0, COORD, SMALL_RECT, WriteConsoleOutputW,
+        };
         // Win7: one rectangular write; Windows blue is bit 0 (VT index 4).
         let mut cells = Vec::with_capacity(4100);
         let mut color = self.attributes;
@@ -305,10 +414,10 @@ impl Animation {
             return Err(87);
         }
         let mut rect = SMALL_RECT {
-            Left: 0,
-            Top: 0,
-            Right: 99,
-            Bottom: 40,
+            Left: x,
+            Top: y,
+            Right: x + 99,
+            Bottom: y + 40,
         };
         // SAFETY: The rectangle and source buffer both contain exactly 100x41 cells.
         if unsafe {
@@ -335,6 +444,18 @@ impl Drop for Animation {
                     CONSOLE_CURSOR_INFO, COORD, SetConsoleCtrlHandler, SetConsoleCursorInfo,
                     SetConsoleCursorPosition, SetConsoleMode, SetConsoleTextAttribute,
                 };
+                if self.alternate && self.vt {
+                    let _ = write_units(
+                        self.handle,
+                        &"\x1b[?2026l\x1b[?1049l".encode_utf16().collect::<Vec<_>>(),
+                    );
+                }
+                if self.handle != self.original {
+                    use windows_sys::Win32::System::Console::SetConsoleActiveScreenBuffer;
+                    SetConsoleActiveScreenBuffer(self.original);
+                    CloseHandle(self.handle);
+                    self.handle = self.original;
+                }
                 SetConsoleMode(self.handle, self.mode);
                 SetConsoleTextAttribute(self.handle, self.attributes);
                 SetConsoleCursorPosition(

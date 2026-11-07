@@ -602,3 +602,76 @@ is **3,645,440 bytes**, under 5,000,000. Logs:
 `colors-p2-smoke-final.log`, `colors-p2-cli-final.log`, `colors-p2-render.log`.
 The exact Part 2 commit-path manifest is `build/golden-colors/FILES-TO-COMMIT.txt`;
 installer work is excluded. Part 2 code and tests intentionally remain uncommitted.
+
+### Boo viewport and screen ownership follow-up
+
+The player now polls `GetConsoleScreenBufferInfo.srWindow` every frame. The
+100×41 frame origin is `Left + (width-100)/2, Top + (height-41)/2`; VT CUP uses
+viewport-relative coordinates, and legacy rectangular writes use buffer-relative
+coordinates. Each viewport change clears the playback screen before repainting.
+An initially undersized window still fails without changing the shell. During
+playback a smaller viewport suspends drawing (VT displays `Resize to 100x41`;
+legacy leaves the private buffer blank), and growing resumes centered playback.
+Explicit per-row positioning avoids bottom-margin scrolling.
+
+VT playback owns DECSET 1049 until the scoped guard leaves it, including write
+errors and cooperative Esc/Ctrl+C/Break exits. Win7 creates and activates a
+separate console text buffer; the guard reactivates the original buffer and
+closes the private one. Original cursor position, size, visibility, attributes
+and mode are restored. Redirected output remains one finite plain-text cycle.
+
+Reproduce console and transport validation with `nix develop -c bash
+scripts/check-boo-screen.sh` after building the Windows release binary. The
+session-0 C fixture checks blue cells, blank centered margins, resize down and
+back, all three exit keys, and exact equality of all 6,000 saved cells and
+attributes on Win7 and Win10. It allocates only its own console. Win10 ConPTY
+captures replay through Voyager7's actual VT core at 120×49 and 110×45. The
+Python checker compares the complete centered rectangle against the shipped
+art frames at offsets **(10,4)** and **(5,2)** and checks blank surrounding cells.
+Bundled ConPTY forwards 1049; inbox ConPTY instead emits primary-screen repaint
+commands. Both paths are checked for equal before/after cells and scrollback.
+The fixture delays playback after the seed marker so inbox ConPTY has time to
+emit the initial primary screen before switching buffers.
+
+`full_screen_animation_restores_all_primary_cells_and_cursor_after_resize`
+checks the complete VT dump after alternate-screen resize through 120×49,
+110×45, 90×30 and back. It passes without a terminal-side 1049 implementation
+change. Approved pixel goldens remain unchanged. Captures and validation logs
+use `build/boo-screen-*`.
+
+### Package acceptance without the owner's desktop
+
+Default `cargo xtask vm-package` uses the guest agent's SYSTEM/session-0 process,
+an acceptance installer with a distinct registration identity, and scratch
+folders. It never registers an InteractiveToken task or reads screen pixels.
+The probe verifies the SYSTEM token SID rather than inherited `%USERNAME%`.
+Welcome, progress and completion dialog renders use the existing acceptance-only
+`WM_PRINT` capture before `ShowWindow`, including child controls, and are pulled
+to `build/vm-package/{win7,win10}-{welcome,progress,done}.bmp`. Installation tests
+cover both scopes, cross-scope refusal, upgrades, retained choices, fonts,
+OS-dependent ConPTY files, shortcuts, PATH and uninstall cleanup; the final audit
+checks restoration of the original registry environment and scratch cleanup.
+
+`cargo xtask vm-package --desktop` explicitly opts into the old Sal scheduled
+task and CopyFromScreen capture. `vm-shells` also retains its explicit desktop
+interoperability suite. These desktop-only checks exercise visible controls,
+interactive uninstall Finish, GUI process behavior and shell integrations.
+Neither command was run for this follow-up. Default acceptance does not certify
+interactive compositor appearance or desktop focus behavior.
+
+The scratch package script logs each command and retries only transient sharing
+violation (32) from a silent setup operation, up to five times with 500 ms gaps;
+all other errors fail immediately. This addresses image locks seen during
+back-to-back scratch upgrades, without changing shipping installer behavior.
+
+Final results: all four bundled/system × viewport captures pass exact art
+placement, blank-margin and primary-screen equality checks; both native console
+fixtures pass resize and Esc/Ctrl+C/Break restoration. The inbox snapshot boundary
+is its initial cursor-hide update, before its alternate-buffer clear; the first
+2026 bracket can arrive after that clear and is too late for a baseline.
+Lint, workspace tests, size, Win7 imports, vm-smoke (46 replays each), vm-cli and
+default vm-package both guests pass. Standalone-min is **3,652,608 bytes**;
+setup is **13,793,047 bytes**. Final package and file-only Desktop delivery logs
+are `build/boo-screen-package.log` and `build/boo-screen-delivery.log`.
+OS-dependent Start Menu migration and exact final artifact hash are documented in
+`packaging-acceptance-2026-11-07.md` and ADR 0011.
