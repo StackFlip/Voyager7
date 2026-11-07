@@ -19,6 +19,14 @@ v7_platform_windows::entry!(run);
 #[cfg(windows)]
 fn run() -> u32 {
     let args = v7_platform_windows::arguments();
+    if let Some(pid) = args.iter().find_map(|a| a.strip_prefix("/cleanup=")) {
+        let Ok(pid) = pid.parse() else {
+            return 87;
+        };
+        return install::cleanup(&install::Options::load(&args).directory, pid)
+            .err()
+            .unwrap_or(0);
+    }
     if args.iter().skip(1).any(|a| {
         !a.starts_with("/D=")
             && !matches!(

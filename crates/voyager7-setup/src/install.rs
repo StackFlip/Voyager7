@@ -60,15 +60,8 @@ impl Options {
     }
 }
 pub fn execute(options: &Options, uninstall: bool) -> Result<(), u32> {
-    // Avoid drive roots, relative destinations and command-shell metacharacters.
     let path = &options.directory;
-    if path.len() < 5
-        || path.len() > 220
-        || path.as_bytes().get(1..3) != Some(b":\\")
-        || path.contains(['\0', '"', '%', '&', '|', '<', '>', '^', '\n', '\r'])
-    {
-        return Err(87);
-    }
+    validate(path)?;
     unlocked(path)?;
     if uninstall {
         return remove(options);
@@ -207,13 +200,55 @@ fn remove(options: &Options) -> Result<(), u32> {
         }
     }
     registry::remove();
-    // The shell waits for this image to exit before deleting it. Delayed work
-    // is bounded and touches only the uninstaller and its now-empty directory.
-    let command = format!(
-        "cmd.exe /d /c ping -n 3 127.0.0.1 >nul & del /q \"{path}\\uninstall.exe\" & rd \"{path}\""
-    );
-    spawn_cleanup(&command)
+    schedule_removal(path)
 }
+fn validate(path: &str) -> Result<(), u32> {
+    // Avoid drive roots, relative destinations and command-shell metacharacters.
+    if path.len() < 5
+        || path.len() > 220
+        || path.as_bytes().get(1..3) != Some(b":\\")
+        || path.contains(['\0', '"', '%', '&', '|', '<', '>', '^', '\n', '\r'])
+    {
+        return Err(87);
+    }
+    Ok(())
+}
+fn schedule_removal(path: &str) -> Result<(), u32> {
+    // A tiny copy waits for this process, including an interactive Finish state.
+    let pid = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() };
+    let temporary = format!("{}\\Voyager7-cleanup-{pid}.exe", util::env("TEMP"));
+    validate(&temporary)?;
+    v7_platform_windows::write_file(
+        &temporary,
+        &v7_platform_windows::read_file(&util::own_path())?,
+    )?;
+    spawn_cleanup(&format!("\"{temporary}\" /cleanup={pid} \"/D={path}\""))
+}
+pub fn cleanup(path: &str, pid: u32) -> Result<(), u32> {
+    use windows_sys::Win32::System::Threading::{
+        INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    validate(path)?;
+    // SAFETY: Wait only on the parent uninstaller's process handle; no input or
+    // process termination occurs. The explicit wait owns this worker's lifetime.
+    unsafe {
+        let parent = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !parent.is_null() {
+            WaitForSingleObject(parent, INFINITE);
+            CloseHandle(parent);
+        }
+        util::delete(&format!("{path}\\uninstall.exe"));
+        RemoveDirectoryW(wide(path).as_ptr());
+    }
+    let own = util::own_path();
+    validate(&own)?;
+    // This worker exits immediately; the shell only deletes its temporary image.
+    spawn_cleanup(&format!(
+        "\"{}\\System32\\cmd.exe\" /d /v:off /c ping -n 3 127.0.0.1 >nul & del /q \"{own}\"",
+        util::env("SystemRoot")
+    ))
+}
+
 fn spawn_cleanup(command: &str) -> Result<(), u32> {
     use windows_sys::Win32::System::Threading::{
         CREATE_NO_WINDOW, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW,
