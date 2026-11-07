@@ -12,20 +12,27 @@ Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class PackageWindows {
+ [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
  public struct Rect { public int Left, Top, Right, Bottom; }
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
- [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
- [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+ [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd, int id);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+ [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
 }
 '@
-$stale = [PackageWindows]::FindWindow($null, 'Setup.exe - System Error')
-if ($stale -ne [IntPtr]::Zero) {
- $desktop = New-Object -ComObject WScript.Shell
- if ($desktop.AppActivate('Setup.exe - System Error')) { $desktop.SendKeys('{ENTER}'); Start-Sleep -Seconds 1 }
-}
+$previousPower = [PackageWindows]::SetThreadExecutionState([uint32]2147483651)
 $createdConfig = $false
 $config = "$env:APPDATA\Voyager7\config"
+function Start-Gui($file) {
+ $info = New-Object Diagnostics.ProcessStartInfo
+ $info.FileName = $file; $info.UseShellExecute = $false; $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Normal
+ $process = [Diagnostics.Process]::Start($info)
+ $null = $process.WaitForInputIdle(15000)
+ for ($attempt = 0; $attempt -lt 30; $attempt++) { $process.Refresh(); if ($process.HasExited -or $process.MainWindowHandle -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
+ if ($process.HasExited) { throw "GUI process exited before dialog: $file, code $($process.ExitCode)" }
+ return $process
+}
 function Close-OwnedGui {
  $owned = @(Get-Process voyager7 -ErrorAction SilentlyContinue | Where-Object { try { $_.MainModule.FileName -eq "$target\voyager7.exe" } catch { $false } })
  foreach ($window in $owned) { $null = $window.CloseMainWindow(); $null = $window.WaitForExit(10000) }
@@ -39,8 +46,7 @@ try {
   Start-Sleep -Seconds 4
  }
  Check (!(Test-Path $key)) 'no pre-existing installation registration'
- $dialog = Start-Process "$base\Setup.exe" -PassThru
- Start-Sleep -Seconds 3
+ $dialog = Start-Gui "$base\Setup.exe"
  Check (!$dialog.HasExited) 'interactive setup remains open'
  Add-Type -AssemblyName System.Windows.Forms
  Add-Type -AssemblyName System.Drawing
@@ -48,11 +54,12 @@ try {
  $bounds = New-Object PackageWindows+Rect
  Check ([PackageWindows]::GetWindowRect($dialog.MainWindowHandle, [ref]$bounds)) 'native dialog bounds'
  $bitmap = New-Object Drawing.Bitmap ($bounds.Right - $bounds.Left),($bounds.Bottom - $bounds.Top)
+ Check ([PackageWindows]::IsWindowVisible([PackageWindows]::GetDlgItem($dialog.MainWindowHandle,1))) 'Install control visible'
+ Check ([PackageWindows]::IsWindowVisible([PackageWindows]::GetDlgItem($dialog.MainWindowHandle,2))) 'Cancel control visible'
+ $null = [PackageWindows]::SetWindowPos($dialog.MainWindowHandle,[IntPtr](-1),0,0,0,0,67)
+ Start-Sleep -Milliseconds 500
  $graphics = [Drawing.Graphics]::FromImage($bitmap)
- $dc = $graphics.GetHdc()
- $printed = [PackageWindows]::PrintWindow($dialog.MainWindowHandle,$dc,0)
- $graphics.ReleaseHdc($dc)
- Check $printed 'native dialog capture'
+ $graphics.CopyFromScreen((New-Object Drawing.Point $bounds.Left,$bounds.Top),[Drawing.Point]::Empty,$bitmap.Size)
  $bitmap.Save("$base\dialog.png",[Drawing.Imaging.ImageFormat]::Png)
  $graphics.Dispose(); $bitmap.Dispose()
  $null = $dialog.CloseMainWindow()
@@ -126,17 +133,18 @@ try {
  Check (!(Test-Path $key)) 'uninstall key removed'
  Check (!(((Get-ItemProperty 'HKCU:\Environment').Path -split ';') -contains $target)) 'PATH removed'
  Check ([Convert]::ToBase64String([IO.File]::ReadAllBytes($config)) -eq $before) 'uninstall preserves config'
- Setup "/S /D=$target /nofonts /noemoji /noshortcut /nopath /noconpty"
+ Setup "/S /D=$target\ /nofonts /noemoji /noshortcut /nopath /noconpty"
  Check (!(Test-Path "$target\fonts\CascadiaMono.ttf")) 'terminal font opt out'
  Check (!(Test-Path "$target\fonts\NotoColorEmoji.ttf")) 'emoji opt out'
  Check (!(Test-Path $shortcut)) 'shortcut opt out'
  Check (!(Test-Path "$target\conpty.dll")) '/noconpty DLL absent'
  Check (!(Test-Path "$target\OpenConsole.exe")) '/noconpty host absent'
  Check ((Get-ItemProperty $key).Choices -eq '00000') 'options saved'
- Setup "/S /D=$target"
+ Setup "/S /D=$target\"
+ Check ((Get-ItemProperty $key).InstallLocation.EndsWith('\')) 'trailing separator destination retained'
  Check ((Get-ItemProperty $key).Choices -eq '00000') 'upgrade preserves disabled choices'
- $uninstallDialog = Start-Process "$target\uninstall.exe" -PassThru
- Start-Sleep -Seconds 2
+ $uninstallDialog = Start-Gui "$target\uninstall.exe"
+ Start-Sleep -Seconds 1
  $uninstallDialog.Refresh()
  $handle = $uninstallDialog.MainWindowHandle
  Check ($handle -ne [IntPtr]::Zero) 'interactive uninstaller opens'
@@ -151,9 +159,11 @@ try {
  Log 'ALL PACKAGE CHECKS PASSED'
 } catch { Log $_.Exception.ToString() }
 finally {
+ if ($dialog -and !$dialog.HasExited) { $null = $dialog.CloseMainWindow(); $null = $dialog.WaitForExit(10000) }
  if ($uninstallDialog -and !$uninstallDialog.HasExited) { $null = $uninstallDialog.CloseMainWindow(); $null = $uninstallDialog.WaitForExit(10000) }
  Close-OwnedGui
  if (Test-Path "$target\uninstall.exe") { $p = Start-Process "$target\uninstall.exe" -ArgumentList "/S /D=$target" -Wait -PassThru; Start-Sleep -Seconds 4 }
  if ($createdConfig) { Remove-Item $config; $folder = Split-Path $config; if (@(Get-ChildItem $folder -Force).Count -eq 0) { Remove-Item $folder } }
+ if ($previousPower) { $null = [PackageWindows]::SetThreadExecutionState($previousPower) }
  Set-Content "$base\done" 'done'
 }

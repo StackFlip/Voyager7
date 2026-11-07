@@ -1,5 +1,34 @@
 #![no_std]
 #![forbid(unsafe_code)]
+/// Windows installation paths stay below `MAX_PATH`, including managed filenames.
+const DESTINATION_BYTES_MAX: usize = 220;
+/// Accept an absolute drive path with a real folder below the drive root.
+#[must_use]
+pub fn destination_valid(path: &str) -> bool {
+    if path.len() > DESTINATION_BYTES_MAX
+        || !path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        || path.as_bytes().get(1..3) != Some(b":\\")
+        || path.contains([
+            '\0', '"', '%', '&', '|', '<', '>', '^', '\n', '\r', '/', '*', '?',
+        ])
+    {
+        return false;
+    }
+    let Some(rest) = path.get(3..) else {
+        return false;
+    };
+    let mut folder = false;
+    for component in rest.split('\\') {
+        if component.is_empty() {
+            continue;
+        }
+        if component.ends_with([' ', '.']) || component.contains(':') {
+            return false;
+        }
+        folder = true;
+    }
+    folder
+}
 /// Split an appended setup image after checking its bounded trailer.
 /// # Errors
 /// Returns `ERROR_INVALID_DATA` for missing or out-of-bounds payloads.
@@ -81,6 +110,29 @@ mod tests {
     extern crate std;
     use super::{payload, records};
     use std::vec::Vec;
+    #[test]
+    fn destinations_reject_roots_and_path_aliases() {
+        for path in [
+            r"C:\",
+            r"C:\\",
+            r"C:\a\..",
+            r"C:\a\.",
+            r"C:\a\b. ",
+            r"C:\a:stream",
+            r"C:\a%",
+            r"\\host\share",
+            r"C:relative",
+        ] {
+            assert!(!super::destination_valid(path));
+        }
+        for path in [r"C:\v", r"C:\v\", r"C:\Program Files\Voyager7", r"C:\a\\b"] {
+            assert!(super::destination_valid(path));
+        }
+        assert!(!super::destination_valid(&std::format!(
+            "C:\\{}",
+            "a".repeat(220)
+        )));
+    }
     #[test]
     fn trailer_cannot_reference_outside_image() {
         assert!(payload(b"short").is_err());

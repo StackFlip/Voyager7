@@ -29,7 +29,7 @@ struct State {
     font: windows_sys::Win32::Graphics::Gdi::HFONT,
 }
 pub fn show(options: Options, uninstall: bool) -> u32 {
-    let mut state = State {
+    let state = core::cell::RefCell::new(State {
         options,
         uninstall,
         finished: false,
@@ -51,7 +51,7 @@ pub fn show(options: Options, uninstall: bool) -> u32 {
                 windows_sys::core::w!("Segoe UI"),
             )
         },
-    };
+    });
     // SAFETY: The registered class and stack-owned state outlive the message loop.
     unsafe {
         let instance = GetModuleHandleW(core::ptr::null());
@@ -81,7 +81,7 @@ pub fn show(options: Options, uninstall: bool) -> u32 {
             core::ptr::null_mut(),
             core::ptr::null_mut(),
             instance,
-            (&raw mut state).cast(),
+            (&raw const state).cast(),
         );
         if window.is_null() {
             return 1;
@@ -103,36 +103,57 @@ pub fn show(options: Options, uninstall: bool) -> u32 {
     }
 }
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    // SAFETY: CREATESTRUCTW carries the state passed by show; the pointer remains
-    // valid until this window is destroyed and its message loop returns.
+    // SAFETY: The stack-owned RefCell outlives the window. Win32 can reenter
+    // this callback; try_borrow prevents overlapping mutable State references.
     unsafe {
         if message == WM_NCCREATE {
             let create = &*(l as *const CREATESTRUCTW);
             SetWindowLongPtrW(window, GWLP_USERDATA, create.lpCreateParams as isize);
         }
-        let pointer = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut State;
+        let pointer = GetWindowLongPtrW(window, GWLP_USERDATA) as *const core::cell::RefCell<State>;
+        if message == WM_DESTROY {
+            PostQuitMessage(0);
+            return 0;
+        }
         if !pointer.is_null() {
-            let state = &mut *pointer;
-            match message {
-                WM_CREATE => {
-                    layout(window, state);
+            if message == WM_CREATE {
+                if let Ok(state) = (*pointer).try_borrow() {
+                    layout(window, &state);
                     return 0;
                 }
-                WM_COMMAND => {
-                    action(window, w & 0xffff, state);
-                    return 0;
+                return -1;
+            }
+            if message == WM_COMMAND && w >> 16 == 0 {
+                match w & 0xffff {
+                    1 => {
+                        if let Ok(mut state) = (*pointer).try_borrow_mut() {
+                            action(window, &mut state);
+                        }
+                    }
+                    2 => {
+                        DestroyWindow(window);
+                    }
+                    12 => {
+                        browse(window);
+                    }
+                    _ => {}
                 }
-                WM_DESTROY => {
-                    PostQuitMessage(0);
-                    return 0;
-                }
-                _ => {}
+                return 0;
             }
         }
         DefWindowProcW(window, message, w, l)
     }
 }
-fn control(window: HWND, class: &str, label: &str, style: u32, rect: [i32; 4], id: u16) -> HWND {
+
+fn control(
+    window: HWND,
+    font: windows_sys::Win32::Graphics::Gdi::HFONT,
+    class: &str,
+    label: &str,
+    style: u32,
+    rect: [i32; 4],
+    id: u16,
+) -> HWND {
     // SAFETY: Parent is live; strings remain alive through the synchronous call.
     unsafe {
         let handle = CreateWindowExW(
@@ -149,18 +170,14 @@ fn control(window: HWND, class: &str, label: &str, style: u32, rect: [i32; 4], i
             GetModuleHandleW(core::ptr::null()),
             core::ptr::null(),
         );
-        SendMessageW(
-            handle,
-            WM_SETFONT,
-            (*(GetWindowLongPtrW(window, GWLP_USERDATA) as *const State)).font as usize,
-            1,
-        );
+        SendMessageW(handle, WM_SETFONT, font as usize, 1);
         handle
     }
 }
 fn layout(window: HWND, state: &State) {
     control(
         window,
+        state.font,
         "STATIC",
         if state.uninstall {
             "Remove Voyager7"
@@ -173,6 +190,7 @@ fn layout(window: HWND, state: &State) {
     );
     control(
         window,
+        state.font,
         "EDIT",
         &state.options.directory,
         WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
@@ -181,6 +199,7 @@ fn layout(window: HWND, state: &State) {
     );
     control(
         window,
+        state.font,
         "BUTTON",
         "Browse…",
         WS_TABSTOP,
@@ -189,9 +208,18 @@ fn layout(window: HWND, state: &State) {
     );
     choices(window, state);
     console_choice(window, state);
-    control(window, "msctls_progress32", "", 0, [24, 264, 540, 18], 30);
     control(
         window,
+        state.font,
+        "msctls_progress32",
+        "",
+        0,
+        [24, 264, 540, 18],
+        30,
+    );
+    control(
+        window,
+        state.font,
         "BUTTON",
         if state.uninstall {
             "Uninstall"
@@ -204,6 +232,7 @@ fn layout(window: HWND, state: &State) {
     );
     control(
         window,
+        state.font,
         "BUTTON",
         "Cancel",
         WS_TABSTOP,
@@ -215,6 +244,7 @@ fn choices(window: HWND, state: &State) {
     if state.uninstall {
         control(
             window,
+            state.font,
             "BUTTON",
             "Also remove settings",
             WS_TABSTOP | BS_AUTOCHECKBOX as u32,
@@ -234,6 +264,7 @@ fn choices(window: HWND, state: &State) {
             let id = 20 + u16::try_from(index).unwrap_or(0);
             let checkbox = control(
                 window,
+                state.font,
                 "BUTTON",
                 label,
                 WS_TABSTOP | BS_AUTOCHECKBOX as u32,
@@ -251,20 +282,7 @@ fn choices(window: HWND, state: &State) {
         }
     }
 }
-fn action(window: HWND, id: usize, state: &mut State) {
-    if id == 2 {
-        unsafe {
-            DestroyWindow(window);
-        }
-        return;
-    }
-    if id == 12 {
-        browse(window);
-        return;
-    }
-    if id != 1 {
-        return;
-    }
+fn action(window: HWND, state: &mut State) {
     if state.finished {
         if !state.uninstall && unsafe { SendDlgItemMessageW(window, 25, BM_GETCHECK, 0, 0) } == 1 {
             util::launch(&format!("{}\\voyager7.exe", state.options.directory));
@@ -317,6 +335,7 @@ fn console_choice(window: HWND, state: &State) {
     if util::modern_console() {
         let checkbox = control(
             window,
+            state.font,
             "BUTTON",
             "Modern console host (recommended)",
             WS_TABSTOP | BS_AUTOCHECKBOX as u32,
@@ -334,6 +353,7 @@ fn console_choice(window: HWND, state: &State) {
     } else {
         control(
             window,
+            state.font,
             "STATIC",
             "Modern console host requires Windows 10 version 1809 or later.",
             0,
@@ -375,6 +395,7 @@ fn finish(window: HWND, state: &mut State) {
         if !state.uninstall {
             control(
                 window,
+                state.font,
                 "BUTTON",
                 "Launch Voyager7",
                 BS_AUTOCHECKBOX as u32 | WS_TABSTOP,

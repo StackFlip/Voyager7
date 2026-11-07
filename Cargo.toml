@@ -41,3 +41,10 @@ windows-sys = { version = "=0.61.2", default-features = false }
 # Shrink external dependencies; keep workspace hot paths at opt-level 3.
 [profile.release.package."*"]
 opt-level = "s"
+
+# Launch/setup are cold paths; optimize these new native tools for disk size.
+[profile.release.package.voyager7-console]
+opt-level = "z"
+
+[profile.release.package.voyager7-setup]
+opt-level = "z"

@@ -203,15 +203,11 @@ fn remove(options: &Options) -> Result<(), u32> {
     schedule_removal(path)
 }
 fn validate(path: &str) -> Result<(), u32> {
-    // Avoid drive roots, relative destinations and command-shell metacharacters.
-    if path.len() < 5
-        || path.len() > 220
-        || path.as_bytes().get(1..3) != Some(b":\\")
-        || path.contains(['\0', '"', '%', '&', '|', '<', '>', '^', '\n', '\r'])
-    {
-        return Err(87);
+    if voyager7_setup::destination_valid(path) {
+        Ok(())
+    } else {
+        Err(87)
     }
-    Ok(())
 }
 fn schedule_removal(path: &str) -> Result<(), u32> {
     // A tiny copy waits for this process, including an interactive Finish state.
@@ -222,7 +218,11 @@ fn schedule_removal(path: &str) -> Result<(), u32> {
         &temporary,
         &v7_platform_windows::read_file(&util::own_path())?,
     )?;
-    spawn_cleanup(&format!("\"{temporary}\" /cleanup={pid} \"/D={path}\""))
+    // A trailing backslash would escape the generated argument's closing quote.
+    let directory = path.trim_end_matches('\\');
+    spawn_cleanup(&format!(
+        "\"{temporary}\" /cleanup={pid} \"/D={directory}\""
+    ))
 }
 pub fn cleanup(path: &str, pid: u32) -> Result<(), u32> {
     use windows_sys::Win32::System::Threading::{

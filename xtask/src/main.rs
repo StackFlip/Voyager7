@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod cli;
+mod decoder_size;
 mod desktop;
 mod fonts;
 mod package;
@@ -60,6 +61,7 @@ fn dispatch() -> TaskResult {
         Some("vm-shells") => package_vm::vm_shells(),
         Some("vm-package") => package_vm::vm_package(),
         Some("package") => package::package(),
+        Some("decoder-size") => decoder_size::decoder_size(),
         Some("size") => size::size(),
         Some("sidecar") => sidecar::sidecar(),
         Some("lint") => lint(),

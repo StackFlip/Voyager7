@@ -28,6 +28,12 @@ try {
  Run "$base\git\usr\bin\mintty.exe" "-h never -w hide -e /usr/bin/bash --noprofile --norc /c/v7/package/check.sh mintty"
  $nu = @(Get-ChildItem "$base\nu" -Filter nu.exe -Recurse)[0].FullName
  Run $nu "--no-config-file $base\check.nu"
+ $extensions = $env:PATHEXT
+ try {
+  $env:PATHEXT = '.EXE;.COM;.BAT;.CMD'
+  Run $nu "-n -c `"^v7-resolve | save -f C:\v7\package\nu-resolution-reversed.txt`""
+ } finally { $env:PATHEXT = $extensions }
+ Log "Nushell reversed PATHEXT resolver: $(Get-Content "$base\nu-resolution-reversed.txt")"
  foreach ($mode in @('conhost','mintty')) {
   Check ((Get-Content "$base\$mode.log") -match "PASS $mode") "$mode Bash suite"
   Log (Get-Content "$base\$mode.log")
