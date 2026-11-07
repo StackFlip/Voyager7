@@ -73,13 +73,14 @@ fn script() -> Result<String, Box<dyn std::error::Error>> {
     ] {
         probe(&mut script, args, false)?;
     }
-    script.push_str("echo bidi = off>C:\\v7\\cli\\valid.txt\r\n");
+    extension_probes(&mut script)?;
+    script.push_str("echo v7-bidi = off>C:\\v7\\cli\\valid.txt\r\n");
     probe(
         &mut script,
         "+validate-config --config-file=C:\\v7\\cli\\valid.txt",
         true,
     )?;
-    script.push_str("echo bidi = invalid>C:\\v7\\cli\\invalid.txt\r\n");
+    script.push_str("echo v7-bidi = invalid>C:\\v7\\cli\\invalid.txt\r\n");
     probe(
         &mut script,
         "+validate-config --config-file=C:\\v7\\cli\\invalid.txt",
@@ -105,6 +106,37 @@ fn script() -> Result<String, Box<dyn std::error::Error>> {
     Ok(script)
 }
 
+fn extension_probes(script: &mut String) -> TaskResult {
+    for key in ["bidi", "bidi-base", "conpty"] {
+        writeln!(script, "echo {key} = off>C:\\v7\\cli\\old.txt\r")?;
+        probe(
+            script,
+            "+validate-config --config-file=C:\\v7\\cli\\old.txt",
+            false,
+        )?;
+        probe(script, &format!("+explain-config {key}"), false)?;
+    }
+    probe(
+        script,
+        "+show-config --default --docs >C:\\v7\\cli\\defaults.txt",
+        true,
+    )?;
+    for line in [
+        "v7-bidi = implicit",
+        "v7-bidi-base = auto",
+        "v7-conpty = auto",
+        "# Voyager7 ConPTY",
+        "# Voyager7 bidirectional",
+        "# Voyager7 paragraph",
+    ] {
+        writeln!(
+            script,
+            "findstr /c:\"{line}\" C:\\v7\\cli\\defaults.txt\r\nif errorlevel 1 exit /b 1\r"
+        )?;
+    }
+    Ok(())
+}
+
 const SUCCESS_ARGS: &[&str] = &[
     "+version",
     "+help",
@@ -114,8 +146,10 @@ const SUCCESS_ARGS: &[&str] = &[
     "+show-config --changes-only=false",
     "+validate-config",
     "+explain-config --option=font-size",
-    "+explain-config bidi",
-    "+explain-config bidi-base",
+    "+explain-config v7-bidi",
+    "+explain-config v7-bidi-base",
+    "+explain-config v7-conpty",
+    "+show-config --v7-bidi=off --v7-bidi-base=rtl --v7-conpty=system",
     "+explain-config --keybind=copy_to_clipboard",
     "+edit-config",
     "+list-fonts --family=Consolas --bold",

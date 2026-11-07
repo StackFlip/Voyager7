@@ -114,7 +114,7 @@ fn validate_options(action: &str, options: &[&str], args: &[String]) -> Result<(
             let key = key.split('=').next().unwrap_or(key);
             let config_key = matches!(action, "show-config")
                 && (v7_core::config::GHOSTTY_KEYS.contains(&key)
-                    || ["bidi", "bidi-base", "conpty"].contains(&key));
+                    || v7_core::config::EXTENSION_KEYS.contains(&key));
             if [
                 "family",
                 "style",

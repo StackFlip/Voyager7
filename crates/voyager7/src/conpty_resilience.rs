@@ -11,7 +11,10 @@ pub fn run() -> Result<(), ()> {
         .iter()
         .any(|a| a == "--tui-experiment")
     {
-        if !platform::arguments().iter().any(|a| a == "--conpty=system") {
+        if !platform::arguments()
+            .iter()
+            .any(|a| a == "--v7-conpty=system")
+        {
             native_input()?;
         }
         return experiment::run();

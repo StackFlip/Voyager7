@@ -78,7 +78,7 @@ fn load(args: &[String], defaults: bool) -> Result<Config, String> {
         if let Some(entry) = arg.strip_prefix("--")
             && let Some((key, _)) = entry.split_once('=')
             && (v7_core::config::GHOSTTY_KEYS.contains(&key)
-                || ["bidi", "bidi-base", "conpty"].contains(&key))
+                || v7_core::config::EXTENSION_KEYS.contains(&key))
             && key != "config-file"
         {
             config.entry(entry, "");
@@ -86,14 +86,14 @@ fn load(args: &[String], defaults: bool) -> Result<Config, String> {
     }
     config.includes(platform::read_file);
     let mut keys = Vec::from(v7_core::interaction::KEYS);
-    keys.extend(["bidi", "bidi-base", "conpty"]);
+    keys.extend_from_slice(v7_core::config::EXTENSION_KEYS);
     config.classify(&keys);
     let mut interaction = v7_core::interaction::Interaction::default();
     for (key, val) in config.entries.clone() {
         let valid = match key.as_str() {
-            "bidi" => ["", "implicit", "off"].contains(&val.as_str()),
-            "conpty" => ["", "auto", "bundled", "system"].contains(&val.as_str()),
-            "bidi-base" => ["", "auto", "ltr", "rtl"].contains(&val.as_str()),
+            "v7-bidi" => ["", "implicit", "off"].contains(&val.as_str()),
+            "v7-conpty" => ["", "auto", "bundled", "system"].contains(&val.as_str()),
+            "v7-bidi-base" => ["", "auto", "ltr", "rtl"].contains(&val.as_str()),
             k if v7_core::interaction::KEYS.contains(&k) => interaction.set(k, &val),
             _ => true,
         };
@@ -168,7 +168,7 @@ fn defaults_entries() -> Vec<(String, String)> {
     // Only settings Voyager7 implements are effective defaults (ADR 0010).
     let interaction = v7_core::interaction::Interaction::default();
     let text = format!(
-        "bidi=implicit\nbidi-base=auto\nconpty=auto\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\n",
+        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\n",
         interaction.clear_typing,
         interaction.clear_copy,
         interaction.reporting,
@@ -230,14 +230,14 @@ fn lookup<'a>(docs: &'a str, key: &str) -> Option<&'a str> {
 }
 fn extension(key: &str) -> Option<&'static str> {
     match key {
-        "conpty" => Some(
+        "v7-conpty" => Some(
             "Voyager7 ConPTY: auto (default) or bundled tries conpty.dll and OpenConsole.exe next to the executable on build 17763+; any startup failure falls back to system. system uses kernel32 only. Flags are zero.\n",
         ),
-        "bidi" => Some(
+        "v7-bidi" => Some(
             "Voyager7 bidirectional text: implicit (default) applies UAX #9; off preserves logical order.\n",
         ),
-        "bidi-base" => Some(
-            "Voyager7 paragraph base direction: auto (default), ltr or rtl. Used when bidi=implicit.\n",
+        "v7-bidi-base" => Some(
+            "Voyager7 paragraph base direction: auto (default), ltr or rtl. Used when v7-bidi=implicit.\n",
         ),
         _ => None,
     }

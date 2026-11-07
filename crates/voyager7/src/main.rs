@@ -133,7 +133,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
         }
         let value = args.next().ok_or(())?;
         match flag.as_str() {
-            "--bidi" | "--bidi-base" | "--config" | "--diag-file" | "--diag-vt"
+            "--v7-bidi" | "--v7-bidi-base" | "--config" | "--diag-file" | "--diag-vt"
             | "--diag-input" => {}
             "--replay" => input = Some(value),
             "--expect" => expected = Some(value),

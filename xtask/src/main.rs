@@ -285,7 +285,7 @@ fn tui_matrix(domain: &str) -> TaskResult {
         let result = run(vm_command(domain).args([
             "exec",
             &format!(
-                r"C:\v7\tui.exe --conpty-smoke --tui-stress --tui-experiment --extra-probes --conpty={provider}"
+                r"C:\v7\tui.exe --conpty-smoke --tui-stress --tui-experiment --extra-probes --v7-conpty={provider}"
             ),
             "--timeout",
             "180",

@@ -37,7 +37,7 @@ impl Settings {
         while let Some(arg) = args.next() {
             if let Some(entry) = arg.strip_prefix("--").filter(|a| a.contains('=')) {
                 config.entry(entry, "");
-            } else if arg == "--bidi" || arg == "--bidi-base" {
+            } else if arg == "--v7-bidi" || arg == "--v7-bidi-base" {
                 config.entry(
                     &format!("{}={}", arg.trim_start_matches('-'), args.next().ok_or(())?),
                     "",
@@ -47,7 +47,7 @@ impl Settings {
             }
         }
         config.includes(crate::platform::read_file);
-        let mut implemented = alloc::vec!["bidi", "bidi-base", "conpty"];
+        let mut implemented = alloc::vec::Vec::from(v7_core::config::EXTENSION_KEYS);
         implemented.extend_from_slice(v7_core::interaction::KEYS);
         config.classify(&implemented);
         if config
@@ -88,15 +88,15 @@ impl Settings {
             };
         }
         match (key, value) {
-            ("conpty", "auto" | "") => self.conpty = "auto",
-            ("conpty", "bundled") => self.conpty = "bundled",
-            ("conpty", "system") => self.conpty = "system",
-            ("bidi", "implicit" | "") => self.implicit = crate::render::IMPLICIT_BIDI,
-            ("bidi", "off") => self.implicit = false,
-            ("bidi-base", "auto" | "") => self.base = BaseSetting::Auto,
-            ("bidi-base", "ltr") => self.base = BaseSetting::Ltr,
-            ("bidi-base", "rtl") => self.base = BaseSetting::Rtl,
-            ("bidi" | "bidi-base" | "conpty", _) => return Err(()),
+            ("v7-conpty", "auto" | "") => self.conpty = "auto",
+            ("v7-conpty", "bundled") => self.conpty = "bundled",
+            ("v7-conpty", "system") => self.conpty = "system",
+            ("v7-bidi", "implicit" | "") => self.implicit = crate::render::IMPLICIT_BIDI,
+            ("v7-bidi", "off") => self.implicit = false,
+            ("v7-bidi-base", "auto" | "") => self.base = BaseSetting::Auto,
+            ("v7-bidi-base", "ltr") => self.base = BaseSetting::Ltr,
+            ("v7-bidi-base", "rtl") => self.base = BaseSetting::Rtl,
+            ("v7-bidi" | "v7-bidi-base" | "v7-conpty", _) => return Err(()),
             _ => {}
         }
         Ok(())

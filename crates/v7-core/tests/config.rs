@@ -2,15 +2,15 @@ use v7_core::config::Config;
 #[test]
 fn deferred_includes_optional_repeatable_reset_and_diagnostics() {
     let mut config = Config::default();
-    config.file("root/config", b"# comment\nbidi = off\nconfig-file = child\nconfig-file = ?absent\nbidi = implicit\nfont-family=A\nfont-family=B\nfont-family=\nunknown-x=y\n");
+    config.file("root/config", b"# comment\nv7-bidi = off\nconfig-file = child\nconfig-file = ?absent\nv7-bidi = implicit\nfont-family=A\nfont-family=B\nfont-family=\nunknown-x=y\n");
     config.includes(|path| match path {
-        "root/child" => Ok(b"bidi=off\nconfig-file=child\n".to_vec()),
+        "root/child" => Ok(b"v7-bidi=off\nconfig-file=child\n".to_vec()),
         _ => Err(2),
     });
-    config.classify(&["bidi"]);
+    config.classify(&["v7-bidi"]);
     assert_eq!(
         config.entries.last().unwrap(),
-        &("bidi".into(), "off".into())
+        &("v7-bidi".into(), "off".into())
     );
     assert_eq!(
         config
@@ -64,7 +64,39 @@ fn includes_expand_the_platform_home() {
     c.file("C:\\config", b"config-file=~/next\n");
     c.includes(|path| {
         assert_eq!(path, "C:\\Users\\sal/next");
-        Ok(b"bidi=off\n".to_vec())
+        Ok(b"v7-bidi=off\n".to_vec())
     });
     assert_eq!(c.entries.last().unwrap().1, "off");
+}
+
+#[test]
+fn implemented_inventory_reserves_voyager7_namespace() {
+    use v7_core::config::{EXTENSION_KEYS, GHOSTTY_KEYS};
+    for key in EXTENSION_KEYS.iter().chain(v7_core::interaction::KEYS) {
+        let ghostty = GHOSTTY_KEYS.binary_search(key).is_ok();
+        assert_eq!(key.starts_with("v7-"), !ghostty, "namespace: {key}");
+    }
+    for key in GHOSTTY_KEYS {
+        assert!(
+            !key.starts_with("v7-"),
+            "Ghostty namespace collision: {key}"
+        );
+    }
+}
+
+#[test]
+fn unprefixed_extensions_are_unknown_without_aliases() {
+    let mut config = Config::default();
+    for key in ["bidi", "bidi-base", "conpty"] {
+        config.entry(&format!("{key}=invalid"), "");
+    }
+    config.classify(v7_core::config::EXTENSION_KEYS);
+    assert_eq!(
+        config.diagnostics,
+        [
+            "bidi: unknown key",
+            "bidi-base: unknown key",
+            "conpty: unknown key",
+        ]
+    );
 }
