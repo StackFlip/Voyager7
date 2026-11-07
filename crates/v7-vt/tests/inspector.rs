@@ -36,3 +36,14 @@ fn inspector_queries_modes_cell_sources_and_graphemes() -> Result<(), v7_vt::Err
     assert!(terminal.inspector_cell(30, 0).is_err());
     Ok(())
 }
+
+#[test]
+fn screen_report_exposes_real_memory() -> Result<(), v7_vt::Error> {
+    let terminal = v7_vt::Terminal::new(80, 24)?;
+    let report = terminal.inspector_screen();
+    assert!(report.memory_available);
+    assert!(report.memory.primary[0] > 0);
+    assert!(report.memory.primary[1] >= report.memory.primary[2]);
+    assert!(report.memory.primary[2] > 0);
+    Ok(())
+}

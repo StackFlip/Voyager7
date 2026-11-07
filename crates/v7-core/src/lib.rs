@@ -452,3 +452,5 @@ pub mod font_config;
 pub mod inspector_events;
 pub mod inspector_view;
 pub mod settings_editor;
+
+pub mod tool_layout;

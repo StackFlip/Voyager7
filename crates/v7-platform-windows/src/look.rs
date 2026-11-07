@@ -376,3 +376,52 @@ pub(crate) fn ink(secondary: bool) -> COLORREF {
         COLOR_WINDOWTEXT
     })
 }
+
+/// Move a set of child windows atomically, avoiding intermediate layouts.
+pub(crate) fn positions(w: HWND, rects: &[(i32, [i32; 4])]) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GetDlgItem, MoveWindow,
+        SWP_NOACTIVATE, SWP_NOZORDER,
+    };
+    // SAFETY: Every child belongs to the caller's live window on this UI thread.
+    unsafe {
+        let mut batch = BeginDeferWindowPos(i32::try_from(rects.len()).unwrap_or(0));
+        for (id, [x, y, width, height]) in rects {
+            if batch.is_null() {
+                break;
+            }
+            batch = DeferWindowPos(
+                batch,
+                GetDlgItem(w, *id),
+                core::ptr::null_mut(),
+                *x,
+                *y,
+                (*width).max(1),
+                (*height).max(1),
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+        }
+        if batch.is_null() || EndDeferWindowPos(batch) == 0 {
+            for (id, [x, y, width, height]) in rects {
+                MoveWindow(
+                    GetDlgItem(w, *id),
+                    *x,
+                    *y,
+                    (*width).max(1),
+                    (*height).max(1),
+                    1,
+                );
+            }
+        }
+        // Expanded list boxes may preserve their old pixels after column widths
+        // change. Repaint their full client areas and exposed parent surfaces.
+        for (id, _) in rects {
+            windows_sys::Win32::Graphics::Gdi::InvalidateRect(
+                GetDlgItem(w, *id),
+                core::ptr::null(),
+                1,
+            );
+        }
+        windows_sys::Win32::Graphics::Gdi::InvalidateRect(w, core::ptr::null(), 1);
+    }
+}

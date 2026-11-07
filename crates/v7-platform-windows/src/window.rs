@@ -303,6 +303,37 @@ impl Window {
         crate::inspector_ui::controls(self.inspector)
     }
     #[must_use]
+    pub fn inspector_pointer(&self, geometry: v7_core::Geometry) -> alloc::string::String {
+        use windows_sys::Win32::{
+            Foundation::POINT,
+            Graphics::Gdi::ScreenToClient,
+            UI::{Input::KeyboardAndMouse::GetKeyState, WindowsAndMessaging::GetCursorPos},
+        };
+        let mut p = POINT::default();
+        // SAFETY: Queries current pointer coordinates and button state without mutation.
+        unsafe {
+            GetCursorPos(&raw mut p);
+            ScreenToClient(self.handle, &raw mut p);
+            let cell = geometry.hit_test(v7_core::PhysicalPoint {
+                x: v7_core::PhysicalPx(p.x),
+                y: v7_core::PhysicalPx(p.y),
+            });
+            let grid = cell.map_or_else(
+                || alloc::string::String::from("outside grid"),
+                |c| alloc::format!("row {}, column {}", c.row.0, c.column.0),
+            );
+            alloc::format!(
+                "{}, {} px; {}; left {}, right {}, middle {}",
+                p.x,
+                p.y,
+                grid,
+                GetKeyState(1) < 0,
+                GetKeyState(2) < 0,
+                GetKeyState(4) < 0
+            )
+        }
+    }
+    #[must_use]
     pub fn inspector_window_size(&self) -> (i32, i32) {
         let mut rect = windows_sys::Win32::Foundation::RECT::default();
         // SAFETY: Read-only query of this live window on its UI thread.

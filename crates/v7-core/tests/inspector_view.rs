@@ -20,7 +20,7 @@ fn sheet_lines_are_tagged_bounded_and_single_line() {
 fn human_names_replace_raw_numbers() {
     assert_eq!(mode_name(2004, true), Some("Bracketed paste"));
     assert_eq!(mode_name(4, false), Some("Insert mode"));
-    assert_eq!(mode_name(4, true), None);
+    assert_eq!(mode_name(4, true), Some("Slow scroll"));
     assert_eq!(mode_code(4, false), "4");
     assert_eq!(kitty_flags(0), "Off");
     assert_eq!(kitty_flags(5), "disambiguate, alternate keys (5)");

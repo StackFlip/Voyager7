@@ -28,6 +28,12 @@ impl Terminal {
             let _ = self.get(9, &mut scroll);
             report.viewport_offset = scroll[1];
             let _ = self.get(8, &mut report.kitty_flags);
+            let mut limit = 0_usize;
+            if self.get(34, &mut limit).is_ok() {
+                report.memory_limit = Some(limit);
+            }
+            report.memory.size = size_of::<MemoryUsage>();
+            report.memory_available = self.get(42, &mut report.memory).is_ok();
         }
         report
     }
@@ -133,6 +139,15 @@ fn source(color: &ffi::AlignedColor) -> ColorSource {
         _ => ColorSource::Default,
     }
 }
+/// Public terminal.h sized memory report; page internals are not exposed.
+#[repr(C)]
+#[derive(Debug, Default)]
+pub struct MemoryUsage {
+    pub size: usize,
+    pub compression_supported: bool,
+    pub primary: [u64; 6],
+    pub alternate: [u64; 6],
+}
 /// Screen state that is not part of the render snapshot.
 #[derive(Debug, Default)]
 pub struct ScreenReport {
@@ -141,6 +156,9 @@ pub struct ScreenReport {
     pub scrollback_rows: usize,
     pub viewport_offset: u64,
     pub kitty_flags: u8,
+    pub memory: MemoryUsage,
+    pub memory_available: bool,
+    pub memory_limit: Option<usize>,
 }
 /// Where a cell's style color comes from, before rendering resolves it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

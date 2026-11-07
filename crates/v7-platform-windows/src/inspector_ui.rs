@@ -24,12 +24,12 @@ use windows_sys::Win32::{
             LB_GETTOPINDEX, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMDATA, LB_SETITEMHEIGHT,
             LB_SETTOPINDEX, LBN_KILLFOCUS, LBN_SELCHANGE, LBN_SETFOCUS, LBS_HASSTRINGS,
             LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LBS_OWNERDRAWVARIABLE,
-            LoadCursorW, MF_BYCOMMAND, MF_CHECKED, MF_UNCHECKED, MINMAXINFO, MSG, MoveWindow,
-            PostMessageW, RegisterClassW, SW_HIDE, SW_SHOW, SendDlgItemMessageW, SendMessageW,
-            SetTimer, SetWindowLongPtrW, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND,
-            WM_CREATE, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND,
-            WM_GETMINMAXINFO, WM_KEYDOWN, WM_MEASUREITEM, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY,
-            WM_SETREDRAW, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_CONTROLPARENT,
+            LoadCursorW, MF_BYCOMMAND, MF_CHECKED, MF_UNCHECKED, MINMAXINFO, MSG, PostMessageW,
+            RegisterClassW, SW_HIDE, SW_SHOW, SendDlgItemMessageW, SendMessageW, SetTimer,
+            SetWindowLongPtrW, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_CREATE,
+            WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO,
+            WM_KEYDOWN, WM_MEASUREITEM, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_SETREDRAW,
+            WM_SIZE, WM_SYSCOMMAND, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_CONTROLPARENT,
             WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VSCROLL,
         },
     },
@@ -42,7 +42,7 @@ const HEADER: i32 = 104;
 const TITLE: i32 = 110;
 const SUMMARY: i32 = 111;
 /// Panel names and one-sentence descriptions, in navigation order.
-const PANELS: [(&str, &str); 5] = [
+const PANELS: [(&str, &str); 7] = [
     (
         "Screen",
         "Grid, cursor and terminal modes of the active screen. Updates at most 10 times a second.",
@@ -62,6 +62,14 @@ const PANELS: [(&str, &str); 5] = [
     (
         "Terminal I/O",
         "Output received from the application, decoded, newest last. Pause and Clear apply to Keyboard and Terminal I/O.",
+    ),
+    (
+        "Modes",
+        "All modes in the pinned libghostty-vt mode table, plus Voyager7 Win32 input.",
+    ),
+    (
+        "Surface Info",
+        "Physical dimensions, font and pointer position for this terminal surface.",
     ),
 ];
 /// Window data. Painting and color requests can arrive synchronously while the
@@ -205,6 +213,7 @@ fn layout(w: HWND, s: &State) {
     let right = (r.right - look.x(10)).max(left + 1);
     let top = look.y(7);
     let table = !s.columns.is_empty();
+    let capture = matches!(selected(w), 3 | 4);
     let button = (look.x(50), look.y(14));
     let check = Look::width(look.body, "Pause capture") + look.x(16);
     let summary_top = top + look.title_height + look.y(2);
@@ -236,16 +245,22 @@ fn layout(w: HWND, s: &State) {
             r.bottom - grid_top - header - look.y(7),
         ),
     ];
-    for (id, x, y, cx, cy) in place {
-        // SAFETY: Children are live on this thread.
-        unsafe {
-            MoveWindow(GetDlgItem(w, id), x, y, cx.max(1), cy.max(1), 1);
-        }
-    }
+    let positions: Vec<_> = place
+        .into_iter()
+        .map(|(id, x, y, cx, cy)| (id, [x, y, cx, cy]))
+        .collect();
+    look::positions(w, &positions);
     for id in [PAUSE, CLEAR, HEADER] {
         // SAFETY: Children are live on this thread.
         unsafe {
-            ShowWindow(GetDlgItem(w, id), if table { SW_SHOW } else { SW_HIDE });
+            ShowWindow(
+                GetDlgItem(w, id),
+                if (id == HEADER && table) || (id != HEADER && capture) {
+                    SW_SHOW
+                } else {
+                    SW_HIDE
+                },
+            );
         }
     }
     crate::grid::fit(w, HEADER, right - left);
@@ -290,7 +305,11 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
             return DefWindowProcW(w, msg, wp, lp);
         };
-        handle(w, &mut s, msg, wp, lp).unwrap_or_else(|| DefWindowProcW(w, msg, wp, lp))
+        let result = handle(w, &mut s, msg, wp, lp);
+        // Default WM_WINDOWPOSCHANGED processing sends WM_SIZE synchronously.
+        // Release the borrow so that nested layout can access the model.
+        drop(s);
+        result.unwrap_or_else(|| DefWindowProcW(w, msg, wp, lp))
     }
 }
 fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
@@ -302,6 +321,25 @@ fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             Some(0)
         }
         WM_SIZE => {
+            layout(w, s);
+            Some(0)
+        }
+        0x02e0 => {
+            // WM_DPICHANGED: honor the system's suggested window rectangle.
+            // SAFETY: This message carries a valid suggested RECT for this call.
+            let r = unsafe { &*(lp as *const RECT) };
+            // SAFETY: Position the live window; WM_SIZE follows after this callback.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                    w,
+                    ptr::null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    0x0014,
+                );
+            }
             layout(w, s);
             Some(0)
         }

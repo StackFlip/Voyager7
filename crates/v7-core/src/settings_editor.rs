@@ -13,6 +13,54 @@ pub struct Row {
     pub documentation: String,
     pub staged: Option<Option<String>>,
 }
+impl Row {
+    /// Stage a value only when its normalized meaning differs from the snapshot.
+    pub fn stage(&mut self, value: String) {
+        self.staged = if normalized(&self.key, &value) == normalized(&self.key, &self.value) {
+            None
+        } else {
+            Some(Some(value))
+        };
+    }
+}
+fn normalized(key: &str, value: &str) -> String {
+    if repeatable(key) {
+        return value
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                if key == "palette" {
+                    s.split_once('=').map_or_else(
+                        || String::from(s),
+                        |(n, c)| format!("{}={}", n.trim(), normalized("background", c)),
+                    )
+                } else {
+                    String::from(s)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    let value = if key == "selection-word-chars" {
+        value
+    } else {
+        value.trim()
+    };
+    if crate::colors::KEYS.contains(&key)
+        && let Some(rgb) = crate::colors::rgb(value)
+    {
+        return format!("{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+    }
+    if choices(key) == ["true", "false"] {
+        return String::from(match value {
+            "1" | "t" | "T" => "true",
+            "0" | "f" | "F" => "false",
+            _ => value,
+        });
+    }
+    String::from(value)
+}
 #[derive(Debug)]
 pub struct Editor {
     pub rows: Vec<Row>,
@@ -324,5 +372,39 @@ fn edit_row(text: &str, key: &str, value: Option<&str>) -> Option<String> {
         )
     } else {
         crate::config_edit::edit(text, key, value.map(serialized).as_deref())
+    }
+}
+
+#[cfg(test)]
+mod normalization_tests {
+    use super::*;
+    #[test]
+    fn reverted_values_are_clean() {
+        for (key, before, after) in [
+            ("background", "#aabbcc", "AABBCC"),
+            ("mouse-reporting", "true", "T"),
+            (
+                "font-family",
+                "Consolas\nCourier New",
+                " Consolas\r\nCourier New\n",
+            ),
+            ("palette", "1=#abcdef", "1 = ABCDEF"),
+        ] {
+            let mut row = Row {
+                key: key.into(),
+                value: before.into(),
+                source: String::new(),
+                documentation: String::new(),
+                staged: None,
+            };
+            row.stage("changed".into());
+            assert!(row.staged.is_some());
+            row.stage(after.into());
+            assert!(row.staged.is_none(), "{key}");
+        }
+        assert_ne!(
+            normalized("font-family", "A\nB"),
+            normalized("font-family", "B\nA")
+        );
     }
 }

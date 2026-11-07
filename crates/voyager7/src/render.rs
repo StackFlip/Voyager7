@@ -329,6 +329,13 @@ impl Presentation {
             1 => crate::inspector::Inspector::backend(input.backend.as_ref()),
             2 => self.inspector_cell(terminal, inspector),
             3 => inspector.keyboard(),
+            5 => crate::inspector::Inspector::modes(terminal),
+            6 => crate::inspector::Inspector::surface(
+                self.geometry,
+                window,
+                self.settings.font.size,
+                inspector,
+            ),
             _ => inspector.transport(),
         };
         if inspector.last != text {
@@ -618,6 +625,7 @@ impl Presentation {
                 if event.wheel == 0 {
                     if event.action == 0 {
                         inspector.picked = cell;
+                        inspector.last_click = Some(point);
                     }
                 } else {
                     scrolled |= mouse.event(event, cell, window, &self.screen, terminal, input)?;

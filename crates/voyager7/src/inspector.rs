@@ -8,6 +8,7 @@ pub struct Inspector {
     pub keys: History,
     pub raw: v7_core::inspector::Capture,
     pub picked: Option<v7_core::Cell>,
+    pub last_click: Option<v7_core::PhysicalPoint>,
     pub matched: String,
     pub last: String,
     pub clear: isize,
@@ -144,6 +145,7 @@ impl Inspector {
         sheet.field("Title", &report.title);
         sheet.code("Working directory", &report.directory);
         sheet.field("Kitty keyboard", &view::kitty_flags(report.kitty_flags));
+        screen_details(&mut sheet, &report);
         for (group, title) in [
             (Group::Input, "Input modes"),
             (Group::Mouse, "Mouse modes"),
@@ -154,6 +156,77 @@ impl Inspector {
                 let on = terminal.inspector_mode(*code, *private);
                 sheet.flag(name, &view::mode_code(*code, *private), on);
             }
+        }
+        sheet.into_string()
+    }
+    pub fn modes(terminal: &v7_vt::Terminal) -> String {
+        let mut sheet = Sheet::default();
+        sheet.heading("Terminal modes");
+        for (code, private, _, name) in view::MODES {
+            sheet.flag(
+                name,
+                &view::mode_code(*code, *private),
+                terminal.inspector_mode(*code, *private),
+            );
+        }
+        sheet.into_string()
+    }
+    pub fn surface(
+        geometry: v7_core::Geometry,
+        window: &crate::platform::Window,
+        font_points: f32,
+        inspector: &Self,
+    ) -> String {
+        let mut sheet = Sheet::default();
+        sheet.heading("Dimensions");
+        let rect = geometry.grid_rect();
+        let client = window.client_size().unwrap_or((0, 0));
+        sheet.field("Screen size", &format!("{} × {} px", client.0, client.1));
+        sheet.field(
+            "Cell size",
+            &format!(
+                "{} × {} px",
+                geometry.cell_width_px().0,
+                geometry.cell_height_px().0
+            ),
+        );
+        sheet.field(
+            "Grid size",
+            &format!(
+                "{} × {}",
+                rect.width().0 / geometry.cell_width_px().0,
+                rect.height().0 / geometry.cell_height_px().0
+            ),
+        );
+        sheet.field(
+            "Padding T/B/L/R",
+            &format!(
+                "{} / {} / {} / {} px",
+                rect.top.0,
+                i64::from(client.1) - i64::from(rect.bottom.0),
+                rect.left.0,
+                i64::from(client.0) - i64::from(rect.right.0)
+            ),
+        );
+        sheet.heading("Font");
+        sheet.field(
+            "Size",
+            &format!("{font_points} pt / {} px", font_points * 4.0 / 3.0),
+        );
+        sheet.heading("Mouse");
+        sheet.field("Hover / click state", &window.inspector_pointer(geometry));
+        if let Some(p) = inspector.last_click {
+            sheet.field("Last click point", &format!("{}, {} px", p.x.0, p.y.0));
+        } else {
+            sheet.field("Last click point", "None");
+        }
+        if let Some(c) = inspector.picked {
+            sheet.field(
+                "Last click grid",
+                &format!("Row {}, column {}", c.row.0, c.column.0),
+            );
+        } else {
+            sheet.field("Last click grid", "None");
         }
         sheet.into_string()
     }
@@ -229,4 +302,64 @@ pub fn no_cell(message: &str) -> String {
     sheet.heading("Cell");
     sheet.note(message);
     sheet.into_string()
+}
+
+fn screen_details(sheet: &mut Sheet, report: &v7_vt::ScreenReport) {
+    sheet.heading("Keyboard");
+    sheet.field(
+        "Protocol",
+        if report.kitty_flags == 0 {
+            "Legacy"
+        } else {
+            "Kitty"
+        },
+    );
+    sheet.field(
+        "xterm modifyOtherKeys",
+        "Not available (no public C API getter)",
+    );
+    sheet.heading("Kitty Graphics");
+    sheet.note("Not supported by Voyager7 yet (libghostty-vt built without Kitty graphics).");
+    sheet.heading("Internal Terminal State");
+    if report.memory_available {
+        sheet.field(
+            "Memory usage",
+            &format!(
+                "{} bytes resident, {} bytes virtual",
+                report.memory.primary[2] + report.memory.alternate[2],
+                report.memory.primary[1] + report.memory.alternate[1]
+            ),
+        );
+        sheet.field(
+            "Pages",
+            &format!("{}", report.memory.primary[0] + report.memory.alternate[0]),
+        );
+    } else {
+        sheet.field("Memory usage", "Not available");
+    }
+    sheet.field(
+        "Scrollback memory limit",
+        &report.memory_limit.map_or_else(
+            || String::from("Unlimited"),
+            |limit| format!("{limit} bytes"),
+        ),
+    );
+    sheet.heading("Active Page");
+    for name in [
+        "Memory size",
+        "VM pages",
+        "Unique styles",
+        "Grapheme entries",
+        "Capacity columns",
+        "Capacity rows",
+        "Capacity unique styles",
+        "Capacity grapheme bytes",
+        "Size columns",
+        "Size rows",
+    ] {
+        sheet.field(
+            name,
+            "Not available (page internals are not exposed by the C API)",
+        );
+    }
 }

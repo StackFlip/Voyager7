@@ -110,26 +110,50 @@ pub enum Group {
 }
 /// Mode number, DEC private (`?`) or ANSI, group and a human name.
 pub const MODES: &[(u16, bool, Group, &str)] = &[
+    (2, false, Group::Input, "Disable keyboard"),
+    (4, false, Group::Display, "Insert mode"),
+    (12, false, Group::Input, "Send receive mode"),
+    (20, false, Group::Input, "Linefeed"),
     (1, true, Group::Input, "Application cursor keys"),
-    (66, true, Group::Input, "Application keypad"),
-    (2004, true, Group::Input, "Bracketed paste"),
-    (1004, true, Group::Input, "Focus reporting"),
-    (9001, true, Group::Input, "Win32 input"),
+    (3, true, Group::Display, "132 column"),
+    (4, true, Group::Display, "Slow scroll"),
+    (5, true, Group::Display, "Reverse video"),
+    (6, true, Group::Display, "Origin mode"),
+    (7, true, Group::Display, "Autowrap"),
+    (8, true, Group::Display, "Autorepeat"),
     (9, true, Group::Mouse, "X10 mouse"),
+    (12, true, Group::Display, "Cursor blinking"),
+    (25, true, Group::Display, "Cursor visible"),
+    (40, true, Group::Display, "Enable mode 3"),
+    (45, true, Group::Display, "Reverse wrap"),
+    (47, true, Group::Display, "Alternate screen (legacy)"),
+    (66, true, Group::Input, "Application keypad"),
+    (67, true, Group::Input, "Backarrow key mode"),
+    (69, true, Group::Display, "Enable left and right margin"),
     (1000, true, Group::Mouse, "Mouse button reporting"),
     (1002, true, Group::Mouse, "Mouse drag reporting"),
     (1003, true, Group::Mouse, "Mouse motion reporting"),
+    (1004, true, Group::Input, "Focus reporting"),
     (1005, true, Group::Mouse, "UTF-8 mouse format"),
     (1006, true, Group::Mouse, "SGR mouse format"),
+    (1007, true, Group::Mouse, "Mouse alternate scroll"),
     (1015, true, Group::Mouse, "URXVT mouse format"),
     (1016, true, Group::Mouse, "SGR pixel mouse format"),
-    (7, true, Group::Display, "Autowrap"),
-    (6, true, Group::Display, "Origin mode"),
-    (4, false, Group::Display, "Insert mode"),
-    (5, true, Group::Display, "Reverse video"),
-    (2026, true, Group::Display, "Synchronized output"),
+    (1035, true, Group::Input, "Ignore keypad with numlock"),
+    (1036, true, Group::Input, "Alt esc prefix"),
+    (1039, true, Group::Input, "Alt sends escape"),
+    (1045, true, Group::Display, "Reverse wrap extended"),
+    (1047, true, Group::Display, "Alt screen"),
+    (1048, true, Group::Display, "Save cursor"),
     (1049, true, Group::Display, "Alternate screen (save cursor)"),
-    (47, true, Group::Display, "Alternate screen (legacy)"),
+    (2004, true, Group::Input, "Bracketed paste"),
+    (2026, true, Group::Display, "Synchronized output"),
+    (2027, true, Group::Display, "Grapheme cluster"),
+    (2031, true, Group::Display, "Report color scheme"),
+    (2033, true, Group::Display, "Report visibility"),
+    (2048, true, Group::Display, "In band size reports"),
+    (5522, true, Group::Input, "Kitty paste events"),
+    (9001, true, Group::Input, "Win32 input"),
 ];
 #[must_use]
 pub fn mode_name(code: u16, private: bool) -> Option<&'static str> {
@@ -202,4 +226,35 @@ pub fn yes_no(on: bool) -> &'static str {
 #[must_use]
 pub fn seconds(millis: u64) -> String {
     format!("{}.{:03}", millis / 1000, millis % 1000)
+}
+
+#[cfg(test)]
+mod mode_inventory_tests {
+    #[test]
+    fn covers_pinned_upstream_mode_table() {
+        let source = include_str!("../../../vendor/ghostty/src/terminal/modes.zig");
+        let table = source
+            .split("const entries: []const ModeEntry = &.{")
+            .nth(1)
+            .unwrap()
+            .split("\n};")
+            .next()
+            .unwrap();
+        let mut count = 0;
+        for line in table.lines().filter(|l| l.contains(".name =")) {
+            let value: u16 = line
+                .split(".value = ")
+                .nth(1)
+                .unwrap()
+                .split([',', ' '])
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let private = !line.contains(".ansi = true");
+            assert!(super::MODES.iter().any(|m| m.0 == value && m.1 == private));
+            count += 1;
+        }
+        assert_eq!(super::MODES.len(), count + 1); // Voyager7's 9001 observer.
+    }
 }

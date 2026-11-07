@@ -25,7 +25,7 @@ use windows_sys::Win32::{
             LB_GETCURSEL, LB_GETTOPINDEX, LB_RESETCONTENT, LB_SETITEMDATA, LB_SETITEMHEIGHT,
             LB_SETTOPINDEX, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
             LBS_OWNERDRAWFIXED, LoadCursorW, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MSG,
-            MessageBoxW, MoveWindow, PostMessageW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
+            MessageBoxW, PostMessageW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
             SendDlgItemMessageW, SendMessageW, SetDlgItemTextW, SetForegroundWindow,
             SetWindowLongPtrW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX,
             WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MEASUREITEM,
@@ -263,7 +263,11 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
             return DefWindowProcW(w, msg, wp, lp);
         };
-        handle(w, &mut s, msg, wp, lp).unwrap_or_else(|| DefWindowProcW(w, msg, wp, lp))
+        let result = handle(w, &mut s, msg, wp, lp);
+        // Default WM_WINDOWPOSCHANGED processing sends WM_SIZE synchronously.
+        // Release the borrow so that nested layout can access the model.
+        drop(s);
+        result.unwrap_or_else(|| DefWindowProcW(w, msg, wp, lp))
     }
 }
 fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
@@ -279,11 +283,30 @@ fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             layout(w, s);
             Some(0)
         }
+        0x02e0 => {
+            // WM_DPICHANGED: honor the system's suggested window rectangle.
+            // SAFETY: This message carries a valid suggested RECT for this call.
+            let r = unsafe { &*(lp as *const RECT) };
+            // SAFETY: Position the live window; WM_SIZE follows after this callback.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                    w,
+                    ptr::null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    0x0014,
+                );
+            }
+            layout(w, s);
+            Some(0)
+        }
         WM_GETMINMAXINFO => {
             // SAFETY: The message supplies a live, writable MINMAXINFO.
             let info = unsafe { &mut *(lp as *mut MINMAXINFO) };
-            info.ptMinTrackSize.x = s.look.x(390);
-            info.ptMinTrackSize.y = s.look.y(250);
+            info.ptMinTrackSize.x = s.look.x(470);
+            info.ptMinTrackSize.y = s.look.y(300);
             Some(0)
         }
         WM_MEASUREITEM => {
@@ -401,84 +424,84 @@ fn buttons(w: HWND, look: &Look) {
     }
 }
 /// Rectangles in client pixels: `[left, top, width, height]`.
-struct Panes {
-    list: [i32; 4],
-    detail: [i32; 4],
-    footer: i32,
-}
+use v7_core::tool_layout::Panes;
 fn panes(w: HWND, look: &Look) -> Panes {
     let mut client = RECT::default();
     // SAFETY: Query of the live window into a writable local.
     unsafe {
         GetClientRect(w, &raw mut client);
     }
-    let margin = (look.x(MARGIN), look.y(MARGIN));
-    let footer = client.bottom - look.y(FOOTER);
-    let content = client.right - 2 * margin.0;
-    let detail_width = (content * 42 / 100).max(look.x(170));
-    let gap = look.x(14);
-    let list_width = (content - detail_width - gap).max(look.x(120));
-    let height = footer - 2 * margin.1;
-    Panes {
-        list: [margin.0, margin.1, list_width, height],
-        detail: [margin.0 + list_width + gap, margin.1, detail_width, height],
-        footer,
-    }
+    v7_core::tool_layout::settings(
+        client.right,
+        client.bottom,
+        (look.x(MARGIN), look.y(MARGIN)),
+        look.x(14),
+        look.y(FOOTER),
+        look.x(170),
+    )
 }
-fn place(w: HWND, id: i32, [x, y, cx, cy]: [i32; 4]) {
-    // SAFETY: The child belongs to the live parent on this thread.
-    unsafe {
-        MoveWindow(child(w, id), x, y, cx.max(1), cy.max(1), 1);
-    }
+fn place(rects: &mut Vec<(i32, [i32; 4])>, id: i32, rect: [i32; 4]) {
+    rects.push((id, rect));
 }
 fn layout(w: HWND, s: &State) {
     let look = &s.look;
+    let mut positions = Vec::new();
     let p = panes(w, look);
     let [left, top, width, height] = p.list;
     let field = look.y(FIELD);
     let label = Look::width(look.body, "Filter:") + look.x(4);
     place(
-        w,
+        &mut positions,
         FILTER_LABEL,
         [left, top + (field - look.unit.1) / 2, label, look.unit.1],
     );
-    place(w, FILTER, [left + label, top, width - label, field]);
+    place(
+        &mut positions,
+        FILTER,
+        [left + label, top, width - label, field],
+    );
     let header_top = top + field + look.y(6);
     let header = look.unit.1 + look.y(6);
     let legend = look.unit.1;
     let list_top = header_top + header;
     let list_height = height - (list_top - top) - legend - look.y(4);
-    place(w, HEADER, [left, header_top, width, header]);
-    place(w, LIST, [left, list_top, width, list_height]);
+    place(&mut positions, HEADER, [left, header_top, width, header]);
+    place(&mut positions, LIST, [left, list_top, width, list_height]);
     place(
-        w,
+        &mut positions,
         LEGEND,
         [left, list_top + list_height + look.y(4), width, legend],
     );
-    let value = width - s.key_width - look.x(70);
-    crate::grid::widths(w, HEADER, &[s.key_width, value.max(look.x(40)), look.x(70)]);
-    detail_layout(w, s, &p);
-    footer_layout(w, look, &p);
+    let key = s.key_width.min(width * 50 / 100);
+    let source = (width / 5).max(look.x(50));
+    let value = width - key - source;
+    crate::grid::widths(w, HEADER, &[key, value.max(1), source]);
+    detail_layout(w, s, &p, &mut positions);
+    footer_layout(look, &p, &mut positions);
+    look::positions(w, &positions);
 }
-fn detail_layout(w: HWND, s: &State, p: &Panes) {
+fn detail_layout(w: HWND, s: &State, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>) {
     let look = &s.look;
     let [left, top, width, height] = p.detail;
     let bottom = top + height;
     let mut y = top;
-    place(w, NAME, [left, y, width, look.title_height]);
+    place(positions, NAME, [left, y, width, look.title_height]);
     y += look.title_height + look.y(2);
-    place(w, SOURCE, [left, y, width, look.unit.1]);
+    place(positions, SOURCE, [left, y, width, look.unit.1]);
     y += look.unit.1 + look.y(6);
     let row = s.selected.and_then(|i| s.model.rows.get(i));
     let list = row.is_some_and(|r| repeatable(&r.key));
-    let cap = look.unit.1 * if list { 5 } else { 10 };
+    let reserved = look.y(14) * if list { 3 } else { 2 } + 5 * look.unit.1 + look.y(24);
+    let cap = (bottom - y - reserved)
+        .max(look.unit.1)
+        .min(look.unit.1 * if list { 5 } else { 10 });
     let content = crate::grid::wrapped_height(look, &read(w, DOC), width - look.x(4));
     let scroll = content > cap;
     doc_scroll(w, scroll);
     let doc = content.max(look.unit.1).min(cap) + look.y(2);
-    place(w, DOC, [left, y, width, doc]);
+    place(positions, DOC, [left, y, width, doc]);
     y += doc + look.y(8);
-    place(w, VALUE_LABEL, [left, y, width, look.unit.1]);
+    place(positions, VALUE_LABEL, [left, y, width, look.unit.1]);
     y += look.unit.1 + look.y(3);
     let field = look.y(FIELD);
     let note = 3 * look.unit.1;
@@ -493,16 +516,20 @@ fn detail_layout(w: HWND, s: &State, p: &Panes) {
     } else {
         0
     };
-    place(w, VALUE, [left, y, width - swatch, field]);
-    place(w, SWATCH, [left + width - field, y, field, field]);
-    place(w, ENTRIES, [left, y, width, editor]);
-    place(w, CHOICE, [left, y, width, field + look.unit.1 * 10]);
+    place(positions, VALUE, [left, y, width - swatch, field]);
+    place(positions, SWATCH, [left + width - field, y, field, field]);
+    place(positions, ENTRIES, [left, y, width, editor]);
+    place(
+        positions,
+        CHOICE,
+        [left, y, width, field + look.unit.1 * 10],
+    );
     y += editor + look.y(4);
-    place(w, HINT, [left, y, width, note]);
-    place(w, STATUS, [left, y, width, note]);
+    place(positions, HINT, [left, y, width, note]);
+    place(positions, STATUS, [left, y, width, note]);
     y += note + look.y(4);
     let reset = Look::width(look.body, "Reset to default") + look.x(16);
-    place(w, RESET, [left, y, reset.max(look.x(50)), field]);
+    place(positions, RESET, [left, y, reset.max(look.x(50)), field]);
 }
 /// Show the documentation scroll bar only when the text does not fit.
 fn doc_scroll(w: HWND, on: bool) {
@@ -540,7 +567,7 @@ fn reflow(documentation: &str) -> String {
     }
     text
 }
-fn footer_layout(w: HWND, look: &Look, p: &Panes) {
+fn footer_layout(look: &Look, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>) {
     let field = look.y(FIELD);
     let y = p.footer + (look.y(FOOTER) - field) / 2;
     let button = |label: &str| (Look::width(look.body, label) + look.x(16)).max(look.x(50));
@@ -549,13 +576,13 @@ fn footer_layout(w: HWND, look: &Look, p: &Panes) {
         (RELOAD, "Reload configuration"),
         (OPEN, "Open configuration file"),
     ] {
-        place(w, id, [x, y, button(label), field]);
+        place(positions, id, [x, y, button(label), field]);
         x += button(label) + look.x(4);
     }
     let mut right = p.detail[0] + p.detail[2];
     for (id, label) in [(CLOSE, "Close"), (APPLY, "Apply")] {
         right -= button(label);
-        place(w, id, [right, y, button(label), field]);
+        place(positions, id, [right, y, button(label), field]);
         right -= look.x(4);
     }
 }
@@ -844,11 +871,7 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
 fn stage(w: HWND, s: &mut State, id: i32) {
     if let Some(row) = s.selected.and_then(|i| s.model.rows.get_mut(i)) {
         let value = read(w, id).replace("\r\n", "\n");
-        row.staged = if value == row.value {
-            None
-        } else {
-            Some(Some(value))
-        };
+        row.stage(value);
         text(w, SOURCE, &source_line(row, &s.path));
     }
     if !s.status.0.is_empty() {
