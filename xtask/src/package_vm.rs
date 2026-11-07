@@ -45,7 +45,7 @@ fn run_package(shells: bool) -> TaskResult {
         "build/vm-package/probe.ps1",
         include_str!("package_probe.ps1"),
     )?;
-    let xml = r#"<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Triggers/><Principals><Principal id="Author"><UserId>Sal</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT5M</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File C:\v7\package\probe.ps1</Arguments></Exec></Actions></Task>"#;
+    let xml = r#"<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Triggers/><Principals><Principal id="Author"><UserId>Sal</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT8M</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File C:\v7\package\probe.ps1</Arguments></Exec></Actions></Task>"#;
     let xml: Vec<u8> = core::iter::once(0xfeff)
         .chain(xml.encode_utf16())
         .flat_map(u16::to_le_bytes)
@@ -53,7 +53,7 @@ fn run_package(shells: bool) -> TaskResult {
     fs::write("build/vm-package/task.xml", xml)?;
     fs::write(
         "build/vm-package/wait.cmd",
-        "@echo off\r\nfor /l %%i in (1,1,180) do (\r\nif exist C:\\v7\\package\\done exit /b 0\r\nping -n 2 127.0.0.1 >nul\r\n)\r\nexit /b 1\r\n",
+        "@echo off\r\nfor /l %%i in (1,1,360) do (\r\nif exist C:\\v7\\package\\done exit /b 0\r\nping -n 2 127.0.0.1 >nul\r\n)\r\nexit /b 1\r\n",
     )?;
     for domain in if shells {
         &["win10"][..]
@@ -82,7 +82,7 @@ fn guest(domain: &str, shells: bool) -> TaskResult {
     run(vm_command(domain).args(["exec", r"del C:\v7\package\done 2>nul & schtasks /create /tn Voyager7Package /xml C:\v7\package\task.xml /it /f"]))?;
     run(vm_command(domain).args(["exec", r"schtasks /run /tn Voyager7Package"]))?;
     let result =
-        run(vm_command(domain).args(["exec", r"C:\v7\package\wait.cmd", "--timeout", "200"]));
+        run(vm_command(domain).args(["exec", r"C:\v7\package\wait.cmd", "--timeout", "380"]));
     run(vm_command(domain).args(["exec", r"schtasks /delete /tn Voyager7Package /f"]))?;
     result?;
     run(vm_command(domain).args([

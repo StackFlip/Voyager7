@@ -3,11 +3,17 @@ $base = 'C:\v7\package'
 function Run($file, $arguments) {
  $info = New-Object Diagnostics.ProcessStartInfo
  $info.FileName = $file; $info.Arguments = $arguments; $info.UseShellExecute = $false; $info.RedirectStandardError = $true; $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+ $unpack = $file.EndsWith('git.7z.exe')
+ $info.RedirectStandardOutput = $unpack
  $p = [Diagnostics.Process]::Start($info)
  $errors = $p.StandardError.ReadToEndAsync()
- if (!$p.WaitForExit(60000)) { $p.Kill(); $p.WaitForExit(); throw "FAIL shell timeout: $file" }
- $text = $errors.Result
- if ($text) { Log $text }
+ if ($unpack) { $output = $p.StandardOutput.ReadToEndAsync() }
+ $limit = 60000; if ($unpack) { $limit = 180000 }
+ $timedOut = !$p.WaitForExit($limit)
+ if ($timedOut) { $p.Kill(); $p.WaitForExit() }
+ if ($errors.Wait(2000)) { $text = $errors.Result; if ($text) { Log $text } }
+ if ($unpack -and $output.Wait(2000)) { Set-Content -Encoding UTF8 "$base\unpack.log" $output.Result }
+ if ($timedOut) { throw "FAIL shell timeout: $file" }
  if ($p.ExitCode -ne 0) { throw "FAIL shell status $($p.ExitCode): $file; $text" }
 }
 $env:NO_COLOR = '1'
