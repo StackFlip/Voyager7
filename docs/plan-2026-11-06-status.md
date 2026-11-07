@@ -269,3 +269,47 @@ clipboard transactions are an allocation-policy exception documented in ADR
 0009. Large pastes still use the existing synchronous ConPTY write path. The
 native ConPTY fixture still does not deliver mouse reports as console records;
 encoded mouse bytes are verified at the pipe boundary, as before.
+
+## Resize, scrolling and TUI investigation (2026-11-07, incomplete)
+
+`95843bc` fixes double/triple-click drag granularity. The regression reproduces
+exactly `Corpo` instead of `Corporation.` under the old motion behavior. Word
+extension in both directions, reversal and soft-wrap line extension pass host
+checks; shared word-selection gestures pass on both Windows guests.
+
+`228f32c` disables Ghostty's history pull when starting ConPTY. A growth
+regression proves the old default reveals an extra history row and shifts the
+active origin away from a Backend that cannot retrieve history. This is a
+partial correction, not closure of the owner's scrolling/resize bug.
+
+`cargo xtask vm-tui` adds shared deterministic replay and selection invariants,
+ConPTY flag probes, controlled protocol capture, PSReadLine `ls`/Ctrl+L twice
+with and without resizes, cmd `cls`, and a strict live numbered-output storm.
+The replay changes widths and heights, scrolls during output, checks every one
+of 240 numbered rows exactly once in order, and resizes an alternate-screen
+replay. Win7 passes the shared replay/selection checks and skips ConPTY. Win10
+passes those checks but **fails the live output invariant**: separate runs kept
+206/240 and 213/240 rows. All 240 numbers exist in the second raw pipe trace;
+27 are missing from the final VT grid. No renderer runs in that probe. The
+remaining loss is at the resize/repaint/VT-state integration boundary.
+
+The controlled PowerShell reproduction did not produce the owner's negative
+cursor exception; it reports settled size 80x24 and no exception. Bug 2 remains
+unresolved. Native alternate-screen TUI resize and automated GPU/grid equality
+also remain unproved. Opt-in desktop diagnostics now save `.vt.txt`,
+`.screen.txt` and `.bmp` together to permit direct comparison on a failing run.
+The ordinary `--conpty-smoke` remains independent; the strict checks require
+`--conpty-smoke --tui-stress` and are invoked by `vm-tui`.
+
+Inbox Win10 accepts flags 0, 2, 4 and 6 but their controlled resize traces were
+byte-identical (331 bytes each), including repaint, with no mode 9001 request.
+No undocumented flag is enabled in production. See
+[tui-parity-2026-11-07.md](tui-parity-2026-11-07.md) for the feature ledger,
+protocol capture and limitations. Actual Claude/Codex version-specific use is
+not certified; neither tool nor Node was found on the guest-agent PATH.
+
+Workspace lint and tests passed before each investigation commit, with approved
+goldens untouched. The combined executable measured 3,580,928 bytes, below
+5,000,000; Win7 import checking passed. VM artifacts are in `build/tui-*.txt`
+and logs in `build/tui-*-vm.log`. The strict Win10 gate is intentionally red;
+this task is not complete.

@@ -1,7 +1,16 @@
+#[path = "replay_stress.rs"]
+mod replay_stress;
+#[path = "conpty_resilience.rs"]
+mod resilience;
+#[path = "selection_stress.rs"]
+mod selection_stress;
 use crate::{backend, platform};
 use v7_backend_conpty::ConPty;
 use v7_core::input::{Action, Modifiers, Text, WindowsKey};
 pub fn run() -> Result<(), ()> {
+    if platform::arguments().iter().any(|a| a == "--tui-stress") {
+        return stress();
+    }
     if !ConPty::available() {
         platform::debug("ConPTY unavailable\n");
         return Ok(());
@@ -44,6 +53,7 @@ pub fn run() -> Result<(), ()> {
     platform::debug("ConPTY smoke: output, exit=3, encoded input passed\n");
     drop(child);
     burst()?;
+
     if ConPty::start("voyager7-missing-shell.exe", 80, 24, core::ptr::null_mut()).is_ok() {
         return Err(());
     }
@@ -103,5 +113,15 @@ fn burst() -> Result<(), ()> {
     platform::debug(&alloc::format!(
         "ConPTY burst: active-ticks={ticks} allocations={allocations} cap=32768 bytes/tick (Backend + VT, no Renderer)\n"
     ));
+    Ok(())
+}
+
+fn stress() -> Result<(), ()> {
+    replay_stress::run()?;
+    selection_stress::run()?;
+    platform::debug("TUI replay and selection invariants passed\n");
+    if ConPty::available() {
+        resilience::run()?;
+    }
     Ok(())
 }

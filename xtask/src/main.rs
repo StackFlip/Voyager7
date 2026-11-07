@@ -57,6 +57,7 @@ fn dispatch() -> TaskResult {
         Some("sidecar") => sidecar::sidecar(),
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),
+        Some("vm-tui") => vm_tui(),
         Some("vm-desktop") => desktop::vm_desktop(),
         Some("vm-memory") => desktop::vm_memory(),
         Some("shaders") => shaders(),
@@ -212,6 +213,40 @@ fn shaders() -> TaskResult {
             &format!("crates/v7-gpu-d3d11/shaders/{stage}.dxbc"),
             "crates/v7-gpu-d3d11/shaders/quad.hlsl",
         ]))?;
+    }
+    Ok(())
+}
+
+fn vm_tui() -> TaskResult {
+    run(Command::new("cargo").args(["build", "--release", "--target", TARGET, "-p", "voyager7"]))?;
+    for domain in ["win7", "win10"] {
+        run(vm_command(domain).args(["push", EXE, r"C:\v7\tui.exe"]))?;
+        let result = run(vm_command(domain).args([
+            "exec",
+            r"C:\v7\tui.exe --conpty-smoke --tui-stress",
+            "--timeout",
+            "60",
+        ]));
+        if domain == "win10" {
+            for name in [
+                "trace",
+                "grid",
+                "flags-0",
+                "flags-2",
+                "flags-4",
+                "flags-6",
+                "protocols",
+                "numbered",
+                "numbered-trace",
+            ] {
+                run(vm_command(domain).args([
+                    "pull",
+                    &format!(r"C:\v7\tui-{name}.txt"),
+                    &format!("build/tui-{name}.txt"),
+                ]))?;
+            }
+        }
+        result?;
     }
     Ok(())
 }

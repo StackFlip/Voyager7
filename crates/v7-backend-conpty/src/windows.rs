@@ -122,6 +122,18 @@ impl ConPty {
     /// # Errors
     /// Returns a Win32 error or unavailable (50).
     pub fn start(command: &str, cols: u16, rows: u16, window: HWND) -> Result<Self, u32> {
+        Self::start_with_flags(command, cols, rows, window, 0)
+    }
+    /// Diagnostic constructor for testing undocumented inbox-ConPTY flags.
+    /// # Errors
+    /// Returns startup errors; successful creation alone does not prove flag support.
+    pub fn start_with_flags(
+        command: &str,
+        cols: u16,
+        rows: u16,
+        window: HWND,
+        flags: u32,
+    ) -> Result<Self, u32> {
         let api = Api::load().ok_or(50_u32)?;
         let input_trace = v7_platform_windows::Trace::argument("--diag-input")?;
         let (input_read, input) = pipe()?;
@@ -130,7 +142,7 @@ impl ConPty {
         let size = size(cols, rows)?;
         // SAFETY: Pipes remain live until child startup completes; console is writable.
         let result =
-            unsafe { (api.create)(size, input_read.0, output_write.0, 0, &raw mut console) };
+            unsafe { (api.create)(size, input_read.0, output_write.0, flags, &raw mut console) };
         if result < 0 {
             return Err(result.cast_unsigned());
         }

@@ -257,6 +257,7 @@ fn window_loop(
             && let Some(path) = &diagnostic
         {
             scene.snapshot(path, dispatches, builds)?;
+            scene.snapshot_grid(path, terminal)?;
         }
     }
 }
@@ -369,6 +370,29 @@ impl Presentation {
         )
     }
 
+    fn snapshot_grid(&self, path: &[u16], terminal: &v7_vt::Terminal) -> Result<(), ()> {
+        let path = String::from_utf16(path.strip_suffix(&[0]).unwrap_or(path)).map_err(|_| ())?;
+        let dump = terminal.dump().map_err(|_| ())?;
+        platform::write_file(&format!("{path}.vt.txt"), dump.as_bytes()).map_err(|_| ())?;
+        let mut text = String::new();
+        for row in self
+            .screen
+            .cells
+            .chunks_exact(usize::from(self.screen.cols))
+        {
+            for cell in row {
+                text.push_str(&cell.text);
+            }
+            text.push('\n');
+        }
+        platform::write_file(&format!("{path}.screen.txt"), text.as_bytes()).map_err(|_| ())?;
+        platform::write_file(
+            &format!("{path}.bmp"),
+            &self.renderer.bitmap().map_err(|_| ())?,
+        )
+        .map_err(|_| ())
+    }
+
     fn update(
         &mut self,
         terminal: &mut v7_vt::Terminal,
@@ -380,6 +404,18 @@ impl Presentation {
         if changed {
             self.state.update(terminal).map_err(|_| ())?;
             self.screen.update(&mut self.state)?;
+        }
+        if changed && crate::fonts::refresh_emoji(&self.screen, &mut self.engine)? {
+            let selection = self.frame.selection;
+            self.frame = Frame::new(
+                self.frame.width,
+                self.frame.height,
+                session.bidi,
+                &self.screen,
+            );
+            self.frame.base_setting = session.bidi_base;
+            self.frame.selection = selection;
+            self.screen.dirty.fill(true);
         }
         let shape = cursor_shape(focused, self.state.cursor.shape);
         self.screen.cursor.shape = shape;
