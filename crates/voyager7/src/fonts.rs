@@ -245,6 +245,8 @@ fn emoji_catalog(clusters: &[String]) -> Option<Discovery> {
 fn covered(data: &[u8], index: u32, cluster: &str, strict: bool) -> bool {
     if strict && v7_text::discovery::emoji_presentation(cluster) {
         v7_text::discovery::supports_emoji(data, index, cluster)
+    } else if strict && v7_text::discovery::emoji_symbol(cluster) {
+        v7_text::discovery::supports_text(data, index, cluster)
     } else {
         supports(data, index, cluster)
     }

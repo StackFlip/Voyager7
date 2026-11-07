@@ -222,6 +222,8 @@ fn real_noto_sidecars_shape_sequences_and_rasterize_color() {
         "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}"
     ));
     newer_fallthrough(&index, &color);
+    assert!(!v7_text::discovery::supports_text(&color, 0, "♥︎"));
+    assert!(v7_text::discovery::supports_text(&mono, 0, "♥︎"));
     let mut engine = Engine::new(&[&color, &mono], Limits::default()).unwrap();
     let mut run = GlyphRun::new(64);
     let mut bitmap = v7_text::Bitmap::new(256 * 256 * 4);

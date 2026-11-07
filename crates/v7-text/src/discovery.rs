@@ -305,21 +305,47 @@ pub fn supports(data: &[u8], index: u32, cluster: &str) -> bool {
 /// A sequence covers only when shaping produces one non-missing glyph at cluster 0.
 #[must_use]
 pub fn supports_emoji(data: &[u8], index: u32, cluster: &str) -> bool {
-    if cluster.is_empty() || cluster.len() > 256 {
-        return false;
-    }
-    let Ok(font) = harfrust::FontRef::from_index(data, index) else {
+    let Some(output) = shape_face(data, index, cluster) else {
         return false;
     };
-    let data = harfrust::ShaperData::new(&font);
-    let shaper = data.shaper(&font).build();
-    let mut buffer = harfrust::UnicodeBuffer::new();
-    buffer.push_str(cluster);
-    buffer.guess_segment_properties();
-    let output = shaper.shape(buffer, &[]);
     let glyphs = output.glyph_infos();
     glyphs.len() == 1
         && glyphs
             .first()
             .is_some_and(|g| g.glyph_id != 0 && g.cluster == 0)
+}
+/// Text presentation requires coverage and monochrome artwork of the shaped glyphs.
+#[must_use]
+pub fn supports_text(data: &[u8], index: u32, cluster: &str) -> bool {
+    if !supports(data, index, cluster) {
+        return false;
+    }
+    let Ok(face) = ttf_parser::Face::parse(data, index) else {
+        return false;
+    };
+    let Some(output) = shape_face(data, index, cluster) else {
+        return false;
+    };
+    !output.glyph_infos().is_empty()
+        && output.glyph_infos().iter().all(|g| {
+            u16::try_from(g.glyph_id).is_ok_and(|id| {
+                let glyph = ttf_parser::GlyphId(id);
+                id != 0
+                    && !face.is_color_glyph(glyph)
+                    && face.glyph_raster_image(glyph, u16::MAX).is_none()
+                    && face.glyph_svg_image(glyph).is_none()
+            })
+        })
+}
+fn shape_face(data: &[u8], index: u32, cluster: &str) -> Option<harfrust::GlyphBuffer> {
+    if cluster.is_empty() || cluster.len() > 256 {
+        return None;
+    }
+    let font = harfrust::FontRef::from_index(data, index).ok()?;
+    let data = harfrust::ShaperData::new(&font);
+    let shaper = data.shaper(&font).build();
+    let mut buffer = harfrust::UnicodeBuffer::new();
+    buffer.push_str(cluster);
+    buffer.guess_segment_properties();
+    Some(shaper.shape(buffer, &[]))
 }
