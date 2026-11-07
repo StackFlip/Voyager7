@@ -74,6 +74,19 @@ impl Terminal {
         terminal.init_selection_pins()?;
         Ok(terminal)
     }
+    /// Match a Backend whose screen cannot retrieve rows from terminal history.
+    /// # Errors
+    /// Returns a VT option error.
+    pub fn set_resize_pull_scrollback(&mut self, enabled: bool) -> Result<(), Error> {
+        // SAFETY: Option 40 takes a bool pointer, consumed synchronously.
+        unsafe {
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                40,
+                core::ptr::from_ref(&enabled).cast(),
+            ))
+        }
+    }
     /// Copy bounded VT query replies. Call after each write batch and resize.
     /// # Errors
     /// Returns an allocation error or insufficient caller capacity.

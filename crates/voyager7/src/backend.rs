@@ -113,12 +113,13 @@ pub struct SurfaceInput {
 impl SurfaceInput {
     pub fn new(
         window: &crate::platform::Window,
-        _terminal: &v7_vt::Terminal,
+        terminal: &mut v7_vt::Terminal,
         cols: u16,
         rows: u16,
         shell: Option<&str>,
     ) -> Result<Self, ()> {
         let backend = if let Some(shell) = shell.filter(|_| ConPty::available()) {
+            terminal.set_resize_pull_scrollback(false).map_err(|_| ())?;
             Some(ConPty::start(shell, cols, rows, window.handle()).map_err(|_| ())?)
         } else {
             None
