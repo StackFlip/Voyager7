@@ -27,6 +27,7 @@ fn check(code: i32) -> Result<(), Error> {
 
 #[derive(Debug)]
 pub struct Terminal {
+    pub colors: v7_core::colors::Colors,
     raw: *mut c_void,
     win32_mode: win32_mode::Mode,
     selection_pins: [*mut c_void; 2],
@@ -56,6 +57,7 @@ impl Terminal {
         }
         assert!(!raw.is_null());
         let mut terminal = Self {
+            colors: v7_core::colors::Colors::default(),
             raw,
             win32_mode: win32_mode::Mode::default(),
             selection_pins: [ptr::null_mut(); 2],
@@ -83,6 +85,7 @@ impl Terminal {
                 render_hold as *const c_void,
             ))?;
         }
+        terminal.set_colors(&v7_core::colors::Colors::default())?;
         terminal.init_selection_pins()?;
         Ok(terminal)
     }
@@ -301,5 +304,45 @@ unsafe extern "C" fn render_hold(_terminal: *mut c_void, userdata: *mut c_void, 
         // SAFETY: Boxed Replies outlives the terminal callback.
         let replies = unsafe { &mut *userdata.cast::<Replies>() };
         replies.hold_serial = replies.hold_serial.wrapping_add(1);
+    }
+}
+
+impl Terminal {
+    /// Apply configured defaults through the public VT API, preserving OSC overrides.
+    /// # Errors
+    /// Returns a VT option error.
+    pub fn set_colors(&mut self, colors: &v7_core::colors::Colors) -> Result<(), Error> {
+        use v7_core::colors::Color;
+        let cursor = match colors.cursor {
+            Some(Color::Rgb(rgb)) => Some(rgb),
+            _ => None,
+        };
+        // SAFETY: The public options consume RGB pointers and the 256-entry array synchronously.
+        unsafe {
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                11,
+                ptr::from_ref(&colors.foreground).cast(),
+            ))?;
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                12,
+                ptr::from_ref(&colors.background).cast(),
+            ))?;
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                13,
+                cursor
+                    .as_ref()
+                    .map_or(ptr::null(), |c| ptr::from_ref(c).cast()),
+            ))?;
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                14,
+                ptr::from_ref(&colors.palette).cast(),
+            ))?;
+        }
+        self.colors = colors.clone();
+        Ok(())
     }
 }

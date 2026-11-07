@@ -3,6 +3,7 @@ use alloc::{format, string::String};
 use core::fmt::Write;
 use v7_text::bidi::BaseSetting;
 pub struct Settings {
+    pub colors: v7_core::colors::Colors,
     pub interaction: v7_core::interaction::Interaction,
     pub implicit: bool,
     pub legacy_default_colors: bool,
@@ -50,6 +51,7 @@ impl Settings {
         config.includes(crate::platform::read_file);
         let mut implemented = alloc::vec::Vec::from(v7_core::config::EXTENSION_KEYS);
         implemented.extend_from_slice(v7_core::interaction::KEYS);
+        implemented.extend_from_slice(v7_core::colors::KEYS);
         config.classify(&implemented);
         if config
             .entries
@@ -60,13 +62,7 @@ impl Settings {
                 "right-click-action=context-menu: not supported yet",
             ));
         }
-        let mut settings = Self {
-            interaction: v7_core::interaction::Interaction::default(),
-            implicit: crate::render::IMPLICIT_BIDI,
-            base: BaseSetting::Auto,
-            conpty: "auto",
-            legacy_default_colors: true,
-        };
+        let mut settings = Self::defaults();
         for (key, value) in &config.entries {
             if settings.set(key, value).is_err() {
                 crate::platform::debug(&format!("Voyager7 config: {key}: invalid value\n"));
@@ -81,7 +77,20 @@ impl Settings {
         }
         Ok(settings)
     }
+    fn defaults() -> Self {
+        Self {
+            colors: v7_core::colors::Colors::default(),
+            interaction: v7_core::interaction::Interaction::default(),
+            implicit: crate::render::IMPLICIT_BIDI,
+            base: BaseSetting::Auto,
+            conpty: "auto",
+            legacy_default_colors: true,
+        }
+    }
     fn set(&mut self, key: &str, value: &str) -> Result<(), ()> {
+        if v7_core::colors::KEYS.contains(&key) {
+            return self.colors.set(key, value).then_some(()).ok_or(());
+        }
         if v7_core::interaction::KEYS.contains(&key) {
             return if self.interaction.set(key, value) {
                 Ok(())

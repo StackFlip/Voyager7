@@ -75,8 +75,10 @@ pub struct RenderState {
     pub row_count: u16,
     pub cursor: Cursor,
     pub alternate: bool,
-    foreground: [u8; 3],
-    background: [u8; 3],
+    pub foreground: [u8; 3],
+    pub background: [u8; 3],
+    pub colors: v7_core::colors::Colors,
+    pub cursor_color: Option<[u8; 3]>,
     palette: [[u8; 3]; 256],
 }
 impl RenderState {
@@ -94,6 +96,8 @@ impl RenderState {
             alternate: false,
             foreground: [192; 3],
             background: [0; 3],
+            colors: v7_core::colors::Colors::default(),
+            cursor_color: None,
             palette: [[0; 3]; 256],
         };
         let allocator = ptr::from_ref(state.allocator.as_ref());
@@ -115,6 +119,17 @@ impl RenderState {
     /// # Errors
     /// Returns snapshot allocation or query failures.
     pub fn update(&mut self, terminal: &mut Terminal) -> Result<(), Error> {
+        self.colors = terminal.colors.clone();
+        let mut cursor_color = [0; 3];
+        // SAFETY: Public terminal data key 20 writes one RGB value, or returns no value.
+        let result = unsafe {
+            ffi::ghostty_terminal_get(terminal.raw, 20, ptr::from_mut(&mut cursor_color).cast())
+        };
+        self.cursor_color = if result == 0 {
+            Some(cursor_color)
+        } else {
+            None
+        };
         self.alternate = terminal.active_screen()? != 0;
         self.cursor.size = size_of::<Cursor>();
         // SAFETY: All handles are owned and keys match render.h output types.

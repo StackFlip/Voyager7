@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 [dependencies]
 [dev-dependencies]
+v7-core = { path = "../v7-core" }
 v7-text = { path = "../v7-text" }
 v7-vt = { path = "../v7-vt" }
 [target.'cfg(windows)'.dependencies]

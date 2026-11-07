@@ -87,14 +87,17 @@ fn load(args: &[String], defaults: bool) -> Result<Config, String> {
     config.includes(platform::read_file);
     let mut keys = Vec::from(v7_core::interaction::KEYS);
     keys.extend_from_slice(v7_core::config::EXTENSION_KEYS);
+    keys.extend_from_slice(v7_core::colors::KEYS);
     config.classify(&keys);
     let mut interaction = v7_core::interaction::Interaction::default();
+    let mut colors = v7_core::colors::Colors::default();
     for (key, val) in config.entries.clone() {
         let valid = match key.as_str() {
             "v7-bidi" => ["", "implicit", "off"].contains(&val.as_str()),
             "v7-legacy-default-colors" => ["", "true", "false"].contains(&val.as_str()),
             "v7-conpty" => ["", "auto", "bundled", "system"].contains(&val.as_str()),
             "v7-bidi-base" => ["", "auto", "ltr", "rtl"].contains(&val.as_str()),
+            k if v7_core::colors::KEYS.contains(&k) => colors.set(k, &val),
             k if v7_core::interaction::KEYS.contains(&k) => interaction.set(k, &val),
             _ => true,
         };
@@ -118,7 +121,13 @@ fn show(args: &[String]) -> Result<(), String> {
     let config = load(args, defaults)?;
     diagnostics(&config)?;
     let mut entries = defaults_entries();
+    entries.retain(|(k, _)| !v7_core::colors::KEYS.contains(&k.as_str()));
+    let mut colors = v7_core::colors::Colors::default();
     for (key, val) in &config.entries {
+        if v7_core::colors::KEYS.contains(&key.as_str()) {
+            colors.set(key, val);
+            continue;
+        }
         if let Some((_, current)) = entries.iter_mut().find(|(k, _)| k == key) {
             *current = if val.is_empty() {
                 defaults_entries()
@@ -132,6 +141,7 @@ fn show(args: &[String]) -> Result<(), String> {
             entries.push((key.clone(), val.clone()));
         }
     }
+    entries.extend(colors.entries());
     let documentation = if docs {
         Some(unpack(include_bytes!("data/config-docs.z"))?)
     } else {
@@ -184,10 +194,13 @@ fn defaults_entries() -> Vec<(String, String)> {
         interaction.clipboard_write,
         interaction.clipboard_limit
     );
-    text.lines()
+    let mut entries: Vec<_> = text
+        .lines()
         .filter_map(|l| l.split_once('='))
         .map(|(k, v)| (k.into(), v.into()))
-        .collect()
+        .collect();
+    entries.extend(v7_core::colors::Colors::default().entries());
+    entries
 }
 fn explain(args: &[String]) -> Result<(), String> {
     let name = value(args, "option")

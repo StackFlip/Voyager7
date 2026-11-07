@@ -56,6 +56,6 @@ for line in (vendor / 'src/terminal/res/rgb.txt').read_text().splitlines():
     if m:
         r, g, b = (int(v) for v in m.groups()[:3])
         colors.append(f'{m[4]} = #{r:02x}{g:02x}{b:02x}\n')
-(out / 'colors.txt').write_text(''.join(sorted(colors)))
+(root / 'crates/v7-core/src/colors.txt').write_text(''.join(sorted(colors)))
 (out / 'LICENSE').write_text((vendor / 'LICENSE').read_text())
 (root / 'licenses/Ghostty-MIT.txt').write_text((vendor / 'LICENSE').read_text())

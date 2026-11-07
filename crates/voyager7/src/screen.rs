@@ -10,6 +10,10 @@ pub struct Cell {
 }
 #[derive(Debug)]
 pub struct Screen {
+    pub colors: v7_core::colors::Colors,
+    pub foreground: [u8; 3],
+    pub background: [u8; 3],
+    pub cursor_color: Option<[u8; 3]>,
     pub cols: u16,
     pub rows: u16,
     pub cells: Vec<Cell>,
@@ -26,6 +30,10 @@ impl Screen {
             return Err(());
         }
         let mut screen = Self {
+            colors: state.colors.clone(),
+            foreground: state.foreground,
+            background: state.background,
+            cursor_color: state.cursor_color,
             cols,
             rows,
             cells: (0..usize::from(cols) * usize::from(rows))
@@ -46,6 +54,10 @@ impl Screen {
         Ok(screen)
     }
     pub fn update(&mut self, state: &mut v7_vt::render::RenderState) -> Result<(), ()> {
+        self.colors = state.colors.clone();
+        self.foreground = state.foreground;
+        self.background = state.background;
+        self.cursor_color = state.cursor_color;
         self.cursor = state.cursor;
         self.alternate = state.alternate;
         self.dirty.fill(false);

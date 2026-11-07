@@ -78,7 +78,7 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
         }
         "list-fonts" => fonts(args),
         "show-face" => faces(args),
-        "list-colors" => output(include_str!("data/colors.txt")),
+        "list-colors" => output(v7_core::colors::X11),
         "list-keybinds" => output(
             "keybind = ctrl+shift+c=copy_to_clipboard\nkeybind = ctrl+insert=copy_to_clipboard\nkeybind = ctrl+shift+v=paste_from_clipboard\nkeybind = shift+insert=paste_from_clipboard\n",
         ),

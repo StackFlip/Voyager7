@@ -72,7 +72,11 @@ fn includes_expand_the_platform_home() {
 #[test]
 fn implemented_inventory_reserves_voyager7_namespace() {
     use v7_core::config::{EXTENSION_KEYS, GHOSTTY_KEYS};
-    for key in EXTENSION_KEYS.iter().chain(v7_core::interaction::KEYS) {
+    for key in EXTENSION_KEYS
+        .iter()
+        .chain(v7_core::interaction::KEYS)
+        .chain(v7_core::colors::KEYS)
+    {
         let ghostty = GHOSTTY_KEYS.binary_search(key).is_ok();
         assert_eq!(key.starts_with("v7-"), !ghostty, "namespace: {key}");
     }

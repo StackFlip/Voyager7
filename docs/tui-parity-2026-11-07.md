@@ -567,3 +567,38 @@ and separate bundled ConPTY smoke pass. Standalone-min is **3,629,568 bytes**,
 below 5,000,000. Logs use build/bugs-{lint,tests,size,imports,smoke,cli}*.log.
 Interactive desktop/compositor timing and actual Claude/Codex sessions remain
 unverified; no desktop acceptance claim is added by these headless measurements.
+
+## Ghostty default colors follow-up (uncommitted review)
+
+ADR 0009 records the seven implemented color keys, pinned source, full palette,
+syntax and precedence. Config tests exercise names, hex forms, palette index
+bases, includes, duplicate indices, invalid values and resets. VT tests query
+OSC 10/11/4/12 before overrides and after resets, confirming the configured
+values survive. Headless Win10 CLI checks confirm 256 default palette entries,
+independent repeated palette indices, changes-only output and explain-config.
+
+All **16 approved host PNGs remain unchanged**, with **zero changed pixels each**.
+They use explicit fixture colors rather than terminal defaults; none was
+regenerated. `build/golden-colors/README.txt` lists dimensions, counts and SHA256
+for each. To show the visible product change separately, headless Win10 WARP
+rendered identical VT bytes using the Part 1 and final executables. The sample
+is **368x236**, with **81,960 changed pixels**. Re-rendering with the final
+executable and the old measured colors (foreground #ffffff, background #000000,
+cursor #c0c0c0, cursor text #000000) is **pixel-identical to Part 1: zero different
+pixels**. This is executable evidence for color-only changes in that sample,
+including unchanged geometry, glyphs and explicit palette colors. It does not
+claim coverage of every possible selection, emoji or application scene.
+
+Review `build/golden-colors/defaults-side-by-side.png`, plus the separate
+`defaults-{before,after,restored}.png` files. These are offscreen renders through
+the guest agent, not interactive desktop screenshots. Probe and proof scripts
+are `build/colors-render.py` and `build/colors-pixel-proof.py`.
+
+Final lint, workspace tests (including approved goldens), size, Win7 imports,
+vm-smoke (46 replays per guest plus system ConPTY) and vm-cli pass. Standalone-min
+is **3,645,440 bytes**, under 5,000,000. Logs:
+`build/colors-p2-lint.log`, `colors-p2-tests-final.log`,
+`colors-p2-size-final.log`, `colors-p2-imports.log`,
+`colors-p2-smoke-final.log`, `colors-p2-cli-final.log`, `colors-p2-render.log`.
+The exact Part 2 commit-path manifest is `build/golden-colors/FILES-TO-COMMIT.txt`;
+installer work is excluded. Part 2 code and tests intentionally remain uncommitted.

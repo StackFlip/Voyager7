@@ -86,6 +86,9 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
     let Ok(settings) = settings::Settings::load(arguments) else {
         return 1;
     };
+    if terminal.set_colors(&settings.colors).is_err() {
+        return 1;
+    }
     let session = render::Session {
         conpty: settings.conpty,
         legacy_default_colors: settings.legacy_default_colors,
@@ -148,14 +151,9 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let input = input.ok_or(())?;
     let bytes = platform::read_file(input).map_err(|_| ())?;
 
-    let options = match platform::read_file(&format!("{input}.options")) {
-        Ok(bytes) => {
-            Options::parse(core::str::from_utf8(&bytes).map_err(|_| ())?).map_err(|_| ())?
-        }
-        Err(2 | 3) => Options::default(),
-        Err(_) => return Err(()),
-    };
+    let options = replay_options(input)?;
     let mut terminal = Terminal::new(cols, rows).map_err(|_| ())?;
+    terminal.set_colors(&settings.colors).map_err(|_| ())?;
     terminal.configure(&options).map_err(|_| ())?;
     terminal.write(&bytes);
     terminal.finish(&options).map_err(|_| ())?;
@@ -209,4 +207,14 @@ fn compare(actual: &str, golden: &[u8], expected: &str) -> Result<(), ()> {
 fn skip_replay_flag(flag: &str) -> bool {
     ["--no-bidi", "--diag-capture"].contains(&flag)
         || (flag.starts_with("--") && flag.contains('='))
+}
+
+fn replay_options(input: &str) -> Result<Options, ()> {
+    Ok(match platform::read_file(&format!("{input}.options")) {
+        Ok(bytes) => {
+            Options::parse(core::str::from_utf8(&bytes).map_err(|_| ())?).map_err(|_| ())?
+        }
+        Err(2 | 3) => Options::default(),
+        Err(_) => return Err(()),
+    })
 }

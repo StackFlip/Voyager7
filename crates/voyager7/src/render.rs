@@ -421,7 +421,10 @@ impl Presentation {
         focused: bool,
         session: Session<'_>,
     ) -> Result<bool, ()> {
-        let previous_cursor = cursor_appearance(self.screen.cursor);
+        let previous_cursor = (
+            cursor_appearance(self.screen.cursor),
+            self.screen.cursor_color,
+        );
         if changed {
             self.state.update(terminal).map_err(|_| ())?;
             self.screen.update(&mut self.state)?;
@@ -440,7 +443,11 @@ impl Presentation {
         }
         let shape = cursor_shape(focused, self.state.cursor.shape);
         self.screen.cursor.shape = shape;
-        let cursor_changed = previous_cursor != cursor_appearance(self.screen.cursor);
+        let cursor_changed = previous_cursor
+            != (
+                cursor_appearance(self.screen.cursor),
+                self.screen.cursor_color,
+            );
         let rows_changed = changed && self.screen.dirty.iter().any(|row| *row);
         if !rows_changed && !cursor_changed && !self.frame.selection_dirty {
             return Ok(false);
@@ -937,9 +944,20 @@ impl Frame {
     }
     fn assemble(&mut self, screen: &Screen, geometry: Geometry) -> Result<(), ()> {
         self.instances.clear();
+        self.quad(
+            [
+                0,
+                0,
+                i32::try_from(self.width).map_err(|_| ())?,
+                i32::try_from(self.height).map_err(|_| ())?,
+            ],
+            [0.5 / 2048.0; 4],
+            screen.background,
+        );
         // All backgrounds precede glyphs, preserving overhang across row boundaries.
         for backgrounds in [true, false] {
-            for (row_index, row) in self.rows.iter().take(usize::from(screen.rows)).enumerate() {
+            for row_index in 0..usize::from(screen.rows) {
+                let row = self.rows.get(row_index).ok_or(())?;
                 let split = usize::from(screen.cols);
                 let instances = if backgrounds {
                     row.get(..split)
@@ -949,6 +967,10 @@ impl Frame {
                 .ok_or(())?;
                 if self.instances.len() + instances.len() > self.instances.capacity() {
                     return Err(());
+                }
+                if !backgrounds && self.selection.anchor.is_some() {
+                    self.selection_glyphs(screen, geometry, row_index)?;
+                    continue;
                 }
                 let offset = self.instances.len();
                 self.instances.extend_from_slice(instances);
@@ -962,13 +984,90 @@ impl Frame {
                                 .instances
                                 .get_mut(offset + usize::from(logical))
                                 .ok_or(())?;
-                            instance.color = [0.18, 0.32, 0.55, 1.0];
+                            let source = screen
+                                .cells
+                                .get(row_index * usize::from(screen.cols) + usize::from(logical))
+                                .ok_or(())?;
+                            instance.color = rgba(
+                                screen
+                                    .colors
+                                    .selection_background
+                                    .map_or(screen.foreground, |c| {
+                                        c.resolve(source.foreground, source.background)
+                                    }),
+                            );
                         }
                     }
                 }
             }
         }
         self.cursor(screen, geometry);
+        Ok(())
+    }
+    fn selection_glyphs(
+        &mut self,
+        screen: &Screen,
+        geometry: Geometry,
+        row: usize,
+    ) -> Result<(), ()> {
+        let glyphs = self
+            .rows
+            .get(row)
+            .and_then(|r| r.get(usize::from(screen.cols)..))
+            .ok_or(())?;
+        for glyph in glyphs {
+            for visual in 0..screen.cols {
+                let logical = self
+                    .inverse_maps
+                    .get(row)
+                    .and_then(|m| m.get(usize::from(visual)))
+                    .copied()
+                    .unwrap_or(visual);
+                let selected = self.selection.contains(
+                    u32::try_from(row).map_err(|_| ())? * u32::from(screen.cols)
+                        + u32::from(logical),
+                );
+                let rect = geometry.cell_rect(Cell {
+                    column: Column(visual),
+                    row: Row(u16::try_from(row).map_err(|_| ())?),
+                });
+                let width = f32::from(u16::try_from(self.width).map_err(|_| ())?);
+                let bounds = [
+                    if visual == 0 {
+                        glyph.rect[0]
+                    } else {
+                        f32::from(i16::try_from(rect.left.0).map_err(|_| ())?) * 2.0 / width - 1.0
+                    },
+                    glyph.rect[1],
+                    if visual + 1 == screen.cols {
+                        glyph.rect[2]
+                    } else {
+                        f32::from(i16::try_from(rect.right.0).map_err(|_| ())?) * 2.0 / width - 1.0
+                    },
+                    glyph.rect[3],
+                ];
+                if let Some(mut clipped) = clip_instance(*glyph, bounds) {
+                    if selected && glyph.color[3] >= 0.0 {
+                        let source = screen
+                            .cells
+                            .get(row * usize::from(screen.cols) + usize::from(logical))
+                            .ok_or(())?;
+                        clipped.color = rgba(
+                            screen
+                                .colors
+                                .selection_foreground
+                                .map_or(screen.background, |c| {
+                                    c.resolve(source.foreground, source.background)
+                                }),
+                        );
+                    }
+                    if self.instances.len() == self.instances.capacity() {
+                        return Err(());
+                    }
+                    self.instances.push(clipped);
+                }
+            }
+        }
         Ok(())
     }
     fn visual_column(&self, row: u16, logical: u16) -> u16 {
@@ -1526,6 +1625,17 @@ impl Frame {
             _ => v7_core::CursorShape::Block,
         };
         let rect = geometry.cursor_rect(cell, shape);
+        let source = screen
+            .cells
+            .get(usize::from(cursor.row) * usize::from(screen.cols) + usize::from(cursor.column));
+        let foreground = source.map_or(screen.foreground, |c| c.foreground);
+        let background = source.map_or(screen.background, |c| c.background);
+        let color = screen.cursor_color.unwrap_or_else(|| {
+            screen
+                .colors
+                .cursor
+                .map_or(screen.foreground, |c| c.resolve(foreground, background))
+        });
         if cursor.shape == 3 {
             for edges in [
                 [rect.left.0, rect.top.0, rect.right.0, rect.top.0 + 1],
@@ -1533,16 +1643,23 @@ impl Frame {
                 [rect.left.0, rect.top.0, rect.left.0 + 1, rect.bottom.0],
                 [rect.right.0 - 1, rect.top.0, rect.right.0, rect.bottom.0],
             ] {
-                self.quad(edges, [0.5 / 2048.0; 4], [192; 3]);
+                self.quad(edges, [0.5 / 2048.0; 4], color);
             }
         } else {
-            self.solid_rect(rect, [0.5 / 2048.0; 4], [192; 3]);
+            self.solid_rect(rect, [0.5 / 2048.0; 4], color);
             if cursor.shape == 1 {
-                self.cursor_text(screen.cursor.row);
+                self.cursor_text(
+                    screen,
+                    screen
+                        .colors
+                        .cursor_text
+                        .map_or(screen.background, |c| c.resolve(foreground, background)),
+                );
             }
         }
     }
-    fn cursor_text(&mut self, row: u16) {
+    fn cursor_text(&mut self, screen: &Screen, color: [u8; 3]) {
+        let row = screen.cursor.row;
         let Some(cursor) = self.instances.last().copied() else {
             return;
         };
@@ -1555,7 +1672,7 @@ impl Frame {
             }
             if let Some(mut clipped) = clip_instance(*glyph, cursor.rect) {
                 if glyph.color[3] >= 0.0 {
-                    clipped.color = [0.0, 0.0, 0.0, 1.0];
+                    clipped.color = rgba(color);
                 }
                 assert!(self.instances.len() < self.instances.capacity());
                 self.instances.push(clipped);
@@ -1789,4 +1906,13 @@ impl RenderHold {
         }
         Ok(terminal.mode(2026))
     }
+}
+
+fn rgba([r, g, b]: [u8; 3]) -> [f32; 4] {
+    [
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+        1.0,
+    ]
 }

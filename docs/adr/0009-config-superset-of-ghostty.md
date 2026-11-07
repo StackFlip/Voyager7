@@ -112,3 +112,42 @@ The C API does expose terminal-owned tracked selections, grid refs and selection
 formatting, so anchoring does not require a vendor patch. The 64 MiB upstream
 clipboard-write limit applies to Kitty OSC 5522, not OSC 52 (which has a separate
 escape-sequence limit); preserve that distinction in implementation.
+
+## Color configuration
+
+`background`, `foreground`, repeatable `palette = N=COLOR`, `cursor-color`,
+`cursor-text`, `selection-foreground` and `selection-background` are implemented.
+The pinned Ghostty Config has background **#282c34**, foreground **#ffffff**;
+all four cursor/selection options default unset. Cursor fill then follows the
+terminal foreground, cursor text the terminal background, and selection uses
+inverted window foreground/background. Explicit `cell-foreground` and
+`cell-background` values follow each displayed cell, including inverse video.
+An OSC 12 cursor override takes precedence over configuration.
+
+Colors accept Ghostty's hex forms (RGB/RRGGBB, optional #; # also permits
+RRRGGGBBB/RRRRGGGGBBBB), X11 names, rgb: and rgbi: notation. Palette indices accept
+decimal and 0b/0o/0x prefixes. Repeated palette entries update individual indices;
+last wins for a repeated index. Empty values reset the corresponding scalar or
+whole palette. Invalid values warn and retain the last valid value. Includes
+and CLI overrides keep the existing deferred include order.
+
+Foreground/background, palette and literal cursor defaults use public
+libghostty-vt default-color options 11–14. OSC 10/11/4 queries, overrides and
+110/111/104 resets therefore operate on configured defaults, rather than injected
+SGR or OSC sequences. Selection and cursor-text/cell references are renderer
+policy; there is no public VT option for them. `+show-config --default` reports
+all 256 palette entries; effective reports merge palette entries by index.
+`+explain-config` uses the credited pinned Ghostty documentation.
+
+Palette 0–15: 1d1f21, cc6666, b5bd68, f0c674, 81a2be, b294bb, 8abeb7, c5c8c6,
+666666, d54e53, b9ca4a, e7c547, 7aa6da, c397d8, 70c0b1, eaeaea. Indices 16–231
+use the RGB cube with component levels 0,95,135,175,215,255; 232–255 use gray
+8+10*(index-232). `palette-generate` defaults false upstream and stays unsupported,
+as do `theme`, `palette-harmonious`, `bold-color` and the other color keys.
+
+Sources (pin c7f68a7f48c6a5b357689eb8c2328bc2dab5d8ed):
+[Config.zig](https://github.com/ghostty-org/ghostty/blob/c7f68a7f48c6a5b357689eb8c2328bc2dab5d8ed/src/config/Config.zig),
+[color.zig](https://github.com/ghostty-org/ghostty/blob/c7f68a7f48c6a5b357689eb8c2328bc2dab5d8ed/src/terminal/color.zig),
+[renderer defaults](https://github.com/ghostty-org/ghostty/blob/c7f68a7f48c6a5b357689eb8c2328bc2dab5d8ed/src/renderer/generic.zig).
+All parsing, configuration and rendering code is ours. Factual values and X11
+names retain the MIT credit in licenses/Ghostty-MIT.txt.

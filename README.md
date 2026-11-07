@@ -208,6 +208,9 @@ Unprefixed extension names are unknown keys; there are no legacy aliases.
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
 report and exits. See [ADR 0009](docs/adr/0009-config-superset-of-ghostty.md) for
 implemented selection, mouse and clipboard settings and Voyager7 extensions.
+Color settings `background`, `foreground`, `palette`, `cursor-color`, `cursor-text`,
+`selection-foreground` and `selection-background` use Ghostty syntax and defaults
+(background #282c34, foreground #ffffff). See ADR 0009 for the palette and precedence.
 
 The CLI recognizes all pinned Ghostty `+action` names. Use `+help` or
 `+action --help`; pending features exit with a clear unsupported diagnostic.

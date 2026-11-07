@@ -13,3 +13,6 @@ v7-platform-windows = { path = "../v7-platform-windows" }
 
 [dev-dependencies]
 v7-backend-conpty = { path = "../v7-backend-conpty" }
+
+[dependencies]
+v7-core = { path = "../v7-core" }
