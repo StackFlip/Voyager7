@@ -18,7 +18,8 @@ pub struct Face {
 impl Face {
     #[must_use]
     pub fn may_cover(&self, text: &str) -> bool {
-        if self.coverage == [0; 4] {
+        // Shipped emoji fonts have incomplete OS/2 range bits; cmap is authoritative.
+        if self.sidecar || self.coverage == [0; 4] {
             return true;
         }
         text.chars().filter(|c| !ignorable(*c)).all(|c| {
@@ -112,11 +113,13 @@ impl Index {
 pub fn platform_families(cluster: &str) -> &'static [&'static str] {
     if cluster
         .chars()
+        .filter(|c| !ignorable(*c))
         .any(|c| matches!(c as u32, 0x2e80..=0xd7ff | 0xf900..=0xfaff))
     {
         &["Microsoft YaHei", "SimSun", "MS Gothic", "Malgun Gothic"]
     } else if cluster
         .chars()
+        .filter(|c| !ignorable(*c))
         .any(|c| matches!(c as u32, 0x600..=0x8ff | 0xfb50..=0xfeff))
     {
         &["Segoe UI", "Tahoma"]
@@ -124,8 +127,10 @@ pub fn platform_families(cluster: &str) -> &'static [&'static str] {
         &["Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI"]
     }
 }
-/// Configured family (including sidecars), Consolas, user and platform fallbacks,
-/// installed faces, then other sidecars.
+/// Emoji presentation prefers sidecar Noto Color Emoji. Text presentation prefers
+/// the configured family, then sidecar Noto Emoji. Remaining order is Consolas,
+/// user and platform fallbacks, installed faces, then other sidecars.
+/// With no Noto sidecars the historical order is unchanged.
 /// # Panics
 /// Panics if index or user-family caps are exceeded.
 #[must_use]
@@ -133,6 +138,15 @@ pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]
     assert!(index.faces.len() <= FACE_CAP);
     assert!(users.len() <= 32);
     let mut out = Vec::new();
+    let emoji = emoji_presentation(cluster);
+    if emoji {
+        append_family(index, cluster, "Noto Color Emoji", true, &mut out);
+    }
+    append_family(index, cluster, configured, true, &mut out);
+    append_family(index, cluster, configured, false, &mut out);
+    if !emoji && emoji_symbol(cluster) {
+        append_family(index, cluster, "Noto Emoji", true, &mut out);
+    }
     for family in core::iter::once(configured)
         .chain(core::iter::once("Consolas"))
         .chain(users.iter().copied())
@@ -162,6 +176,37 @@ pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]
         }
     }
     out
+}
+fn append_family(index: &Index, cluster: &str, family: &str, sidecar: bool, out: &mut Vec<usize>) {
+    for (i, face) in index.faces.iter().enumerate() {
+        if face.sidecar == sidecar
+            && face.family.eq_ignore_ascii_case(family)
+            && face.may_cover(cluster)
+            && !out.contains(&i)
+        {
+            out.push(i);
+        }
+    }
+}
+/// Unicode emoji presentation of a complete grapheme; VS15 takes precedence.
+#[must_use]
+pub fn emoji_presentation(cluster: &str) -> bool {
+    if cluster.contains('\u{fe0e}') {
+        return false;
+    }
+    cluster.contains('\u{fe0f}')
+        || cluster.contains('\u{20e3}')
+        || cluster
+            .chars()
+            .any(|c| crate::emoji_data::default_emoji(c as u32))
+}
+/// Whether a grapheme contains an emoji character or explicit text selector.
+#[must_use]
+pub fn emoji_symbol(cluster: &str) -> bool {
+    cluster.contains('\u{fe0e}')
+        || cluster
+            .chars()
+            .any(|c| c > '\u{7f}' && crate::emoji_data::emoji(c as u32))
 }
 #[must_use]
 pub fn ignorable(c: char) -> bool {

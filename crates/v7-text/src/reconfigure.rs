@@ -1,6 +1,12 @@
 use crate::{Engine, FontError, fontdb};
 use alloc::sync::Arc;
 impl Engine {
+    /// Whether reconfiguration already resolved this whole grapheme.
+    #[must_use]
+    pub fn has_cluster_family(&self, cluster: &str) -> bool {
+        self.cluster_families.iter().any(|(c, _)| c == cluster)
+    }
+
     /// Bind generic monospace requests to the configured primary family.
     pub fn set_monospace_family(&mut self, family: &str) {
         self.simple = None;

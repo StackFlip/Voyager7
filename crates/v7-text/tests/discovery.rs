@@ -136,3 +136,113 @@ fn configured_sidecar_precedes_consolas_and_user_fallbacks() {
         [2, 1, 4, 5, 0, 3]
     );
 }
+
+#[test]
+fn noto_sidecars_follow_cluster_presentation_without_changing_absent_policy() {
+    let mut index = Index {
+        signature: 0,
+        faces: [
+            ("Segoe UI Symbol", false),
+            ("Noto Emoji", true),
+            ("Segoe UI Emoji", false),
+            ("Consolas", false),
+            ("Noto Color Emoji", true),
+            ("Primary", true),
+            ("User", false),
+        ]
+        .into_iter()
+        .map(|(family, sidecar)| Face {
+            family: family.into(),
+            path: family.into(),
+            index: 0,
+            style: 400,
+            coverage: [u64::MAX; 4],
+            sidecar,
+        })
+        .collect(),
+    };
+    for cluster in [
+        "😀",
+        "⚡",
+        "♥\u{fe0f}",
+        "👨‍👩‍👧‍👦",
+        "🇱🇧",
+        "👍🏽",
+        "1\u{fe0f}\u{20e3}",
+    ] {
+        let order = candidates(&index, cluster, "Primary", &["User"]);
+        assert_eq!(order, [4, 5, 3, 6, 2, 0, 1], "{cluster}");
+    }
+    for cluster in ["♥", "♥\u{fe0e}", "⚡\u{fe0e}"] {
+        assert_eq!(
+            candidates(&index, cluster, "Primary", &["User"]),
+            [5, 1, 3, 6, 2, 0, 4]
+        );
+    }
+    assert_eq!(
+        candidates(&index, "A", "Primary", &["User"]),
+        [5, 3, 6, 2, 0, 1, 4]
+    );
+    index.faces.retain(|f| !f.sidecar);
+    for cluster in ["😀", "♥", "♥\u{fe0e}", "♥\u{fe0f}"] {
+        let names: Vec<_> = candidates(&index, cluster, "Missing", &["User"])
+            .into_iter()
+            .map(|i| index.faces[i].family.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            ["Consolas", "User", "Segoe UI Emoji", "Segoe UI Symbol"]
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires cargo xtask sidecar; real upstream fonts, not approved golden fixtures"]
+fn real_noto_sidecars_shape_sequences_and_rasterize_color() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/sidecar/fonts");
+    let color = std::fs::read(root.join("NotoColorEmoji.ttf")).unwrap();
+    let mono = std::fs::read(root.join("NotoEmoji-Regular.ttf")).unwrap();
+    let index = Index {
+        signature: 0,
+        faces: v7_text::discovery::inspect(&color, "NotoColorEmoji.ttf", true),
+    };
+    for cluster in ["🇱🇧", "👍🏽", "👨‍👩‍👧‍👦"] {
+        assert_eq!(candidates(&index, cluster, "Primary", &[]), [0]);
+    }
+    let mut engine = Engine::new(&[&color, &mono], Limits::default()).unwrap();
+    let mut run = GlyphRun::new(64);
+    let mut bitmap = v7_text::Bitmap::new(256 * 256 * 4);
+    let mut colored = false;
+    for cluster in ["👨‍👩‍👧‍👦", "🇱🇧", "👍🏽", "1️⃣", "♥️", "😀"]
+    {
+        engine.shape(
+            cluster,
+            &Attrs::new().family(v7_text::Family::Name("Noto Color Emoji")),
+            15.36,
+            &mut run,
+        );
+        assert!(run.missing_clusters().is_empty(), "{cluster}");
+        assert_eq!(run.glyphs().len(), 1, "sequence should ligate: {cluster}");
+        engine.rasterize(&run.glyphs()[0], 15.36, &mut bitmap);
+        assert_eq!(bitmap.format(), v7_text::BitmapFormat::Rgba, "{cluster}");
+        assert!(
+            bitmap.data().chunks_exact(4).any(|p| p[3] != 0),
+            "{cluster}"
+        );
+        colored |= bitmap
+            .data()
+            .chunks_exact(4)
+            .any(|p| p[0] != p[1] && p[3] != 0);
+    }
+    assert!(colored);
+    engine.shape(
+        "♥︎",
+        &Attrs::new().family(v7_text::Family::Name("Noto Emoji")),
+        15.36,
+        &mut run,
+    );
+    assert!(run.missing_clusters().is_empty());
+    engine.rasterize(&run.glyphs()[0], 15.36, &mut bitmap);
+    assert_eq!(bitmap.format(), v7_text::BitmapFormat::Alpha);
+    assert!(bitmap.data().iter().any(|&b| b != 0));
+}

@@ -18,6 +18,7 @@ pub mod bidi;
 mod bitmap;
 pub mod compose;
 pub mod discovery;
+mod emoji_data;
 mod joining;
 pub mod metrics;
 mod reconfigure;

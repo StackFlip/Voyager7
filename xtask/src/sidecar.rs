@@ -12,6 +12,7 @@ pub fn sidecar() -> TaskResult {
     fs::create_dir_all("build")?;
     fetch(RELEASE, ARCHIVE)?;
     fetch(LICENSE, LICENSE_PATH)?;
+    noto()?;
     run(Command::new("python3")
         .arg("-c")
         .arg(
@@ -47,6 +48,55 @@ fn fetch(url: &str, path: &str) -> TaskResult {
             url,
         ]))?;
         fs::rename(temporary, path)?;
+    }
+    Ok(())
+}
+
+/// Static upstream releases; SHA verification also covers cached downloads.
+fn noto() -> TaskResult {
+    const FILES: [(&str, &str, &str); 4] = [
+        (
+            "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/NotoColorEmoji.ttf",
+            "NotoColorEmoji.ttf",
+            "72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b",
+        ),
+        (
+            "https://raw.githubusercontent.com/google/fonts/8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",
+            "NotoEmoji-Regular.ttf",
+            "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551",
+        ),
+        (
+            "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/LICENSE",
+            "NotoEmoji-OFL.txt",
+            "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+        ),
+        (
+            "https://raw.githubusercontent.com/google/fonts/8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5/ofl/notoemoji/OFL.txt",
+            "NotoEmoji-Mono-OFL.txt",
+            "500bb1ccf43df7bbb522112f9133a52b16e1c35e809632f5d8609b179152de5b",
+        ),
+    ];
+    for (url, name, hash) in FILES {
+        let cached = format!("build/noto-{name}");
+        fetch(url, &cached)?;
+        run(Command::new("python3").args([
+            "-c",
+            r"
+import hashlib, pathlib, sys
+source, name, expected = sys.argv[1:]
+data = pathlib.Path(source).read_bytes()
+actual = hashlib.sha256(data).hexdigest()
+if actual != expected:
+    sys.exit(f'SHA-256 mismatch for {source}: {actual}; remove it and retry')
+output = pathlib.Path('build/sidecar/fonts')
+output.mkdir(parents=True, exist_ok=True)
+(output / name).write_bytes(data)
+print(f'{name}: {len(data)} bytes; SHA-256 {actual}')
+",
+            &cached,
+            name,
+            hash,
+        ]))?;
     }
     Ok(())
 }
