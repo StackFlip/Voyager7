@@ -1,0 +1,126 @@
+Step 6 owner fixes — 2026-11-08
+
+Implementation
+The Settings and Inspector window procedures now drop their mutable model borrow
+before calling DefWindowProc. Its WM_WINDOWPOSCHANGED handling synchronously sends
+WM_SIZE; previously the nested handler failed to borrow the model and silently
+skipped layout. Child positions are now committed with DeferWindowPos, with a
+MoveWindow fallback if the transaction fails. WS_CLIPCHILDREN remains enabled.
+Full child invalidation removes stale column pixels after expansion.
+
+Settings uses a proportional list/detail split, stretching the filter, list,
+editors and footer. Key width is capped at half the list; Source receives one
+fifth (with a minimum); Value takes the remainder. Documentation height reserves
+room for the editor, hints and Reset. Apply and Close stay at the right edge.
+Settings minimum is 470x300 dialog units; Inspector minimum remains 330x200.
+Inspector keeps its 78-DLU navigation width and expands its content area. Lists
+use their native automatic vertical scrollbar behavior. Both tools honor the
+WM_DPICHANGED suggested rectangle and recalculate layout. The existing process
+DPI virtualization policy remains; this change does not introduce per-monitor
+DPI awareness. Notice already follows/reflows against the owner's client area
+and is not a user-resizable window.
+
+Change tracking
+Row::stage compares normalized values with the loaded snapshot, then clears
+staged state on equality. Colors use parsed RGB (case and # spelling compare
+equal); booleans normalize the production parser's 1/t/T and 0/f/F spellings.
+Ordered repeatable entries ignore blank lines, surrounding entry whitespace
+and CRLF versus LF; palette entries also normalize color spelling. Entry order
+and duplicates remain significant. Literal selection-word-chars preserves its
+whitespace. Invalid edits remain staged for validation. Reset remains an explicit
+request to remove file entries, retaining its existing file-ownership semantics.
+
+Manifest
+voyager7.exe now embeds resource type 24, ID 1, compiled with llvm-rc by its own
+build.rs, following the installer's resource mechanism. The assemblyIdentity
+identifies Voyager7; the sole dependency activates Microsoft.Windows.Common-
+Controls 6.0.0.0 and enables themed native controls. No supportedOS, dpiAware,
+dpiAwareness, longPathAware, activeCodePage or requestedExecutionLevel elements
+were added. There are no programmatic DPI-awareness calls in the app. The
+backend uses RtlGetVersion, avoiding manifest-dependent version reporting.
+The console helper is a separate package and receives no resource changes.
+The notice paints its actions itself, so there are no native buttons to theme.
+The approved owner-drawn lists retain the W42 look rather than changing widget
+families. No approved golden or upstream vendor/patch source was changed.
+
+Inspector
+Modes is a separate panel (index 5; existing panel
+indices are unchanged). It shows all 43 entries from the pinned upstream
+src/terminal/modes.zig table, plus Voyager7's observed ?9001, with mode number,
+name and on/off indicator. A source-inventory test detects upstream additions.
+Backend remains available. Screen retains a mode summary.
+
+Surface Info (index 6) reports the terminal client pixels, grid columns/rows,
+cell pixels, actual empty padding T/B/L/R (including partial-cell remainder),
+configured font points and renderer pixels, current client pointer pixels,
+hover grid coordinates (or outside grid), current left/right/middle button
+states, and last picked click point/grid. Nothing is fabricated when no click
+has occurred: these rows say None.
+
+Screen adds keyboard protocol (Legacy/Kitty) and Kitty flags, resident and
+reserved terminal page memory, total page count, and the configured scrollback
+byte budget (Unlimited when the getter returns no value). These come from
+terminal.h getters 8, 34 and 42, with the sized MemoryUsage ABI. The viewport
+location was already available and remains displayed. Kitty Graphics clearly
+says Not supported by Voyager7 yet: scripts/build-vt.sh defaults KITTY_GRAPHICS
+to false, so no graphics protocol/rendering support is claimed.
+
+Not available, with reasons
+- xterm modifyOtherKeys state: the public API can configure a key encoder from
+  the terminal, but offers no state getter for this flag.
+- Active Page memory size, VM pages, unique styles, grapheme entries, capacity
+  columns/rows/unique styles/grapheme bytes, and size columns/rows: public grid
+  references expose cells/styles/graphemes, not the page object's internal
+  allocation/capacity metadata. Whole-terminal memory is exposed, but is not
+  presented as active-page memory. Each requested page row says Not available.
+- A total terminal memory limit is not exposed; the real scrollback byte limit
+  is labeled specifically as such, rather than asserted to be a total budget.
+
+The refresh cap remains 100 ms, capture storage remains bounded, and none of
+the new queries run while Inspector is closed. No frame-building or render
+snapshot work was added.
+
+Validation and screenshots
+Implementation commit: 104dcc3 (main; never branched or pushed).
+Standalone-min: 3,891,200 bytes, +14,336 bytes (+0.37%) from 3,876,864,
+below the 5,000,000-byte cap. Host lint, 222 workspace tests, size, Win7 imports,
+vm-smoke (46 fixtures on each guest and ConPTY checks), vm-cli, and Part A/B/C
+desktop acceptance on both guests pass. No latency threshold was changed.
+Authoritative exit codes are in build/step6-fixes/gates.json; each gate's log is
+shipping-NAME.log in that directory. The fixes desktop probe also checks real
+window growth, scalar and repeatable editor containment, equivalent color
+spelling, revert-to-original disabling Apply, themed buttons/combos/checkboxes,
+?2004 On, and Surface Info dimensions against GetClientRect. Win10's real paste
+confirmation is also themed. The notice actions are painted, not native buttons.
+Host tests cover staging normalization, pure pane geometry, the upstream mode
+inventory and the sized C memory report. All required screenshots were visually
+inspected; expanded lists have no preserved stale column pixels.
+Artifacts are under /home/sal/dev/Voyager7/build/step6-fixes/.
+Required screenshots:
+/home/sal/dev/Voyager7/build/step6-fixes/win7-settings-maximized.png
+/home/sal/dev/Voyager7/build/step6-fixes/win7-inspector-screen.png
+/home/sal/dev/Voyager7/build/step6-fixes/win7-inspector-modes.png
+/home/sal/dev/Voyager7/build/step6-fixes/win7-inspector-surface.png
+/home/sal/dev/Voyager7/build/step6-fixes/win7-themed-buttons.png
+/home/sal/dev/Voyager7/build/step6-fixes/win10-settings-maximized.png
+/home/sal/dev/Voyager7/build/step6-fixes/win10-inspector-screen.png
+/home/sal/dev/Voyager7/build/step6-fixes/win10-inspector-modes.png
+/home/sal/dev/Voyager7/build/step6-fixes/win10-inspector-surface.png
+/home/sal/dev/Voyager7/build/step6-fixes/win10-themed-buttons.png
+
+Win7 has no backend, so its paste action returns before reaching paste protection;
+a real paste-confirmation dialog cannot be opened through that guest's normal
+Voyager7 input path. Win10's live backend is used for that dialog acceptance.
+/home/sal/dev/Voyager7/build/step6-fixes/win10-paste-confirmation.png
+No files in C:\Program Files\Voyager7 were accessed or changed. All desktop
+probes run scratch copies under C:\v7 and remove their own tasks/processes.
+No AGENTS.md or CLAUDE.md exists in this checkout or its ancestor directories.
+
+Final evidence
+Every entry in build/step6-fixes/gates.json is zero: lint, tests, size, imports,
+smoke, cli, part-a, part-b, part-c and fixes. The final capture probe explicitly
+foregrounds the Inspector top-level window before focusing its navigation child,
+so cell-picking focus changes cannot produce desktop-only captures.
+Final inventory-final.log finds no Voyager7 or Notepad processes on either guest,
+and Voyager7Fixes/Step6A/Step6B/Step6C scheduled tasks are all absent.
+The report and capture-focus fix are committed separately from implementation.

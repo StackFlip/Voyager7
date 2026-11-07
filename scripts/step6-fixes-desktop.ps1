@@ -179,7 +179,7 @@ try {
  $inspector=[Native]::Owned('Voyager7Inspector',$p.Id);Note ("inspector found: "+($inspector -ne [IntPtr]::Zero))
  $null=[Native]::SetWindowPos($inspector,[IntPtr]::Zero,40,40,0,0,0x15)
  $nav=[Native]::GetDlgItem($inspector,100)
- function Panel($index,$name) { $null=[Native]::SendMessage($nav,0x0186,[IntPtr]$index,[IntPtr]::Zero);$null=[Native]::SendMessage($inspector,0x0111,[IntPtr](100+65536),$nav);Start-Sleep -Seconds 2;[Native]::Focus($nav);Start-Sleep -Milliseconds 400;Shot $name $inspector 8 }
+ function Panel($index,$name) { $null=[Native]::SendMessage($nav,0x0186,[IntPtr]$index,[IntPtr]::Zero);$null=[Native]::SendMessage($inspector,0x0111,[IntPtr](100+65536),$nav);Start-Sleep -Seconds 2;[Native]::Focus($inspector);[Native]::Focus($nav);Start-Sleep -Milliseconds 400;Shot $name $inspector 8 }
  ResizeCheck $inspector @(101,100,110,111)
  Panel 0 'inspector-screen'
  Panel 5 'inspector-modes'
