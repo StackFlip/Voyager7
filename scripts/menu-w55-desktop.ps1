@@ -154,13 +154,16 @@ try {
  $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3
  $h=([Native]::Windows($p.Id))[0]
  $null=[Native]::SetWindowPos($h,[IntPtr]::Zero,60,60,800,600,0);[Native]::Focus($h)
- Check ((Prop 'Height') -gt 0) 'auto strip holds app button with one tab'
+ Check (((Prop 'Height') -gt 0) -or ([Native]::GetProp($h,'V7TitleMenu').ToInt64() -eq 1)) 'one tab: app button in the strip or (W57) the Win7 title bar'
  for($settle=0;$settle -lt 100;$settle++){if((Prop 'ReadyCount') -eq (Prop 'Count') -and (Prop 'Count') -gt 0 -and (Prop 'Moving') -eq 0 -and [Native]::GetForegroundWindow() -eq $h){break};[Native]::Focus($h);Start-Sleep -Milliseconds 50}
  Start-Sleep -Milliseconds 300
- $point=New-Object Native+Point;$point.X=20;$point.Y=16;$null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
+ $point=New-Object Native+Point;$point.X=20;$point.Y=16;$null=[Native]::ClientToScreen($h,[ref]$point)
+ # W57: with one tab the Windows 7 Basic/Classic button is in the title bar.
+ if([Native]::GetProp($h,'V7TitleMenu').ToInt64() -eq 1){$point.X=[int](([Native]::GetProp($h,'V7TitleMenuLeft').ToInt64()+[Native]::GetProp($h,'V7TitleMenuRight').ToInt64())/2)-32768;$point.Y=[int](([Native]::GetProp($h,'V7TitleMenuTop').ToInt64()+[Native]::GetProp($h,'V7TitleMenuBottom').ToInt64())/2)-32768}
+ $null=[Native]::SetCursorPos($point.X,$point.Y)
  [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Seconds 1
  $mouseMenu=((([Native]::Gui($h)).flags -band 4) -ne 0);Report "MOUSE menu=$mouseMenu flags=$(([Native]::Gui($h)).flags)";Shot 'mouse-probe';if(!$mouseMenu){OpenMenu}
- Check ((MenuLabel 14) -eq "Settings…`tCtrl+,") 'live Settings shortcut column'
+ Check ((MenuLabel 14) -eq "&Settings…`tCtrl+,") 'live Settings shortcut column'
  Shot 'menu'
  [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
  Check ((([Native]::Gui($h)).flags -band 4) -eq 0) 'second app click closes menu'
@@ -202,7 +205,7 @@ try {
  $windows=[Native]::Windows($p.Id);$other=$windows | Where-Object {$_ -ne $h};$null=[Native]::PostMessage($other,0x111,[IntPtr]0x4004,[IntPtr]::Zero);Start-Sleep -Seconds 1
  Check (([Native]::Windows($p.Id)).Length -eq 1) 'Close Window retains first'
  [IO.File]::AppendAllText("$base\config","keybind=ctrl+comma=unbind`nkeybind=alt+s=v7_open_settings`n")
- Command 16;OpenMenu;Check ((MenuLabel 14) -eq "Settings…`tAlt+S") 'menu shortcut changes after reload';Shot 'menu-keyboard';RawKey 27
+ Command 16;OpenMenu;Check ((MenuLabel 14) -eq "&Settings…`tAlt+S") 'menu shortcut changes after reload';Shot 'menu-keyboard';RawKey 27
  if([Environment]::OSVersion.Version.Build -lt 7602) {
   foreach($theme in @('basic','classic')) {
    Start-Process "C:\Windows\Resources\Ease of Access Themes\$theme.theme";Start-Sleep -Seconds 8
@@ -215,7 +218,7 @@ try {
  $point=New-Object Native+Point;$point.X=100;$point.Y=100;$null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y);Start-Sleep -Milliseconds 100
  [Native]::mouse_event(8,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[Native]::mouse_event(16,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
  $popup=[Native]::FindWindow('#32768',$null);$menu=[Native]::SendMessage($popup,0x1e1,[IntPtr]::Zero,[IntPtr]::Zero);$label=New-Object Text.StringBuilder 100;$null=[Native]::GetMenuString($menu,0x4080,$label,100,0)
- Check ($label.ToString().StartsWith('Application Menu')) 'default terminal context menu reaches app menu with never';RawKey 27
+ Check ($label.ToString().StartsWith('Application M&enu')) 'default terminal context menu reaches app menu with never';RawKey 27
  OpenMenu;RawKey 27
  Key 32 @(18);Check ((([Native]::Gui($h)).flags -band 4) -ne 0) 'Alt Space system menu preserved';RawKey 27;$null=[Native]::PostMessage($h,0x1f,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Milliseconds 500;Report "SYSTEM after Escape flags=$(([Native]::Gui($h)).flags)"
  Command 3;for($wait=0;$wait -lt 100;$wait++){if(([Native]::Windows($p.Id)).Length -eq 2){break};Start-Sleep -Milliseconds 50};Report "QUIT windows=$(([Native]::Windows($p.Id)).Length) flags=$(([Native]::Gui($h)).flags)";Check (([Native]::Windows($p.Id)).Length -eq 2) 'two windows before Quit';Command 19;$null=$p.WaitForExit(10000);$p.Refresh();Check ($p.HasExited) 'Quit closes two windows'

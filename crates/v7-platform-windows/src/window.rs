@@ -91,7 +91,10 @@ pub struct Window {
 impl Window {
     /// Reserve the legacy strip before sizing the first terminal frame.
     pub fn reserve_tab_bar(&mut self, mode: &str) -> u32 {
-        if crate::caption::legacy() && mode != "never" {
+        // A window starts with one tab: `auto` hides the row except under Aero.
+        if crate::caption::legacy()
+            && v7_core::caption::strip_visible(mode, 1, false, crate::title7::aero())
+        {
             self.strip.height = crate::tab_strip::row_height();
         }
         self.strip.height
@@ -146,6 +149,17 @@ impl Window {
         let title: alloc::vec::Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
         // SAFETY: The window is live and SetWindowText copies the terminated text.
         unsafe {
+            // An unchanged title would still repaint the native caption.
+            let mut current = [0_u16; 512];
+            let length = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW(
+                self.handle,
+                current.as_mut_ptr(),
+                512,
+            );
+            let length = usize::try_from(length).unwrap_or(0);
+            if title.len() < 512 && current.get(..=length) == Some(title.as_slice()) {
+                return;
+            }
             windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW(
                 self.handle,
                 title.as_ptr(),
@@ -597,6 +611,10 @@ impl Window {
         }
         Ok(())
     }
+    /// Keyboard focus on the visible ☰ (F10); false when none is shown.
+    pub fn focus_app_menu(&mut self) -> bool {
+        crate::app_focus::focus(self.handle)
+    }
     pub fn app_menu(
         &mut self,
         bindings: &v7_core::bindings::Bindings,
@@ -604,6 +622,9 @@ impl Window {
         context: bool,
     ) {
         self.strip.app_pressed(self.handle, true);
+        if crate::title7::active(self.handle) {
+            crate::title7::refresh(self.handle);
+        }
         crate::app_ui::menu(
             self.handle,
             bindings,
@@ -612,7 +633,11 @@ impl Window {
             self.strip.height,
             self.strip.ink,
         );
+        crate::app_focus::release(self.handle);
         self.strip.app_pressed(self.handle, false);
+        if crate::title7::active(self.handle) {
+            crate::title7::refresh(self.handle);
+        }
     }
     pub fn context_menu(&self, selection: bool) {
         let bindings = self.menu_bindings.borrow().clone();
@@ -716,7 +741,7 @@ impl Window {
         if self.closed() {
             return Ok(None);
         }
-        let message = message.0;
+        let mut message = message.0;
         // SAFETY: Message was retrieved on this UI thread, and HWND state remains owned.
         unsafe {
             if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
@@ -729,10 +754,10 @@ impl Window {
             if self.state.closed.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            if dialog {
+            if dialog || self.focus_route(&mut message) {
                 self.input.resolve(&MSG::default());
                 self.mouse = None;
-                self.command = None;
+                self.command = (!dialog).then_some(v7_core::bindings::Action::AppMenu);
                 return Ok(Some(self.events()));
             }
             if self.dispatch_strip(&message) {
@@ -790,6 +815,30 @@ impl Window {
     #[must_use]
     pub fn closed(&self) -> bool {
         self.state.closed.load(Ordering::Relaxed)
+    }
+    /// While the ☰ holds keyboard focus: a click returns focus to the terminal;
+    /// keys follow `app_focus::key`. True when the key opens the menu.
+    fn focus_route(&self, message: &mut MSG) -> bool {
+        if !crate::app_focus::focused(self.handle) {
+            return false;
+        }
+        if message.hwnd == self.handle
+            && matches!(
+                message.message,
+                0x0201 | 0x0204 | 0x0207 | 0x00a1 | 0x00a4 | 0x00a7
+            )
+        {
+            crate::app_focus::release(self.handle);
+            return false;
+        }
+        if message.hwnd == self.handle || !(0x0100..=0x0109).contains(&message.message) {
+            return false;
+        }
+        let route = crate::app_focus::key(self.handle, message.message, message.wParam);
+        if route.is_none() {
+            message.hwnd = self.handle;
+        }
+        route == Some(true)
     }
 }
 /// One thread-queue message, routed once by the application.
@@ -871,6 +920,9 @@ unsafe extern "system" fn window_proc(
             if message == 0x0014 {
                 return 1;
             }
+            if let Some(result) = crate::title7::message(window, message, word, long) {
+                return result;
+            }
             if let Some(result) = crate::glass::message(window, message, word, long) {
                 return result;
             }
@@ -943,6 +995,12 @@ unsafe fn window_message(
             }
         }
         match message {
+            // Alt alone: keyboard focus on the ☰, as on a menu bar. Native
+            // menu mode remains where no ☰ is shown.
+            0x0112 if word & 0xfff0 == 0xf100 && long == 0 && crate::app_focus::toggle(window) => 0,
+            // F10 belongs to the key bindings (v7_focus_app_menu by default) or
+            // the terminal; it never starts native menu mode.
+            0x0104 | 0x0105 if word == 0x79 => 0,
             0x0112
                 if crate::config_ui::COMMANDS
                     .iter()
@@ -1024,6 +1082,9 @@ unsafe fn paint_damage(state: &WindowState, window: HWND) -> LRESULT {
     unsafe {
         let mut paint: PAINTSTRUCT = core::mem::zeroed();
         let dc = BeginPaint(window, &raw mut paint);
+        if crate::caption::legacy() {
+            crate::glass::repaint(window, dc);
+        }
         if crate::caption::enabled(window) && paint.rcPaint.top == 0 {
             use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, FillRect, GetStockObject};
             let mut top = paint.rcPaint;
@@ -1031,7 +1092,12 @@ unsafe fn paint_damage(state: &WindowState, window: HWND) -> LRESULT {
             FillRect(dc, &raw const top, GetStockObject(BLACK_BRUSH) as HBRUSH);
         }
         EndPaint(window, &raw const paint);
-        if paint.rcPaint.right > paint.rcPaint.left && paint.rcPaint.bottom > paint.rcPaint.top {
+        // The legacy terminal child repaints its own invalid region synchronously.
+        // Counting the parent's region as well would present the same exposure twice.
+        if !crate::caption::legacy()
+            && paint.rcPaint.right > paint.rcPaint.left
+            && paint.rcPaint.bottom > paint.rcPaint.top
+        {
             state.damage.fetch_or(EXPOSED, Ordering::Relaxed);
         }
     }

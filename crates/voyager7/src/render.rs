@@ -452,6 +452,13 @@ impl Presentation {
                 window.app_menu(&self.settings.bindings, terminal.has_selection(), false);
                 Ok(())
             }
+            // F10: focus the ☰; without a visible ☰ the menu opens directly.
+            Action::AppMenuFocus => {
+                if !window.focus_app_menu() {
+                    window.app_menu(&self.settings.bindings, terminal.has_selection(), false);
+                }
+                Ok(())
+            }
             Action::Settings => window.open_settings(
                 crate::settings::editor,
                 crate::settings::validate_editor,

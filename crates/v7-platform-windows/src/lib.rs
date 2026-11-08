@@ -147,3 +147,9 @@ pub mod ipc;
 
 #[cfg(windows)]
 mod app_ui;
+
+#[cfg(windows)]
+mod app_focus;
+
+#[cfg(windows)]
+mod title7;

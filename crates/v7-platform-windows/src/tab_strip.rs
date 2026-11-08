@@ -110,19 +110,34 @@ impl Strip {
         let previous_height = self.height;
         self.ink = Some((colors.background, colors.foreground));
         let unit = f32::from(crate::system_dpi()) / 8.0;
-        self.height = if crate::caption::enabled(owner)
-            || mode == "always"
-            || (mode == "auto" && (crate::caption::legacy() || tabs.len() >= 2))
-        {
+        let legacy = crate::caption::legacy();
+        // Windows 7: `auto` hides the row with one tab; the ☰ then moves into
+        // the native title bar (Basic, Classic). Aero's composited frame cannot
+        // hold it, so the Aero row stays (see title7).
+        let aero = legacy
+            && match crate::glass::mode(owner) {
+                0 => crate::title7::aero(),
+                mode => mode == 1,
+            };
+        self.height = if v7_core::caption::strip_visible(
+            mode,
+            tabs.len(),
+            crate::caption::enabled(owner),
+            aero,
+        ) {
             row_height()
         } else {
             0
         };
+
         // Publish the computed height even when hiding returns before painting.
         self.diagnostics(owner, tabs);
-        let legacy = crate::caption::legacy();
         if legacy && (previous_height != self.height || crate::glass::mode(owner) == 0) {
             crate::glass::refresh(owner, self.height);
+        }
+        // After the glass refresh, so the caption overlay knows its chrome.
+        if legacy {
+            crate::title7::set(owner, self.height == 0 && !aero);
         }
         // SAFETY: Visibility only affects our strip child.
         if !self.handle.is_null() && (previous_height == 0) != (self.height == 0) {
@@ -212,6 +227,7 @@ impl Strip {
             rect: crate::glass::app_rect(self.height, unit),
             hot: self.app.0,
             pressed: self.app.0 && self.app.1,
+            focused: app_focus(owner),
         });
         widget.dirty |= widget.chrome != chrome
             || widget.palette != palette
@@ -335,6 +351,7 @@ impl Strip {
         let Some(widget) = &mut self.widget else {
             return Ok(());
         };
+        sync_app_focus(widget, owner);
         if !widget.dirty {
             return Ok(());
         }
@@ -434,7 +451,8 @@ impl Strip {
             return None;
         }
         if message.message == 0x804b
-            || matches!(message.message, 0x031a | 0x031e | 0x0015 | 0x000f)
+            || matches!(message.message, 0x031a | 0x031e | 0x0015)
+            || (message.message == 0x000f && !crate::caption::legacy())
             || (crate::caption::enabled(owner) && message.message == 0x0006)
         {
             widget.dirty = true;
@@ -685,6 +703,22 @@ impl Strip {
                 _ => {}
             }
         }
+    }
+}
+fn sync_app_focus(widget: &mut Widget, owner: HWND) {
+    if let Some(app) = &mut widget.app
+        && app.focused != app_focus(owner)
+    {
+        app.focused = !app.focused;
+        widget.dirty = true;
+    }
+}
+/// Keyboard focus on the ☰ (Alt or F10), drawn by the Windows 7 app button.
+fn app_focus(owner: HWND) -> bool {
+    // SAFETY: Read-only scalar property on the live owner.
+    unsafe {
+        !windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(owner, windows_sys::w!("V7AppFocus"))
+            .is_null()
     }
 }
 fn system_theme(colors: &v7_core::colors::Colors) -> Theme {
@@ -940,8 +974,19 @@ unsafe extern "system" fn surface_proc(
                 0
             }
             0x000f => {
-                windows_sys::Win32::Graphics::Gdi::ValidateRect(window, ptr::null());
-                PostMessageW(owner, 0x8005, 0, 0);
+                use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+                let mut paint: PAINTSTRUCT = core::mem::zeroed();
+                BeginPaint(window, &raw mut paint);
+                let damaged = paint.rcPaint.right > paint.rcPaint.left
+                    && paint.rcPaint.bottom > paint.rcPaint.top;
+                // Native move loops can dispatch this without returning to our
+                // coordinator. Reuse GPU uploads immediately on noncomposited Win7.
+                let copied =
+                    damaged && crate::caption::legacy() && v7_gpu_d3d11::Renderer::repaint(window);
+                EndPaint(window, &raw const paint);
+                if damaged && !copied {
+                    PostMessageW(owner, 0x8005, 0, 0);
+                }
                 0
             }
             _ => DefWindowProcW(window, message, word, long),

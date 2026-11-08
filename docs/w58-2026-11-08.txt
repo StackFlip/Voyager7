@@ -1,0 +1,278 @@
+W58: installer icons, the Finish shield, About credits, palette rounding mockups (2026-11-08)
+
+Status: uncommitted, for the coordinator. Base db0a41c (W56). W57 and W59 were
+editing the same checkout at the same time; their files are not part of this pass.
+Images: build/w58/overview.png (everything at a glance), build/w58/icon-sheet.png,
+build/w58/about-credits.png, build/w58/palette/*.png, raw VM captures in
+build/w58/vm/{win7,win10}/, logs in build/w58/logs/.
+
+1. Installer and uninstaller icons
+
+Design (xtask/src/icon.rs, all drawn in code):
+- Setup: the app tile with a green disc and a white down arrow in the bottom-right
+  corner. Uninstaller: the same tile with a red disc and a white cross.
+- The badge is half the icon (8/10/12 px at 16/20/24) and sits where the cursor
+  "_" is, so the ">" chevron stays whole. A test checks every chevron pixel is
+  unchanged.
+- 16/20/24 px: the glyphs are whole-pixel art (odd 5 px glyphs at 16, 2 px strokes
+  at 20/24). A test checks that the glyph pixels, and only they, are near-white.
+- 32 px and up: 4x4 supersampled polygons. The badge has the tile's own gradient,
+  top light and darker rim.
+- `cargo xtask icon [dir]` now writes three files: crates/voyager7/voyager7.ico
+  (byte-identical to W56), crates/voyager7-setup/setup.ico and uninstall.ico. The
+  committed-file test covers all three.
+
+Embedding:
+- voyager7-setup.exe has icon group 1 = setup (Explorer shows a file's first group)
+  and group 2 = uninstall (crates/voyager7-setup/build.rs).
+- uninstall.exe is still a copy of the setup stub. Setup now writes it with icon
+  groups 1 and 2 swapped: voyager7_setup::swap_icon_groups.
+  - It swaps two OffsetToData fields in the PE resource directory.
+  - The file size, the order of the entries and every other byte stay the same.
+  - It is validated before anything changes. If it fails, the plain stub is
+    written instead.
+  - It has unit tests on a synthetic PE.
+  - The uninstaller window loads group 1, so it shows the remove badge as well.
+- Unchanged: voyager7.exe and every app window (plain app icon). Apps & Features
+  DisplayIcon stays voyager7.exe. The "Voyager7" Start Menu shortcut points at
+  voyager7.exe (plain icon). The Win7 "Uninstall Voyager7" shortcut points at
+  uninstall.exe and so shows the remove badge.
+- Upgrades: after installing, setup sends SHChangeNotify(SHCNE_UPDATEITEM) for
+  voyager7.exe and uninstall.exe.
+
+Verified on both VMs with the acceptance-ID setup (Voyager7-Acceptance key and
+Start Menu entry, C:\v7\w58\app; scripts/w58-shots.{py,ps1}). The owner's install
+in C:\Program Files was never touched.
+- voyager7.exe, uninstall.exe and Voyager7-Setup.exe file icons in Explorer
+  (medium icons): correct.
+- Title bar and taskbar of the terminal, Settings, Terminal Inspector and About:
+  app tile. All four classes report hIcon and hIconSm.
+- Alt+Tab: app tile.
+- Setup window caption and taskbar: green badge. Uninstaller: red badge.
+- Start Menu folder in Explorer, Win7 Start search, Win10 Start search on a fresh
+  path: correct.
+
+Why the owner saw generic icons (two separate causes):
+a) Their build had no icon (as noted).
+b) The terminal's single-instance IPC. A new voyager7.exe started while an older
+   Voyager7 is running (same default class) does not open its own window. It
+   hands the request to the running process, which opens the window with its own
+   (old, icon-less) class.
+   - The W56 Win7 and Win10 captures show generic captions and taskbar buttons
+     for this reason: the owner's older copy was running on the VM. My first
+     captures did too, until the probe used --class=W58.
+   - The current build itself is correct: its class icons are non-null on both
+     guests.
+   - Upgrades in the same folder are blocked while Voyager7 runs. A second copy
+     in another folder is not, and hands off to the old process. Worth knowing
+     when testing side by side.
+
+Win7 IconCache: I installed the pre-icon W55 voyager7.exe and let Explorer show it,
+then copied the new exe over the same path with no notification at all. Explorer
+showed the new icon at once, in both the folder and the Start Menu folder
+(stale-*.png). Win7 does not keep a stale icon here.
+
+Open finding, Windows 10 Start search only: once a path has held an icon-less
+voyager7.exe, the Start search "Apps" result for that shortcut keeps the generic
+icon. These did not fix it:
+- an upgrade with UPDATEITEM;
+- SHCNE_ASSOCCHANGED;
+- uninstalling and installing fresh at the same path;
+- an explicit shortcut icon location ("exe,-1");
+- ie4uinit -show.
+A fresh install at a never-used path shows the right icon within seconds
+(build/w58/vm/win10/startmenu-*.png). So the Start/search app cache is keyed by
+the target path, not by the shell icon cache.
+
+It only affects machines that once had a pre-W56 build at that path, such as the
+owner's test machines. A sign-out or reboot probably clears it (not tested: the
+VMs are shared).
+- A product fix would give the shortcut and the process an explicit
+  AppUserModelID, which is a new identity for Start.
+- That also touches taskbar grouping and pinning in the app, so it is left as
+  the owner's decision.
+SHCNE_ASSOCCHANGED was tried and removed: it flushes the whole system image list
+and had no measured benefit.
+
+2. Why Finish showed the UAC shield, and the launch
+
+Plain words: the installer has one action button. For "All users" it reads
+"Install" and carries the shield, because pressing it starts the elevated
+installer. When installing ends, the same button is renamed "Finish". The code
+changed the text but never cleared the shield, so the shield stayed on a button
+that elevates nothing. Finish only closes setup and, if "Launch Voyager7" is
+ticked, starts the terminal.
+
+Fix (crates/voyager7-setup/src/ui.rs): shield() shows the shield only while
+!finished && needs elevation, and the Done view calls it.
+- Captured: setup-allusers.png has the shield on Install.
+  setup-allusers-finish.png has no shield on Finish.
+- The uninstaller's "Uninstall" for an all-users install keeps its shield, which
+  is correct: that press does elevate.
+
+Launch: the setup window runs as the invoking user (asInvoker). Only a separate
+"/S /ALLUSERS" child process is elevated, and it never launches anything. So in
+the normal flow Finish already started the terminal as the user, un-elevated.
+
+The real hole was setup started with "Run as administrator": Finish then
+ShellExecute'd the terminal elevated. New util::launch_as_user:
+- If setup is not elevated: ShellExecute, as before.
+- If setup is elevated: CreateProcess with the desktop shell (GetShellWindow's
+  process) as parent, through PROC_THREAD_ATTRIBUTE_PARENT_PROCESS (Vista+,
+  documented). The child takes the shell's token. Its environment is built with
+  CreateEnvironmentBlock from that token, so it is the user's own profile
+  environment, including the PATH setup just registered.
+- If that is impossible (no shell, or no access to it), the terminal is not
+  started rather than started elevated.
+
+Verified on Win10:
+- un-elevated setup → terminal TokenElevationType 3 (limited), not elevated;
+- setup elevated (highest-level task) → terminal type 3, not elevated, parent
+  explorer.exe, owner Sal.
+Win7: skipped by design, because another Voyager7 (C:\Program Files, pid 2100,
+not mine) was running and would have received the launch over IPC. The code
+path only uses Vista+ APIs and is otherwise identical.
+
+3. About credits and NOTICE
+
+- About (crates/v7-platform-windows/src/app_ui.rs, one string) now reads
+  "libghostty-vt (MIT) · cosmic-text (MIT) · Microsoft ConPTY (MIT)".
+- cosmic-text 0.19.0 is "MIT OR Apache-2.0" (Cargo.lock / crate LICENSE files;
+  Copyright 2022 System76). We use it under MIT.
+- The line fits on one line in the unchanged layout on Win7 and Win10
+  (about-credits.png).
+- NOTICE was only Ghostty's MIT text plus a ConPTY line. New
+  licenses/Third-party.txt, which packaging appends to NOTICE:
+  - Code built into libghostty-vt: uucode 0.2.0 (MIT, with Unicode data under
+    Unicode License V3), Bjoern Hoehrmann's UTF-8 decoder (MIT), and Zig's std
+    and compiler-rt (MIT).
+  - All 33 Rust crates in the Windows build graph of voyager7, voyager7-console
+    and voyager7-setup. Each entry gives the licence used, the licence offered
+    and the copyright. Notable entries:
+    - unicode-linebreak: Apache-2.0 only.
+    - self_cell: used under Apache-2.0.
+    - slotmap: Zlib.
+    - libm: musl and Sun copyrights.
+    - miniz_oxide: miniz copyrights.
+  - Rust core/alloc/compiler_builtins.
+  - The full texts of MIT, Zlib, Unicode V3 and Apache-2.0.
+- licenses/Distribution.txt and licenses/README.md were updated to point at it.
+- Note: no mingw CRT is linked (scripts/zig-link-windows.py uses -nostdlib), so
+  there is nothing to add for it.
+
+4. Command Palette rounding: mockups only (no palette code touched)
+
+Mockups (scripts/w58-palette-mockups.py, from real captures; only the frame is
+redrawn):
+- build/w58/palette/palette-{win7-aero,win7-basic,win10-dark,win10-light}.png
+- *-corners.png: 4x zooms of top-left and bottom-right.
+- Columns: current, B r=6, B r=8, B r=12, A r=8.
+- Win7 Aero uses the owner's real Aero capture, since the VM has no Aero.
+
+Note: the search well is radius 4 with 8 px padding, so r = 12 is the concentric
+choice. r = 8 matches Windows 11's own DWM rounding.
+
+Options:
+A) SetWindowRgn (CreateRoundRectRgn) on the existing palette window.
+   - About 10 lines; children keep working.
+   - Aliased stair-step corners on every OS. The 1 px border must be redrawn
+     along the region (FrameRgn), and the steps show most at r=12.
+   - Win7 Basic/Classic: as the mockup.
+   - Win7 Aero and Win10: setting a region turns off DWM's own frame effects for
+     that window. For a borderless popup that only matters for the shadow.
+   - CS_DROPSHADOW and the region: whether the system shadow follows the region
+     is unverified. Both VMs have menu shadows off (SPI_GETDROPSHADOW=1 on Win7
+     but nothing is drawn on QXL Basic, 0 on Win10), so the probe
+     (probe-region.png) could not show it. The mockup assumes it follows.
+B) A layered frame window behind the palette (recommended if rounding is wanted
+   on 7/10).
+   - A second, owned window: WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
+     | WS_EX_TOOLWINDOW. UpdateLayeredWindow with a premultiplied 32-bit DIB:
+     anti-aliased rounded border, surface, and our own rounded shadow (so
+     CS_DROPSHADOW goes).
+   - The existing palette window, with its EDIT and LISTBOX children, stays a
+     normal window on top, inset by ceil(0.3 r) + 1 px. It paints the same
+     surface colour, so the seam does not show.
+   - Layered windows cannot host child controls drawn by GDI, which is why the
+     frame is a separate window.
+   - Cost:
+     - about 150-200 lines and +2-3 KB;
+     - one extra window, kept in step on every move and resize
+       (BeginDeferWindowPos), including the palette's per-keystroke height
+       change;
+     - a re-rendered DIB of about (w + 2·shadow) × (h + 2·shadow) × 4 bytes
+       (about 1.2 MB at 560×420) on each resize, about 1-2 ms of software
+       rasterising;
+     - a small risk of a one-frame mismatch between frame and content during a
+       resize. That overlaps W59's flicker work, so do it after W59 lands.
+   - Win7 Aero/Win10: composited by DWM. Win7 Basic/Classic: by user32's
+     software sprite path, which works without DWM.
+C) Windows 11 only: DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE,
+   DWMWCP_ROUND).
+   - One call. DWM draws an anti-aliased 8 px corner, its own border and its own
+     shadow. DWMWA_BORDER_COLOR can match our border.
+   - Fixed radius (8, or 4 with ROUNDSMALL). Load it dynamically from dwmapi.
+     Older systems reject the attribute harmlessly.
+   - Best combined with B elsewhere, or used alone to round only on 11.
+Rejected: one fully layered palette drawn by us (it would mean reimplementing
+the edit box, IME, caret and accessibility). A colour-key layered window (just
+as jagged as A).
+
+WARP: the palette and any frame are GDI and user32, not D3D. The --warp renderer
+and GPU device-lost recovery do not affect them. The layered frame is composited
+by DWM (on WARP when there is no GPU) or by user32, and its cost is the CPU
+rasterising above.
+
+High Contrast and Classic: keep the square frame and system colours. The System
+scheme already does this, and Windows itself does not round there on 7/10.
+
+Recommendation: r = 8 via option B on Win7/10, with option C on Win11 for the
+same 8 px, and the square frame kept for Classic/HC. Pick r = 12 instead if the
+owner prefers the concentric, Ghostty-like look; on Win11 that needs B too,
+because DWM only offers 8.
+
+Files changed by W58
+- xtask/src/icon.rs: badge variants and tests. Two new committed icons:
+  crates/voyager7-setup/setup.ico and uninstall.ico.
+- crates/voyager7-setup/build.rs: icon groups 1 and 2.
+- crates/voyager7-setup/src/lib.rs: swap_icon_groups and tests.
+- crates/voyager7-setup/src/install.rs: write_uninstaller, refresh_icons.
+- crates/voyager7-setup/src/ui.rs: shield rule, launch_as_user, and the
+  acceptance-only "allusers-done" preview.
+- crates/voyager7-setup/src/util.rs: launch_as_user, launch_from_shell, spawn.
+- crates/v7-platform-windows/src/app_ui.rs: the credit string only.
+- licenses/Third-party.txt (new), licenses/Distribution.txt, licenses/README.md.
+- xtask/src/package.rs: appends Third-party.txt to NOTICE.
+- scripts/w58-shots.{py,ps1}, w58-palette-mockups.py, w58-overview.py (new;
+  VM-only and image-only tools).
+
+Gates
+- nix develop -c cargo xtask package: PASS.
+  - standalone-min 4,168,192 bytes (cap 5,000,000). This includes W57/W59
+    work in progress; W58 changes voyager7.exe only by the credit string.
+  - Setup stub 132,096 bytes (W56: 93,184; +38,912 for the two badge icon sets
+    and the launch code).
+  - Voyager7-Setup.exe 14,123,780 bytes (W56: 14,065,064).
+  - check-imports PASS.
+- cargo test --workspace: 263 passed, 0 failed (logs/tests-all.log).
+- clippy, both lint invocations: clean for W58's code.
+  - `cargo xtask lint` as a whole fails at `cargo fmt --check` on
+    crates/v7-platform-windows/src/title7.rs.
+  - The --all-targets clippy pass fails in crates/v7-core/src/caption.rs
+    (many_single_char_names).
+  - Both are W57's in-progress files, not touched here.
+- vm-smoke goldens: not run. W58 changes no rendering code; the only app change
+  is a STATIC string in About.
+
+Unverified
+- Real Win7 Aero; the VM is Basic. The Aero palette mockups use the owner's
+  capture.
+- Whether CS_DROPSHADOW follows a window region: shadows are off on both VMs.
+- Finish → launch on Win7, skipped because another Voyager7 was running there
+  (see 2).
+- Win7 Start menu proper. The menu opened in only one of three captures, so it
+  was checked via search plus the Start Menu folder in Explorer.
+- Win10 Start search staleness clearing after sign-out.
+- Windows 11 (not installed): option C and the Start menu there.
+- The final package drops SHCNE_ASSOCCHANGED after the VM runs. The VM builds
+  sent both notifications, and dropping one call changes nothing else.

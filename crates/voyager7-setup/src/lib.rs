@@ -77,6 +77,86 @@ pub fn payload(bytes: &[u8]) -> Result<(&[u8], &[u8]), u32> {
         bytes.get(start..footer).ok_or(13_u32)?,
     ))
 }
+fn read_u16(image: &[u8], at: usize) -> Result<usize, u32> {
+    let bytes = image
+        .get(at..at.checked_add(2).ok_or(13_u32)?)
+        .ok_or(13_u32)?;
+    Ok(usize::from(u16::from_le_bytes(
+        bytes.try_into().map_err(|_| 13_u32)?,
+    )))
+}
+fn read_u32(image: &[u8], at: usize) -> Result<u32, u32> {
+    let bytes = image
+        .get(at..at.checked_add(4).ok_or(13_u32)?)
+        .ok_or(13_u32)?;
+    Ok(u32::from_le_bytes(bytes.try_into().map_err(|_| 13_u32)?))
+}
+/// File offset of the PE resource directory: the section holding data directory 2.
+fn resource_root(image: &[u8]) -> Result<usize, u32> {
+    let header = read_u32(image, 0x3c)? as usize;
+    if image.get(header..header + 4) != Some(b"PE\0\0") {
+        return Err(13);
+    }
+    let sections = read_u16(image, header + 6)?;
+    let optional = header + 24;
+    let directories = match read_u16(image, optional)? {
+        0x10b => optional + 96,
+        0x20b => optional + 112,
+        _ => return Err(13),
+    };
+    let rva = read_u32(image, directories + 2 * 8)?;
+    let table = optional + read_u16(image, header + 20)?;
+    for index in 0..sections {
+        let section = table + index * 40;
+        let size = read_u32(image, section + 8)?.max(read_u32(image, section + 16)?);
+        let start = read_u32(image, section + 12)?;
+        if rva >= start && rva - start < size {
+            let raw = read_u32(image, section + 20)? as usize;
+            return Ok(raw + (rva - start) as usize);
+        }
+    }
+    Err(13)
+}
+/// The file offsets of the `OffsetToData` fields of a resource directory's ID entries.
+fn id_entry(image: &[u8], directory: usize, id: u32) -> Result<usize, u32> {
+    let named = read_u16(image, directory + 12)?;
+    let ids = read_u16(image, directory + 14)?;
+    (named..named + ids)
+        .map(|index| directory + 16 + index * 8)
+        .find(|&entry| read_u32(image, entry) == Ok(id))
+        .map(|entry| entry + 4)
+        .ok_or(13)
+}
+/// Swap resource icon groups 1 and 2 of a PE image in place.
+///
+/// The setup stub carries the install icon as group 1 (Explorer shows a file's
+/// first icon group) and the remove icon as group 2. The `uninstall.exe` that
+/// setup writes is the same stub with these two directory entries swapped, so its
+/// file icon, Start Menu shortcut and window all show the remove badge. Entries
+/// stay sorted by ID and the image keeps its size; nothing changes on error.
+/// # Errors
+/// Returns `ERROR_INVALID_DATA` if the image has no icon groups 1 and 2.
+pub fn swap_icon_groups(image: &mut [u8]) -> Result<(), u32> {
+    const RT_GROUP_ICON: u32 = 14;
+    const SUBDIRECTORY: u32 = 0x8000_0000;
+    let root = resource_root(image)?;
+    let group = read_u32(image, id_entry(image, root, RT_GROUP_ICON)?)?;
+    if group & SUBDIRECTORY == 0 {
+        return Err(13);
+    }
+    let groups = root + (group & !SUBDIRECTORY) as usize;
+    let (first, second) = (id_entry(image, groups, 1)?, id_entry(image, groups, 2)?);
+    let (a, b) = (read_u32(image, first)?, read_u32(image, second)?);
+    image
+        .get_mut(first..first + 4)
+        .ok_or(13_u32)?
+        .copy_from_slice(&b.to_le_bytes());
+    image
+        .get_mut(second..second + 4)
+        .ok_or(13_u32)?
+        .copy_from_slice(&a.to_le_bytes());
+    Ok(())
+}
 /// Visit a maximum of 64 validated archive records.
 /// # Errors
 /// Rejects truncated data, unsafe paths, unknown categories and excess records.
@@ -133,8 +213,66 @@ pub fn records(
 #[cfg(test)]
 mod tests {
     extern crate std;
-    use super::{payload, records};
+    use super::{payload, records, swap_icon_groups};
     use std::vec::Vec;
+    /// A minimal PE32+ image: one section holding a resource tree with icon
+    /// groups 1 and 2 (and one named entry, which must be skipped).
+    fn image() -> Vec<u8> {
+        let mut image = std::vec![0_u8; 0x400];
+        image[0x3c] = 0x80;
+        image[0x80..0x84].copy_from_slice(b"PE\0\0");
+        image[0x86] = 1; // one section
+        image[0x94] = 240; // SizeOfOptionalHeader
+        image[0x98..0x9a].copy_from_slice(&0x20b_u16.to_le_bytes());
+        // Data directory 2 (resources): RVA 0x1000.
+        let directory = 0x98 + 112 + 16;
+        image[directory..directory + 4].copy_from_slice(&0x1000_u32.to_le_bytes());
+        let section = 0x98 + 240;
+        image[section + 8..section + 12].copy_from_slice(&0x100_u32.to_le_bytes());
+        image[section + 12..section + 16].copy_from_slice(&0x1000_u32.to_le_bytes());
+        image[section + 16..section + 20].copy_from_slice(&0x100_u32.to_le_bytes());
+        image[section + 20..section + 24].copy_from_slice(&0x200_u32.to_le_bytes());
+        let put = |image: &mut Vec<u8>, at: usize, value: u32| {
+            image[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        // Root (file 0x200): one named entry, then type IDs 3 and 14.
+        image[0x20c] = 1;
+        image[0x20e] = 2;
+        put(&mut image, 0x210, 0x8000_0000 | 0x80);
+        put(&mut image, 0x214, 0x8000_0000 | 0x40);
+        put(&mut image, 0x218, 3);
+        put(&mut image, 0x21c, 0x8000_0000 | 0x40);
+        put(&mut image, 0x220, 14);
+        put(&mut image, 0x224, 0x8000_0000 | 0x30);
+        // RT_GROUP_ICON directory (file 0x230): IDs 1 and 2.
+        image[0x23e] = 2;
+        put(&mut image, 0x240, 1);
+        put(&mut image, 0x244, 0x8000_0000 | 0x60);
+        put(&mut image, 0x248, 2);
+        put(&mut image, 0x24c, 0x8000_0000 | 0x70);
+        image
+    }
+    #[test]
+    fn icon_groups_swap_in_place() {
+        let mut swapped = image();
+        assert_eq!(swap_icon_groups(&mut swapped), Ok(()));
+        assert_eq!(swapped[0x244..0x248], (0x8000_0070_u32).to_le_bytes());
+        assert_eq!(swapped[0x24c..0x250], (0x8000_0060_u32).to_le_bytes());
+        assert_eq!(swap_icon_groups(&mut swapped), Ok(()));
+        assert_eq!(swapped, image());
+    }
+    #[test]
+    fn icon_swap_rejects_images_without_both_groups() {
+        let mut missing = image();
+        missing[0x248] = 7;
+        let before = missing.clone();
+        assert_eq!(swap_icon_groups(&mut missing), Err(13));
+        assert_eq!(missing, before);
+        let mut truncated = image();
+        truncated.truncate(0x240);
+        assert_eq!(swap_icon_groups(&mut truncated), Err(13));
+        assert_eq!(swap_icon_groups(&mut [0_u8; 64]), Err(13));
+    }
     #[test]
     fn uninstall_targets_own_folder_even_with_missing_or_other_registration() {
         for registered in ["", r"C:\default", r"D:\scratch"] {

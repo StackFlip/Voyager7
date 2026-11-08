@@ -9,5 +9,6 @@ see NOTICE. Microsoft ConPTY sidecars: MIT; see Microsoft-ConPTY-MIT.txt.
 Fonts are distributed under the SIL Open Font License;
 see fonts/LICENSE, fonts/NotoEmoji-OFL.txt and fonts/NotoEmoji-Mono-OFL.txt.
 
-Rust dependencies retain their upstream licenses. This alpha packaging notice
-is not a replacement for a complete dependency license inventory.
+The Rust crates built into the programs (cosmic-text, its font and Unicode
+crates, miniz_oxide, windows-sys and others) and the code built into
+libghostty-vt are listed with their licences in NOTICE.

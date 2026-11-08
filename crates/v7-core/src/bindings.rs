@@ -5,6 +5,8 @@ use alloc::{format, string::String, vec::Vec};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     AppMenu,
+    /// Keyboard focus on the ☰ button, as a menu bar takes it (F10).
+    AppMenuFocus,
     Palette,
     About,
     Settings,
@@ -32,6 +34,9 @@ pub enum Action {
 pub const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+shift+p", "toggle_command_palette"),
     ("shift+f10", "v7_app_menu"),
+    // Windows menu-bar convention: F10 focuses the ☰ (Alt alone does the same).
+    // `keybind = f10=unbind` sends F10 to the terminal instead.
+    ("f10", "v7_focus_app_menu"),
     ("ctrl+shift+n", "new_window"),
     ("ctrl+shift+q", "quit"),
     ("ctrl+shift+t", "new_tab"),
@@ -149,9 +154,31 @@ impl Bindings {
     pub fn entries(&self) -> impl Iterator<Item = (&str, Action)> {
         self.0.iter().map(|(_, _, a, t)| (t.as_str(), *a))
     }
+    /// The trigger a menu shows for `action`, from the live table. A user's
+    /// newest binding wins, except that the legacy Insert-key and dedicated
+    /// Copy/Paste key variants yield to any other binding (Ctrl+Shift+C over
+    /// Ctrl+Insert). An unbound Close Window shows Windows' own Alt+F4, unless
+    /// Alt+F4 is bound to something else.
+    #[must_use]
+    pub fn shortcut(&self, action: Action) -> Option<&str> {
+        let legacy =
+            |t: &str| matches!(t, "ctrl+insert" | "shift+insert" | "copy" | "paste" | "cut");
+        let mut best = None;
+        for (trigger, a) in self.entries() {
+            if a == action && (best.is_none_or(legacy) || !legacy(trigger)) {
+                best = Some(trigger);
+            }
+        }
+        if best.is_none() && action == Action::CloseWindow {
+            let taken = trigger_key("alt+f4")
+                .is_some_and(|(k, m)| self.0.iter().any(|(t, n, _, _)| *t == k && *n == m));
+            return (!taken).then_some("alt+f4");
+        }
+        best
+    }
     #[must_use]
     pub fn menu_label(&self, title: &str, action: Action) -> String {
-        let Some((trigger, _)) = self.entries().filter(|(_, a)| *a == action).last() else {
+        let Some(trigger) = self.shortcut(action) else {
             return title.into();
         };
         let mut label = format!("{title}\t");
@@ -219,6 +246,7 @@ impl Action {
 
     pub const ALL: &'static [Self] = &[
         Self::AppMenu,
+        Self::AppMenuFocus,
         Self::Palette,
         Self::About,
         Self::Settings,
@@ -246,6 +274,7 @@ impl Action {
     pub fn name(self) -> &'static str {
         match self {
             Self::AppMenu => "v7_app_menu",
+            Self::AppMenuFocus => "v7_focus_app_menu",
             Self::Palette => "toggle_command_palette",
             Self::About => "v7_about",
             Self::Settings => "v7_open_settings",

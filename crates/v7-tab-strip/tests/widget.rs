@@ -108,6 +108,7 @@ fn aero(count: usize) -> Widget {
         rect: Rect::new(2.0, 4.0, 47.0, 27.0),
         hot: false,
         pressed: false,
+        focused: false,
     });
     widget.dirty = true;
     widget.frame(0.020, false);
@@ -171,6 +172,38 @@ fn app_button_is_opaque_blue_and_reacts_to_hover_and_press() {
         widget.frame(0.020, false);
         let state = sample(&widget);
         assert_eq!(state[2] > normal[2], lighter, "{hot} {pressed} {state:?}");
+    }
+}
+
+#[test]
+fn app_button_keyboard_focus_adds_a_ring_without_changing_the_unfocused_look() {
+    for chrome in [Chrome::Aero, Chrome::Basic, Chrome::Classic] {
+        let mut widget = aero(1);
+        widget.chrome = chrome;
+        widget.dirty = true;
+        widget.frame(0.020, false);
+        let before = widget.instances.clone();
+        widget.app = widget.app.map(|a| App { focused: true, ..a });
+        widget.dirty = true;
+        widget.frame(0.020, false);
+        // The ring sits 3 px inside the 47 x 27 button at (2, 4).
+        let ring = |w: &Widget| {
+            w.instances
+                .iter()
+                .filter(|q| covers(q, 2.0 + 3.0 + 0.5, 4.0 + 13.0) && q.color[3] > 0.8)
+                .count()
+        };
+        assert!(ring(&widget) > 0, "{chrome:?}");
+        widget.app = widget.app.map(|a| App {
+            focused: false,
+            ..a
+        });
+        widget.dirty = true;
+        widget.frame(0.020, false);
+        assert_eq!(widget.instances.len(), before.len(), "{chrome:?}");
+        for (a, b) in widget.instances.iter().zip(&before) {
+            assert_eq!((a.rect, a.color), (b.rect, b.color));
+        }
     }
 }
 

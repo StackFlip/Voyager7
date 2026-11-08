@@ -425,9 +425,28 @@ pub fn draw(window: HWND, widget: &mut v7_tab_strip::Widget, glyphs: Option<&Gly
             }
         }
     }
-    // SAFETY: Read-only scalar on this live caption owner.
-    if unsafe { !GetPropW(window, w!("V7AppMenuPressed")).is_null() } {
+    // SAFETY: Read-only scalars on this live caption owner.
+    let (menu_pressed, menu_focus) = unsafe {
+        (
+            !GetPropW(window, w!("V7AppMenuPressed")).is_null(),
+            !GetPropW(window, w!("V7AppFocus")).is_null(),
+        )
+    };
+    if menu_pressed || menu_focus {
         quad(0.0, 0.0, row.button as f32, row.height as f32, theme.hover);
+    }
+    if menu_focus {
+        // Keyboard focus (Alt or F10): a ring inside the ☰ cell, as Windows
+        // draws the focus visual of a focused caption control.
+        let inset = v7_core::tab_strip::pixels(3.0 * scale);
+        let (w, h) = (
+            row.button as f32 - inset * 2.0,
+            row.height as f32 - inset * 2.0,
+        );
+        quad(inset, inset, w, stroke, theme.foreground);
+        quad(inset, inset + h - stroke, w, stroke, theme.foreground);
+        quad(inset, inset, stroke, h, theme.foreground);
+        quad(inset + w - stroke, inset, stroke, h, theme.foreground);
     }
     let cx = row.button as f32 / 2.0;
     for d in [-4.0, 0.0, 4.0] {

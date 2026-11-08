@@ -4,7 +4,7 @@
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss
 )]
-use core::ptr;
+use core::{cell::Cell, ptr};
 use windows_sys::{
     Win32::{
         Foundation::HWND,
@@ -13,7 +13,7 @@ use windows_sys::{
             DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, GetSysColor, HBITMAP, HDC,
             HGDIOBJ, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject,
         },
-        UI::WindowsAndMessaging::{GetPropW, SetPropW},
+        UI::WindowsAndMessaging::{GetPropW, RemovePropW, SetPropW},
     },
     w,
 };
@@ -133,6 +133,7 @@ pub fn app_rect(height: u32, unit: f32) -> v7_core::tab_strip::Rect {
 /// BGRA in the DWM redirection surface; no swap chain covers the glass margin.
 #[derive(Debug)]
 pub struct Surface {
+    owner: Cell<HWND>,
     dc: HDC,
     bitmap: HBITMAP,
     previous: HGDIOBJ,
@@ -176,6 +177,7 @@ impl Surface {
             }
             let previous = SelectObject(dc, bitmap);
             Ok(Self {
+                owner: Cell::new(ptr::null_mut()),
                 dc,
                 bitmap,
                 previous,
@@ -192,6 +194,12 @@ impl Surface {
         unsafe {
             GdiFlush();
             ptr::copy_nonoverlapping(source.as_ptr(), self.bits, bytes);
+            // Publish only the initialized DIB. WM_PAINT may arrive synchronously
+            // inside a native move loop, before the queued widget event runs.
+            self.owner.set(window);
+            SetPropW(window, w!("V7StripDC"), self.dc);
+            SetPropW(window, w!("V7StripWidth"), self.width as usize as _);
+            SetPropW(window, w!("V7StripHeight"), self.height as usize as _);
             let dc = GetDC(window);
             let success = BitBlt(dc, 0, 0, self.width, self.height, self.dc, 0, 0, SRCCOPY);
             ReleaseDC(window, dc);
@@ -206,9 +214,29 @@ impl Drop for Surface {
     fn drop(&mut self) {
         // SAFETY: Restore selection before freeing our owned bitmap/DC.
         unsafe {
+            let owner = self.owner.get();
+            if !owner.is_null() && GetPropW(owner, w!("V7StripDC")) == self.dc {
+                RemovePropW(owner, w!("V7StripDC"));
+                RemovePropW(owner, w!("V7StripWidth"));
+                RemovePropW(owner, w!("V7StripHeight"));
+            }
             SelectObject(self.dc, self.previous);
             DeleteObject(self.bitmap);
             DeleteDC(self.dc);
+        }
+    }
+}
+/// Copy the retained strip during the paint transaction, using its damage clip.
+/// No GPU readback, widget rebuild or atlas upload is needed for exposure.
+pub fn repaint(window: HWND, target: HDC) {
+    // SAFETY: The owning Surface publishes its initialized DC on this UI thread
+    // and removes it before destroying the DC. BeginPaint clips the destination.
+    unsafe {
+        let source = GetPropW(window, w!("V7StripDC"));
+        if !source.is_null() && !GetPropW(window, w!("V7TabHeight")).is_null() {
+            let width = GetPropW(window, w!("V7StripWidth")) as usize as i32;
+            let height = GetPropW(window, w!("V7StripHeight")) as usize as i32;
+            BitBlt(target, 0, 0, width, height, source, 0, 0, SRCCOPY);
         }
     }
 }

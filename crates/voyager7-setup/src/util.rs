@@ -34,7 +34,19 @@ pub fn mkdir(path: &str) -> Result<(), u32> {
         code => Err(code.cast_unsigned()),
     }
 }
-pub fn launch(path: &str) {
+/// Start the installed terminal as the signed-in user, never elevated by setup.
+///
+/// The setup window runs un-elevated (`asInvoker`; only the separate all-users
+/// worker asks for elevation), so a plain `ShellExecute` already uses the user's
+/// own token. If setup itself was started elevated ("Run as administrator"),
+/// the terminal is instead created as a child of the desktop shell, which gives
+/// it the shell's token and the user's own environment. If that is not possible,
+/// it is not started at all rather than started elevated.
+pub fn launch_as_user(path: &str) {
+    if elevated().unwrap_or(true) {
+        launch_from_shell(path);
+        return;
+    }
     // SAFETY: ShellExecute borrows the terminated path for this call.
     unsafe {
         ShellExecuteW(
@@ -45,6 +57,119 @@ pub fn launch(path: &str) {
             core::ptr::null(),
             SW_SHOWNORMAL,
         );
+    }
+}
+/// `CreateProcess` with the desktop shell (Explorer) as the parent process
+/// (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`, Vista and later): the new process
+/// inherits the shell's token instead of ours. Its environment is built from the
+/// shell user's profile, so it also sees the PATH setup just registered.
+fn launch_from_shell(path: &str) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        Security::{TOKEN_DUPLICATE, TOKEN_QUERY},
+        System::{
+            Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
+            Threading::{
+                OpenProcess, OpenProcessToken, PROCESS_CREATE_PROCESS, PROCESS_QUERY_INFORMATION,
+            },
+        },
+        UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId},
+    };
+    // SAFETY: Every handle and environment block obtained here is released
+    // before returning; `spawn` only borrows them.
+    unsafe {
+        let shell = GetShellWindow();
+        let mut id = 0;
+        if shell.is_null() || GetWindowThreadProcessId(shell, &raw mut id) == 0 {
+            return false;
+        }
+        let parent: HANDLE = OpenProcess(PROCESS_CREATE_PROCESS | PROCESS_QUERY_INFORMATION, 0, id);
+        if parent.is_null() {
+            return false;
+        }
+        let mut environment = core::ptr::null_mut();
+        let mut token = core::ptr::null_mut();
+        if OpenProcessToken(parent, TOKEN_QUERY | TOKEN_DUPLICATE, &raw mut token) != 0 {
+            if CreateEnvironmentBlock(&raw mut environment, token, 0) == 0 {
+                environment = core::ptr::null_mut();
+            }
+            CloseHandle(token);
+        }
+        let started = spawn(path, parent, environment);
+        if !environment.is_null() {
+            DestroyEnvironmentBlock(environment);
+        }
+        CloseHandle(parent);
+        started
+    }
+}
+/// Create `path` as a child of `parent`, with `environment` if it is not null.
+unsafe fn spawn(
+    path: &str,
+    parent: windows_sys::Win32::Foundation::HANDLE,
+    environment: *const core::ffi::c_void,
+) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        System::Threading::{
+            CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+            EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList,
+            PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, PROCESS_INFORMATION, STARTUPINFOEXW,
+            UpdateProcThreadAttribute,
+        },
+    };
+    // SAFETY: The attribute list lives in an 8-byte aligned buffer of the size
+    // the system requested; the parent handle it references outlives the call.
+    unsafe {
+        let mut size = 0;
+        InitializeProcThreadAttributeList(core::ptr::null_mut(), 1, 0, &raw mut size);
+        let mut buffer = vec![0_u64; size.div_ceil(8).max(1)];
+        let list = buffer.as_mut_ptr().cast();
+        if InitializeProcThreadAttributeList(list, 1, 0, &raw mut size) == 0 {
+            return false;
+        }
+        let mut started = false;
+        if UpdateProcThreadAttribute(
+            list,
+            0,
+            PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize,
+            (&raw const parent).cast(),
+            core::mem::size_of::<HANDLE>(),
+            core::ptr::null_mut(),
+            core::ptr::null(),
+        ) != 0
+        {
+            let mut startup: STARTUPINFOEXW = core::mem::zeroed();
+            startup.StartupInfo.cb =
+                u32::try_from(core::mem::size_of::<STARTUPINFOEXW>()).unwrap_or(0);
+            startup.lpAttributeList = list;
+            let mut line = wide(&alloc::format!("\"{path}\""));
+            let mut process: PROCESS_INFORMATION = core::mem::zeroed();
+            let flags = EXTENDED_STARTUPINFO_PRESENT
+                | if environment.is_null() {
+                    0
+                } else {
+                    CREATE_UNICODE_ENVIRONMENT
+                };
+            started = CreateProcessW(
+                wide(path).as_ptr(),
+                line.as_mut_ptr(),
+                core::ptr::null(),
+                core::ptr::null(),
+                0,
+                flags,
+                environment,
+                core::ptr::null(),
+                &raw const startup.StartupInfo,
+                &raw mut process,
+            ) != 0;
+            if started {
+                CloseHandle(process.hProcess);
+                CloseHandle(process.hThread);
+            }
+        }
+        DeleteProcThreadAttributeList(list);
+        started
     }
 }
 pub fn delete(path: &str) {

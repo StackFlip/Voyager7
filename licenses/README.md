@@ -13,3 +13,11 @@ The shared X11 table now lives in `crates/v7-core/src/colors.txt` so color confi
 and `+list-colors` consume the same generated facts. The default color values in
 `crates/v7-core/src/colors.rs` also come from pinned Ghostty and carry the same
 MIT attribution. Rust color parsing and stream rewriting are our implementations.
+
+[Third-party.txt](Third-party.txt) inventories the other third-party code that is
+compiled into the shipped programs: what libghostty-vt bundles (uucode and its
+Unicode data, the Hoehrmann UTF-8 decoder, Zig's standard library) and every
+Rust crate in the Windows build graph (`cargo tree -e normal --target
+x86_64-pc-windows-gnu` for voyager7, voyager7-console and voyager7-setup), with
+the licence each is used under and the licence texts. Packaging appends it to
+NOTICE. Regenerate the list when Cargo.lock changes.

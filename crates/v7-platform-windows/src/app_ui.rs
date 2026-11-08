@@ -22,10 +22,11 @@ use v7_core::{
 use windows_sys::Win32::{
     Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{
-        COLOR_BTNFACE, COLOR_BTNSHADOW, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
-        COLOR_WINDOW, COLOR_WINDOWTEXT, ClientToScreen, CreateSolidBrush, DT_CENTER, DT_RIGHT,
-        DT_SINGLELINE, DT_VCENTER, DeleteObject, GetStockObject, GetSysColorBrush, HBRUSH, HDC,
-        HFONT, InvalidateRect, NULL_BRUSH, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+        BeginPaint, COLOR_BTNFACE, COLOR_BTNSHADOW, COLOR_GRAYTEXT, COLOR_HIGHLIGHT,
+        COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, ClientToScreen, CreateSolidBrush,
+        DT_CENTER, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteObject, EndPaint, GetStockObject,
+        GetSysColorBrush, HBRUSH, HDC, HFONT, InvalidateRect, NULL_BRUSH, PAINTSTRUCT, SetBkColor,
+        SetBkMode, SetTextColor, TRANSPARENT,
     },
     UI::{
         Controls::{
@@ -39,8 +40,8 @@ use windows_sys::Win32::{
             CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
             EN_CHANGE, ES_AUTOHSCROLL, GW_OWNER, GWLP_USERDATA, GetClientRect, GetCursorPos,
             GetDlgItem, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, HICON, HMENU,
-            IDC_ARROW, InsertMenuItemW, IsChild, IsDialogMessageW, IsWindow, LB_ADDSTRING,
-            LB_GETCURSEL, LB_GETTOPINDEX, LB_ITEMFROMPOINT, LB_RESETCONTENT, LB_SETCURSEL,
+            IDC_ARROW, InsertMenuItemW, IsChild, IsDialogMessageW, IsWindow, LB_DELETESTRING,
+            LB_GETCURSEL, LB_GETTOPINDEX, LB_INSERTSTRING, LB_ITEMFROMPOINT, LB_SETCURSEL,
             LB_SETTOPINDEX, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
             LBS_OWNERDRAWFIXED, LoadCursorW, MENUINFO, MENUITEMINFOW, MF_GRAYED, MF_SEPARATOR,
             MF_STRING, MFS_GRAYED, MFT_OWNERDRAW, MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
@@ -51,9 +52,9 @@ use windows_sys::Win32::{
             WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DRAWITEM,
             WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
             WM_MEASUREITEM, WM_MENUCHAR, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY,
-            WM_NULL, WM_PRINTCLIENT, WM_SETFONT, WM_SETREDRAW, WNDCLASSW, WS_CAPTION,
-            WS_CLIPCHILDREN, WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU,
-            WS_TABSTOP,
+            WM_NULL, WM_PAINT, WM_PRINTCLIENT, WM_SETFONT, WM_SETREDRAW, WNDCLASSW, WS_CAPTION,
+            WS_CLIPCHILDREN, WS_EX_COMPOSITED, WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_POPUP,
+            WS_SYSMENU, WS_TABSTOP,
         },
     },
 };
@@ -147,15 +148,11 @@ pub fn menu(
         } else {
             MF_STRING | MF_GRAYED
         };
-        let label = if item.action == Some(Action::NewTab) {
-            item.label.replacen("New Tab", "New &Tab", 1)
-        } else {
-            item.label
-        };
-        shown.push((flags, BASE + index, label));
+        // Titles carry their access keys (app_menu::ITEMS).
+        shown.push((flags, BASE + index, item.label));
     }
     if context {
-        shown.push((MF_STRING, 0x4080, String::from("Application Menu…")));
+        shown.push((MF_STRING, 0x4080, String::from(app_menu::CONTEXT_APP_MENU)));
     }
     // Windows 10+ with a dark terminal: owner-drawn items in the terminal's
     // colors. The native menu stays everywhere else, so Windows 7 Aero, Basic,
@@ -235,10 +232,19 @@ pub fn menu(
             Box::into_raw(paint)
         });
         MENU.store(drawn.unwrap_or(ptr::null_mut()), Ordering::Relaxed);
-        let mut point = POINT {
-            x: 0,
-            y: height as i32,
-        };
+        // Below the ☰: the Windows 7 title-bar ☰, else the left of the row.
+        let mut point = crate::title7::button_client(owner)
+            .filter(|_| crate::title7::active(owner))
+            .map_or(
+                POINT {
+                    x: 0,
+                    y: height as i32,
+                },
+                |r| POINT {
+                    x: r.left,
+                    y: r.bottom,
+                },
+            );
         ClientToScreen(owner, &raw mut point);
         if context {
             GetCursorPos(&raw mut point);
@@ -261,6 +267,7 @@ pub fn menu(
         // Native popup dismissal consumes the second press; swallow its queued release too.
         if windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) < 0 {
             GetCursorPos(&raw mut point);
+            crate::title7::dismissing(owner, point);
             windows_sys::Win32::Graphics::Gdi::ScreenToClient(owner, &raw mut point);
             let slot = if crate::caption::legacy() {
                 crate::glass::slot()
@@ -600,7 +607,7 @@ pub fn open(
             let width = px(560).min(client.right - px(32)).max(px(320));
             (
                 WS_POPUP | WS_CLIPCHILDREN,
-                WS_EX_TOOLWINDOW,
+                WS_EX_TOOLWINDOW | WS_EX_COMPOSITED,
                 origin.x + (client.right - width) / 2,
                 origin.y + top + px(8),
                 width,
@@ -672,25 +679,14 @@ fn refresh(window: HWND, state: &mut Tool) {
         let mut text = [0_u16; 257];
         GetWindowTextW(state.edit, text.as_mut_ptr(), 257);
         let count = text.iter().position(|c| *c == 0).unwrap_or(256);
-        state.rows = app_menu::filter(
+        let rows = app_menu::filter(
             &state.bindings,
             state.selection,
             &String::from_utf16_lossy(text.get(..count).unwrap_or_default()),
         );
-        SendMessageW(state.list, WM_SETREDRAW, 0, 0);
-        SendMessageW(state.list, LB_RESETCONTENT, 0, 0);
-        for row in &state.rows {
-            // Title, shortcut and description: the accessible name of the row.
-            let mut item = row.label.clone();
-            if !item.contains('\t') {
-                item.push('\t');
-            }
-            item.push('\t');
-            item.push_str(row.action.map_or("", app_menu::description));
-            SendMessageW(state.list, LB_ADDSTRING, 0, wide(&item).as_ptr() as isize);
+        if !update_rows(state, rows) {
+            return;
         }
-        SendMessageW(state.list, LB_SETCURSEL, 0, 0);
-        SendMessageW(state.list, WM_SETREDRAW, 1, 0);
         // Fit the content: one row per command up to ROWS, or the empty state.
         let mut client = RECT::default();
         GetClientRect(window, &raw mut client);
@@ -718,11 +714,65 @@ fn refresh(window: HWND, state: &mut Tool) {
         // The list was 1 pixel tall when the first row was selected; start at the top.
         SendMessageW(state.list, LB_SETTOPINDEX, 0, 0);
         SendMessageW(state.list, LB_SETCURSEL, 0, 0);
+        SendMessageW(state.list, WM_SETREDRAW, 1, 0);
         let empty = state.rows.is_empty();
         ShowWindow(state.list, if empty { SW_HIDE } else { SW_SHOW });
         ShowWindow(state.detail, if empty { SW_SHOW } else { SW_HIDE });
-        InvalidateRect(state.list, ptr::null(), 1);
-        InvalidateRect(window, ptr::null(), 1);
+        InvalidateRect(state.list, ptr::null(), 0);
+        InvalidateRect(window, ptr::null(), 0);
+    }
+}
+/// Change the list's middle span with redraw disabled until layout is complete.
+fn update_rows(state: &mut Tool, rows: Vec<app_menu::Item>) -> bool {
+    // SAFETY: Both native controls belong to this tool on the UI thread.
+    unsafe {
+        // Keep unchanged accessible rows instead of resetting the list on every key.
+        let same = |a: &app_menu::Item, b: &app_menu::Item| a.label == b.label;
+        let prefix = state
+            .rows
+            .iter()
+            .zip(&rows)
+            .take_while(|(a, b)| same(a, b))
+            .count();
+        let suffix = state
+            .rows
+            .get(prefix..)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .zip(rows.get(prefix..).unwrap_or_default().iter().rev())
+            .take_while(|(a, b)| same(a, b))
+            .count();
+        if prefix == rows.len() && prefix == state.rows.len() && !rows.is_empty() {
+            return false;
+        }
+        SendMessageW(state.list, WM_SETREDRAW, 0, 0);
+        for _ in prefix..state.rows.len() - suffix {
+            SendMessageW(state.list, LB_DELETESTRING, prefix, 0);
+        }
+        state.rows = rows;
+        for (index, row) in state
+            .rows
+            .iter()
+            .enumerate()
+            .take(state.rows.len() - suffix)
+            .skip(prefix)
+        {
+            // Title, shortcut and description: the accessible name of the row.
+            let mut item = row.label.clone();
+            if !item.contains('\t') {
+                item.push('\t');
+            }
+            item.push('\t');
+            item.push_str(row.action.map_or("", app_menu::description));
+            SendMessageW(
+                state.list,
+                LB_INSERTSTRING,
+                index,
+                wide(&item).as_ptr() as isize,
+            );
+        }
+        true
     }
 }
 /// Repaint the scroll indicator after the selection or scroll position moved.
@@ -733,7 +783,7 @@ fn moved(window: HWND) {
         let mut client = RECT::default();
         GetClientRect(window, &raw mut client);
         client.left = client.right - px(6);
-        InvalidateRect(window, &raw const client, 1);
+        InvalidateRect(window, &raw const client, 0);
     }
 }
 #[inline(never)]
@@ -1169,7 +1219,7 @@ fn create_about(window: HWND, state: &mut Tool) {
     y += px(72 + 14);
     place(
         "STATIC",
-        "libghostty-vt (MIT) · Microsoft ConPTY (MIT)\nSee NOTICE for licences and credits.",
+        "libghostty-vt (MIT) · cosmic-text (MIT) · Microsoft ConPTY (MIT)\nSee NOTICE for licences and credits.",
         1,
         24,
         [px(16), y, width - px(32), line * 2],
@@ -1401,6 +1451,16 @@ unsafe extern "system" fn procedure(
                 } else {
                     create_about(window, state);
                 }
+                0
+            }
+            // Composited popup: paint the complete parent during WM_PAINT, then
+            // let Windows publish it with its native children in one buffered pass.
+            WM_ERASEBKGND if state.palette => 1,
+            WM_PAINT if state.palette => {
+                let mut paint: PAINTSTRUCT = core::mem::zeroed();
+                let dc = BeginPaint(window, &raw mut paint);
+                paint_palette(state, window, dc);
+                EndPaint(window, &raw const paint);
                 0
             }
             WM_ERASEBKGND | WM_PRINTCLIENT => {

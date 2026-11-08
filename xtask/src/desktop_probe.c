@@ -368,8 +368,8 @@ static void clipboard_policy_checks(void) {
 static void mouse_checks(void) {
     int live=GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"CreatePseudoConsole")!=0;
     STARTUPINFOW startup={0}; startup.cb=sizeof(startup);
-    WCHAR replay[]=L"C:\\v7\\w18\\voyager7.exe" PROVIDER_CONFIG L"--warp --config C:\\v7\\w18\\mouse.conf --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --replay C:\\v7\\w18\\mouse.vt --cols 80 --rows 24";
-    WCHAR interactive[]=L"C:\\v7\\w18\\voyager7.exe" PROVIDER_CONFIG L"--warp --config C:\\v7\\w18\\mouse.conf --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --diag-input C:\\v7\\w18\\sent.bin --diag-keys C:\\v7\\w18\\keys.bin --shell C:\\v7\\w18\\mouse-fixture.exe";
+    WCHAR replay[]=L"C:\\v7\\w18\\voyager7.exe" PROVIDER_CONFIG L"--class=W59Desktop --warp --config C:\\v7\\w18\\mouse.conf --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --replay C:\\v7\\w18\\mouse.vt --cols 80 --rows 24";
+    WCHAR interactive[]=L"C:\\v7\\w18\\voyager7.exe" PROVIDER_CONFIG L"--class=W59Desktop --warp --config C:\\v7\\w18\\mouse.conf --diag-file C:\\v7\\w18\\stats.bin --diag-vt C:\\v7\\w18\\mouse-modes.vt --diag-input C:\\v7\\w18\\sent.bin --diag-keys C:\\v7\\w18\\keys.bin --shell C:\\v7\\w18\\mouse-fixture.exe";
     DeleteFileW(L"C:\\v7\\w18\\receipt.bin");
     if (!CreateProcessW(0,live?interactive:replay,0,0,FALSE,0,0,L"C:\\v7\\w18",&startup,&child)) { check(0,"mouse fixture launch"); return; }
     for(unsigned i=0; i<1000 && !window; ++i) { EnumWindows(find_window,0); Sleep(10); }
@@ -445,7 +445,7 @@ static void mouse_checks(void) {
 void mainCRTStartup(void) {
     log_file = CreateFileW(L"C:\\v7\\w18\\desktop.log", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
     STARTUPINFOW startup = {0}; startup.cb = sizeof(startup);
-    WCHAR command[] = L"C:\\v7\\w18\\voyager7.exe" PROVIDER_CONFIG L"--warp --diag-file C:\\v7\\w18\\stats.bin --shell cmd.exe";
+    WCHAR command[] = L"C:\\v7\\w18\\voyager7.exe" PROVIDER_CONFIG L"--class=W59Desktop --warp --diag-file C:\\v7\\w18\\stats.bin --shell cmd.exe";
     if (!CreateProcessW(0, command, 0, 0, FALSE, 0, 0, L"C:\\v7\\w18", &startup, &child)) {
         check(0, "create child"); CloseHandle(log_file); ExitProcess(1);
     }

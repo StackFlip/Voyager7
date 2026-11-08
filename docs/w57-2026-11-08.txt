@@ -1,0 +1,240 @@
+W57 — Windows 7 title-bar ☰, Alt/F10 focus, access keys, shortcut labels,
+and app-menu options (2026-11-08)
+
+Status: uncommitted, for the coordinator. Base db0a41c (W56). W58 (installer,
+About) and W59 (palette flicker, repaint) edited the same checkout at the same
+time; their files and hunks are not part of this pass and were not reverted.
+Images: build/w57/overview.png (everything at a glance), build/w57/*.png (crops),
+build/w57/item2-options.png and build/w57/mockups/*.png (item 2), raw full-screen
+captures and per-guest acceptance logs in build/w57/raw/.
+
+1. Windows 7 strip auto-hide, and the ☰ in the native title bar
+
+Behaviour
+- window-show-tab-bar = auto hides the Windows 7 strip with one tab again (Basic,
+  Classic, High Contrast). always and never are unchanged. Windows 10/11 is
+  unchanged (its caption row is always shown).
+- While the strip is hidden (auto with one tab, or never), the ☰ sits in the
+  native title bar, right of the small caption icon, and the title text moves
+  right of it, as WordPad places its Quick Access Toolbar. With the strip shown
+  the ☰ is only in the strip; v7_core::caption::strip_visible decides one place.
+- The ☰ opens the menu on press (as a menu bar does), shows hover, the pressed
+  state while the menu is open, and the keyboard focus state (section 3).
+- Rule (v7_core::caption::strip_visible, tested): caption host -> shown;
+  always -> shown; auto -> shown from two tabs, or with one tab under Aero;
+  never -> hidden. The startup reservation uses the same rule with one tab, so
+  Win7 startup still sizes the terminal once.
+
+Technique, per chrome
+- Basic and Classic/High Contrast: nonclient overlay (new title7.rs). The frame
+  stays native: DefWindowProc paints, hit-tests and sizes it, so the icon (system
+  menu on click), Alt+Space, caption buttons and their hot states, drag,
+  double-click to maximise, snap and the resize edges are Windows' own. After each
+  native caption paint (WM_NCPAINT, WM_NCACTIVATE, WM_SETTEXT, WM_SETICON) we
+  redraw only the span from the icon to the caption buttons, in one memory DIB
+  blitted once:
+  - the native caption background over that span, which hides the native title
+    there. Basic: the visual style's own WP_CAPTION/WP_MAXCAPTION part with
+    DrawThemeBackground, clipped to the span. Classic/HC: the caption colours as
+    the horizontal gradient Windows draws (solid when gradient captions are off);
+  - the ☰. Basic: the strip's blue WordPad gloss at caption size. Classic/HC: a
+    native DrawFrameControl push button like the caption buttons, glyph in
+    COLOR_BTNTEXT, so High Contrast stays in system colours;
+  - the title. Basic: DrawThemeText in the theme's caption font and state colour.
+    Classic/HC: the caption font in COLOR_(INACTIVE)CAPTIONTEXT.
+  Geometry comes from WM_GETTITLEBARINFOEX: the title-bar rectangle (it starts
+  after the system-menu icon) and the leftmost visible caption button. The ☰
+  hit-tests as HTOBJECT, which DefWindowProc ignores, so it never drags or
+  maximises. Hover, press and focus changes invalidate only the frame, so every
+  overlay is drawn over a fresh native paint. The unchanged-title case no longer
+  calls SetWindowText, which used to repaint the caption on every frame.
+- Two documented shortcuts were measured on the Win7 Basic guest and rejected:
+  SetWindowThemeAttribute(WTNCA_NODRAWCAPTION) and DrawCaption on the window. On a
+  non-composited desktop both make the visual style stop drawing the frame (it
+  falls back to the unthemed frame and loses its rounded window region). A
+  bisect with diagnostic builds isolated each; neither is used.
+- Pixel check (raw/win7-basic-1tab vs raw/win7-basic-2tabs, same window rect):
+  no seam at either edge of the repainted span. The first build's Basic gradient
+  was one row short (at most 2 levels off); the theme part now ends one row
+  below the title bar rectangle, as measured. The final run was not re-diffed
+  numerically; the crops show no seam.
+- Aero (composition): NOT shipped in the title bar. A composited frame ignores
+  nonclient GDI, so the only robust technique is a DWM custom frame: extend the
+  frame over the caption, remove it with WM_NCCALCSIZE, hit-test caption buttons
+  with DwmDefWindowProc, draw icon, ☰ and title (DrawThemeTextEx with glow) on the
+  glass ourselves. That is a frame rewrite (client origin, hit testing, the glass
+  strip surface) that cannot be verified here: QEMU has no composition and the
+  VirtualBox VM is off limits. Shipping it blind is the fragile option, so under
+  Aero auto keeps the W55 behaviour (strip with the ☰ shown with one tab). The
+  decision is one place: the aero argument of strip_visible. never under Aero has
+  no visible ☰ (as in W55); F10 then opens the menu directly.
+
+2. A more integrated Windows 7 app menu: options (design only, not implemented)
+
+build/w57/item2-options.png: rows Aero, Basic, Classic; columns current, A, B, C.
+Per chrome: build/w57/mockups/{current,a,b,c}-{aero,basic,classic}.png. Basic and
+Classic backdrops and the "current" menus are real QEMU captures from this pass;
+the Aero backdrop is the W52 VirtualBox Aero capture, and the Aero "current" menu
+is the Basic menu capture pasted on it (Aero draws the same themed menu plus a
+soft shadow). All drawing and icons in the mockups are our own.
+
+- Current: native TrackPopupMenuEx menu, with W57 labels and access keys.
+- A — native menu + icons. The same menu, attached flush under the ☰, with 16 px
+  icons in the gutter (MENUITEMINFO hbmpItem, 32-bit bitmaps).
+  Keyboard: unchanged native menu (arrows, access keys, Esc, Alt).
+  Screen reader: native menu items (MSAA menu item role, names from the strings).
+  High Contrast: system menu colours; icons should switch to monochrome glyphs.
+  Cost/risk: small. Feels more polished but is still a menu.
+- B — application panel, WordPad style. An owned popup that the pressed ☰ sits
+  in (top band), a left column of 24 px icon commands, a right pane with the
+  highlighted command's description and shortcut and "Tabs in this window"
+  (Alt+1..9), and Settings / Quit Voyager7 buttons at the bottom.
+  Keyboard: our own model: arrows within and Tab between columns, access keys,
+  Enter, Esc/Alt to close and return to the ☰ then the terminal.
+  Screen reader: each command a native BS_OWNERDRAW BUTTON (push button, name with
+  access key), the panel announced with EVENT_SYSTEM_MENUPOPUPSTART/END so readers
+  treat it as a menu; tab rows a native list. Needs a manual NVDA/Narrator pass.
+  High Contrast: system colours only (Classic row shows the shape).
+  Cost/risk: largest (new window, focus model, accessibility mapping); closest to
+  WordPad.
+- C — owner-drawn native menu. The native menu loop (keyboard, access keys,
+  WM_MENUCHAR, MSAAMENUINFO, exactly as the Win10 dark menu) drawn as a Win7 app
+  menu: a header band continuing the ☰ gloss with Voyager7 and the version, 24 px
+  icons, two-line items (title + one-line description, shortcut right).
+  Keyboard and screen reader: native menu; descriptions are visual only (the
+  accessible name stays the item string, as today).
+  High Contrast: owner-draw in system colours, or fall back to the plain native
+  menu (Classic row shows the system-colour version).
+  Cost/risk: medium; reuses the W56 owner-draw path.
+Recommendation if the owner wants "integrated" without new accessibility risk: C.
+B is the one to pick only for the full WordPad panel. Win10 keeps its menu.
+
+3. Alt and F10 put keyboard focus on the ☰ (Win7 and Win10)
+
+- Tapping Alt alone: Windows' own detection (WM_SYSCOMMAND SC_KEYMENU with no
+  character, which DefWindowProc sends only for Alt pressed and released with no
+  other key) is intercepted and focuses the ☰ instead of entering the invisible
+  system-menu mode. AltGr (Ctrl+RightAlt) never produces it, so it is unaffected.
+- F10: a new default binding f10=v7_focus_app_menu (Action::AppMenuFocus) from the
+  live keybind table. WM_SYSKEYDOWN/UP F10 no longer reach DefWindowProc, so F10
+  never starts native menu mode, bound or not. Without a visible ☰ (never under
+  Aero) F10 opens the menu directly.
+  OWNER DECISION: F10 was a terminal key (htop and mc use it to quit). As asked,
+  it now focuses the ☰ by default; keybind = f10=unbind gives it back to the
+  terminal. Shift+F10 still opens the menu.
+- Focused ☰: Enter, Space, Down or Up open the menu; Esc, F10, Tab, Alt (toggle),
+  or a click anywhere return focus to the terminal. Any other key returns focus
+  and continues to the terminal (no typed character is lost). Alt chords from the
+  focused ☰ (Alt+F4, Alt+Space, Alt+letter) leave it and act as usual. Closing the
+  menu returns focus to the terminal.
+- Focus state: Win7 strip button: hot look plus a 1 px ring (legacy.rs, App.focused;
+  unfocused drawing unchanged and tested). Win7 title bar: hot look plus the native
+  dotted DrawFocusRect. Win10 caption: hover fill plus a 1 px ring in the caption
+  foreground.
+- Accessibility: keyboard focus really moves, to a BUTTON child ("Application
+  menu", id 0x4080) with an empty window region over the visible ☰ (new
+  app_focus.rs). Windows' standard MSAA proxy for buttons supplies the name, the
+  push-button role, the default action (it sends BN_CLICKED, which is the app-menu
+  command) and EVENT_OBJECT_FOCUS. The code base had no MSAA/UIA server; this adds
+  none and no import (user32 only).
+- Verified on the guests: Alt+B and Alt+1 (goto_tab) still go to the terminal and
+  bindings without focusing the ☰; Alt+Space opens the system menu both from the
+  terminal and from the focused ☰; Alt+F4 is the native close (DefWindowProc).
+  ESC-prefix encoding is untouched (input.rs not changed). Alt+Tab and AltGr
+  rely on Windows' own SC_KEYMENU rules and were not injected separately.
+- Access keys: every app-menu title has one, unique (test):
+  &Copy &Paste | &New Window Close &Window New &Tab Close Ta&b | C&lear &Reset |
+  Co&mmand Palette Terminal &Inspector | &Settings… &Open Configuration
+  Reloa&d Configuration | &About Voyager7 &Quit; context menu Application M&enu….
+  Underlines follow the system keyboard-cues rule: native menus show them when
+  opened from the keyboard (captures), the Win10 owner-drawn menu honours
+  ODS_NOACCEL. The palette shows and searches the plain titles.
+
+4. Shortcut labels (menu and palette)
+
+Bindings::shortcut picks the label from the live table: the user's newest binding
+wins, except that the legacy Ctrl+Insert / Shift+Insert and dedicated Copy/Paste
+key triggers yield to any other binding. Copy shows Ctrl+Shift+C, Paste
+Ctrl+Shift+V. An unbound Close Window shows Windows' Alt+F4 unless Alt+F4 is
+bound to something else; binding close_window shows that binding. Tests cover
+defaults, rebinding, unbinding and the Alt+F4 conflict. The system-menu labels
+use the same function.
+
+Code
+- crates/v7-core: bindings.rs (AppMenuFocus, f10 default, shortcut()),
+  app_menu.rs (access keys, plain(), CONTEXT_APP_MENU, tests), caption.rs
+  (strip_visible, title_menu layout, tests).
+- crates/v7-platform-windows: title7.rs (new), app_focus.rs (new), lib.rs
+  (modules), window.rs (hooks: title7 in the legacy frame path, SC_KEYMENU, F10,
+  focus routing, unchanged-title skip, app_menu focus/refresh), tab_strip.rs
+  (visibility rule, title7 on/off after the glass refresh, App.focused),
+  caption.rs (Win10 focus ring), app_ui.rs (menu items use the titles' access
+  keys, context entry, anchor under the title-bar ☰; W59's palette hunks in the
+  same file are theirs).
+- crates/v7-tab-strip: legacy.rs App.focused ring; tests/widget.rs new test.
+- crates/voyager7/src/render.rs: Action::AppMenuFocus.
+- Probes: scripts/w57-shots.{py,ps1} (W57_PS overrides the pushed script),
+  w57-mockups.py, w57-overview.py. Updated expectations: tabs-w46 (auto
+  visibility matches the frame host again), tabs-w51 (notice anchor uses
+  never/always/never with one tab), menu-w55 (one-tab ☰ in strip or title bar,
+  clicks the title-bar ☰, access-key labels).
+
+Gates (logs in build/w57)
+- nix develop -c cargo xtask package: PASS (package.log). Win7 imports OK.
+  standalone-min 4,168,704 bytes for the whole shared tree (W57+W58+W59) vs HEAD
+  4,143,104: +25,600; 831,296 under the 5,000,000 cap.
+- cargo xtask lint: PASS (lint.log).
+- cargo test --workspace --exclude voyager7: 263 passed, 0 failed (tests.log).
+- cargo xtask vm-smoke: 46 replay fixtures pixel-identical on each guest
+  (smoke.log); no approved golden touched.
+- W57 probe: win7 PASS (Basic and Classic, final build), win10 PASS
+  (raw/*-acceptance.txt).
+- W55 menu probe (updated expectations): win10 PASS (menu-w55-gate.log); win7
+  PASS after the fix below (menu-w55-win7-gate.log). Its first Win7 run caught a
+  real bug: a press on the title-bar ☰ while the menu was open dismissed the menu
+  and the passed-through press re-opened it. app_ui now records that press and
+  title7 ignores it for 500 ms, as the strip's dismissal latch does.
+- W46 tab probe (updated expectations): win10 PASS (w46-gate.log). Win7 could not
+  run: it launches without --class, so on the Win7 desktop the new process hands
+  off to the owner's running C:\Program Files\Voyager7 instance (default class)
+  and exits (w46-win7-gate.log). Verified by launching the same build with and
+  without --class. Running it needs that instance closed, which is the owner's
+  call. W51 was updated but not run.
+
+Screenshots (absolute paths under /home/sal/dev/Voyager7/build/w57/)
+- overview.png, item2-options.png, mockups/*.png
+- win7-basic-caption-menu.png, win7-basic-caption-hover.png,
+  win7-basic-caption-inactive.png, win7-basic-strip-menu.png,
+  win7-classic-caption-menu.png, win7-classic-caption-inactive.png,
+  win7-classic-strip-menu.png
+- win7-basic-alt-focus.png, win7-classic-alt-focus.png,
+  win7-basic-strip-alt-focus.png, win7-classic-strip-alt-focus.png,
+  win10-alt-focus.png
+- win7-basic-menu-access-keys.png, win7-classic-menu-access-keys.png,
+  win10-menu-access-keys.png, win10-light-menu-access-keys.png (new labels too)
+- win7-basic-palette-labels.png, win10-palette-labels.png
+- win7-basic-maximized.png, win7-basic-system-menu.png
+
+Unverified / open
+- Aero: no live composition here; the Aero row stays as W55 (see section 1).
+- Windows 11, Vista, Windows 8/8.1: not installed. Win8/8.1 have neither the
+  caption ☰ nor the Win7 path; Alt and F10 keep native behaviour there (F10 opens
+  the menu directly).
+- DPI above 96: layout scales (title_menu tested at 96-192 DPI), no capture.
+- High Contrast on Win7: same path as Classic, not captured this pass.
+- A manual NVDA/Narrator session on the focused ☰ (the name/role come from the
+  standard BUTTON proxy; the probe checks class and window text).
+- Pre-existing, reproduced with the db0a41c baseline on Win10: in the probe, after
+  Alt+Space and Esc, the next Ctrl+Shift+P did not open the palette (the
+  W57 probe now does those steps last). Possibly a stuck Alt key state after the
+  system-menu loop; not investigated.
+- Alt+B in cmd.exe under ConPTY shows "b" (Alt chords reach the terminal; how
+  cmd handles ESC b is cmd's).
+- Cleanup: every probe process under C:\v7\w57 ended; nothing of ours runs on
+  either guest. The Win7 desktop files were not touched and the owner's
+  C:\Program Files\Voyager7 process kept running with its one window. Its window
+  sat under my first run's clicks (before the test window was moved to the right
+  half) and was found minimized afterwards; it was restored (SW_SHOWNOACTIVATE)
+  to the normal state it had at the start. Launches without --class (W46 and one
+  diagnostic) were handed to that instance; its window and tab count stayed 1.
+  aero.theme was re-applied on Win7 after each Classic pass.

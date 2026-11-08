@@ -49,6 +49,9 @@ for name, expected in [('conpty.dll', 'feeef341d891643c62d30b6b07800bc70f0bc148f
     files.append((name, 3, data))
 files.append(('Microsoft-ConPTY-MIT.txt', 3, (conpty / 'LICENSE.txt').read_bytes()))
 notice = files[3][2] + b'\nMicrosoft.Windows.Console.ConPTY 1.25.260930003: Copyright (c) Microsoft Corporation, MIT. See Microsoft-ConPTY-MIT.txt.\n'
+# Every other bundled third-party component: libghostty-vt's own dependencies,
+# the Rust crates (cosmic-text and its tree) and the licence texts they need.
+notice += b'\n' + (root / 'licenses/Third-party.txt').read_bytes()
 files[3] = ('NOTICE', 0, notice)
 for path in sorted((root / 'build/sidecar/fonts').iterdir()):
     category = 1 if path.name in ('CascadiaMono.ttf', 'LICENSE') else 2

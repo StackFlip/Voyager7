@@ -62,6 +62,8 @@ pub struct App {
     pub rect: Rect,
     pub hot: bool,
     pub pressed: bool,
+    /// Keyboard focus (Alt or F10): the hot look plus a focus ring.
+    pub focused: bool,
 }
 
 type Rgba = [f32; 4];
@@ -652,7 +654,7 @@ fn app_button(look: Look, out: &mut Vec<Instance>, app: App) {
         let p = look.palette;
         let face = if app.pressed {
             mix(p.caption, p.dark, 0.2)
-        } else if app.hot {
+        } else if app.hot || app.focused {
             mix(p.caption, p.gradient, 0.3)
         } else {
             p.caption
@@ -664,7 +666,7 @@ fn app_button(look: Look, out: &mut Vec<Instance>, app: App) {
         let adjust = |c: [u8; 3]| {
             if app.pressed {
                 c.map(|v| libm::roundf(f32::from(v) * 0.78) as u8)
-            } else if app.hot {
+            } else if app.hot || app.focused {
                 // Brighter but still saturated, like the WordPad button's hot state.
                 c.map(|v| (f32::from(v) * 1.22 + 14.0).min(255.0) as u8)
             } else {
@@ -733,6 +735,26 @@ fn app_button(look: Look, out: &mut Vec<Instance>, app: App) {
         ink(out, clip, area, shadow, 0.0, &bars(pixels(s).max(1.0)));
     }
     ink(out, clip, area, pm(ink_color, 1.0), 0.0, &bars(0.0));
+    if app.focused {
+        // A one-pixel focus ring inside the button, in the glyph colour.
+        let one = pixels(s).max(1.0);
+        let inset = pixels(3.0 * s).max(2.0);
+        let r = Rect::new(
+            rect.x + inset,
+            rect.y + inset,
+            rect.width - inset * 2.0,
+            rect.height - inset * 2.0,
+        );
+        let color = pm(ink_color, if look.classic() { 1.0 } else { 0.85 });
+        for edge in [
+            Rect::new(r.x, r.y, r.width, one),
+            Rect::new(r.x, r.y + r.height - one, r.width, one),
+            Rect::new(r.x, r.y, one, r.height),
+            Rect::new(r.x + r.width - one, r.y, one, r.height),
+        ] {
+            fill(out, clip, edge, color);
+        }
+    }
 }
 
 #[allow(clippy::too_many_lines)] // One ordered Windows 7 frame: row, tabs, controls.

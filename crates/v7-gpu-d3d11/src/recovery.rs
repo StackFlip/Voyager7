@@ -4,7 +4,7 @@ use crate::{
     loss_policy::{LossPolicy, device_lost},
     renderer::GpuObjects,
 };
-use alloc::{format, vec::Vec};
+use alloc::{boxed::Box, format, rc::Rc, vec::Vec};
 use core::cell::{Cell, RefCell};
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -12,6 +12,7 @@ use windows_sys::Win32::{
 };
 #[derive(Debug)]
 struct State {
+    metrics: Rc<Cell<[u64; 6]>>,
     device: Option<GpuObjects>,
     atlas: Vec<u8>,
     color: Vec<u8>,
@@ -23,12 +24,12 @@ struct State {
 }
 #[derive(Debug)]
 pub struct Renderer {
-    state: RefCell<State>,
+    state: Box<RefCell<State>>,
     window: Option<HWND>,
     pub warp: Cell<bool>,
     pub feature_level: u32,
     pub sync_interval: u32,
-    pub metrics: Cell<[u64; 6]>,
+    pub metrics: Rc<Cell<[u64; 6]>>,
     pub software_notice: Cell<bool>,
     pub log: Option<fn(&str)>,
     pub diagnostic_log: RefCell<Vec<u8>>,
@@ -48,18 +49,20 @@ impl Renderer {
             }
         })?;
         let software = device.warp;
+        let metrics = Rc::new(Cell::new([0; 6]));
         Ok(Self {
             feature_level: device.feature_level,
             warp: Cell::new(software),
             sync_interval: 1,
-            metrics: Cell::new([0; 6]),
+            metrics: metrics.clone(),
             software_notice: Cell::new(software && !warp),
             log: None,
             diagnostic_log: RefCell::new(Vec::new()),
             inject_after: Cell::new(None),
             alpha: Cell::new(1.0),
             window,
-            state: RefCell::new(State {
+            state: Box::new(RefCell::new(State {
+                metrics,
                 device: Some(device),
                 atlas: Vec::new(),
                 color: Vec::new(),
@@ -68,7 +71,7 @@ impl Renderer {
                 policy: LossPolicy::default(),
                 retry: 0,
                 attempts: 0,
-            }),
+            })),
         })
     }
     pub fn software_rendering(&self) {
@@ -208,11 +211,50 @@ impl Renderer {
             }
             d.paint_alpha(alpha)
         })?;
+        // Publish stable state only once a complete frame has been drawn.
+        if let Some(window) = self.window {
+            // SAFETY: Box keeps the state stable; Drop removes the property.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::SetPropW(
+                    window,
+                    windows_sys::w!("V7GpuPaint"),
+                    core::ptr::from_ref(self.state.as_ref()).cast_mut().cast(),
+                );
+            }
+        }
         let mut s = self.state.borrow_mut();
         if s.device.is_some() {
             s.policy.presented();
         }
         Ok(())
+    }
+    /// Repaint retained terminal instances during a synchronous native paint.
+    /// Returns false when the regular event loop must handle GPU recovery.
+    /// # Safety
+    /// Must run on the HWND's owning UI thread while its Renderer is alive.
+    pub unsafe fn repaint(window: HWND) -> bool {
+        // SAFETY: The property points to boxed state owned by this live HWND's
+        // Renderer. Reentrant paints during a GPU operation defer to the loop.
+        unsafe {
+            let raw = windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(
+                window,
+                windows_sys::w!("V7GpuPaint"),
+            ) as *const RefCell<State>;
+            let Some(state) = raw.as_ref() else {
+                return false;
+            };
+            let Ok(state) = state.try_borrow() else {
+                return false;
+            };
+            let Some(device) = &state.device else {
+                return false;
+            };
+            if device.paint_alpha(1.0).is_err() {
+                return false;
+            }
+            state.metrics.set(device.metrics.get());
+            true
+        }
     }
     /// # Errors
     /// Returns readback failures.
@@ -242,4 +284,21 @@ fn now_ms() -> u64 {
         QueryPerformanceFrequency(&raw mut frequency);
     }
     u64::try_from(ticks / (frequency / 1000).max(1)).unwrap_or(0)
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        if let Some(window) = self.window {
+            // SAFETY: State remains alive until after this property is removed.
+            unsafe {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{GetPropW, RemovePropW};
+                let key = windows_sys::w!("V7GpuPaint");
+                if GetPropW(window, key)
+                    == core::ptr::from_ref(self.state.as_ref()).cast_mut().cast()
+                {
+                    RemovePropW(window, key);
+                }
+            }
+        }
+    }
 }

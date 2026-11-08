@@ -7,6 +7,11 @@
 //! pixel-hinted: the chevron is a whole-pixel 45 degree staircase and the cursor
 //! sits on whole rows, so Windows 7's small title-bar and list icons stay crisp
 //! instead of being blurred downscales.
+//!
+//! The installer and uninstaller icons are the same tile with a corner badge: a
+//! green disc with a white down arrow ("install") or a red disc with a white
+//! cross ("remove"). The badge replaces the cursor corner and leaves the chevron
+//! whole; its glyph is whole-pixel art at 16, 20 and 24 px too.
 // Pixel generator over fixed, small icon sizes (<= 256): every index is in range
 // and every float-to-channel conversion is clamped to 0..=255 first.
 #![allow(
@@ -20,6 +25,8 @@ use crate::TaskResult;
 use std::{fs, path::Path};
 
 pub const PATH: &str = "crates/voyager7/voyager7.ico";
+pub const SETUP_PATH: &str = "crates/voyager7-setup/setup.ico";
+pub const UNINSTALL_PATH: &str = "crates/voyager7-setup/uninstall.ico";
 pub const SIZES: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 256];
 /// Sizes stored as uncompressed 32-bit DIBs, the format every Windows 7 code
 /// path reads; larger sizes are PNG-compressed (supported since Vista).
@@ -31,21 +38,147 @@ const RIM: [f32; 3] = [18.0, 58.0, 128.0];
 const WHITE: [f32; 3] = [255.0, 255.0, 255.0];
 const CURSOR: [f32; 3] = [150.0, 218.0, 255.0];
 
-pub fn icon(mut args: impl Iterator<Item = String>) -> TaskResult {
-    let bytes = encode();
-    fs::write(PATH, &bytes)?;
-    println!("{PATH}: {} bytes", bytes.len());
-    for size in SIZES {
-        let pixels = rgba(size);
-        let dib = dib(size, &pixels).len();
-        let png = png(size, &pixels).len();
-        println!("  {size:>3} px: DIB {dib:>6} bytes, PNG {png:>6} bytes");
+/// Which icon: the plain application tile, or the tile with a corner badge.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Variant {
+    App,
+    Setup,
+    Uninstall,
+}
+impl Variant {
+    pub const ALL: [(Self, &'static str); 3] = [
+        (Self::App, PATH),
+        (Self::Setup, SETUP_PATH),
+        (Self::Uninstall, UNINSTALL_PATH),
+    ];
+    fn name(self) -> &'static str {
+        match self {
+            Self::App => "voyager7",
+            Self::Setup => "setup",
+            Self::Uninstall => "uninstall",
+        }
     }
-    if let Some(directory) = args.next() {
-        fs::create_dir_all(&directory)?;
+    /// Badge gradient top, bottom and rim.
+    fn badge(self) -> Option<[[f32; 3]; 3]> {
+        match self {
+            Self::App => None,
+            Self::Setup => Some([[96.0, 204.0, 92.0], [30.0, 140.0, 48.0], [16.0, 92.0, 30.0]]),
+            Self::Uninstall => Some([
+                [244.0, 104.0, 92.0],
+                [200.0, 38.0, 34.0],
+                [130.0, 20.0, 20.0],
+            ]),
+        }
+    }
+}
+/// Whole-pixel badge glyphs for the hinted sizes, by badge diameter.
+fn glyph(variant: Variant, diameter: u32) -> &'static [&'static str] {
+    match (variant, diameter) {
+        (Variant::Setup, 8) => &["..#..", "..#..", "..#..", "#####", ".###.", "..#.."],
+        (Variant::Uninstall, 8) => &["#...#", ".#.#.", "..#..", ".#.#.", "#...#"],
+        (Variant::Setup, 10) => &[
+            "..##..", "..##..", "..##..", "..##..", "######", ".####.", "..##..",
+        ],
+        (Variant::Uninstall, 10) => &["##..##", ".####.", "..##..", "..##..", ".####.", "##..##"],
+        (Variant::Setup, _) => &[
+            "...##...", "...##...", "...##...", "...##...", "########", ".######.", "..####..",
+            "...##...",
+        ],
+        (Variant::Uninstall, _) => &[
+            "##....##", ".##..##.", "..####..", "...##...", "...##...", "..####..", ".##..##.",
+            "##....##",
+        ],
+        (Variant::App, _) => &[],
+    }
+}
+/// Badge diameter in pixels: half the icon, from the bottom-right corner.
+fn diameter(size: u32) -> u32 {
+    match size {
+        16 => 8,
+        20 => 10,
+        24 => 12,
+        _ => size / 2,
+    }
+}
+/// Is the badge-relative point (unit disc, centre 0, radius 1) inside the glyph?
+fn smooth_glyph(variant: Variant, x: f32, y: f32) -> bool {
+    match variant {
+        Variant::App => false,
+        Variant::Setup => {
+            let stem = x.abs() <= 0.17 && (-0.62..=0.05).contains(&y);
+            let head = (-0.05..=0.62).contains(&y) && x.abs() <= (0.62 - y) * 0.85;
+            stem || head
+        }
+        Variant::Uninstall => {
+            let bar = |u: f32, v: f32| u.abs() <= 0.165 && v.abs() <= 0.56;
+            let r = core::f32::consts::FRAC_1_SQRT_2;
+            bar((x - y) * r, (x + y) * r) || bar((x + y) * r, (x - y) * r)
+        }
+    }
+}
+/// Badge colour and coverage over an icon pixel, if the variant has one.
+fn badge(variant: Variant, size: u32, x: u32, y: u32) -> Option<([f32; 3], f32)> {
+    let [top, bottom, rim] = variant.badge()?;
+    let full = size as f32;
+    let across = diameter(size) as f32;
+    let (center, radius) = (full - across / 2.0, across / 2.0);
+    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+    let distance = (px - center).hypot(py - center) - radius;
+    let coverage = (0.5 - distance).clamp(0.0, 1.0);
+    if coverage <= 0.0 {
+        return None;
+    }
+    let depth = ((py - (center - radius)) / across).clamp(0.0, 1.0);
+    let mut color = mix(top, bottom, depth);
+    color = mix(color, WHITE, (0.45 - depth).max(0.0) * 0.4);
+    let edge = (full / 64.0).max(1.0);
+    color = mix(rim, color, (0.5 - distance - edge).clamp(0.0, 1.0));
+    let white = if size < 32 {
+        let rows = glyph(variant, diameter(size));
+        let height = rows.len() as u32;
+        let width = rows.first().map_or(0, |row| row.len() as u32);
+        let left = size - diameter(size) + (diameter(size) - width) / 2;
+        let row_top = size - diameter(size) + (diameter(size) - height) / 2;
+        let lit = x >= left
+            && y >= row_top
+            && rows
+                .get((y - row_top) as usize)
+                .and_then(|row| row.as_bytes().get((x - left) as usize))
+                == Some(&b'#');
+        if lit { 1.0 } else { 0.0 }
+    } else {
+        // 4x4 supersampling of the glyph polygon, in unit-disc coordinates.
+        let mut hits = 0;
+        for sub_y in 0..4 {
+            for sub_x in 0..4 {
+                let u = (x as f32 + (sub_x as f32 + 0.5) / 4.0 - center) / radius;
+                let v = (y as f32 + (sub_y as f32 + 0.5) / 4.0 - center) / radius;
+                hits += u32::from(smooth_glyph(variant, u, v));
+            }
+        }
+        hits as f32 / 16.0
+    };
+    Some((mix(color, WHITE, white), coverage))
+}
+
+pub fn icon(mut args: impl Iterator<Item = String>) -> TaskResult {
+    let directory = args.next();
+    for (variant, path) in Variant::ALL {
+        let bytes = encode_variant(variant);
+        fs::write(path, &bytes)?;
+        println!("{path}: {} bytes", bytes.len());
         for size in SIZES {
-            let file = Path::new(&directory).join(format!("voyager7-{size}.png"));
-            fs::write(file, png(size, &rgba(size)))?;
+            let pixels = rgba_variant(variant, size);
+            let dib = dib(size, &pixels).len();
+            let png = png(size, &pixels).len();
+            println!("  {size:>3} px: DIB {dib:>6} bytes, PNG {png:>6} bytes");
+        }
+        if let Some(directory) = &directory {
+            fs::create_dir_all(directory)?;
+            for size in SIZES {
+                let file = Path::new(directory).join(format!("{}-{size}.png", variant.name()));
+                fs::write(file, png(size, &rgba_variant(variant, size)))?;
+            }
         }
     }
     Ok(())
@@ -98,8 +231,13 @@ fn smooth(size: f32, x: f32, y: f32) -> (f32, f32) {
         (0.5 - cursor).clamp(0.0, 1.0),
     )
 }
-/// Straight (non-premultiplied) RGBA, top row first.
+/// The application icon's straight RGBA.
+#[cfg(test)]
 pub fn rgba(size: u32) -> Vec<u8> {
+    rgba_variant(Variant::App, size)
+}
+/// Straight (non-premultiplied) RGBA, top row first.
+pub fn rgba_variant(variant: Variant, size: u32) -> Vec<u8> {
     let s = size as f32;
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
@@ -119,18 +257,27 @@ pub fn rgba(size: u32) -> Vec<u8> {
             };
             color = mix(color, WHITE, chevron);
             color = mix(color, CURSOR, cursor);
-            out.extend(color.map(|c| (c + 0.5) as u8));
-            out.push((coverage * 255.0 + 0.5) as u8);
+            let mut alpha = coverage;
+            if let Some((paint, cover)) = badge(variant, size, x, y) {
+                // Straight-alpha "over" of the opaque-edged badge on the tile.
+                let out_alpha = cover + alpha * (1.0 - cover);
+                color = [0, 1, 2].map(|i| {
+                    (paint[i] * cover + color[i] * alpha * (1.0 - cover)) / out_alpha.max(1e-6)
+                });
+                alpha = out_alpha;
+            }
+            out.extend(color.map(|c| (c + 0.5).min(255.0) as u8));
+            out.push((alpha * 255.0 + 0.5) as u8);
         }
     }
     out
 }
-/// The complete `.ico` file.
-pub fn encode() -> Vec<u8> {
+/// One variant's complete `.ico` file.
+pub fn encode_variant(variant: Variant) -> Vec<u8> {
     let images: Vec<(u32, Vec<u8>)> = SIZES
         .iter()
         .map(|&size| {
-            let pixels = rgba(size);
+            let pixels = rgba_variant(variant, size);
             (
                 size,
                 if size <= DIB_MAX {
@@ -280,16 +427,54 @@ pub fn png(size: u32, pixels: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn committed_icon_matches_the_drawing() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../crates/voyager7/voyager7.ico"
-        );
-        let committed = std::fs::read(path).expect("run cargo xtask icon");
-        assert!(
-            committed == super::encode(),
-            "voyager7.ico is stale: run cargo xtask icon"
-        );
+    fn committed_icons_match_the_drawing() {
+        for (variant, path) in super::Variant::ALL {
+            let path = format!("{}/../{path}", env!("CARGO_MANIFEST_DIR"));
+            let committed = std::fs::read(&path).expect("run cargo xtask icon");
+            assert!(
+                committed == super::encode_variant(variant),
+                "{path} is stale: run cargo xtask icon"
+            );
+        }
+    }
+    #[test]
+    fn badges_keep_the_chevron_and_are_whole_pixels() {
+        for variant in [super::Variant::Setup, super::Variant::Uninstall] {
+            for size in [16, 20, 24] {
+                let app = super::rgba(size);
+                let badged = super::rgba_variant(variant, size);
+                for y in 0..size {
+                    for x in 0..size {
+                        let at = ((y * size + x) * 4) as usize;
+                        // Every chevron pixel survives the badge unchanged.
+                        if super::hinted(size, x, y).0 > 0.5 {
+                            assert_eq!(app[at..at + 4], badged[at..at + 4], "{variant:?} {size}");
+                        }
+                    }
+                }
+                // The glyph is whole near-white pixels; nothing else in the badge is light.
+                let d = super::diameter(size);
+                let rows = super::glyph(variant, d);
+                let (height, width) = (rows.len() as u32, rows[0].len() as u32);
+                let (left, top) = (size - d + (d - width) / 2, size - d + (d - height) / 2);
+                for y in size - d..size {
+                    for x in size - d..size {
+                        if super::hinted(size, x, y).0 > 0.5 {
+                            continue;
+                        }
+                        let lit = x >= left
+                            && y >= top
+                            && rows
+                                .get((y - top) as usize)
+                                .and_then(|r| r.as_bytes().get((x - left) as usize))
+                                == Some(&b'#');
+                        let at = ((y * size + x) * 4) as usize;
+                        let light = badged[at..at + 3].iter().all(|c| *c >= 235);
+                        assert_eq!(light, lit, "{variant:?} {size} at {x},{y}");
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn small_sizes_are_hinted_to_whole_pixels() {

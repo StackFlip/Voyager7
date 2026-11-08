@@ -169,7 +169,7 @@ pub fn execute(
         }
         Ok(())
     })?;
-    v7_platform_windows::write_file(&format!("{path}\\uninstall.exe"), stub)?;
+    write_uninstaller(path, stub)?;
     shortcut(
         options.scope,
         path,
@@ -182,8 +182,36 @@ pub fn execute(
     )?;
     progress(95);
     register(options, installed_bytes)?;
+    refresh_icons(path);
     progress(100);
     Ok(())
+}
+/// The uninstaller is this stub with its icon groups swapped: the remove badge.
+fn write_uninstaller(directory: &str, stub: &[u8]) -> Result<(), u32> {
+    let mut uninstaller = stub.to_vec();
+    if voyager7_setup::swap_icon_groups(&mut uninstaller).is_err() {
+        uninstaller = stub.to_vec();
+    }
+    v7_platform_windows::write_file(&format!("{directory}\\uninstall.exe"), &uninstaller)
+}
+/// An upgrade rewrites the executables in place. Tell the shell about each one, so
+/// open Explorer views re-read their icons. (Explorer on Windows 7 and 10 already
+/// re-reads them by itself; the Windows 10 Start search keeps its own per-path
+/// cache, which neither this nor `SHCNE_ASSOCCHANGED` refreshes: see docs/w58-2026-11-08.txt.)
+fn refresh_icons(directory: &str) {
+    use windows_sys::Win32::UI::Shell::{SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify};
+    for name in ["voyager7.exe", "uninstall.exe"] {
+        let file = wide(&format!("{directory}\\{name}"));
+        // SAFETY: The terminated path outlives this synchronous notification.
+        unsafe {
+            SHChangeNotify(
+                SHCNE_UPDATEITEM.cast_signed(),
+                SHCNF_PATHW,
+                file.as_ptr().cast(),
+                core::ptr::null(),
+            );
+        }
+    }
 }
 fn unlocked(directory: &str) -> Result<(), u32> {
     let target = format!("{directory}\\voyager7.exe");

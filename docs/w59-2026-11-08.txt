@@ -1,0 +1,182 @@
+W59 — Command Palette flicker and noncomposited repaint (2026-11-08)
+
+Scope and ownership
+Implementation sub-agent; no commit, branch or push. Baseline db0a41c was built
+before source edits and retained at build/w59/before.exe. Other workers edit
+caption/menu and installer/About concurrently; their files/diffs are not reverted.
+
+Palette cause and fix
+EN_CHANGE rebuilt all list strings using LB_RESETCONTENT, re-enabled redraw
+before resizing, then invalidated the entire list and popup with erase=true.
+WM_ERASEBKGND painted the popup, while native list selection/scroll painted
+owner-drawn rows directly into the screen DC, exposing intermediate fills,
+text and keycaps on an uncomposited desktop. moved() also requested erasure.
+Opening/type/scroll screen sequences sample 36 frames at >=25 ms intervals
+(CopyFromScreen overhead increases the interval). Before Win7 scroll captures
+contain partially redrawn/repeated rows. These are sampled observations, not
+physical scanout or a guarantee of capturing every short flash.
+
+The palette now has WS_EX_COMPOSITED, which buffers the popup and native children
+as one subtree on Win7 as well as Win10. WM_ERASEBKGND is acknowledged without
+painting; WM_PAINT draws the parent through BeginPaint/EndPaint. Existing native
+accessible EDIT/LISTBOX controls and owner-draw appearance are retained. Filter
+updates retain common prefix/suffix rows using LB_DELETESTRING/LB_INSERTSTRING;
+WM_SETREDRAW stays off until selection, scroll and layout are set. An unchanged
+nonempty result does not rebuild or invalidate. Invalidations request no erase.
+About's separate paint path is unchanged by W59.
+
+Repaint cause and fix
+On Win7 the strip is a persistent offscreen DIB copied to the root HWND, while
+the terminal uses a separate child swap chain. A queued root WM_PAINT marked the
+widget dirty, but synchronous WM_PAINT dispatched inside native modal loops did
+not pass through that queued-message handler. The root validated its update
+region without copying the DIB. A synchronous damage/repaint probe left exactly
+6,600 magenta pixels in the before build, also visible after another window
+uncovered it. The after build restores all 6,600 pixels.
+
+The terminal child previously validated WM_PAINT and posted WM_APP+5. Normal
+application-loop exposure did redraw the retained GPU instances already, but
+Inspector's native move loop prevents the coordinator from running until the
+drag ends. This explains why a static terminal can smear during a drag even
+though ordinary exposure gates pass.
+
+The root now copies the retained DIB within BeginPaint's damage clip, including
+synchronous paints. The DIB's published handle is removed before destruction.
+The terminal child synchronously redraws its already-uploaded GPU buffers on
+Win7 real damage, without shaping, building, configuring atlases, readback or
+resize. Boxed renderer state provides a stable HWND property; destruction clears
+it. A failed/reentrant/device-unavailable draw posts exposure back to the normal
+recovery path. Shared metrics count synchronous presents. Win10 retains its
+queued exposure path. The root does not also request a terminal present on
+Win7: the terminal child owns that damage. Empty paints do not present. The
+queued legacy strip WM_PAINT no longer forces a GPU rebuild.
+
+Clear/Reset investigation (no behavior change)
+Clear writes ESC[2J ESC[3J ESC[H into local libghostty-vt; Reset writes RIS there.
+Neither updates ConPTY's own screen/cursor. Later ConPTY absolute positioning
+therefore resumes at the old cursor and may restore locally erased content.
+The Win10 22H2 guest's GetProcAddress(kernel32, ClearPseudoConsole) and prefixed
+variant return NULL. The pinned sidecar exports both names (objdump export table).
+Microsoft documents the sidecar API as ConptyClearPseudoConsole(HPCON, BOOL
+keepCursorRow). Its presence in the sidecar is not an inbox Win10/11 guarantee.
+https://github.com/microsoft/terminal/blob/main/src/inc/conpty-static.h
+https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session
+
+Options: capability-gated sidecar clear plus coordinated local updates; a local
+clear preserving cursor row/column (less misleading but old ConPTY repaint can
+still resurrect content); or an explicit shell/application command such as cls.
+Writing output-style erase sequences into the input pipe sends keystrokes to the
+application; Ctrl+L/form-feed has application-specific behavior. Neither is a
+robust generic inbox ConPTY clear/reset. Win11 is unavailable for testing. No
+vendor implementation was copied; public behavior/API declarations only informed
+this investigation.
+
+Validation and final results: populated below when runs finish.
+
+Owned changes
+crates/v7-platform-windows/src/app_ui.rs — palette style, paint, list updates only.
+crates/v7-platform-windows/src/glass.rs — retained DIB publication/repaint/lifetime.
+crates/v7-platform-windows/src/window.rs — paint_damage only (shared with W57).
+crates/v7-platform-windows/src/tab_strip.rs — legacy queued WM_PAINT dirty flag
+and terminal surface_proc WM_PAINT only (shared with W57).
+crates/v7-gpu-d3d11/src/recovery.rs and Cargo.toml — stable state, shared present
+metrics and native exposure repaint; Win32 property API feature.
+xtask/src/desktop_probe.c — unique --class=W59Desktop on its launches, so the
+owner's already-running Voyager7 IPC class does not prevent a test window from
+opening. All timing, idle, exposure, and pixel assertions remain unchanged.
+scripts/w59-desktop.py and .ps1 — QEMU desktop capture and regression probe.
+
+Reproduction
+Build baseline before source edits, save as build/w59/before.exe; build the
+changed package and save as build/w59/after.exe. Run from the repository root:
+ WIN7VM_DOMAIN=win7 flock build/vm.lock python3 scripts/w59-desktop.py before
+ WIN7VM_DOMAIN=win7 flock build/vm.lock python3 scripts/w59-desktop.py after
+The before Win7 run intentionally fails the synchronous strip damage assertion.
+For Classic, copy before.exe/after.exe to before-classic.exe/after-classic.exe
+and use those stage names with the final argument win7. The Classic probe
+restores aero.theme and closes Personalization in finally. Every test uses
+C:\v7\w59 and a unique IPC class, closes its Inspector/window and deletes its
+scheduled task. It does not change the installed app or desktop files.
+
+Authoritative captures
+build/w59/before/{win7,win10}-{open,type,scroll}.png
+build/w59/after/{win7,win10}-{open,type,scroll,drag}.png
+build/w59/before-classic/win7-drag.png
+build/w59/after-classic/win7-drag.png
+Each sequence is a 6x6 contact sheet of full-resolution 800x600 desktop crops,
+read left to right and top to bottom. The Classic before drag visibly leaves
+multiple Inspector copies, while after stays clean throughout the drag.
+The clean/synchronous-paint/uncovered/offscreen-return captures test restoration.
+The after synchronous-paint capture is pixel-identical to clean on both guests
+and in Classic. Cover/uncover and offscreen-return captures contain no stale
+magenta, but activation/hover/border differences prevent claiming full-image
+equality for those captures.
+build/w59/capture-summary.json records the pixel counts and equality checks.
+
+Completed build and test evidence
+package-final.log: PASS nix develop -c cargo xtask package. Standalone minimum
+4,147,200 bytes, under the unchanged 5,000,000-byte cap. Validated after.exe SHA256
+833a29d60d44eec3f2d13d35729494dbb62e3e5c3f3371e3fec48d8213a2ca22.
+Baseline before.exe SHA256
+397f80358920a4ff29996354ff2bc42777e74b7e427cef2970ee04e5e69d9cd9.
+smoke.log: PASS vm-smoke, 46 unchanged pixel replay fixtures on EACH guest plus
+native/backend smoke. No golden was changed. tests-owned.log: PASS 248 tests,
+using cargo test --workspace --exclude xtask. lint-owned.log: PASS Windows-target
+clippy with -D warnings on v7-gpu-d3d11 and v7-platform-windows before subsequent
+W57 title7 edits. git diff --check passes.
+
+Shared-tree validation limitations
+Full workspace tests (tests-final.log) pass 254 tests but fail the concurrently
+edited xtask::icon::tests::badges_keep_the_chevron_and_are_whole_pixels. Full lint
+(lint-final.log) reports icon.rs unused rgba/encode, single-letter binding counts
+and manual_range_contains in W58's in-progress icon code. A later owned-crate
+lint (lint-owned-final.log) also encounters W57's new title7.rs in progress:
+RECT Debug derive, no_std f32.round calls and single-letter-binding lints.
+These files are not W59 changes and were not reverted or edited to force a pass.
+The captured package predates those subsequent W57 title7 edits; coordinator
+must rebuild and run the complete shared-tree gates once W57/W58 finish.
+
+Earlier/failed exploratory logs stay in build/w59 for audit. Initial Win7 probe
+and desktop gate had no test window because the default IPC class collided
+with an already-running owner instance; adding the unique test class fixed the
+harness. The first exposure implementation presented twice; the unchanged
+exactly-one-present gate caught it, and parent/child ownership was corrected.
+The first GPU fixture assertion omitted the WM_APP+3 marker injection; the
+probe now explicitly injects its fixture before the diagnostic loss snapshot.
+
+Latency: isolated same-host comparison, no threshold changes
+latency-final.log and desktop-{before,after}-{win7,win10}.log contain the final
+comparison using the same compiled probe against the two saved executables.
+No host build was started for this comparison; other workers can still load the
+host. Host load at sample start was 3.76 / 3.29 (before Win7/Win10), then 3.03 /
+2.72 (after Win7/Win10). These are single transactions, not distribution claims.
+Win7: HEAD submission 5.195 ms, after 4.284 ms; both complete desktop gates PASS.
+Win10 inbox provider: HEAD submission 18.087 ms and compositor bound 57.003 ms;
+after submission 14.199 ms and compositor bound 41.367 ms. HEAD and after both
+FAIL the unchanged 17/35 ms latency gate; after passes submission but not the
+compositor bound. All other assertions pass in these final comparison logs.
+This is not a clean overall latency pass and is not claimed as one. The failed
+HEAD control means these samples do not establish a W59 timing regression.
+An earlier after sample (desktop-after-win10.log before the final comparison
+replaced it, retained in latency-comparison.log) passed 15.109/25.252 ms. The
+later failures are retained and are not replaced by selecting that passing run.
+The Win7 one-frame exposure assertion passes after the duplicate-present fix;
+empty paints, zero idle frames/CPU and reuse of atlas/instances are checked by
+the same original desktop probe. Win10 also passes these nonlatency assertions.
+
+Final native probe verdicts
+PASS after-probe-final.log: both Win7 Basic and Win10; empty -> one -> unchanged
+case-insensitive -> full results in the SAME native list, real Inspector drag,
+synchronous strip restoration, cover/uncover, partly-offscreen round trip, plus
+injected DXGI_ERROR_DEVICE_REMOVED, WARP recreation and preserved VT marker.
+PASS after-classic-final.log: the same checks in Win7 Classic. The theme is
+restored to the prior default Aero/Basic configuration afterward.
+Each guest's after/acceptance.txt and after-classic/acceptance.txt is authoritative;
+diag.gpu.txt contains the injected loss and recreate-attempt lines and
+recovered.png shows the terminal after recovery. Both VMs use QEMU WARP (QXL);
+hardware D3D and Win7 DWM composition are not available here. Win11 and live
+screen-reader interaction remain unverified. Screenshot evidence demonstrates
+improved flicker behavior but cannot establish physical display scanout.
+Cleanup: build/w59/cleanup.json confirms no C:\v7\w59 or C:\v7\w18 test
+processes and no Voyager7W59 scheduled task on either guest. Both QEMU guests
+remain running; no VirtualBox operation occurred. HEAD is still db0a41c.

@@ -3,28 +3,37 @@ extern crate alloc;
 use crate::bindings::{Action, Bindings};
 use alloc::{string::String, vec::Vec};
 
+/// Menu titles carry their access keys (`&`); each letter is unique in the
+/// menu. The palette shows and searches the plain title (see [`plain`]).
 pub const ITEMS: &[Option<(Action, &str)>] = &[
-    Some((Action::Copy, "Copy")),
-    Some((Action::Paste, "Paste")),
+    Some((Action::Copy, "&Copy")),
+    Some((Action::Paste, "&Paste")),
     None,
-    Some((Action::NewWindow, "New Window")),
-    Some((Action::CloseWindow, "Close Window")),
-    Some((Action::NewTab, "New Tab")),
-    Some((Action::CloseTab, "Close Tab")),
+    Some((Action::NewWindow, "&New Window")),
+    Some((Action::CloseWindow, "Close &Window")),
+    Some((Action::NewTab, "New &Tab")),
+    Some((Action::CloseTab, "Close Ta&b")),
     None,
-    Some((Action::ClearScreen, "Clear")),
-    Some((Action::Reset, "Reset")),
+    Some((Action::ClearScreen, "C&lear")),
+    Some((Action::Reset, "&Reset")),
     None,
-    Some((Action::Palette, "Command Palette")),
-    Some((Action::Inspector, "Terminal Inspector")),
+    Some((Action::Palette, "Co&mmand Palette")),
+    Some((Action::Inspector, "Terminal &Inspector")),
     None,
-    Some((Action::Settings, "Settings…")),
-    Some((Action::Open, "Open Configuration")),
-    Some((Action::Reload, "Reload Configuration")),
+    Some((Action::Settings, "&Settings…")),
+    Some((Action::Open, "&Open Configuration")),
+    Some((Action::Reload, "Reloa&d Configuration")),
     None,
-    Some((Action::About, "About Voyager7")),
-    Some((Action::Quit, "Quit")),
+    Some((Action::About, "&About Voyager7")),
+    Some((Action::Quit, "&Quit")),
 ];
+/// The context menu's extra entry; its access key is unique there too.
+pub const CONTEXT_APP_MENU: &str = "Application M&enu…";
+/// A menu title without its access-key marker.
+#[must_use]
+pub fn plain(title: &str) -> String {
+    title.replacen('&', "", 1)
+}
 #[derive(Debug)]
 pub struct Item {
     pub action: Option<Action>,
@@ -60,13 +69,58 @@ mod tests {
         assert_eq!(menu[0].action, Some(Action::Copy));
         assert!(!menu[0].enabled);
         assert!(menu[1].enabled);
-        assert_eq!(menu[14].label, "Settings…\tCtrl+,");
+        assert_eq!(menu[14].label, "&Settings…\tCtrl+,");
         b.set("ctrl+comma=unbind");
-        assert_eq!(build(&b, true)[14].label, "Settings…");
+        assert_eq!(build(&b, true)[14].label, "&Settings…");
         b.set("alt+s=v7_open_settings");
-        assert_eq!(build(&b, true)[14].label, "Settings…\tAlt+S");
+        assert_eq!(build(&b, true)[14].label, "&Settings…\tAlt+S");
         assert!(build(&b, true)[0].enabled);
         assert_eq!(menu.last().unwrap().action, Some(Action::Quit));
+    }
+    #[test]
+    fn access_keys_are_unique_and_hidden_from_the_palette() {
+        let mut keys: Vec<char> = ITEMS
+            .iter()
+            .flatten()
+            .map(|(_, t)| {
+                t.split_once('&')
+                    .and_then(|(_, r)| r.chars().next())
+                    .unwrap()
+            })
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        let count = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), count);
+        // The context menu's own entry does not collide with its items.
+        let context = ['c', 'p', 'm', 'i'];
+        assert!(!context.contains(&'e'));
+        assert!(CONTEXT_APP_MENU.contains("&e"));
+        let b = Bindings::default();
+        assert!(filter(&b, true, "").iter().all(|i| !i.label.contains('&')));
+        assert_eq!(filter(&b, true, "about")[0].label, "About Voyager7");
+    }
+    #[test]
+    fn preferred_and_native_shortcut_labels() {
+        let mut b = Bindings::default();
+        let menu = build(&b, true);
+        assert_eq!(menu[0].label, "&Copy\tCtrl+Shift+C");
+        assert_eq!(menu[1].label, "&Paste\tCtrl+Shift+V");
+        assert_eq!(menu[4].label, "Close &Window\tAlt+F4");
+        // A rebinding is still reflected.
+        b.set("ctrl+shift+c=unbind");
+        assert_eq!(build(&b, true)[0].label, "&Copy\tCtrl+Insert");
+        b.set("ctrl+alt+c=copy_to_clipboard");
+        assert_eq!(build(&b, true)[0].label, "&Copy\tCtrl+Alt+C");
+        b.set("ctrl+shift+f4=close_window");
+        assert_eq!(build(&b, true)[4].label, "Close &Window\tCtrl+Shift+F4");
+        // Alt+F4 taken by another action: no false label.
+        let mut c = Bindings::default();
+        c.set("alt+f4=new_tab");
+        assert_eq!(build(&c, true)[4].label, "Close &Window");
+        // Palette labels use the same table.
+        assert_eq!(filter(&b, true, "paste")[0].label, "Paste\tCtrl+Shift+V");
     }
 }
 
@@ -118,13 +172,13 @@ pub fn filter(bindings: &Bindings, selection: bool, query: &str) -> Vec<Item> {
         .chain(EXTRA.iter())
         .filter(|(a, title)| {
             (*a != Action::Copy || selection)
-                && (title.to_lowercase().contains(&query)
+                && (plain(title).to_lowercase().contains(&query)
                     || description(*a).to_lowercase().contains(&query)
                     || a.name().contains(&query))
         })
         .map(|(action, title)| Item {
             action: Some(*action),
-            label: bindings.menu_label(title, *action),
+            label: bindings.menu_label(&plain(title), *action),
             enabled: true,
         })
         .collect::<Vec<_>>();

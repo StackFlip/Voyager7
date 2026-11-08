@@ -879,6 +879,7 @@ fn view(window: HWND, state: &State, view: View) {
         EnableWindow(GetDlgItem(window, CANCEL), busy);
         if view == View::Done {
             set_text(window, OK, "Finish");
+            shield(window, state);
             let mut cancel: RECT = core::mem::zeroed();
             GetWindowRect(GetDlgItem(window, CANCEL), &raw mut cancel);
             MapWindowPoints(
@@ -925,7 +926,7 @@ fn action(window: HWND, state: &mut State) {
     if state.finished {
         if !state.uninstall && checked(window, LAUNCH) {
             crate::registry::refresh_process_path();
-            util::launch(&format!("{}\\voyager7.exe", state.options.directory));
+            util::launch_as_user(&format!("{}\\voyager7.exe", state.options.directory));
         }
         unsafe {
             DestroyWindow(window);
@@ -988,9 +989,11 @@ fn checked(window: HWND, id: i32) -> bool {
 fn needs_elevation(state: &State) -> bool {
     state.options.scope == Scope::AllUsers && !util::elevated().unwrap_or(false)
 }
-/// Mark the action button with the UAC shield when it will request elevation.
+/// Mark the action button with the UAC shield only while pressing it requests
+/// elevation: Install or Uninstall for all users. The same button becomes
+/// Finish, which only closes setup or starts Voyager7 as the signed-in user.
 fn shield(window: HWND, state: &State) {
-    let on = LPARAM::from(needs_elevation(state));
+    let on = LPARAM::from(!state.finished && needs_elevation(state));
     unsafe {
         SendDlgItemMessageW(window, OK, BCM_SETSHIELD, 0, on);
     }
@@ -1052,7 +1055,7 @@ fn read_options(window: HWND, state: &mut State) {
 #[cfg(feature = "acceptance")]
 fn preview(window: HWND, shared: &Shared) {
     let requested = util::env("VOYAGER7_SETUP_VIEW");
-    if requested == "allusers" {
+    if requested.starts_with("allusers") {
         unsafe {
             SendDlgItemMessageW(window, JUST_ME, BM_SETCHECK, 0, 0);
             SendDlgItemMessageW(window, ALL_USERS, BM_SETCHECK, 1, 0);
@@ -1066,7 +1069,7 @@ fn preview(window: HWND, shared: &Shared) {
         if requested == "progress" {
             view(window, &state, View::Progress);
             progress(window, 40);
-        } else if requested == "done" {
+        } else if requested.ends_with("done") {
             state.finished = true;
             view(window, &state, View::Done);
         }

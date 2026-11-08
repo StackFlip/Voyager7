@@ -249,7 +249,7 @@ try {
    Check ($notice -ne [IntPtr]::Zero) 'notice opens for its own window'
    $beforeNotice=New-Object Native+Rect;$null=[Native]::GetWindowRect($notice,[ref]$beforeNotice)
    Check ((Prop 'Height') -eq 0) 'notice starts with never strip hidden'
-   [IO.File]::AppendAllText("$base\notice-config","window-show-tab-bar=auto`r`n")
+   [IO.File]::AppendAllText("$base\notice-config","window-show-tab-bar=always`r`n")
    Key 188 @(17,16)
    $afterNotice=New-Object Native+Rect
    for($wait=0;$wait -lt 50;$wait++){$notice=[Native]::Notice($np.Id);$null=[Native]::GetWindowRect($notice,[ref]$afterNotice);if((Prop 'Height') -gt 0 -and ($afterNotice.top-$beforeNotice.top) -eq (Prop 'Height')){break};Start-Sleep -Milliseconds 50}
