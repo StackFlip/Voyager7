@@ -111,7 +111,7 @@ impl Strip {
             || mode == "always"
             || (mode == "auto" && (crate::caption::legacy() || tabs.len() >= 2))
         {
-            v7_core::tab_strip::pixels(unit * 2.7) as u32
+            row_height()
         } else {
             0
         };
@@ -473,13 +473,13 @@ impl Strip {
             }
             // The terminal child forwards the same leave notification. Caption
             // hosts must let Inspector clear its terminal hover as well.
-            return if message.message == 0x02a3 && crate::caption::enabled(owner) {
+            return if message.message == 0x02a3 {
                 None
             } else {
                 Some(None)
             };
         }
-        if message.message == 0x0200 {
+        if message.message == 0x0200 && y >= 0.0 && y < self.height as f32 {
             let mut track = windows_sys::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT {
                 cbSize: core::mem::size_of::<
                     windows_sys::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT,
@@ -927,7 +927,13 @@ unsafe extern "system" fn surface_proc(
                 0
             }
             0x020a | 0x02a3 => {
-                PostMessageW(owner, message, word, long);
+                // Distinguish the terminal child's leave from legacy strip tracking on its owner.
+                PostMessageW(
+                    owner,
+                    message,
+                    if message == 0x02a3 { 0x5637 } else { word },
+                    long,
+                );
                 0
             }
             0x000f => {
@@ -1014,4 +1020,9 @@ fn tooltip_relay(tooltip: HWND, child: HWND) {
         };
         SendMessageW(tooltip, 0x0407, 0, (&raw const message) as isize);
     }
+}
+
+/// Rounded physical height shared by initial reservation and live layout.
+pub(crate) fn row_height() -> u32 {
+    (u32::from(crate::system_dpi()) * 27 + 40) / 80
 }

@@ -89,6 +89,13 @@ pub struct Window {
     hover: crate::inspector_model::Hover,
 }
 impl Window {
+    /// Reserve the legacy strip before sizing the first terminal frame.
+    pub fn reserve_tab_bar(&mut self, mode: &str) -> u32 {
+        if crate::caption::legacy() && mode != "never" {
+            self.strip.height = crate::tab_strip::row_height();
+        }
+        self.strip.height
+    }
     /// Update the independently rendered client-area widget.
     /// # Errors
     /// Returns a native font or GPU initialization failure.
@@ -206,7 +213,16 @@ impl Window {
             left: 0,
             top: 0,
             right: i32::try_from(width).map_err(|_| 6_u32)?,
-            bottom: i32::try_from(height).map_err(|_| 6_u32)?,
+            bottom: i32::try_from(
+                height
+                    .checked_add(if crate::caption::legacy() {
+                        self.strip.height
+                    } else {
+                        0
+                    })
+                    .ok_or(6_u32)?,
+            )
+            .map_err(|_| 6_u32)?,
         };
         // SAFETY: RECT is initialized; this thread owns the live HWND.
         unsafe {
@@ -244,7 +260,7 @@ impl Window {
                 self.surface,
                 ptr::null_mut(),
                 0,
-                0,
+                i32::try_from(self.strip.height).unwrap_or(0),
                 i32::try_from(width).map_err(|_| 6_u32)?,
                 i32::try_from(height).map_err(|_| 6_u32)?,
                 SWP_NOZORDER | 0x10,
@@ -376,6 +392,21 @@ impl Window {
         unsafe {
             windows_sys::Win32::Graphics::Gdi::ValidateRect(self.handle, ptr::null());
             windows_sys::Win32::Graphics::Gdi::ValidateRect(self.surface, ptr::null());
+            // Child paints during setup may already have queued an exposure notification.
+            // The first completed present covers those notifications as well as update rects.
+            let mut message = MSG::default();
+            for _ in 0..256 {
+                if windows_sys::Win32::UI::WindowsAndMessaging::PeekMessageW(
+                    &raw mut message,
+                    self.handle,
+                    0x8005,
+                    0x8005,
+                    windows_sys::Win32::UI::WindowsAndMessaging::PM_REMOVE,
+                ) == 0
+                {
+                    break;
+                }
+            }
         }
         self.state.damage.fetch_and(!EXPOSED, Ordering::Relaxed);
     }
@@ -488,7 +519,7 @@ impl Window {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
             TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
         };
-        if !self.inspector_open() {
+        if !self.inspector_open() || (message.message == 0x02a3 && message.wParam != 0x5637) {
             return;
         }
         let bytes = message.lParam.to_le_bytes();

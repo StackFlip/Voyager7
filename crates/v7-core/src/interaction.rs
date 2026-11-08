@@ -54,7 +54,7 @@ impl Default for Interaction {
             trim: true,
             paste_protection: true,
             bracketed_safe: true,
-            right_click: "copy-or-paste".into(),
+            right_click: "context-menu".into(),
         }
     }
 }

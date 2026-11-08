@@ -67,13 +67,28 @@ fn prepare(
         u32::try_from(rect.right.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
     let height =
         u32::try_from(rect.bottom.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
-    let window = if output.is_none() {
+    let mut window = if output.is_none() {
         Some(platform::Window::open(smoke).map_err(|_| ())?)
     } else {
         None
     };
-    if let Some(window) = &window {
+    let mut initial_top = 0;
+    if let Some(window) = &mut window {
+        initial_top = window.reserve_tab_bar(settings.tab_bar);
         configure_window(window, &settings.bindings, (width, height))?;
+        if initial_top != 0 {
+            if warp {
+                window.software_rendering();
+            }
+            window
+                .tabs(
+                    &[],
+                    settings.tab_bar,
+                    &settings.colors,
+                    settings.tab_animations,
+                )
+                .map_err(|_| ())?;
+        }
     }
     let mut renderer = Renderer::new(
         window.as_ref().map(platform::Window::render_handle),
@@ -121,7 +136,7 @@ fn prepare(
         return Ok(Some((
             window,
             Presentation {
-                top: 0,
+                top: initial_top,
                 settings,
                 attrs,
                 renderer,

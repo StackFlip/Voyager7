@@ -200,7 +200,11 @@ try {
   Check ([Native]::SendMessage($h,0x14,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 1) 'client erase suppressed for complete strip copies'
   Check ((Hit 500 16) -eq 2) 'empty strip is caption'
   Check ((Hit 80 16) -eq 1) 'tab remains client'
-  Point 500 16;Mouse 2 0;Mouse 4 0;Mouse 2 0;Mouse 4 0;Start-Sleep -Seconds 1
+  [Native]::Focus($h)
+  for($focusWait=0;$focusWait -lt 100 -and [Native]::GetForegroundWindow() -ne $h;$focusWait++){[Native]::Focus($h);Start-Sleep -Milliseconds 50}
+  Check ([Native]::GetForegroundWindow() -eq $h) 'caption double click target foreground'
+  $null=[Native]::SetWindowPos($h,[IntPtr](-1),0,0,0,0,0x13)
+  Point 500 16;Start-Sleep -Milliseconds 200;Mouse 2 0;Start-Sleep -Milliseconds 50;Mouse 4 0;Start-Sleep -Milliseconds 80;Mouse 2 0;Start-Sleep -Milliseconds 50;Mouse 4 0;Start-Sleep -Seconds 1
   Check ([Native]::IsZoomed($h)) 'strip double click maximizes';Shot 'maximized'
   $null=[Native]::ShowWindow($h,9);Start-Sleep -Seconds 1
   $r=New-Object Native+Rect;$null=[Native]::GetWindowRect($h,[ref]$r);$left=$r.left
@@ -248,13 +252,13 @@ try {
    [IO.File]::AppendAllText("$base\notice-config","window-show-tab-bar=auto`r`n")
    Key 188 @(17,16)
    $afterNotice=New-Object Native+Rect
-   for($wait=0;$wait -lt 50;$wait++){$null=[Native]::GetWindowRect($notice,[ref]$afterNotice);if((Prop 'Height') -gt 0 -and ($afterNotice.top-$beforeNotice.top) -eq (Prop 'Height')){break};Start-Sleep -Milliseconds 50}
-   Check ((Prop 'Count') -eq 1 -and (Prop 'Height') -gt 0 -and ($afterNotice.top-$beforeNotice.top) -eq (Prop 'Height')) 'existing notice follows newly visible strip'
+   for($wait=0;$wait -lt 50;$wait++){$notice=[Native]::Notice($np.Id);$null=[Native]::GetWindowRect($notice,[ref]$afterNotice);if((Prop 'Height') -gt 0 -and ($afterNotice.top-$beforeNotice.top) -eq (Prop 'Height')){break};Start-Sleep -Milliseconds 50}
+   Check ((Prop 'Count') -eq 1 -and (Prop 'Height') -gt 0 -and ($afterNotice.top-$beforeNotice.top) -eq (Prop 'Height')) 'reloaded notice follows newly visible strip'
    [IO.File]::AppendAllText("$base\notice-config","window-show-tab-bar=never`r`n")
    Key 188 @(17,16)
    $afterNotice=New-Object Native+Rect
-   for($wait=0;$wait -lt 50;$wait++){$null=[Native]::GetWindowRect($notice,[ref]$afterNotice);if((Prop 'Height') -eq 0 -and $afterNotice.top -eq $beforeNotice.top){break};Start-Sleep -Milliseconds 50}
-   Check ((Prop 'Height') -eq 0 -and $afterNotice.top -eq $beforeNotice.top) 'existing notice follows hidden strip'
+   for($wait=0;$wait -lt 50;$wait++){$notice=[Native]::Notice($np.Id);$null=[Native]::GetWindowRect($notice,[ref]$afterNotice);if((Prop 'Height') -eq 0 -and $afterNotice.top -eq $beforeNotice.top){break};Start-Sleep -Milliseconds 50}
+   Check ((Prop 'Height') -eq 0 -and $afterNotice.top -eq $beforeNotice.top) 'reloaded notice follows hidden strip'
   } finally {
    if($np -and !$np.HasExited){Stop-Process -Id $np.Id}
    $h=$savedH;$p=$savedP
@@ -275,7 +279,11 @@ try {
   $maxClient=New-Object Native+Rect;$null=[Native]::GetClientRect($h,[ref]$maxClient);Tap ($maxClient.right-60) 16;Check (![Native]::IsZoomed($h)) 'restore caption button click'
   Tap 500 16;Tap 500 16
   # Native double-click through an actual pair within the system interval.
-  Point 500 16;Mouse 2 0;Mouse 4 0;Mouse 2 0;Mouse 4 0;Start-Sleep -Seconds 1
+  [Native]::Focus($h)
+  for($focusWait=0;$focusWait -lt 100 -and [Native]::GetForegroundWindow() -ne $h;$focusWait++){[Native]::Focus($h);Start-Sleep -Milliseconds 50}
+  Check ([Native]::GetForegroundWindow() -eq $h) 'caption double click target foreground'
+  $null=[Native]::SetWindowPos($h,[IntPtr](-1),0,0,0,0,0x13)
+  Point 500 16;Start-Sleep -Milliseconds 200;Mouse 2 0;Start-Sleep -Milliseconds 50;Mouse 4 0;Start-Sleep -Milliseconds 80;Mouse 2 0;Start-Sleep -Milliseconds 50;Mouse 4 0;Start-Sleep -Seconds 1
   Check ([Native]::IsZoomed($h)) 'empty caption double click maximizes'
   $null=[Native]::ShowWindow($h,9);Start-Sleep -Seconds 1
   $r=New-Object Native+Rect;$null=[Native]::GetWindowRect($h,[ref]$r);$left=$r.left

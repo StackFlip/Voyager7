@@ -131,8 +131,8 @@ function Click($id) {
   $left=[Native]::GetProp($h,('V7C'+$suffix+'L')).ToInt32()-1
   $right=[Native]::GetProp($h,('V7C'+$suffix+'R')).ToInt32()-1
   if($id -ne 0x3000 -and ($id%2) -eq 1){$point.X=$right-14}else{$point.X=$left+10}
- }else{$point.X += CaptionOffset};$null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
- [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
+ }else{$point.X += CaptionOffset};$null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y);Start-Sleep -Milliseconds 100
+ [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 50;[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
  for($wait=0;$wait -lt 50;$wait++){if((Prop 'Count') -eq $expected){break};Start-Sleep -Milliseconds 100}
 }
 function Text($w) { $b=New-Object Text.StringBuilder 1024;$null=[Native]::GetWindowText($w,$b,1024);$b.ToString() }

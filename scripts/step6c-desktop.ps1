@@ -8,6 +8,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Native {
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h,string key);
  [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access,bool inherit,int id);
  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
  [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr handle,out uint code);
@@ -99,7 +100,7 @@ try {
  Panel 1 'backend';Check ((Content).Contains("ConPTY provider`tNone")) 'Replay backend none'
  # Inject diagnostic output with Inspector open (same cold fixture path as Part A).
  $null=[Native]::PostMessage($h,0x8003,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 2
- $null=[Native]::PostMessage($h,0x0201,[IntPtr]1,[IntPtr](5+5*65536));$null=[Native]::PostMessage($h,0x0202,[IntPtr]::Zero,[IntPtr](5+5*65536));Start-Sleep -Seconds 1
+ $null=[Native]::PostMessage($h,0x0201,[IntPtr]1,[IntPtr](5+(5+[Native]::GetProp($h,"V7TabHeight").ToInt32())*65536));$null=[Native]::PostMessage($h,0x0202,[IntPtr]::Zero,[IntPtr](5+(5+[Native]::GetProp($h,"V7TabHeight").ToInt32())*65536));Start-Sleep -Seconds 1
  Panel 5 'cell';Check ((Content).Contains("Foreground`t#FF0000`tRGB #FF0000")) 'Cell RGB source and resolved red';Check ((Content).Contains("Codepoints`tU+0052")) 'Cell grapheme R';Check ((Content).Contains("Width`tNarrow, 1 column")) 'Cell width in words'
  [Native]::Focus($h);[Native]::keybd_event(88,45,0,[UIntPtr]::Zero);[Native]::keybd_event(88,45,2,[UIntPtr]::Zero);Start-Sleep -Seconds 2
  Panel 3 'keyboard';Check ((Content) -match "(?m)\tkey_x \(VK 58, scan 2D\)\t.*\tencoded preview \(no PTY\)\t78$") 'Keyboard exact encoded x preview';Check ((Content).Contains("`tinspector:toggle`tconsumed`t")) 'Opening shortcut matched action recorded'

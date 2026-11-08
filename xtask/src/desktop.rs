@@ -250,7 +250,7 @@ fn mouse_fixture() -> TaskResult {
     replay.push_str("\x1b[2J\x1b[Hmouse selection\r\nمرحبا\r\nC:\\Users\\sal\\file.txt");
     fs::write(
         format!("{DIRECTORY}/mouse.conf"),
-        b"selection-word-chars = \" \"\n",
+        b"selection-word-chars = \" \"\nright-click-action = copy-or-paste\n",
     )?;
     fs::write(format!("{DIRECTORY}/mouse.vt"), replay)?;
     fs::write(format!("{DIRECTORY}/mouse-modes.vt"), b"\x1b[?2004h")?;

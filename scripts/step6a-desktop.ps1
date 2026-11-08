@@ -8,6 +8,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Native {
+ [DllImport("user32.dll",EntryPoint="MapVirtualKeyW")] public static extern uint MapVirtualKey(uint key,uint kind);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h,string key);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string c,string t);
  [DllImport("user32.dll",EntryPoint="GetWindowThreadProcessId")] static extern uint WindowProcess(IntPtr window,out uint id);
@@ -66,10 +67,12 @@ $null=[Native]::ShowWindow([Native]::GetConsoleWindow(),0)
 function Label($id) { $s=New-Object Text.StringBuilder 256; $null=[Native]::GetMenuString([Native]::GetSystemMenu($h,$false),$id,$s,256,0); return $s.ToString() }
 function Chord($vk,$shift) {
  [Native]::Focus($h);Start-Sleep -Milliseconds 200
+ for($focusWait=0;$focusWait -lt 100 -and [Native]::GetForegroundWindow() -ne $h;$focusWait++){[Native]::Focus($h);Start-Sleep -Milliseconds 50}
+ Check ([Native]::GetForegroundWindow() -eq $h) 'key chord target foreground'
  [Native]::keybd_event(162,29,0,[UIntPtr]::Zero)
  if ($shift) { [Native]::keybd_event(160,42,0,[UIntPtr]::Zero) }
- [Native]::keybd_event($vk,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 100
- [Native]::keybd_event($vk,0,2,[UIntPtr]::Zero)
+ [Native]::keybd_event($vk,([byte][Native]::MapVirtualKey($vk,0)),0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 100
+ [Native]::keybd_event($vk,([byte][Native]::MapVirtualKey($vk,0)),2,[UIntPtr]::Zero)
  if ($shift) { [Native]::keybd_event(160,42,2,[UIntPtr]::Zero) }
  [Native]::keybd_event(162,29,2,[UIntPtr]::Zero);Start-Sleep -Seconds 3
 }
@@ -102,6 +105,7 @@ try {
  $before=Metrics
  [IO.File]::WriteAllText("$base\config", "background=#112233`r`nfont-size=18`r`nkeybind=ctrl+o=open_config`r`n")
  Chord 188 $true
+ Add-Content $report "DIAG background=$(Background) open-label=$(Label 4128)";Shot 'system-menu'
  Check ((Background) -eq '112233') 'Ctrl+Shift+comma applies background'
  $after=Metrics
  Check ([BitConverter]::ToUInt64($after,80) -lt [BitConverter]::ToUInt64($before,80)) 'live font change reduces columns'

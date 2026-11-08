@@ -117,7 +117,7 @@ function Click($id) {
  if($id -eq 0x3000){$point.X=(Prop 'Count')*$pitch+14}
  elseif(($id%2) -eq 1){$point.X=([int](($id-0x2001)/2)+1)*$pitch-19}
  else{$point.X=[int](($id-0x2000)/2)*$pitch+10}
- $null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
+ $null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y);Start-Sleep -Milliseconds 150
  [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
  for($wait=0;$wait -lt 50;$wait++){if((Prop 'Count') -eq $expected){break};Start-Sleep -Milliseconds 100}
 }
@@ -148,12 +148,14 @@ function MenuLabel($index) {
 function OpenMenu {Key 121 @(16);Check ((([Native]::Gui($h)).flags -band 4) -ne 0) 'keyboard app menu opens'}
 $p=$null
 try {
- [IO.File]::WriteAllText("$base\config", "right-click-action=context-menu`n")
+ [IO.File]::WriteAllText("$base\config", "")
  $p=Start-Process "$base\voyager7.exe" -ArgumentList "--shell cmd.exe --class=MenuW55 --config $base\config --warp" -PassThru
  $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3
  $h=([Native]::Windows($p.Id))[0]
  $null=[Native]::SetWindowPos($h,[IntPtr]::Zero,60,60,800,600,0);[Native]::Focus($h)
  Check ((Prop 'Height') -gt 0) 'auto strip holds app button with one tab'
+ for($settle=0;$settle -lt 100;$settle++){if((Prop 'ReadyCount') -eq (Prop 'Count') -and (Prop 'Count') -gt 0 -and (Prop 'Moving') -eq 0 -and [Native]::GetForegroundWindow() -eq $h){break};[Native]::Focus($h);Start-Sleep -Milliseconds 50}
+ Start-Sleep -Milliseconds 300
  $point=New-Object Native+Point;$point.X=20;$point.Y=16;$null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
  [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Seconds 1
  $mouseMenu=((([Native]::Gui($h)).flags -band 4) -ne 0);Report "MOUSE menu=$mouseMenu flags=$(([Native]::Gui($h)).flags)";Shot 'mouse-probe';if(!$mouseMenu){OpenMenu}
@@ -189,7 +191,7 @@ try {
   $null=[Native]::SetCursorPos($point.X,$point.Y);[Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 70;[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Seconds 2
   $shellResult=[Native]::GetProp($h,'V7AboutShellExecuteResult').ToInt64();Check ($shellResult -ne 0) "About link ShellExecute invoked (result $shellResult)"
  }
- Get-Process | Where-Object {$_.ProcessName -match '^(iexplore|msedge|chrome|firefox)$' -and $beforeBrowsers -notcontains $_.Id} | ForEach-Object {$null=$_.CloseMainWindow()}
+ Get-Process | Where-Object {$_.ProcessName -match '^(iexplore|msedge|chrome|firefox)$' -and $beforeBrowsers -notcontains $_.Id} | ForEach-Object {$browserId=$_.Id;$null=$_.CloseMainWindow();Start-Sleep -Milliseconds 500;if(Get-Process -Id $browserId -ErrorAction SilentlyContinue){Stop-Process -Id $browserId -Force}}
  [Native]::Focus($about)
  $null=[Native]::PostMessage($about,0x111,[IntPtr]1,[IntPtr]::Zero);Start-Sleep -Milliseconds 400
  Check ((Tool) -eq [IntPtr]::Zero) 'About OK closes'
@@ -207,6 +209,12 @@ try {
   Start-Process 'C:\Windows\Resources\Themes\aero.theme';Start-Sleep -Seconds 8
   $panel=[Native]::FindWindow('CabinetWClass','Personalization');if($panel -ne [IntPtr]::Zero){$null=[Native]::PostMessage($panel,0x10,[IntPtr]::Zero,[IntPtr]::Zero)}
  }
+ [IO.File]::AppendAllText("$base\config","window-show-tab-bar=never`n");Command 16
+ $point=New-Object Native+Point;$point.X=100;$point.Y=100;$null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y);Start-Sleep -Milliseconds 100
+ [Native]::mouse_event(8,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[Native]::mouse_event(16,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
+ $popup=[Native]::FindWindow('#32768',$null);$menu=[Native]::SendMessage($popup,0x1e1,[IntPtr]::Zero,[IntPtr]::Zero);$label=New-Object Text.StringBuilder 100;$null=[Native]::GetMenuString($menu,0x4080,$label,100,0)
+ Check ($label.ToString().StartsWith('Application Menu')) 'default terminal context menu reaches app menu with never';RawKey 27
+ OpenMenu;RawKey 27
  Key 32 @(18);Check ((([Native]::Gui($h)).flags -band 4) -ne 0) 'Alt Space system menu preserved';RawKey 27;$null=[Native]::PostMessage($h,0x1f,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Milliseconds 500;Report "SYSTEM after Escape flags=$(([Native]::Gui($h)).flags)"
  Command 3;for($wait=0;$wait -lt 100;$wait++){if(([Native]::Windows($p.Id)).Length -eq 2){break};Start-Sleep -Milliseconds 50};Report "QUIT windows=$(([Native]::Windows($p.Id)).Length) flags=$(([Native]::Gui($h)).flags)";Check (([Native]::Windows($p.Id)).Length -eq 2) 'two windows before Quit';Command 19;$null=$p.WaitForExit(10000);$p.Refresh();Check ($p.HasExited) 'Quit closes two windows'
  Check $mouseMenu 'mouse app menu opens'

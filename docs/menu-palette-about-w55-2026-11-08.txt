@@ -12,8 +12,10 @@ The application slot stays pressed during the native menu loop. Dismissal on a
 second slot press swallows that press's release, without swallowing terminal
 clicks elsewhere. The terminal right-click-action=context-menu now opens a short
 Copy/Paste/Palette/Inspector popup with an Application Menu entry; the existing
-tab context menu retains its tab operations. Other right-click policies remain
-configurable.
+tab context menu retains its tab operations. The default right-click policy is
+now context-menu, matching the pinned Ghostty default, so a hidden strip still
+has mouse access to the application menu. Explicit paste/copy/copy-or-paste/ignore
+policies remain configurable.
 
 window-show-tab-bar=auto now keeps the Win7 strip visible even with one tab: it
 contains the application button, like WordPad's row. Only never hides the Win7
@@ -49,7 +51,109 @@ actions. Native popup control text is set with WM_SETTEXT in the cross-process
 probe; SetWindowText is unsuitable for another process's edit controls.
 
 Validation and remaining evidence
-Final gate results, size, screenshots and limitations are appended below after
-the serialized QEMU sweep. Early exploratory logs remain under build/menu-w55;
+Final gate results, size, screenshots and limitations follow below. Early exploratory logs remain under build/menu-w55;
 they are not final gate verdicts. All test copies are below C:\v7; the owner's
 installed Win10 Voyager7 is untouched. Build artifacts are not committed.
+
+Release size
+nix develop -c cargo xtask package passes. Standalone-min is 4,095,488 bytes,
++21,504 bytes (+0.53%) against the supplied 4,073,984-byte baseline. The unchanged
+5,000,000-byte cap has 904,512 bytes remaining. SHA-256:
+8d61b3a94743de27d69cc5439010126f1d77863d5df3e0fd5c72e9f661b67939
+The distribution and release executable have the same hash. Source/native UI
+code and the new probe were committed on main as 2eb4be9; no push was made.
+
+Screenshots, inspected native desktop PNGs
+/home/sal/dev/Voyager7/build/menu-w55/win7-menu-basic.png
+/home/sal/dev/Voyager7/build/menu-w55/win7-menu-classic.png
+/home/sal/dev/Voyager7/build/menu-w55/win10-menu.png
+/home/sal/dev/Voyager7/build/menu-w55/win10-menu-inactive.png
+/home/sal/dev/Voyager7/build/menu-w55/win7-palette.png
+/home/sal/dev/Voyager7/build/menu-w55/win10-palette.png
+/home/sal/dev/Voyager7/build/menu-w55/win7-about.png
+/home/sal/dev/Voyager7/build/menu-w55/win10-about.png
+A native popup dismisses on deactivation: the Win10 inactive capture therefore
+shows the inactive terminal after menu dismissal, alongside the active second
+window. Keeping a native popup open after deactivation would violate its normal
+native interaction. Menu Basic/Classic captures show the reloaded Alt+S Settings
+binding, while initial captures show the default Ctrl+, binding.
+
+Design pass
+Spacing, title hierarchy, palette row treatment and the small native icon are
+intentionally simple. The palette uses standard accessible controls and a detail
+line rather than drawing richer rows. Native menu theming belongs to Windows.
+QEMU does not provide Win7 Aero composition; composition-on visuals and a manual
+screen-reader session were not verified here. No vendor or approved golden file
+was edited. Native menus/controls use system theming and colors, but this sweep
+has no additional High Contrast capture.
+
+Probe corrections and regression found during the full sweep
+- W51's old baseline file predates W54. Its initial Win10 comparison differed
+  only in the top row and frame edges (848 pixels). Restored the saved W54/HEAD
+  4,073,984-byte executable as the local baseline; final strict native caption
+  comparisons have zero differences on both OSes. No tolerance was changed.
+- Win7 physical double clicks now verify foreground and an unobscured target;
+  the same maximize assertion and native gesture remain.
+- Config reload replaces a notice HWND. The never/auto/never notice check now
+  reacquires the owner's current HWND and retains the exact position assertions.
+- Step6C's synthetic cell click now adds V7TabHeight, so it reaches a terminal
+  cell rather than opening the newly functional app slot. W44 uncovered a real
+  Win7 regression: the visible legacy strip swallowed terminal WM_MOUSELEAVE.
+  Both hosts now let that notification reach the Inspector hover model.
+- The old desktop mouse fixture explicitly requests copy-or-paste, because its
+  assertions test that configured policy. The new W55 probe independently tests
+  the Ghostty-default context menu with window-show-tab-bar=never.
+- About-link verification opened IE's GitHub tabs successfully (ShellExecute
+  return 42 on each URL on each guest). Early cleanup left IE's close-tabs prompt
+  over later Win7 probes. Those UI/pixel results were rejected and retried after
+  closing this task's browser sessions. The probe now also terminates its newly
+  created browser processes after requesting a normal close.
+
+Startup correction
+The desktop gate caught the newly visible legacy row taking two terminal rows
+only after the first frame. Win7 now reserves the strip before sizing the native
+client and positions the terminal child below it from the beginning. Strip
+resources initialize before the terminal's first present. That completed present
+also clears queued child-exposure notifications from setup, not later exposure
+or input messages. Final Win7 startup is one present, one build/atlas upload,
+zero resizes, and exactly 80x24. Both guests pass later real-exposure, resize,
+zero-idle-frame/CPU, clipboard, selection, input and paste checks unchanged.
+The Inspector also distinguishes terminal-child leave events from root-strip
+tracking; entering the terminal no longer immediately clears its hover state.
+
+Final gates
+PASS nix develop -c cargo xtask package; lint; 252 workspace tests; size;
+Win7 imports; vm-smoke (46 pixel-identical replay fixtures on each guest plus
+backend/native smoke); W46; W47; W49 (--strip); W50; W51; step6a/6b/6c;
+inspector-w44; and vm-desktop on both QEMU guests. No latency limit, pixel
+assertion, approved golden, tab-count assertion or idle-cost assertion was
+relaxed. Desktop latency passes on both in desktop-release.log: Win7 submission
+7.564 ms; Win10 submission 15.035 ms and compositor bound 32.351 ms, within the
+unchanged 17/35 ms limits. The completed W55 probe passes both guests, including
+both links, second-click dismissal, live shortcut reload, hidden-strip default
+context-menu access, keyboard palette execution and two-window quit.
+
+Authoritative evidence under /home/sal/dev/Voyager7/build/menu-w55/
+  package-release.log, lint-release.log, tests-release.log
+  desktop-release.log, w46-release.log, w44-shipping-gate.log
+  menu-shipping-gate.log, smoke-shipping-gate.log
+  w47-gate.log, w49-gate.log, w50-gate.log, step6b-gate.log
+  step6a-final-gate.log, step6c-final-gate.log
+  w51-final-gate.log (Win10), w51-win7-final.log (Win7 corrected notice check)
+Earlier runner JSONs retain intermediate failures, so use these named final
+logs and final-gates.json for the final verdict rather than an earlier sweep's
+exit codes. Pure model/filter code is in crates/v7-core/src/app_menu.rs; native
+menu and tool controls are in crates/v7-platform-windows/src/app_ui.rs.
+
+Final cleanup
+Both QEMU guests remain running. The final process-path and scheduled-task audit
+finds no C:\v7 scratch processes, About-probe browser processes or Voyager7 test
+tasks remaining on either guest (inventory.json and per-guest inventory files).
+No internal-error, freeze, reset or VirtualBox operation occurred. No files in
+C:\Program Files\Voyager7 were modified. Win7 retains the pre-existing unavailable
+ConPTY surface; clipboard copying works without a backend, while live PTY paste
+and input are verified on Win10. Windows 8/8.1/11 are not installed in these VMs.
+
+The final main follow-up commit contains the startup/hover/default-policy fixes,
+probe corrections and this completed report. All commits use the requested
+co-author footer. No build artifacts or distribution binaries are committed.
