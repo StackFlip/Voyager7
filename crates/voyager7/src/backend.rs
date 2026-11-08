@@ -220,6 +220,34 @@ impl SurfaceInput {
         replies(backend, terminal)?;
         Ok((changed, backend.exit_code().is_some()))
     }
+    pub fn background(
+        &mut self,
+        window: &crate::platform::Window,
+        terminal: &mut v7_vt::Terminal,
+    ) -> Result<bool, ()> {
+        let Some(backend) = &mut self.backend else {
+            return Ok(false);
+        };
+        if self.focused {
+            self.focused = false;
+            if terminal.mode(1004) {
+                backend.write(b"\x1b[O").map_err(|_| ())?;
+            }
+        }
+        if !window.inspector_open() {
+            self.inspector = None;
+        }
+        drain_inspected(
+            backend,
+            terminal,
+            self.inspector.as_deref_mut(),
+            window,
+            false,
+        );
+        backend.rearm();
+        replies(backend, terminal)?;
+        Ok(backend.exit_code().is_some())
+    }
     fn preview_key(
         &mut self,
         window: &crate::platform::Window,

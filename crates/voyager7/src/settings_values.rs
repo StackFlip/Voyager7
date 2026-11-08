@@ -3,6 +3,7 @@ use core::fmt::Write;
 use v7_text::bidi::BaseSetting;
 #[derive(Debug, Clone)]
 pub struct Settings {
+    pub tab_bar: &'static str,
     pub bindings: v7_core::bindings::Bindings,
     pub font: v7_core::font_config::FontConfig,
     pub diagnostics: String,
@@ -19,7 +20,7 @@ impl Settings {
         implemented.extend_from_slice(v7_core::interaction::KEYS);
         implemented.extend_from_slice(v7_core::colors::KEYS);
         implemented.extend_from_slice(v7_core::font_config::KEYS);
-        implemented.push("keybind");
+        implemented.extend_from_slice(&["keybind", "window-show-tab-bar"]);
         config.classify(&implemented);
         if config
             .entries
@@ -41,10 +42,7 @@ impl Settings {
             if settings.set(key, value).is_err() {
                 if key == "keybind"
                     && value.rsplit_once('=').is_some_and(|(_, a)| {
-                        !v7_core::bindings::Action::ALL
-                            .iter()
-                            .any(|known| known.name() == a)
-                            && a != "unbind"
+                        v7_core::bindings::Action::parse(a).is_none() && a != "unbind"
                     })
                 {
                     writeln!(settings.diagnostics, "{key}: unsupported action: {value}")
@@ -70,6 +68,7 @@ impl Settings {
     }
     pub fn defaults() -> Self {
         Self {
+            tab_bar: "auto",
             bindings: v7_core::bindings::Bindings::default(),
             font: v7_core::font_config::FontConfig::default(),
             diagnostics: String::new(),
@@ -99,6 +98,10 @@ impl Settings {
             };
         }
         match (key, value) {
+            ("window-show-tab-bar", "auto" | "") => self.tab_bar = "auto",
+            ("window-show-tab-bar", "always") => self.tab_bar = "always",
+            ("window-show-tab-bar", "never") => self.tab_bar = "never",
+            ("window-show-tab-bar", _) => return Err(()),
             ("v7-legacy-default-colors", "" | "true") => self.legacy_default_colors = true,
             ("v7-legacy-default-colors", "false") => self.legacy_default_colors = false,
             ("v7-conpty", "auto" | "") => self.conpty = "auto",

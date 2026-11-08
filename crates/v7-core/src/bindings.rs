@@ -11,8 +11,46 @@ pub enum Action {
     Copy,
     Paste,
     Ignore,
+    CloseIndex(u16),
+    NewTab,
+    CloseTab,
+    CloseSurface,
+    NextTab,
+    PreviousTab,
+    LastTab,
+    GotoTab(u16),
+    MoveTab(i16),
+    ClearScreen,
+    Reset,
 }
 pub const DEFAULTS: &[(&str, &str)] = &[
+    ("ctrl+shift+t", "new_tab"),
+    ("ctrl+shift+w", "close_tab"),
+    ("ctrl+tab", "next_tab"),
+    ("ctrl+shift+tab", "previous_tab"),
+    ("ctrl+shift+arrow_left", "previous_tab"),
+    ("ctrl+shift+arrow_right", "next_tab"),
+    ("ctrl+page_up", "previous_tab"),
+    ("ctrl+page_down", "next_tab"),
+    ("ctrl+shift+page_up", "move_tab:-1"),
+    ("ctrl+shift+page_down", "move_tab:1"),
+    ("alt+1", "goto_tab:1"),
+    ("alt+2", "goto_tab:2"),
+    ("alt+3", "goto_tab:3"),
+    ("alt+4", "goto_tab:4"),
+    ("alt+5", "goto_tab:5"),
+    ("alt+6", "goto_tab:6"),
+    ("alt+7", "goto_tab:7"),
+    ("alt+8", "goto_tab:8"),
+    ("alt+digit_1", "goto_tab:1"),
+    ("alt+digit_2", "goto_tab:2"),
+    ("alt+digit_3", "goto_tab:3"),
+    ("alt+digit_4", "goto_tab:4"),
+    ("alt+digit_5", "goto_tab:5"),
+    ("alt+digit_6", "goto_tab:6"),
+    ("alt+digit_7", "goto_tab:7"),
+    ("alt+digit_8", "goto_tab:8"),
+    ("alt+9", "last_tab"),
     ("copy", "copy_to_clipboard"),
     ("paste", "paste_from_clipboard"),
     ("ctrl+comma", "v7_open_settings"),
@@ -54,15 +92,8 @@ impl Bindings {
         let Some((trigger, name)) = value.rsplit_once('=') else {
             return false;
         };
-        let action = match name {
-            "v7_open_settings" => Action::Settings,
-            "reload_config" => Action::Reload,
-            "open_config" => Action::Open,
-            "inspector:toggle" => Action::Inspector,
-            "copy_to_clipboard" => Action::Copy,
-            "paste_from_clipboard" => Action::Paste,
-            "ignore" | "unbind" => Action::Ignore,
-            _ => return false,
+        let Some(action) = Action::parse(name) else {
+            return false;
         };
         let Some((key, mods)) = trigger_key(trigger) else {
             return false;
@@ -137,6 +168,32 @@ impl Bindings {
     }
 }
 impl Action {
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        if let Some(value) = name.strip_prefix("goto_tab:") {
+            return value
+                .parse::<u16>()
+                .ok()
+                .filter(|n| *n > 0)
+                .map(Self::GotoTab);
+        }
+        if let Some(value) = name.strip_prefix("move_tab:") {
+            return value.parse().ok().map(Self::MoveTab);
+        }
+        if name == "unbind" {
+            return Some(Self::Ignore);
+        }
+        Self::ALL.iter().copied().find(|a| a.name() == name)
+    }
+    #[must_use]
+    pub fn label(self) -> String {
+        match self {
+            Self::GotoTab(n) => format!("goto_tab:{n}"),
+            Self::MoveTab(n) => format!("move_tab:{n}"),
+            _ => self.name().into(),
+        }
+    }
+
     pub const ALL: &'static [Self] = &[
         Self::Settings,
         Self::Reload,
@@ -145,6 +202,16 @@ impl Action {
         Self::Copy,
         Self::Paste,
         Self::Ignore,
+        Self::NewTab,
+        Self::CloseTab,
+        Self::CloseSurface,
+        Self::NextTab,
+        Self::PreviousTab,
+        Self::LastTab,
+        Self::GotoTab(1),
+        Self::MoveTab(1),
+        Self::ClearScreen,
+        Self::Reset,
     ];
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -156,6 +223,16 @@ impl Action {
             Self::Copy => "copy_to_clipboard",
             Self::Paste => "paste_from_clipboard",
             Self::Ignore => "ignore",
+            Self::CloseIndex(_) | Self::CloseTab => "close_tab",
+            Self::NewTab => "new_tab",
+            Self::CloseSurface => "close_surface",
+            Self::NextTab => "next_tab",
+            Self::PreviousTab => "previous_tab",
+            Self::LastTab => "last_tab",
+            Self::GotoTab(_) => "goto_tab",
+            Self::MoveTab(_) => "move_tab",
+            Self::ClearScreen => "clear_screen",
+            Self::Reset => "reset",
         }
     }
 }

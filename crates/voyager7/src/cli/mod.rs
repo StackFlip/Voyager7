@@ -82,7 +82,7 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
                 text.push_str("keybind = ");
                 text.push_str(trigger);
                 text.push('=');
-                text.push_str(action.name());
+                text.push_str(&action.label());
                 text.push('\n');
             }
             output(&text)
@@ -90,7 +90,7 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
         "list-actions" => {
             let mut text = String::new();
             for action in v7_core::bindings::Action::ALL {
-                text.push_str(action.name());
+                text.push_str(&action.label());
                 text.push('\n');
             }
             output(&text)

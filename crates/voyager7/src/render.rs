@@ -17,10 +17,10 @@ pub struct Session<'a> {
     pub bidi: bool,
     pub bidi_base: BaseSetting,
     pub shell: Option<&'a str>,
-    pub legacy_default_colors: bool,
     pub conpty: &'a str,
 }
 
+#[allow(clippy::too_many_lines)] // One initial presentation transaction.
 pub fn render(
     terminal: &mut v7_vt::Terminal,
     font: &str,
@@ -52,7 +52,7 @@ pub fn render(
         configure_window(window, &settings.bindings, (width, height))?;
     }
     let mut renderer = Renderer::new(
-        window.as_ref().map(platform::Window::handle),
+        window.as_ref().map(platform::Window::render_handle),
         width,
         height,
         warp,
@@ -87,6 +87,7 @@ pub fn render(
             window,
             terminal,
             Presentation {
+                top: 0,
                 settings,
                 attrs,
                 renderer,
@@ -215,6 +216,7 @@ fn capture_diagnostic(input: &mut crate::backend::SurfaceInput, arguments: &[Str
     }
 }
 struct Presentation {
+    top: u32,
     settings: crate::settings::Settings,
     attrs: Attrs<'static>,
     renderer: Renderer,
@@ -224,81 +226,15 @@ struct Presentation {
     state: v7_vt::render::RenderState,
     engine: Engine,
 }
+#[path = "tabs.rs"]
+mod tabs;
 fn window_loop(
-    mut window: platform::Window,
+    window: platform::Window,
     terminal: &mut v7_vt::Terminal,
-    mut scene: Presentation,
+    scene: Presentation,
     session: Session<'_>,
 ) -> Result<(), ()> {
-    let (mut input, mut mouse) = scene.surface_input(&window, terminal, session)?;
-    let mut consumed = v7_core::bindings::Presses::default();
-    let arguments = platform::arguments();
-    let diagnostic = diagnostic_path(&arguments);
-    let (mut dispatches, mut builds, mut changed) = (0_u64, 1_u64, false);
-    let mut hold = RenderHold::default();
-    // Application-owned blocking loop; at most 256 messages and one frame per batch.
-    loop {
-        let mut events = platform::Events::default();
-        for index in 0..256 {
-            if index > 0 && !window.pending() {
-                break;
-            }
-            let Some(event) = window.dispatch().map_err(|_| ())? else {
-                return Ok(());
-            };
-            events.merge(event);
-            dispatches += 1;
-            let (updated, exited) = scene.dispatch_input(
-                &mut window,
-                terminal,
-                &mut input,
-                &mut mouse,
-                session,
-                &mut consumed,
-            )?;
-            changed |= updated;
-            if exited {
-                return Ok(());
-            }
-        }
-        if window.inspector_open() {
-            scene.refresh_inspector(&window, terminal, &mut input);
-        }
-        events.merge(window.events());
-        if events.composition() {
-            scene.renderer.sync_interval = 0;
-        }
-        if diagnostic.is_some() && events.surface() {
-            diagnostic_write(terminal, &arguments)?;
-            capture_diagnostic(&mut input, &arguments);
-            mouse.refresh(terminal, &scene.screen)?;
-            scene.frame.selection = mouse.selection;
-            changed = true;
-        }
-        let size = window.client_size().map_err(|_| ())?;
-        if !hold.active(terminal, &window, &mut changed)?
-            && size.0 > 0
-            && size.1 > 0
-            && !window.sizing()
-        {
-            builds += scene.present_changes(
-                size,
-                terminal,
-                &mut input,
-                &mut mouse,
-                session,
-                changed,
-                (events.exposed(), window.focused()),
-            )?;
-            changed = false;
-        }
-        if events.diagnostic()
-            && let Some(path) = &diagnostic
-        {
-            scene.snapshot(path, dispatches, builds)?;
-            scene.snapshot_grid(path, terminal, &arguments)?;
-        }
-    }
+    tabs::run(window, terminal, scene, session)
 }
 impl Presentation {
     fn refresh_inspector(
@@ -376,39 +312,29 @@ impl Presentation {
         terminal: &mut v7_vt::Terminal,
         session: Session<'_>,
     ) -> Result<(crate::backend::SurfaceInput, crate::mouse::Input), ()> {
+        if session.shell.is_some() {
+            let limits = v7_vt::Options::parse("scrollback-max-bytes 10000000").map_err(|_| ())?;
+            terminal.configure(&limits).map_err(|_| ())?;
+        }
         let mut input = crate::backend::SurfaceInput::new(
             window,
             terminal,
             self.screen.cols,
             self.screen.rows,
             session.shell,
-            (session.conpty, session.legacy_default_colors),
+            (session.conpty, self.settings.legacy_default_colors),
         )?;
-        install_clipboard(terminal, window, session)?;
-        input.settings = session.interaction.clone();
-        let mouse = crate::mouse::Input::new(session.interaction.clone())?;
+        install_clipboard(
+            terminal,
+            window,
+            Session {
+                interaction: &self.settings.interaction,
+                ..session
+            },
+        )?;
+        input.settings = self.settings.interaction.clone();
+        let mouse = crate::mouse::Input::new(self.settings.interaction.clone())?;
         Ok((input, mouse))
-    }
-
-    fn dispatch_input(
-        &mut self,
-        window: &mut platform::Window,
-        terminal: &mut v7_vt::Terminal,
-        input: &mut crate::backend::SurfaceInput,
-        mouse: &mut crate::mouse::Input,
-        session: Session<'_>,
-        consumed: &mut v7_core::bindings::Presses,
-    ) -> Result<(bool, bool), ()> {
-        let (skip, action) = bound_action(window, &self.settings.bindings, consumed);
-        if let Some(action) = action {
-            self.action(action, window, terminal, input, mouse, session);
-        }
-        input.inspector_visibility(window.inspector_open());
-        if let Some(inspector) = &mut input.inspector {
-            inspector.matched = action.map_or_else(String::new, |a| String::from(a.name()));
-        }
-        let (updated, exited) = self.input(mouse, window, terminal, input, skip)?;
-        Ok((updated || action.is_some(), exited))
     }
 
     #[allow(clippy::too_many_arguments)] // All inputs belong to this single presentation transaction.
@@ -467,7 +393,20 @@ impl Presentation {
                     .map_err(|()| String::from("paste failed"))
             }),
             Action::Inspector => window.toggle_inspector(),
-            Action::Ignore => Ok(()),
+            Action::ClearScreen => {
+                if terminal.active_screen().unwrap_or(1) == 0 {
+                    terminal.write(b"\x1b[2J\x1b[3J\x1b[H");
+                    mouse.selection.clear();
+                    let _ = terminal.select(None, self.screen.cols);
+                }
+                Ok(())
+            }
+            Action::Reset => {
+                terminal.write(b"\x1bc");
+                mouse.selection.clear();
+                Ok(())
+            }
+            _ => Ok(()),
         };
         if let Err(error) = result {
             failure_notice(window, action, &error, &self.settings.bindings);
@@ -850,7 +789,8 @@ fn resized_grid(width: u32, height: u32, geometry: Geometry) -> Result<(u16, u16
     let cols = (width.saturating_sub(PADDING * 2)
         / u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
     .clamp(1, 256);
-    let rows = (height.saturating_sub(PADDING * 2)
+    let rows = (height
+        .saturating_sub(PADDING + u32::try_from(geometry.grid_rect().top.0).map_err(|_| ())?)
         / u32::try_from(geometry.cell_height_px().0).map_err(|_| ())?)
     .clamp(1, u32::from(u16::MAX));
     Ok((
@@ -2289,7 +2229,7 @@ fn failure_notice(
         Action::Open => "The configuration file could not be opened",
         Action::Inspector => "Terminal Inspector could not be opened",
         Action::Paste => "Paste failed",
-        Action::Copy | Action::Ignore => "The action failed",
+        _ => "The action failed",
     };
     window.config_notice(Some(&platform::Notice {
         heading,

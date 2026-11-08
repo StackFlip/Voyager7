@@ -1,0 +1,142 @@
+Tabs Part 1 implementation ledger — 2026-11-08
+
+Architecture
+A window owns up to 64 sessions in render/tabs.rs. Each owns its VT terminal
+(including a 10,000,000-byte interactive scrollback budget, allocated on demand), SurfaceInput (ConPTY process, reader, keyboard
+encoder, focus state and optional Inspector capture), mouse encoder/selection,
+render-hold state and title. New sessions insert immediately after the active
+session. Closing an inactive session preserves the active session's identity;
+closing the final session returns from the window loop and destroys its HWND.
+Win7 creates the existing backend-unavailable terminal for every session.
+
+Each ConPTY retains the existing dedicated reader and 64 KiB atomic ring. Full
+rings backpressure the pipe; they never discard data or allocate more buffering.
+Every delivered message drains each session by at most 32 KiB and rearms every
+background reader. The UI batches at most 256 messages before presenting. Output
+continues to parse while inactive, minimized or in a synchronized-output hold.
+Only the active session is captured/rendered. Fonts, shaping engine, frame atlas,
+D3D device, textures and swap chain belong to the window. Switching invalidates
+the visible VT capture and rebuilds the frame from the selected terminal.
+
+All sessions receive the same grid dimensions on resize/strip appearance/font
+reload. Reload applies palette, interaction/clipboard policy and legacy colors to
+all sessions; newly opened sessions use the live settings. Provider changes retain
+the existing restart-required policy. DPI uses the existing system-DPI mechanism.
+
+The replaceable platform tab_strip module receives title/active models and native
+controls supply hover feedback, system font and colors. Commands feed the same
+activation/close/new action dispatcher as keyboard actions. Terminal rendering is
+in a child HWND below the strip; the native OS caption remains untouched. Terminal
+mouse coordinates are relative to this child, including capture and Inspector
+hover. No caption replacement, drag animation, IPC or multi-window UI is added.
+
+Actions and defaults (pinned vendor/ghostty/src/config/Config.zig)
+new_tab                Ctrl+Shift+T
+close_tab              Ctrl+Shift+W
+close_surface          unbound alias for closing this session (no splits)
+next_tab               Ctrl+Tab, Ctrl+Shift+Right, Ctrl+PageDown
+previous_tab           Ctrl+Shift+Tab, Ctrl+Shift+Left, Ctrl+PageUp
+last_tab               Alt+9
+goto_tab:N             Alt+1 through Alt+8, physical and Unicode triggers
+move_tab:-1 / :1       Ctrl+Shift+PageUp / Ctrl+Shift+PageDown
+clear_screen           unbound on Linux
+reset                  unbound
+
+The pinned Linux source assigns Ctrl+Shift+W to close_surface then overwrites it
+with close_tab:this. Both names are accepted here. move_tab accepts signed i16
+steps and wraps using Euclidean remainder; goto_tab uses positive u16 indices.
+Out-of-range indices leave the active session intact. Action lists/effective
+binding lists and Inspector matched-action text include arguments.
+
+window-show-tab-bar = auto (default), always, never is live. Auto shows at >=2.
+OSC 0/2 title handling comes from the pinned VT parser; an empty title falls back
+to the configured shell executable name. The native window follows the active tab.
+
+Explicit gaps
+- confirm-close-surface is not implemented. Closing immediately terminates that
+  session. Foreground process detection requires a ConPTY/shell integration seam.
+- window-inherit-working-directory and tab-inherit-working-directory are not
+  implemented. New sessions inherit Voyager7's startup directory. OSC 7 remains
+  queryable in Inspector; URI validation/decoding and process-start cwd plumbing
+  are deferred. These settings retain their unsupported diagnostics.
+- clear_screen currently clears display/history and homes the cursor. Ghostty's
+  shell-integration-aware prompt preservation/form-feed is not implemented.
+  Alternate-screen clear is a no-op.
+  reset uses RIS, the VT full reset path.
+- This temporary strip has no drag/overflow navigation, tooltips or tab menu;
+  native buttons may crowd at large counts. The bounded session limit is 64.
+- System DPI behavior is retained; per-monitor DPI transition support is unchanged.
+
+Validation notes
+The initial desktop probe found native controls covered by the parent swap chain;
+the child render surface fixes that. The Win7 probe was corrected for PowerShell 2
+(no Get-Content -Raw). A subsequent output check found actual history pruning:
+the bare VT library default was only 10,000 bytes. Interactive sessions now use a
+10 MB cap, while replay fixtures retain their original options and goldens.
+Tab activation also invalidates the selected session's Inspector presentation
+cache. The desktop test explicitly shows TAB_A, switches to TAB_B and returns to
+unchanged TAB_A, verifying the one native Inspector never retains another tab's
+cached display. Capture histories remain session-owned.
+The desktop gate then caught repeated atlas configuration on grid resize. The
+session coordinator now reserves full capture for session changes; the renderer's
+existing resize path owns grid capture/upload, and modal sizing defers session
+reconfiguration. Both guests now pass exactly-one-atlas-configuration assertions.
+The background test reconstructs all 2,000 numbered rows from the canonical VT
+screen plus scrollback dump and checks completeness, uniqueness and order.
+Memory samples use a separate fresh process with idle cmd.exe sessions, rather
+than the output-loop process; numbers are Voyager7's private bytes and resident
+working set, excluding shell and OpenConsole companion processes.
+
+Win10 idle memory (inspector-tab-acceptance.log)
+                        Private bytes             Working set
+1 tab(s)                41,091,072 (39.19 MiB)  41,029,632 (39.13 MiB)
+5 tab(s)                49,057,792 (46.79 MiB)  44,093,440 (42.05 MiB)
+Per additional tab      1,991,680 (1.90 MiB)     765,952 (0.73 MiB)
+The one-tab private allocation is below the historical 40 MiB budget. These are
+single-run process snapshots after four/five seconds idle, rather than a peak or
+long-term memory-leak measurement. Allocator and font/cache warmup affect totals.
+
+Release size: 3,919,872 bytes, +21,504 versus 3,898,368; budget 5,000,000.
+Release SHA-256: 043bbfb815c7f6750f8e4c6abbb3a90da524e1dc35de01e61a9347d66815f112
+
+Screenshots (one tab / five tabs, native desktop captures):
+/home/sal/dev/Voyager7/build/tabs-w46/win7-1-tab.png
+/home/sal/dev/Voyager7/build/tabs-w46/win7-5-tabs.png
+/home/sal/dev/Voyager7/build/tabs-w46/win10-1-tab.png
+/home/sal/dev/Voyager7/build/tabs-w46/win10-5-tabs.png
+
+Desktop responsiveness (final resize fix)
+Win7: all functional and timing assertions pass; submission 13.801 ms.
+Win10 default/system: every functional assertion passes; submission 20.393 ms,
+compositor-completion bound 57.172 ms, host load 7.51 -> 6.81.
+Win10 explicit system rerun: every functional assertion passes; submission
+28.702 ms, compositor bound 56.961 ms, host load 7.02 -> 6.73.
+The 17/35 ms limits are unchanged. Both Win10 commands exit 1 solely for latency,
+reported under the owner's loaded-host exception, with no regression attribution.
+Win7 startup has one frame; Win10 settles after three shell-output frames.
+Five seconds idle has zero frames/CPU on both guests; resize has one
+ResizeBuffers and one atlas configuration. Empty paint, exposure, minimization,
+restoration, selection, clipboard, IME, input and paste functional checks pass.
+Existing console-fixture mouse-report delivery limitation is retained; submitted
+PTY mouse bytes are verified. See desktop.log and desktop-win10.log.
+
+Final gates
+PASS lint; 227 Rust workspace tests; size; Win7 imports; vm-smoke (46 replay
+fixtures per guest plus backend checks); vm-cli; Parts A/B/C; W44; full tab desktop
+acceptance on both guests, including Inspector A -> B -> unchanged A.
+Desktop responsiveness has only the Win10 timing exceptions recorded above.
+No latency threshold or approved golden was changed.
+Authoritative gate codes: /home/sal/dev/Voyager7/build/tabs-w46/gates.json.
+Logs in that directory: lint.log, tests.log, size.log, imports.log, smoke.log,
+cli.log, part-a.log, part-b.log, part-c.log, w44.log, desktop.log,
+desktop-win10.log and inspector-tab-acceptance.log (final expanded tab probe).
+Earlier probes/failures remain under initial-* or final-acceptance.log; the final
+expanded probe adds the unchanged-tab Inspector restoration check.
+
+Delivery
+One coherent implementation commit on main contains the session refactor, actions,
+temporary strip, regression probe and this report. No branch or push was used.
+No owner's installed Voyager7 files were accessed or changed; VM writes are under
+C:\v7. Final process/task inventories are recorded in inventory.log. Both guests have
+no Voyager7/OpenConsole processes and all six test scheduled tasks are absent.
+No vendor code or approved golden is changed.

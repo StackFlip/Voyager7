@@ -72,6 +72,8 @@ impl Events {
 }
 #[derive(Debug)]
 pub struct Window {
+    surface: HWND,
+    strip: crate::tab_strip::Strip,
     state: Box<WindowState>,
     handle: HWND,
     input: crate::input::Input,
@@ -84,6 +86,50 @@ pub struct Window {
     hover: crate::inspector_model::Hover,
 }
 impl Window {
+    pub fn tabs(&mut self, tabs: &[(alloc::string::String, bool)], mode: &str) -> u32 {
+        let previous_height = self.strip.height;
+        let width = self.client_size().map_or(800, |s| s.0);
+        self.strip.update(self.handle, tabs, mode, width);
+        let size = self.client_size().unwrap_or((800, 600));
+        // SAFETY: The render child belongs to this window and does not take focus.
+        unsafe {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOZORDER, SetWindowPos};
+            let mut rect = windows_sys::Win32::Foundation::RECT::default();
+            windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(self.surface, &raw mut rect);
+            if previous_height == self.strip.height
+                && u32::try_from(rect.right).ok() == Some(size.0)
+                && u32::try_from(rect.bottom).ok() == Some(size.1)
+            {
+                return self.strip.height;
+            }
+            SetWindowPos(
+                self.surface,
+                ptr::null_mut(),
+                0,
+                i32::try_from(self.strip.height).unwrap_or(0),
+                i32::try_from(size.0).unwrap_or(800),
+                i32::try_from(size.1).unwrap_or(600),
+                SWP_NOZORDER | 0x10,
+            );
+        }
+        self.strip.height
+    }
+    #[must_use]
+    pub fn render_handle(&self) -> HWND {
+        self.surface
+    }
+
+    pub fn title(&self, title: &str) {
+        let title: alloc::vec::Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: The window is live and SetWindowText copies the terminated text.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW(
+                self.handle,
+                title.as_ptr(),
+            );
+        }
+    }
+
     #[must_use]
     pub fn backend_wake(&self) -> bool {
         self.backend_wake
@@ -121,7 +167,9 @@ impl Window {
         }
         Ok((
             u32::try_from(rect.right).map_err(|_| 8_u32)?,
-            u32::try_from(rect.bottom).map_err(|_| 8_u32)?,
+            u32::try_from(rect.bottom)
+                .map_err(|_| 8_u32)?
+                .saturating_sub(self.strip.height),
         ))
     }
     /// Whether this window owns keyboard focus.
@@ -161,6 +209,18 @@ impl Window {
             {
                 return Err(7);
             }
+        }
+        // SAFETY: The child is live and must match the initial swap-chain dimensions.
+        unsafe {
+            SetWindowPos(
+                self.surface,
+                ptr::null_mut(),
+                0,
+                0,
+                i32::try_from(width).map_err(|_| 6_u32)?,
+                i32::try_from(height).map_err(|_| 6_u32)?,
+                SWP_NOZORDER | 0x10,
+            );
         }
         Ok(())
     }
@@ -212,7 +272,14 @@ impl Window {
                 DestroyWindow(window);
                 return Err(4);
             }
+            let surface = crate::tab_strip::surface(window);
+            if surface.is_null() {
+                DestroyWindow(window);
+                return Err(9);
+            }
             Ok(Self {
+                surface,
+                strip: crate::tab_strip::Strip::default(),
                 state,
                 handle: window,
                 input: crate::input::Input::default(),
@@ -251,6 +318,7 @@ impl Window {
         // SAFETY: The owned window has just been successfully painted.
         unsafe {
             windows_sys::Win32::Graphics::Gdi::ValidateRect(self.handle, ptr::null());
+            windows_sys::Win32::Graphics::Gdi::ValidateRect(self.surface, ptr::null());
         }
         self.state.damage.fetch_and(!EXPOSED, Ordering::Relaxed);
     }
@@ -363,7 +431,8 @@ impl Window {
         }
         let bytes = message.lParam.to_le_bytes();
         let x = i32::from(i16::from_le_bytes([bytes[0], bytes[1]]));
-        let y = i32::from(i16::from_le_bytes([bytes[2], bytes[3]]));
+        let y = i32::from(i16::from_le_bytes([bytes[2], bytes[3]]))
+            - i32::try_from(self.strip.height).unwrap_or(0);
         let mut client = windows_sys::Win32::Foundation::RECT::default();
         // SAFETY: The terminal owns the client and leave-tracking registration.
         unsafe {
@@ -375,7 +444,7 @@ impl Window {
                 let mut tracking = TRACKMOUSEEVENT {
                     cbSize: u32::try_from(core::mem::size_of::<TRACKMOUSEEVENT>()).unwrap_or(0),
                     dwFlags: TME_LEAVE,
-                    hwndTrack: self.handle,
+                    hwndTrack: self.surface,
                     dwHoverTime: 0,
                 };
                 TrackMouseEvent(&raw mut tracking);
@@ -384,8 +453,11 @@ impl Window {
         self.hover.event(
             message.message,
             message.wParam,
-            message.lParam,
-            x >= 0 && y >= 0 && x < client.right && y < client.bottom,
+            ((x & 0xffff) | ((y & 0xffff) << 16)) as isize,
+            x >= 0
+                && y >= 0
+                && x < client.right
+                && y < client.bottom - i32::try_from(self.strip.height).unwrap_or(0),
         );
     }
 
@@ -426,6 +498,24 @@ impl Window {
             crate::config_ui::notice(self.handle, notice)
         });
     }
+    fn dispatch_strip(&mut self, message: &MSG) -> bool {
+        let action = if message.message == 0x0208 {
+            self.strip.command(message.hwnd, true)
+        } else {
+            None
+        };
+        if action.is_none() {
+            return false;
+        }
+        self.input.resolve(&MSG::default());
+        self.mouse = None;
+        self.command = action;
+        // SAFETY: Focus returns to the live terminal after a strip action.
+        unsafe {
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.handle);
+        }
+        true
+    }
     fn dispatch_next(&mut self) -> Result<Option<Events>, u32> {
         assert!(!self.handle.is_null());
         if self.state.closed.load(Ordering::Relaxed) {
@@ -452,6 +542,9 @@ impl Window {
                         self.command = None;
                         return Ok(Some(self.events()));
                     }
+                    if self.dispatch_strip(&message) {
+                        return Ok(Some(self.events()));
+                    }
                     TranslateMessage(&raw const message);
                     self.backend_wake = message.hwnd == self.handle && message.message == 0x8001;
                     if self.backend_wake {
@@ -460,6 +553,9 @@ impl Window {
                     if message.hwnd == self.handle {
                         self.input.resolve(&message);
                         self.mouse = crate::mouse::resolve(&message);
+                        if let Some(mouse) = &mut self.mouse {
+                            mouse.y -= i32::try_from(self.strip.height).unwrap_or(0);
+                        }
                         if matches!(message.message, 0x0200..=0x0208 | 0x02a3 | 0x0215) {
                             self.inspector_mouse(&message);
                         }
@@ -475,7 +571,8 @@ impl Window {
                     self.command = crate::config_ui::COMMANDS
                         .iter()
                         .find(|(id, _, _)| u32::try_from(*id) == Ok(command))
-                        .map(|(_, a, _)| *a);
+                        .map(|(_, a, _)| *a)
+                        .or_else(|| tab_command(command));
                     Ok(Some(self.events()))
                 }
             }
@@ -526,6 +623,7 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+#[allow(clippy::too_many_lines)] // Native message routing is one bounded match.
 unsafe fn window_message(
     state: &WindowState,
     window: HWND,
@@ -547,6 +645,13 @@ unsafe fn window_message(
                 state
                     .config_command
                     .store(u32::try_from(word & 0xfff0).unwrap_or(0), Ordering::Relaxed);
+                0
+            }
+            0x0111 if (0x2000..=0x2080).contains(&(word & 0xffff)) || word == 0x3000 => {
+                state
+                    .config_command
+                    .store(u32::try_from(word & 0xffff).unwrap_or(0), Ordering::Relaxed);
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(window);
                 0
             }
             WM_PAINT => paint_damage(state, window),
@@ -573,6 +678,10 @@ unsafe fn window_message(
                 state
                     .damage
                     .fetch_or(COMPOSITION | EXPOSED, Ordering::Relaxed);
+                0
+            }
+            0x8005 => {
+                state.damage.fetch_or(EXPOSED, Ordering::Relaxed);
                 0
             }
             0x8004 => {
@@ -658,4 +767,20 @@ pub fn system_dpi() -> u16 {
             .filter(|dpi| (48..=384).contains(dpi))
             .unwrap_or(96)
     }
+}
+
+fn tab_command(command: u32) -> Option<v7_core::bindings::Action> {
+    use v7_core::bindings::Action;
+    if command == 0x3000 {
+        return Some(Action::NewTab);
+    }
+    if !(0x2000..0x2080).contains(&command) {
+        return None;
+    }
+    let index = u16::try_from((command - 0x2000) / 2).ok()?;
+    Some(if command.is_multiple_of(2) {
+        Action::GotoTab(index + 1)
+    } else {
+        Action::CloseIndex(index)
+    })
 }

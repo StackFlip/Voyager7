@@ -92,3 +92,36 @@ fn physical_then_translated_then_unshifted_priority() {
     b.set("catch_all=ignore");
     assert_eq!(b.action(key), Some(Action::Ignore));
 }
+
+#[test]
+fn tab_defaults_and_parameter_validation() {
+    let mut bindings = Bindings::default();
+    assert_eq!(bindings.action(event(Key::T, 3)), Some(Action::NewTab));
+    assert_eq!(bindings.action(event(Key::W, 3)), Some(Action::CloseTab));
+    assert_eq!(bindings.action(event(Key::TAB, 2)), Some(Action::NextTab));
+    assert_eq!(
+        bindings.action(event(Key::TAB, 3)),
+        Some(Action::PreviousTab)
+    );
+    assert_eq!(
+        bindings.action(event(Key::DIGIT_8, 4)),
+        Some(Action::GotoTab(8))
+    );
+    assert!(bindings.set("alt+digit_9=last_tab"));
+    assert_eq!(
+        bindings.action(event(Key::DIGIT_9, 4)),
+        Some(Action::LastTab)
+    );
+    assert!(bindings.set("ctrl+m=move_tab:-12"));
+    assert_eq!(Action::parse("move_tab:-12"), Some(Action::MoveTab(-12)));
+    assert_eq!(Action::MoveTab(-12).label(), "move_tab:-12");
+    for invalid in [
+        "goto_tab:0",
+        "goto_tab:-1",
+        "goto_tab:65536",
+        "move_tab:32768",
+        "move_tab:x",
+    ] {
+        assert_eq!(Action::parse(invalid), None);
+    }
+}

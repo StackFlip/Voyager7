@@ -134,3 +134,6 @@ pub fn file_version(path: &str) -> alloc::string::String {
 
 #[cfg(any(windows, test))]
 mod inspector_model;
+
+#[cfg(windows)]
+mod tab_strip;
