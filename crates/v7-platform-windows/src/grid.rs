@@ -41,7 +41,9 @@ pub(crate) fn load_common_controls() {
             core::mem::transmute(init);
         let controls = INITCOMMONCONTROLSEX {
             dwSize: u32::try_from(core::mem::size_of::<INITCOMMONCONTROLSEX>()).unwrap_or(0),
-            dwICC: ICC_LISTVIEW_CLASSES | windows_sys::Win32::UI::Controls::ICC_BAR_CLASSES,
+            dwICC: windows_sys::Win32::UI::Controls::ICC_LINK_CLASS
+                | ICC_LISTVIEW_CLASSES
+                | windows_sys::Win32::UI::Controls::ICC_BAR_CLASSES,
         };
         init(&raw const controls);
     }

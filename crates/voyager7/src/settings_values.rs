@@ -31,15 +31,6 @@ impl Settings {
             "quit-after-last-window-closed",
         ]);
         config.classify(&implemented);
-        if config
-            .entries
-            .iter()
-            .any(|(k, v)| k == "right-click-action" && v == "context-menu")
-        {
-            config.diagnostic(String::from(
-                "right-click-action=context-menu: not supported yet",
-            ));
-        }
         let mut settings = Self::defaults();
         let mut errors = config
             .diagnostics

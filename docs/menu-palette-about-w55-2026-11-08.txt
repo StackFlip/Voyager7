@@ -1,0 +1,55 @@
+W55 — native app menu, About and Command Palette (2026-11-08)
+
+Implementation
+The caption and legacy application slots dispatch the same v7_app_menu action.
+The exact owner-requested menu is a native TrackPopupMenuEx popup, anchored below
+the slot. Copy is disabled without a VT selection. Its labels are rebuilt from
+the live Bindings table at each opening, including the Ctrl+, Settings deviation;
+unbound actions have no shortcut column. Commands use the existing dispatcher,
+including process-wide quit and window-local close. Alt+Space retains the system
+menu. Shift+F10 opens the application menu even when the strip is hidden.
+The application slot stays pressed during the native menu loop. Dismissal on a
+second slot press swallows that press's release, without swallowing terminal
+clicks elsewhere. The terminal right-click-action=context-menu now opens a short
+Copy/Paste/Palette/Inspector popup with an Application Menu entry; the existing
+tab context menu retains its tab operations. Other right-click policies remain
+configurable.
+
+window-show-tab-bar=auto now keeps the Win7 strip visible even with one tab: it
+contains the application button, like WordPad's row. Only never hides the Win7
+strip. The Win10 caption remains visible under its existing caption policy.
+The W46 expectations reflect this requirement. W51 still verifies notice anchor
+movement, using live never -> auto -> never configuration changes instead of
+changing the tab count.
+
+The Command Palette is an owned native popup with a standard EDIT, LISTBOX and
+selected-command description. Ctrl+Shift+P is the default toggle action. Case-
+insensitive substring search covers title, description and action name; arrows
+move the selection, Enter dispatches and Escape closes. Deactivation closes it.
+The selected native controls expose their text to accessibility clients, and
+work independently of the D3D device under WARP. Using existing Win32 controls
+avoids another GPU overlay, font atlas, UI dependency or an accessibility bridge.
+Only implemented commands are listed; Copy is hidden without a selection.
+Navigation and move-tab commands and Voyager7's own actions are included.
+Titles/descriptions are our own text, informed by Ghostty's supported command
+inventory; no vendor implementation is copied or changed.
+
+About is single-instance per process, owned by its original terminal. It has a
+small independently drawn native icon, Voyager7, MrPancakes39, CARGO_PKG_VERSION,
+MIT credits for libghostty-vt and Microsoft ConPTY and a NOTICE pointer. No git
+hash was already embedded in this application. Two native SysLinks invoke
+ShellExecuteW for the requested repository and issue URLs. An OK button closes
+it. Native message fonts, system colors and controls preserve OS theming.
+
+Integration correction
+The strip previously SetFocus'd its terminal on every consumed message, including
+hover, leave and timers. That dismissed an owned palette immediately after it
+opened. Focus transfer is now restricted to actual strip mouse interactions or
+actions. Native popup control text is set with WM_SETTEXT in the cross-process
+probe; SetWindowText is unsuitable for another process's edit controls.
+
+Validation and remaining evidence
+Final gate results, size, screenshots and limitations are appended below after
+the serialized QEMU sweep. Early exploratory logs remain under build/menu-w55;
+they are not final gate verdicts. All test copies are below C:\v7; the owner's
+installed Win10 Voyager7 is untouched. Build artifacts are not committed.

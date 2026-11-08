@@ -425,6 +425,10 @@ pub fn draw(window: HWND, widget: &mut v7_tab_strip::Widget, glyphs: Option<&Gly
             }
         }
     }
+    // SAFETY: Read-only scalar on this live caption owner.
+    if unsafe { !GetPropW(window, w!("V7AppMenuPressed")).is_null() } {
+        quad(0.0, 0.0, row.button as f32, row.height as f32, theme.hover);
+    }
     let cx = row.button as f32 / 2.0;
     for d in [-4.0, 0.0, 4.0] {
         quad(

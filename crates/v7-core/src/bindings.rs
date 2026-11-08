@@ -4,6 +4,9 @@ use crate::input::{Event, Key};
 use alloc::{format, string::String, vec::Vec};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
+    AppMenu,
+    Palette,
+    About,
     Settings,
     Reload,
     Open,
@@ -27,6 +30,8 @@ pub enum Action {
     Reset,
 }
 pub const DEFAULTS: &[(&str, &str)] = &[
+    ("ctrl+shift+p", "toggle_command_palette"),
+    ("shift+f10", "v7_app_menu"),
     ("ctrl+shift+n", "new_window"),
     ("ctrl+shift+q", "quit"),
     ("ctrl+shift+t", "new_tab"),
@@ -200,6 +205,9 @@ impl Action {
     }
 
     pub const ALL: &'static [Self] = &[
+        Self::AppMenu,
+        Self::Palette,
+        Self::About,
         Self::Settings,
         Self::Reload,
         Self::Open,
@@ -224,6 +232,9 @@ impl Action {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
+            Self::AppMenu => "v7_app_menu",
+            Self::Palette => "toggle_command_palette",
+            Self::About => "v7_about",
             Self::Settings => "v7_open_settings",
             Self::Reload => "reload_config",
             Self::Open => "open_config",

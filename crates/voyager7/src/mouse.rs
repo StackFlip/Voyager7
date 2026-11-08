@@ -90,6 +90,7 @@ impl Input {
         false
     }
 
+    #[allow(clippy::too_many_lines)] // One terminal mouse interaction transaction.
     pub fn event(
         &mut self,
         event: platform::Mouse,
@@ -155,6 +156,10 @@ impl Input {
             }
         } else if event.button == 2 && event.action == 0 {
             let action = self.settings.right_click.as_str();
+            if action == "context-menu" {
+                window.context_menu(terminal.has_selection());
+                return Ok(false);
+            }
             let copy = action == "copy"
                 || ((action == "copy-or-paste" || action == "context-menu")
                     && terminal.has_selection());

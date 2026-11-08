@@ -235,7 +235,7 @@ try {
   Check ($restored -eq $composition) 'original composition state restored after Aero selection'
   $savedH=$h;$savedP=$p;$np=$null
   try {
-   Set-Content "$base\notice-config" 'window-show-tab-bar=auto'
+   Set-Content "$base\notice-config" 'window-show-tab-bar=never'
    $np=Start-Process "$base\voyager7.exe" -ArgumentList '--class=W51Notice --shell cmd.exe --config C:\v7\tabs-w51\notice-config --warp' -PassThru
    $null=$np.WaitForInputIdle(30000);Start-Sleep -Seconds 3;$np.Refresh();$h=[Native]::Root($np.Id)
    [IO.File]::AppendAllText("$base\notice-config","unknown-notice-test=bad`r`n")
@@ -244,12 +244,14 @@ try {
    for($wait=0;$wait -lt 50;$wait++){$notice=[Native]::Notice($np.Id);if($notice -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 50}
    Check ($notice -ne [IntPtr]::Zero) 'notice opens for its own window'
    $beforeNotice=New-Object Native+Rect;$null=[Native]::GetWindowRect($notice,[ref]$beforeNotice)
-   Check ((Prop 'Height') -eq 0) 'notice starts with auto strip hidden'
-   Key 84 @(17,16)
+   Check ((Prop 'Height') -eq 0) 'notice starts with never strip hidden'
+   [IO.File]::AppendAllText("$base\notice-config","window-show-tab-bar=auto`r`n")
+   Key 188 @(17,16)
    $afterNotice=New-Object Native+Rect
    for($wait=0;$wait -lt 50;$wait++){$null=[Native]::GetWindowRect($notice,[ref]$afterNotice);if((Prop 'Height') -gt 0 -and ($afterNotice.top-$beforeNotice.top) -eq (Prop 'Height')){break};Start-Sleep -Milliseconds 50}
-   Check ((Prop 'Count') -eq 2 -and (Prop 'Height') -gt 0 -and ($afterNotice.top-$beforeNotice.top) -eq (Prop 'Height')) 'existing notice follows newly visible strip'
-   Key 87 @(17,16)
+   Check ((Prop 'Count') -eq 1 -and (Prop 'Height') -gt 0 -and ($afterNotice.top-$beforeNotice.top) -eq (Prop 'Height')) 'existing notice follows newly visible strip'
+   [IO.File]::AppendAllText("$base\notice-config","window-show-tab-bar=never`r`n")
+   Key 188 @(17,16)
    $afterNotice=New-Object Native+Rect
    for($wait=0;$wait -lt 50;$wait++){$null=[Native]::GetWindowRect($notice,[ref]$afterNotice);if((Prop 'Height') -eq 0 -and $afterNotice.top -eq $beforeNotice.top){break};Start-Sleep -Milliseconds 50}
    Check ((Prop 'Height') -eq 0 -and $afterNotice.top -eq $beforeNotice.top) 'existing notice follows hidden strip'

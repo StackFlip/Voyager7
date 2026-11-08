@@ -151,7 +151,7 @@ try {
  [IO.File]::WriteAllText("$base\loop.cmd", "@echo off`r`necho $esc]2;FIRST$([char]7)`r`nping -n 8 127.0.0.1 >nul`r`nfor /l %%i in (1,1,2000) do @echo TABSEQ%%i`r`necho COMPLETE`r`n")
  $p=Start-Process "$base\voyager7.exe" -ArgumentList '--shell "cmd.exe /k C:\v7\tabs-w46\loop.cmd" --config C:\v7\tabs-w46\config --diag-file C:\v7\tabs-w46\diag --diag-capture --diag-vt C:\v7\tabs-w46\osc.vt --warp' -PassThru
  $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3;$p.Refresh();$h=[Native]::Root($p.Id);for($rootWait=0;$rootWait -lt 50 -and $h -eq [IntPtr]::Zero;$rootWait++){Start-Sleep -Milliseconds 100;$h=[Native]::Root($p.Id)}
- Check ($h -ne [IntPtr]::Zero) 'window opens';Check (((Button 0x3000) -eq [IntPtr]::Zero) -eq ([Native]::GetProp($h,'V7Caption').ToInt64() -eq 0)) 'auto visibility matches frame host'
+ Check ($h -ne [IntPtr]::Zero) 'window opens';Check ((Button 0x3000) -ne [IntPtr]::Zero) 'auto app strip visible with one tab'
  $p.Refresh();Report "LOAD-MEMORY1 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
  Shot '1-tab'
  Key 84 @(17,16);Check ((Button 0x3000) -ne [IntPtr]::Zero) 'ctrl shift t shows strip'
@@ -210,7 +210,7 @@ try {
  $point=New-Object Native+Point; $point.X=2*(Prop 'Pitch')+6;if((CaptionOffset) -gt 0){$point.X=[Native]::GetProp($h,"V7CACL").ToInt32()-1+6};$point.Y=16;$null=[Native]::ClientToScreen($h,[ref]$point)
  $null=[Native]::SetCursorPos($point.X,$point.Y);[Native]::mouse_event(32,0,0,0,[UIntPtr]::Zero);[Native]::mouse_event(64,0,0,0,[UIntPtr]::Zero);Start-Sleep -Seconds 1
  Check ((Button 0x2006) -eq [IntPtr]::Zero) 'middle close'
- Key 87 @(17,16);Key 87 @(17,16);Check (((Button 0x3000) -eq [IntPtr]::Zero) -eq ([Native]::GetProp($h,'V7Caption').ToInt64() -eq 0)) 'auto visibility after close matches frame host'
+ Key 87 @(17,16);Key 87 @(17,16);Check ((Button 0x3000) -ne [IntPtr]::Zero) 'auto app strip stays visible after close'
  [IO.File]::AppendAllText("$base\config","window-show-tab-bar = always`r`n");Key 188 @(17,16)
  Check ((Button 0x3000) -ne [IntPtr]::Zero) 'always shows one tab'
  [IO.File]::AppendAllText("$base\config","window-show-tab-bar = never`r`n");Key 188 @(17,16)

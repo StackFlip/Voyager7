@@ -144,3 +144,6 @@ mod tab_strip;
 
 #[cfg(windows)]
 pub mod ipc;
+
+#[cfg(windows)]
+mod app_ui;

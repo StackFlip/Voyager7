@@ -83,6 +83,8 @@ pub struct Window {
     notice: HWND,
     settings: HWND,
     inspector: HWND,
+    palette: HWND,
+    menu_bindings: core::cell::RefCell<v7_core::bindings::Bindings>,
     pub mouse: Option<crate::Mouse>,
     hover: crate::inspector_model::Hover,
 }
@@ -252,6 +254,7 @@ impl Window {
     }
     /// # Errors
     /// Returns the failed window setup stage.
+    #[allow(clippy::too_many_lines)] // One native terminal-window creation transaction.
     pub fn open(smoke: bool) -> Result<Self, u32> {
         // SAFETY: Class strings are static; the callback follows the Win32 ABI. Window
         // ownership and message dispatch stay on this thread for the entire lifetime.
@@ -321,6 +324,8 @@ impl Window {
                 notice: ptr::null_mut(),
                 settings: ptr::null_mut(),
                 inspector: ptr::null_mut(),
+                palette: ptr::null_mut(),
+                menu_bindings: core::cell::RefCell::default(),
                 mouse: None,
                 hover: crate::inspector_model::Hover::default(),
             })
@@ -530,7 +535,51 @@ impl Window {
     pub fn inspector_update(&self, text: &str) {
         crate::inspector_ui::update(self.inspector, text);
     }
+    /// Open About or toggle the command palette.
+    /// # Errors
+    /// Returns a native tool window creation failure.
+    pub fn app_tool(
+        &mut self,
+        palette: bool,
+        selection: bool,
+    ) -> Result<(), alloc::string::String> {
+        if palette && !self.palette.is_null() {
+            // SAFETY: The handle is validated before closing the owned palette.
+            unsafe {
+                if windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(self.palette) != 0 {
+                    DestroyWindow(self.palette);
+                    self.palette = ptr::null_mut();
+                    return Ok(());
+                }
+            }
+        }
+        let window = crate::app_ui::open(
+            self.handle,
+            palette,
+            &self.menu_bindings.borrow(),
+            selection,
+        )?;
+        if palette {
+            self.palette = window;
+        }
+        Ok(())
+    }
+    pub fn app_menu(
+        &mut self,
+        bindings: &v7_core::bindings::Bindings,
+        selection: bool,
+        context: bool,
+    ) {
+        self.strip.app_pressed(self.handle, true);
+        crate::app_ui::menu(self.handle, bindings, selection, context, self.strip.height);
+        self.strip.app_pressed(self.handle, false);
+    }
+    pub fn context_menu(&self, selection: bool) {
+        let bindings = self.menu_bindings.borrow().clone();
+        crate::app_ui::menu(self.handle, &bindings, selection, true, self.strip.height);
+    }
     pub fn config_menu(&self, bindings: &v7_core::bindings::Bindings) {
+        *self.menu_bindings.borrow_mut() = bindings.clone();
         crate::config_ui::menu(self.handle, bindings);
         // SAFETY: The system menu belongs to this live window.
         unsafe {
@@ -584,8 +633,10 @@ impl Window {
         self.mouse = None;
         self.command = action;
         // SAFETY: Focus returns to the live terminal after a strip action.
-        unsafe {
-            windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.handle);
+        if action.is_some() || matches!(message.message, 0x0201..=0x0209) {
+            unsafe {
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.handle);
+            }
         }
         true
     }
@@ -624,7 +675,9 @@ impl Window {
             if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
                 crate::desktop::trace_mark(0);
             }
-            let dialog = crate::settings_ui::dialog(self.settings, &message)
+            let dialog = crate::app_ui::dialog(self.palette, &message)
+                || crate::app_ui::dialog(crate::app_ui::about(), &message)
+                || crate::settings_ui::dialog(self.settings, &message)
                 || crate::inspector_ui::dialog(self.inspector, &message);
             if self.state.closed.load(Ordering::Relaxed) {
                 return Ok(None);
@@ -682,6 +735,7 @@ impl Window {
                 .iter()
                 .find(|(id, _, _)| u32::try_from(*id) == Ok(command))
                 .map(|(_, a, _)| *a)
+                .or_else(|| crate::app_ui::action(command))
                 .or_else(|| tab_command(command));
             Ok(Some(self.events()))
         }
@@ -849,7 +903,11 @@ unsafe fn window_message(
                     .store(u32::try_from(word & 0xfff0).unwrap_or(0), Ordering::Relaxed);
                 0
             }
-            0x0111 if (0x2000..=0x2080).contains(&(word & 0xffff)) || word == 0x3000 => {
+            0x0111
+                if (0x4000..0x4100).contains(&word)
+                    || (0x2000..=0x2080).contains(&(word & 0xffff))
+                    || word == 0x3000 =>
+            {
                 state
                     .config_command
                     .store(u32::try_from(word & 0xffff).unwrap_or(0), Ordering::Relaxed);

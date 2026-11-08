@@ -431,6 +431,12 @@ impl Presentation {
     ) {
         use v7_core::bindings::Action;
         let result = match action {
+            Action::About => window.app_tool(false, terminal.has_selection()),
+            Action::Palette => window.app_tool(true, terminal.has_selection()),
+            Action::AppMenu => {
+                window.app_menu(&self.settings.bindings, terminal.has_selection(), false);
+                Ok(())
+            }
             Action::Settings => window.open_settings(
                 crate::settings::editor,
                 crate::settings::validate_editor,

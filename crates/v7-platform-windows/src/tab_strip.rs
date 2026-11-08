@@ -71,6 +71,26 @@ impl Strip {
         }
     }
 
+    pub fn app_pressed(&mut self, owner: HWND, pressed: bool) {
+        self.app = (pressed, pressed);
+        if let Some(widget) = &mut self.widget {
+            if let Some(app) = &mut widget.app {
+                app.hot = pressed;
+                app.pressed = pressed;
+            }
+            widget.dirty = true;
+        }
+        // SAFETY: Scalar state on this live owner, used by the caption draw pass.
+        unsafe {
+            SetPropW(
+                owner,
+                windows_sys::w!("V7AppMenuPressed"),
+                usize::from(pressed) as _,
+            );
+        }
+        let _ = self.paint(owner);
+    }
+
     pub fn menu_pending(&self) -> bool {
         self.menu.is_some()
     }
@@ -89,7 +109,7 @@ impl Strip {
         let unit = f32::from(crate::system_dpi()) / 8.0;
         self.height = if crate::caption::enabled(owner)
             || mode == "always"
-            || (mode == "auto" && tabs.len() >= 2)
+            || (mode == "auto" && (crate::caption::legacy() || tabs.len() >= 2))
         {
             v7_core::tab_strip::pixels(unit * 2.7) as u32
         } else {
@@ -380,6 +400,18 @@ impl Strip {
             self.show_tooltip(owner);
             return Some(None);
         }
+        // SAFETY: Scalar dismissal latch belongs to this live host.
+        if message.message == 0x0202
+            && unsafe {
+                !windows_sys::Win32::UI::WindowsAndMessaging::RemovePropW(
+                    owner,
+                    windows_sys::w!("V7AppMenuDismissLatch"),
+                )
+                .is_null()
+            }
+        {
+            return Some(None);
+        }
         let widget = self.widget.as_mut()?;
         if self.height == 0 {
             return None;
@@ -482,11 +514,16 @@ impl Strip {
         } else if message.message == 0x0202 || message.wParam & 1 == 0 {
             widget.down = false;
         }
-        if crate::caption::legacy() && !widget.pressed() {
-            // The Windows 7 application button: hover and pressed visuals only.
-            // It stays inert, like the Windows 10 caption's menu slot.
-            let inside =
-                x >= 0.0 && x < crate::glass::slot() as f32 && y >= 0.0 && y < self.height as f32;
+        if (crate::caption::legacy() || crate::caption::enabled(owner)) && !widget.pressed() {
+            // Application slot input is shared by the caption and legacy hosts.
+            let inside = x >= 0.0
+                && x < (if crate::caption::legacy() {
+                    crate::glass::slot()
+                } else {
+                    crate::caption::button()
+                }) as f32
+                && y >= 0.0
+                && y < self.height as f32;
             let app = (inside, inside && widget.down);
             if app != self.app {
                 self.app = app;
@@ -498,7 +535,11 @@ impl Strip {
             }
             if inside {
                 widget.pointer(-1.0, -1.0);
-                return Some(None);
+                return Some(if message.message == 0x0202 {
+                    Some(Action::AppMenu)
+                } else {
+                    None
+                });
             }
         }
         if !captured && !widget.layout.row.contains(x, y) {
