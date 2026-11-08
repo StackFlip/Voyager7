@@ -1,0 +1,254 @@
+W60: app menu variants (design) and 8 px Command Palette corners (2026-11-08)
+
+Status: uncommitted, for the coordinator. Base 19a58fc. W61 (ConPTY backend,
+AppUserModelID, F10 checks) edited the same checkout at the same time; its files
+and hunks are not part of this pass and were not reverted. The coordinator's f10
+change in crates/v7-core/src/bindings.rs was left as it was.
+Images: build/w60/overview.png (both tasks at a glance), build/w60/menu-options.png,
+build/w60/menu/*.png (single tiles), build/w60/palette-*.png, VM captures in
+build/w60/vm/<stage>/, W59 probe output in build/w60/w59-probe/, logs in
+build/w60/logs/.
+
+1. App menu: cleaner variants of option C (design only, not implemented)
+
+build/w60/menu-options.png. Rows: Win7 Aero, Basic, Classic; Win10 dark, light.
+Columns: current (shipped), C (W57), C1, C2, C3.
+- The Win7 "current" and "C" tiles are W57's own tiles, unchanged.
+- The Win10 backdrops and current menus are fresh QEMU captures from this pass:
+  build/w60/vm/modern/win10-{closed,menu}-{dark,light}.png, launched with --class=W60.
+- Win10 baseline: the shipped dark menu is owner-drawn in the terminal colours
+  (surface blend 13 %, hover pill 23 %, 26 px rows, 9 px separators). The light
+  menu is still the native Win10 menu.
+  - The Win10 variants keep that rhythm and those colours, so each one reads as a
+    refinement of the shipped menu.
+  - For light, they keep the native menu's 242 surface and 204 border.
+- All icons are our own: W57's colour set, plus a new monochrome line set drawn
+  in scripts/w60-menu-mockups.py.
+
+What changes from C in every variant: the descriptions go. One line per item:
+icon, title with its access key, and the shortcut right-aligned and muted.
+
+- C1, one line. Closest to C.
+  - A slimmer band (24 px instead of 31) continues the ☰ gloss, with the app
+    icon, "Voyager7" and the version.
+  - 16 px colour icons. The current 6 groups, so 5 separators.
+  - Rows: 24 px on Win7, 26 px on Win10.
+- C2, quiet header.
+  - No band: one name row (app icon, "Voyager7", muted version) on the menu
+    surface, under a hairline.
+  - Monochrome line icons in the text colour.
+  - 3 separators instead of 5. Groups: Copy, Paste, Clear, Reset |
+    windows and tabs | Command Palette, Inspector, Settings, configuration |
+    About, Quit. Clear and Reset move up into the first group.
+  - Rows: 26 px on Win7, 28 px on Win10. Separators: 11 px.
+- C3, no header. The most native look.
+  - Line icons only. The same 3 groups as C2.
+  - Rows: 28 px on Win7, 30 px on Win10. Separators: 13 px.
+  - On Win10 it is today's menu plus icons and more air.
+
+Accessibility (all three, as in C)
+- The same native TrackPopupMenuEx loop and real menu items. Keyboard, access
+  keys and WM_MENUCHAR are unchanged.
+- MSAAMENUINFO keeps each item's string as its accessible name, exactly as the
+  shipped Win10 dark menu does.
+- ODS_NOACCEL hides the underlines until the keyboard is used. The mockups show
+  them, as when the menu is opened from the keyboard.
+- The header (C1, C2) should be an owner-drawn MFT_SEPARATOR item.
+  - Arrow keys skip separators, and MSAA reports a separator, not an item, so a
+    disabled "Voyager7 0.0.0" item is never focused or read out.
+  - The version stays readable in About.
+  - That owner-drawn separators get WM_MEASUREITEM/WM_DRAWITEM must be checked
+    when this is implemented. If they don't, drop the header (C3).
+- Icons are decorative (drawn in WM_DRAWITEM; no hbmpItem needed).
+- High Contrast: the plain native menu in system colours, as today.
+- Classic: the same layout in system colours (COLOR_MENU face, COLOR_HIGHLIGHT
+  selection, glyphs in COLOR_MENUTEXT). The rows above show it.
+
+Recommendation: C2 on every chrome.
+- It answers "too much text, cluttered" directly: one line per item, no coloured
+  band, monochrome icons, two fewer separators and more room.
+- It keeps C's identity: a named app menu with icons, not just a list.
+- On Win10 dark it is the shipped menu with icons, a quiet name row and three
+  groups, so it reads as a refinement.
+- If Win10 should change even less, pick C3 there (no header) and C2 on Win7.
+- C1 is the choice only if the blue band itself is what the owner liked about C.
+- Cost:
+  - The Win7 owner-draw is new: today Win7 uses the plain native menu. It reuses
+    the W56 owner-draw path (draw_menu_item, MenuPaint).
+  - The line icons are about 15 small vector glyphs drawn with look::raster.
+
+2. Command Palette: 8 px corners (implemented)
+
+Behaviour
+- Windows 7 Aero and Basic, Windows 8/8.1 and Windows 10: an anti-aliased 8 px
+  card with a 1 px border in the palette's border colour.
+  - It has a soft shadow when "Show shadows under windows" is on
+    (SPI_GETDROPSHADOW): 8 px blur, 2 px down, peak 16 %.
+  - Option B from W58.
+- Windows 11 (build 22000 and later): no frame window. The palette gets
+  DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND and DWMWA_BORDER_COLOR = its
+  border colour. Option C from W58.
+- Classic and High Contrast (Kind::System): unchanged. Square frame, system
+  colours, CS_DROPSHADOW.
+
+Design (new crates/v7-platform-windows/src/card.rs; geometry in
+crates/v7-core/src/card.rs, tested on the host)
+- The palette window itself is unchanged in position, size and internal layout.
+  It still has WS_EX_COMPOSITED, no-erase paints and incremental list updates
+  (W59), and the EDIT and LISTBOX are still its focusable native children.
+- The palette now paints its 1 px edge as surface.
+- The card extends `inset` px beyond the palette on every side. The inset is
+  3 px at 96 DPI, 4 at 125 %, 5 at 150 %, 6 at 200 %, and 8 at 300 %. It is the
+  smallest whole inset at which the palette's corner pixel lies 1.5 px inside the
+  rounded outline (past the border and its anti-aliasing). A test checks all
+  four corners at 7 scales.
+  - At 96 DPI the visible card is 566 px wide where the palette was 560.
+  - The padding from the card's edge to the search field becomes 11 px
+    (it was 8).
+- The frame window:
+  - Created with WS_POPUP | WS_DISABLED and WS_EX_LAYERED | WS_EX_TRANSPARENT |
+    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW.
+  - Its window procedure answers HTTRANSPARENT and MA_NOACTIVATE.
+  - Owned by the terminal window, like the palette, and kept directly below the
+    palette in z-order.
+  - Drawn with one UpdateLayeredWindow per size: a premultiplied 32-bit DIB that
+    sets content, position and size in one call. It is drawn on the CPU, so it
+    does not depend on D3D or WARP.
+- Staying in step: the palette's own WM_WINDOWPOSCHANGING and
+  WM_WINDOWPOSCHANGED drive the frame, so every caller (open, filter resize,
+  close, and any future move) is covered.
+  - Show: the card is drawn and shown first. The palette then shows, and is
+    painted at once with UpdateWindow.
+  - Grow or move: the card goes first.
+  - Shrink: the card follows in CHANGED.
+  - Hide or destroy: the card hides first. It is destroyed with the palette's
+    state at WM_NCDESTROY.
+  - So the card always encloses the palette. No intermediate state shows a square
+    edge or a palette outside its card.
+- Non-composited desktops (Win7 Basic): the layered card is drawn by user32 with
+  no DWM.
+  - When the card shrinks, the strip it uncovers is repainted at once with
+    RedrawWindow(owner, region, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW).
+  - W59's synchronous Win7 terminal paint redraws retained buffers only.
+  - Without this, a shrinking filter could show the old palette rows under the
+    new card for one sampled frame. The first build did, in 2 of 252 frames.
+- CS_DROPSHADOW: the class keeps it. card::prepare clears it on the class while
+  a framed palette is open and restores it for Classic/HC and Win11. A square
+  system shadow would show beside the rounded corners. Only one palette exists
+  at a time (it closes when deactivated), and Windows creates the shadow on show.
+- Fallback: if the frame window cannot be created, or UpdateLayeredWindow fails,
+  or the bitmap edge would exceed 4096 px, the palette draws its own square
+  border, as before.
+- Accessibility:
+  - The frame is disabled, transparent to input, never activated and has no name.
+  - Focus and activation stay on the palette. Tab and Shift+Tab move between
+    its native EDIT and LISTBOX (verified).
+
+Verification (scripts/w60-palette.{py,ps1}; every launch --class=W60 from C:\v7\w60)
+- Win10 (dark and light, shadows off on this VM): RESULT PASS, 57 PASS lines
+  (build/w60/logs/vm-win10.log). The probe verified:
+  - one card, layered, transparent, no-activate and disabled, owned by the
+    terminal and directly below the palette;
+  - no CS_DROPSHADOW on the palette;
+  - the card grows the palette by 3 px per side;
+  - the palette is the foreground window and the EDIT has keyboard focus;
+  - Tab moves to the LISTBOX and Shift+Tab back;
+  - the card stays in step through 16 filter resizes (checked after every one)
+    and after scrolling;
+  - no card is left after closing, after Esc three times, or after a click on
+    the card's rim. That click activates the terminal (not the card) and closes
+    the palette, as a click beside it always did.
+- Win7 Basic (no composition, shadows on): RESULT PASS, 29 PASS lines. The card is
+  13 px per side: 3 px inset plus 10 px of shadow.
+  - The real QEMU framebuffer (virsh screenshot, no capture API involved) shows
+    the rounded card and its shadow drawn by user32:
+    build/w60/vm/basic/win7-screendump-basic.png.
+  - Captures inside the guest need BitBlt with CAPTUREBLT. Without it, a
+    non-composited desktop leaves layered windows out of the image. The W60
+    probe uses it. W59's sheets did not, and did not need to.
+- Win7 Classic: RESULT PASS, 17 PASS lines. No card, CS_DROPSHADOW kept, square
+  frame as before. The theme was restored to Basic afterwards and the
+  Personalization window closed.
+- Typing, scroll and open sequences: 6x6 contact sheets of the 800x600 window,
+  sampled at 25 ms or more.
+  - Files: build/w60/vm/{basic,modern}/*-{open,type,scroll}-*.png.
+  - scripts/w60-sequence-check.py checks every frame: the lowest painted row is
+    the card's border (the palette never sticks out) and the corner is rounded.
+    Result: 0 mismatches in the 212 frames that show the palette, out of 215
+    (build/w60/logs/sequence-check.log).
+  - The 3 other frames, flagged in the Win7 open sheet, come before the palette
+    exists.
+    The scheduled task's console was in front after the menu step, and the
+    terminal itself had not repainted yet. Clean open sequences are below.
+- Like-for-like against W59's palette build (build/w59/after.exe), Win7 Basic:
+  - The same 16-step filter, typed 3 times per run.
+  - Stale rows after a shrink, counted by scripts/w60-stale-count.py:
+    - W59 build: 0 of 216 frames;
+    - first W60 build: 2 of 252;
+    - final build (with the expose fix): 0 of 216, plus 0 in the full probe's
+      typing sheet.
+  - Clean open sequences, 3 per build (build/w60/vm/compare-*/win7-compare-open-*.png):
+    - Both builds go from terminal to a fully painted palette with no partial
+      frame.
+    - Every painted frame matches the settled palette except the blinking caret
+      (15 px), in both builds.
+    - One run's first frames show the scheduled task's console window (harness,
+      not the app).
+  - Logs: build/w60/logs/stale-compare.log.
+- W59 desktop probe (scripts/w59-desktop.py) on the final build:
+  - RESULT PASS on Win7 Basic, Win10 and Win7 Classic;
+  - stale-magenta 0, GPU loss and recovery exercised;
+  - output in build/w60/w59-probe/.
+- 4x corner zooms, before (W59) and after, per chrome: build/w60/overview.png and
+  build/w60/palette-*.png.
+
+Gates (final shared tree, which includes W61's in-progress work)
+- nix develop -c cargo xtask package: PASS (logs/package.log).
+  - standalone-min 4,176,384 bytes; cap 5,000,000, so 823,616 to spare.
+  - This number covers the whole shared tree. A W60-only delta was not measured,
+    because W61's edits cannot be separated from it in this checkout.
+- cargo xtask lint (fmt plus both clippy passes): PASS.
+- cargo test --workspace: 268 passed, 0 failed. Includes the 4 new
+  v7_core::card tests.
+- cargo xtask vm-smoke: 46 replay fixtures pixel-identical on each guest, plus
+  ConPTY smoke. No golden changed.
+
+Files changed by W60
+- crates/v7-core/src/card.rs (new): geometry, pixel coverage, shadow, tests.
+- crates/v7-core/src/lib.rs: the module.
+- crates/v7-platform-windows/src/card.rs (new): frame window, WINDOWPOS follow,
+  shrink expose, CS_DROPSHADOW toggle, Win11 DWM rounding.
+- crates/v7-platform-windows/src/lib.rs: the module (W61's app_id line untouched).
+- crates/v7-platform-windows/src/app_ui.rs: Tool.frame, create/prepare in open(),
+  UpdateWindow after show, a surface edge when framed, WINDOWPOS forwarding.
+- crates/v7-platform-windows/src/caption.rs: build() is now pub(crate).
+- scripts (new):
+  - w60-palette.{py,ps1}: VM probe, captures and framebuffer dumps;
+  - w60-sequence-check.py and w60-stale-count.py: sheet analysis;
+  - w60-menu-mockups.py: task 1;
+  - w60-overview.py: overview image.
+- build/w60/diag/: the one-off EnumWindows diagnostic used while debugging the
+  probe on PowerShell 2. That debugging is where CAPTUREBLT was found to matter,
+  and that a function returning a one-element array is unrolled there.
+
+Unverified
+- Windows 11 (not installed): the DWM rounding path, whether a rounded popup
+  with CS_DROPSHADOW gets a matching shadow, and the border colour.
+- Live Win7 Aero (composition): the VM has none. The layered card is a standard
+  DWM-composited window on Aero, as on Win10, which passed.
+- A visible shadow on Win10: this VM has SPI_GETDROPSHADOW off. The shadow was
+  seen on Win7 Basic.
+- DPI above 96: the geometry is tested at 100-300 %, but there is no capture.
+- Screen readers (NVDA/Narrator) with the frame present. The frame has no name
+  and is disabled; not listened to.
+- Menu variants: design only. The owner-drawn separator header (section 1) must
+  be checked when implemented.
+
+Cleanup
+- The probes close their own windows. The scheduled tasks Voyager7W60 and
+  Voyager7W59 are deleted (checked with schtasks on both guests).
+- Desktop screenshots after the runs: on Win7, only the owner's own Voyager7
+  window, untouched; on Win10, nothing of ours.
+- C:\Program Files\Voyager7 and the desktop files were not touched. The
+  VirtualBox VM was not started.
+- C:\v7\w60 holds only the test copies.

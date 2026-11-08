@@ -1,3 +1,8 @@
+W61 update (2026-11-08): F10 is again a terminal key by default. The W57
+F10-default statements below are historical and superseded. Alt alone still
+focuses the app button; Shift+F10 opens the menu. Users can opt in with
+keybind = f10=v7_focus_app_menu. See docs/w61-2026-11-08.txt.
+
 W57 — Windows 7 title-bar ☰, Alt/F10 focus, access keys, shortcut labels,
 and app-menu options (2026-11-08)
 

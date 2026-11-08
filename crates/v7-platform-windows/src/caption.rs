@@ -27,7 +27,7 @@ pub fn legacy() -> bool {
     let version = build();
     (6000..7602).contains(&version)
 }
-fn build() -> u32 {
+pub(crate) fn build() -> u32 {
     use core::sync::atomic::{AtomicU32, Ordering};
     static BUILD: AtomicU32 = AtomicU32::new(0);
     let cached = BUILD.load(Ordering::Relaxed);

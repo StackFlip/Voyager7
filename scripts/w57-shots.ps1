@@ -1,5 +1,5 @@
 param([string]$exe='voyager7.exe',[string]$mode='all')
-# W57: the Windows 7 title-bar menu button, Alt/F10 focus, access keys and
+# W57: the Windows 7 title-bar menu button, Alt focus and terminal F10, access keys and
 # shortcut labels. Runs as an interactive scheduled task; closes what it opens.
 $ErrorActionPreference='Stop'
 $base='C:\v7\w57'
@@ -115,7 +115,7 @@ function Single($tag) {
  Check ((Prop 'V7AppFocus') -eq 1) "$tag focus state published"
  Shot "$tag-alt-focus"
  RawKey 18;Check ((Focused) -eq $h) "$tag Alt again returns to the terminal"
- Fore;RawKey 121;Check ((Focused) -eq (MenuButton)) "$tag F10 focuses the menu button"
+ Fore;RawKey 121;Check ((Focused) -eq $h -and !(MenuOpen)) "$tag F10 stays in terminal"
  RawKey 27;Check ((Focused) -eq $h) "$tag Esc returns to the terminal"
  Fore;RawKey 18;RawKey 13;Check (MenuOpen) "$tag Enter opens the menu from focus";Shot "$tag-alt-menu";$null=MenuLabels;RawKey 27;Start-Sleep -Milliseconds 300
  Check ((Focused) -eq $h) "$tag menu close returns focus"
@@ -177,7 +177,7 @@ try {
   Check ($labels[0] -eq '&Copy | Ctrl+Shift+C') 'win10 Copy label'
   Check ($labels[2] -eq 'Close &Window | Alt+F4') 'win10 Close Window label'
   Check ((Focused) -eq $h) 'win10 focus returns after the menu'
-  Fore;RawKey 121;Check ((Focused) -eq (MenuButton)) 'win10 F10 focuses';RawKey 27;Check ((Focused) -eq $h) 'win10 Esc returns'
+  Fore;RawKey 121;Check ((Focused) -eq $h -and !(MenuOpen)) 'win10 F10 stays in terminal';RawKey 27;Check ((Focused) -eq $h) 'win10 Esc returns'
   Palette 'win10'
   Key 66 @(18);Check ((Focused) -eq $h) 'win10 Alt+B chord stays with the terminal'
   [IO.File]::WriteAllText("$base\config", "background = #fafafa`nforeground = #383a42`n");$null=[Native]::PostMessage($h,0x111,[IntPtr](0x4000+16),[IntPtr]::Zero);Start-Sleep -Seconds 1

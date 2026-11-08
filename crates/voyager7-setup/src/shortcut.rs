@@ -70,6 +70,9 @@ unsafe fn create(module: *mut c_void, target: &str, path: &str) -> Result<(), u3
         check(set_path(link.0, wide(target).as_ptr()))?;
         let query: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32 =
             core::mem::transmute(method(link.0, 0));
+        if target.ends_with("\\voyager7.exe") {
+            set_app_id(&link)?;
+        }
         check(query(link.0, &PERSIST, &raw mut pointer))?;
         let persist = Object(pointer);
         let save: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32 =
@@ -82,5 +85,51 @@ fn check(status: i32) -> Result<(), u32> {
         Ok(())
     } else {
         Err(status.cast_unsigned())
+    }
+}
+
+// Documented IPropertyStore ABI. PROPVARIANT is 24 bytes on x64 (8-byte header,
+// 16-byte union); VT_LPWSTR borrows our string until synchronous SetValue returns.
+#[repr(C)]
+struct PropertyKey {
+    format: GUID,
+    id: u32,
+}
+#[repr(C)]
+struct StringVariant {
+    kind: u16,
+    reserved: [u16; 3],
+    value: *const u16,
+    padding: usize,
+}
+unsafe fn set_app_id(link: &Object) -> Result<(), u32> {
+    const STORE: GUID = GUID::from_u128(0x886d8eeb_8cf2_4446_8d02_cdba1dbdcf99);
+    const KEY: PropertyKey = PropertyKey {
+        format: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
+        id: 5,
+    };
+    // SAFETY: Query the documented property interface, retaining it through Commit.
+    unsafe {
+        let query: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32 =
+            core::mem::transmute(method(link.0, 0));
+        let mut pointer = core::ptr::null_mut();
+        check(query(link.0, &STORE, &raw mut pointer))?;
+        let store = Object(pointer);
+        let id = wide("MrPancakes39.Voyager7");
+        let value = StringVariant {
+            kind: 31,
+            reserved: [0; 3],
+            value: id.as_ptr(),
+            padding: 0,
+        };
+        let set: unsafe extern "system" fn(
+            *mut c_void,
+            *const PropertyKey,
+            *const StringVariant,
+        ) -> i32 = core::mem::transmute(method(store.0, 6));
+        check(set(store.0, &KEY, &raw const value))?;
+        let commit: unsafe extern "system" fn(*mut c_void) -> i32 =
+            core::mem::transmute(method(store.0, 7));
+        check(commit(store.0))
     }
 }

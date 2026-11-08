@@ -611,7 +611,7 @@ impl Window {
         }
         Ok(())
     }
-    /// Keyboard focus on the visible ☰ (F10); false when none is shown.
+    /// Keyboard focus on the visible ☰ (the bindable focus action); false when none is shown.
     pub fn focus_app_menu(&mut self) -> bool {
         crate::app_focus::focus(self.handle)
     }
@@ -998,7 +998,7 @@ unsafe fn window_message(
             // Alt alone: keyboard focus on the ☰, as on a menu bar. Native
             // menu mode remains where no ☰ is shown.
             0x0112 if word & 0xfff0 == 0xf100 && long == 0 && crate::app_focus::toggle(window) => 0,
-            // F10 belongs to the key bindings (v7_focus_app_menu by default) or
+            // F10 belongs to the key bindings (v7_focus_app_menu when bound) or
             // the terminal; it never starts native menu mode.
             0x0104 | 0x0105 if word == 0x79 => 0,
             0x0112

@@ -78,6 +78,18 @@ impl Inspector {
             sheet.field("ConPTY provider", "System (kernel32)");
             sheet.note("System ConPTY is the kernel32 API: Voyager7 loads no conpty.dll or OpenConsole.exe, and Windows manages the console host.");
         }
+        sheet.field(
+            "Clear API",
+            if report.clear {
+                if report.bundled {
+                    "conpty.dll (coordinated)"
+                } else {
+                    "kernel32 (coordinated)"
+                }
+            } else {
+                "Unavailable (local clear/reset)"
+            },
+        );
         sheet.heading("Child process");
         sheet.code("Command", &report.command);
         sheet.field("Process ID", &format!("{}", report.pid));

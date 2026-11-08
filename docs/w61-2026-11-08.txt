@@ -1,0 +1,194 @@
+W61 — Conditional ConPTY clear, shell identity, terminal F10 (2026-11-08)
+
+Implementation worker, shared checkout, baseline HEAD 19a58fc. No commit,
+branch, push, VirtualBox use, installed Program Files changes or owner desktop
+file changes. W60 owns app_ui.rs/card work; its changes are not reverted.
+
+Clear root cause and decisions
+W59 established that local ED/RIS leaves ConPTY's buffer and cursor unchanged.
+Resolve an optional HRESULT WINAPI (HPCON, BOOL) function from the SAME module
+that created the console. Sidecar: prefixed ConptyClearPseudoConsole, then its
+unprefixed alias. Inbox: ClearPseudoConsole on kernel32. No static clear import.
+The sidecar module remains owned through console close and worker joins.
+Public declaration verified at:
+https://raw.githubusercontent.com/microsoft/terminal/main/src/inc/conpty-static.h
+Only public declarations/behavior informed our original implementation.
+
+Clear uses keepCursorRow=TRUE. ConPTY relocates the prompt row to the top but
+DOES NOT repaint the entire local screen. An initial experiment relying on a
+repaint visibly failed (build/w61/after captures); it is not the final solution.
+Local libghostty-vt now deletes rows above the cursor, erases rows below it and
+scrollback, and places the cursor at its previous column on row zero. This keeps
+the prompt's cells/styles rather than reconstructing it from plain text. Normal
+primary-screen cmd/pwsh prompts are the acceptance target. Alternate-screen Clear
+keeps its prior no-op policy. Custom scroll margins/origin mode and output racing
+an asynchronous clear are not established by these prompt tests.
+
+Reset makes sense with keepCursorRow=FALSE: local RIS clears the screen and
+resets terminal modes while the provider clears its buffer/cursor. The negotiated
+mode-9001 input transport is retained on the coordinated path: clearing ConPTY
+does not renegotiate it. Export absent: Clear still writes exactly ED2/ED3/home;
+Reset still writes exactly RIS. API failure is reported/logged, never passed to
+a different provider. Inspector Backend reports the resolved clear capability.
+
+Explicit shell identity
+Process startup dynamically resolves SetCurrentProcessExplicitAppUserModelID
+from shell32 and sets MrPancakes39.Voyager7 before any UI. Windows 7 supports it.
+All terminal/tool windows inherit this process identity. Installer queries the
+launcher IShellLinkW for IPropertyStore, sets VT_LPWSTR PKEY_AppUserModel_ID,
+commits, then saves IPersistFile. The uninstall shortcut has no app identity.
+COM vtables/PROPVARIANT layout follow public interfaces; no Microsoft code copied.
+https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-setcurrentprocessexplicitappusermodelid
+https://learn.microsoft.com/en-us/windows/win32/properties/props-system-appusermodel-id
+
+Isolated acceptance setup uses Voyager7-Acceptance registry/shortcut identity and
+C:\v7\w61\app; no production install is upgraded. Identity evidence:
+build/w61/{win7,win10}/report-identity.txt and identity-*.png.
+Win10 identity-old-search.png shows the generic icon after installing the old
+icon-less build. identity-upgraded-search.png shows the app icon after the new
+installer upgrades the SAME path, without restarting Explorer/signing out.
+Shortcut property readback is MrPancakes39.Voyager7 on both guests. This fixes the
+reproduced stale-search case; it does not establish every possible Search cache.
+
+F10
+Coordinator removed the default binding at the owner's request; action still
+exists. Message dispatch resolves terminal input BEFORE DispatchMessage reaches
+WM_SYSKEYDOWN/UP's F10 branch. That branch suppresses DefWindowProc's native menu
+activation; it does not swallow the already translated terminal input. The app
+focus subclass only owns keys while the app button has focus. Alt alone and
+Shift+F10 retain their previous behavior. W57 harness now expects terminal focus
+for default F10, and the W57 historical report has a superseding note.
+
+Owned files
+crates/v7-backend-conpty/src/windows.rs — active-provider clear capability/call/report.
+crates/v7-platform-windows/src/app_id.rs (new), lib.rs (app_id export only).
+crates/v7-platform-windows/src/app_focus.rs — documentation only.
+crates/v7-vt/src/lib.rs and tests/clear.rs — prompt-row clear and regression test.
+crates/voyager7/src/main.rs, render.rs, inspector.rs — identity, coordinated actions,
+Inspector capability. crates/voyager7-setup/src/shortcut.rs — shortcut property.
+scripts/w57-shots.ps1; scripts/w61-{shots,identity}.{ps1,py} (new).
+docs/w57-2026-11-08.txt and this report.
+Coordinator bindings.rs/window.rs edits and W60's card/caption/app_ui edits are
+separate work in the same dirty tree. No golden was edited.
+
+Validation/evidence details are appended after the final runs below.
+
+Gate snapshots
+PASS tests-final2.log: cargo test --workspace, 268 passed, zero failed (61 suites,
+including doc-test/empty suites). PASS lint-final6.log: cargo xtask lint, Windows
+and host clippy with warnings denied plus formatting. Earlier failed runs remain
+for audit (raw-pointer/doc-comment/line-limit/semicolon fixes, and an interim
+W60 app_ui format diff). PASS smoke.log: unchanged 46 pixel replay fixtures per
+guest and native/backend smoke. No approved golden changed.
+The subsequent final logs below are authoritative for the delivered package.
+
+Input evidence from the first run
+build/w61/after/win10-system-cmd-input.bin contains ESC[21~ once; bundled-cmd
+contains the mode-9001 down record ESC[121;68;0;1;0;1_ (VK_F10, scan 68) and its
+release. Both guests' after acceptance reports pass default terminal focus,
+Alt button focus, Shift+F10 menu, and explicit f10=v7_focus_app_menu. Win7 has
+no backend, so its final Keyboard inspector tests encoded preview rather than
+claiming a child received bytes.
+
+Clear acceptance before the standalone IPC handoff
+build/w61/final.exe is exactly the packaged standalone artifact, SHA256
+14696f5337d75e14648bfffb326037a9ecaf62edfdf8fec47b7b1b0055ae82e6.
+package-final2.log PASS: 4,175,360-byte standalone minimum, below 5,000,000 B;
+14,128,829-byte setup; 13,996,766-byte ZIP; 133,120-byte setup stub. Import gate
+passes. This shared-tree package includes W60's concurrent card UI additions.
+Final clear captures and text dumps: build/w61/final/win10-{system,bundled}-
+{cmd,pwsh}-{before-clear,cleared,typing,executed,reset-typing,reset-executed}.
+PNG suffix for captures; cleared/typing/reset-executed also have vt.txt and
+screen.txt suffixes. cursor-summary.json records the queried coordinates.
+Bundled cmd: Clear leaves cursor 20,0; typing echo AFTER leaves 30,0 and the
+screen reads C:\Windows\system32>echo AFTER. Bundled pwsh 7.4.6: 24,0 -> 34,0,
+screen reads PS C:\Windows\System32> echo AFTER. Both execute successfully.
+Inspector captures show Bundled conpty.dll 1.25.260930003 and Clear API active.
+Reset followed by echo RESET executes at the cleared cursor and returns a prompt.
+Inbox cmd and pwsh captures deliberately retain the old local-only behavior;
+inbox pwsh can repaint old rows/resume at its old position. That is not claimed
+fixed: the owner's absent-API rule explicitly requires retaining it.
+PowerShell 7.4.6 was downloaded from Microsoft's official PowerShell GitHub release
+as a portable ZIP, expanded only to C:\v7\w61\pwsh, without an MSI/install/PATH change.
+
+Harness corrections retained for audit
+The first pin harness sent menu index 19 (Quit) while trying to open About;
+About is index 18. Thus its missing window / pin-relaunch assertion was invalid.
+The corrected harness also asserts initial window creation and uses an empty
+explicit test config, rather than inheriting the owner's profile settings.
+The final-shots post-reload Keyboard capture says consumed (it follows the
+explicit-binding test); initial direct input traces remain authoritative for
+Win10 defaults, with a fresh-process Win7 preview probe recorded separately.
+
+Pinning follow-up: real standalone startup defect found and fixed
+With the harness corrected and the pin's test-only arguments explicitly set to
+--class=W61Identity (avoiding the owner's running default-class copy), a second
+plain voyager7.exe launch still exited. Interactive startup went directly to
+Server::open and failed to own an existing named pipe. Only +new-window sent an
+IPC request. This was an independent root cause discovered by the requested pin
+acceptance. main.rs now sends +new-window with the surface options to an existing
+same-class process before trying to create its own server; no existing server
+means normal startup proceeds. CLI actions, smoke and replay keep their existing
+entry paths. This allows a plain standalone/pinned exe to open another window
+in the running process, with its Settings, Inspector and About grouped under the
+same process AppUserModelID. The final package/pin evidence is recorded below.
+
+Delivery artifact and gates (supersedes earlier package sizes)
+PASS package-delivery.log: nix develop -c cargo xtask package. Standalone-min
+4,175,872 B (5,000,000 B cap), setup 14,129,704 B, ZIP 13,997,344 B; setup stub
+133,120 B. Win7 import compatibility gate passes. Delivery executable is retained
+as build/w61/delivery.exe, SHA256
+e069fa9b696275cad2ef30edb102b4b9a0e727b43f708d99bbfbab918c956eda.
+The new main.rs handoff is the only W61 behavior added after the clear captures;
+clear/reset code is unchanged. Acceptance setup is repacked with this payload
+and the same separately built acceptance-ID stub, so production installation
+locations and registry keys remain untouched.
+PASS lint-delivery.log: full cargo xtask lint. tests-delivery.log and
+smoke-delivery.log record the final full test/smoke reruns. clear-test-final.log
+also checks retained prompt cells, removed old rows, cursor position and typing.
+
+Fresh Win7 F10 proof
+PASS build/w61/f10.log and f10/win7-system-cmd-keys.txt: F10 press produces
+1B 5B 32 31 7E, marked encoded preview (no PTY), with terminal focus and no native
+menu. Win7 has no implemented PTY backend, so actual child receipt is not claimed.
+The direct Win10 input traces prove real backend writes in legacy and mode-9001
+transports. Both guests' final acceptance reports pass explicit F10 focus binding,
+Alt alone and Shift+F10. The before harness has four expected default-F10 failures
+on Win10 because its executable still had the old menu-focus default.
+
+Before/after inbox dumps
+inbox-equality.json compares retained VT dumps. Clear dumps match byte for byte
+in both cmd and pwsh, and cmd typing matches. Other live snapshots differ in
+cursor rows/PSReadLine repaint timing; they are not claimed deterministic matches.
+Source gating preserves the exact original local bytes on API absence.
+
+Additional owned test scripts: scripts/w61-f10.ps1, w61-group.ps1 and
+w61-cleanup.ps1. Helper launchers/repacking inputs stay in build/w61.
+Unverified: Windows 11 live (including an inbox clear export), custom scroll
+margins/origin-mode primary applications, output concurrent with the asynchronous
+provider signal, and real hardware taskbar/rendering beyond the two QEMU guests.
+
+Final pin/grouping and cleanup verdicts
+PASS group-delivery.log on BOTH Win10 and Win7. Test launcher property readback
+is MrPancakes39.Voyager7; standalone exe launches without using a shortcut.
+Terminal, Settings, Inspector and About are visible together under one taskbar
+button. Pin creation succeeds (Win7 native verb; Win10 Search's Pin to taskbar).
+For isolation the pin's own arguments are explicitly set to the unique test IPC
+class, read back and logged before relaunch. Relaunch opens a SECOND terminal
+window in the same live process; the five windows share one taskbar group.
+build/w61/{win7,win10}/identity-pin-relaunch.png is final visual evidence;
+report-identity.txt is the final grouping report, and identity-proof-win*.txt
+retain the separate stale-icon reproduction reports. The old/upgraded Search
+PNGs remain alongside those captures. Previous failed pin logs are superseded
+and retained as evidence of both the bad About index and the real startup bug.
+PASS cleanup-delivery.log: zero C:\v7\w61 test processes and zero test pins on
+both guests after the tests. The acceptance install is removed and its scheduled
+task deleted. Test evidence/portable pwsh stay in C:\v7\w61; no installed owner
+copy or desktop files are altered. Both QEMU guests remain running.
+PASS tests-delivery.log: 268 tests, zero failures. PASS clear-test-final.log.
+HEAD remains 19a58fc; all work is uncommitted and no branch/push occurred.
+PASS smoke-delivery.log: delivery 4,175,872-byte executable, all 46 unchanged
+pixel replay fixtures on EACH of Win7 and Win10, plus native and backend smoke;
+Win10 output/exit/input, zero-allocation bounded burst and failed-startup cleanup
+also pass. No golden files changed. git diff --check passes. Final gates are
+complete; Win11 live remains unavailable.

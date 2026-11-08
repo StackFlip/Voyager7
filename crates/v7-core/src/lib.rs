@@ -462,3 +462,5 @@ pub mod tab_strip;
 pub mod caption;
 
 pub mod app_menu;
+
+pub mod card;

@@ -35,6 +35,29 @@ pub struct Terminal {
     replies: alloc::boxed::Box<Replies>,
 }
 impl Terminal {
+    /// Match `ConPTY`'s keep-cursor-row clear: retain the prompt row and column
+    /// at the top of the primary screen, erasing the rest and scrollback.
+    /// # Errors
+    /// Returns a cursor query error.
+    pub fn clear_keep_cursor_row(&mut self) -> Result<(), Error> {
+        let (mut x, mut y, mut rows) = (0_u16, 0_u16, 0_u16);
+        // SAFETY: Public terminal.h cursor options use u16 outputs.
+        unsafe {
+            self.get(2, &mut rows)?;
+            self.get(3, &mut x)?;
+            self.get(4, &mut y)?;
+        }
+        self.write(b"\x1b[H");
+        if y != 0 {
+            self.write(alloc::format!("\x1b[{y}M").as_bytes());
+        }
+        if rows > 1 {
+            self.write(b"\x1b[2;1H\x1b[J");
+        }
+        self.write(b"\x1b[3J");
+        self.write(alloc::format!("\x1b[1;{}H", u32::from(x) + 1).as_bytes());
+        Ok(())
+    }
     /// Create a terminal using Rust's global allocator.
     /// # Panics
     /// Panics if Ghostty violates its successful creation contract.

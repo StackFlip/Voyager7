@@ -5,7 +5,8 @@ use alloc::{format, string::String, vec::Vec};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     AppMenu,
-    /// Keyboard focus on the ☰ button, as a menu bar takes it (F10).
+    /// Keyboard focus on the ☰ button, as a menu bar takes it. Alt alone does
+    /// this; F10 stays a terminal key unless bound (`keybind = f10=v7_focus_app_menu`).
     AppMenuFocus,
     Palette,
     About,
@@ -34,9 +35,6 @@ pub enum Action {
 pub const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+shift+p", "toggle_command_palette"),
     ("shift+f10", "v7_app_menu"),
-    // Windows menu-bar convention: F10 focuses the ☰ (Alt alone does the same).
-    // `keybind = f10=unbind` sends F10 to the terminal instead.
-    ("f10", "v7_focus_app_menu"),
     ("ctrl+shift+n", "new_window"),
     ("ctrl+shift+q", "quit"),
     ("ctrl+shift+t", "new_tab"),

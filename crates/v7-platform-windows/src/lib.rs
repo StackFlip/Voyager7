@@ -149,7 +149,13 @@ pub mod ipc;
 mod app_ui;
 
 #[cfg(windows)]
+mod card;
+
+#[cfg(windows)]
 mod app_focus;
 
 #[cfg(windows)]
 mod title7;
+
+#[cfg(windows)]
+pub mod app_id;

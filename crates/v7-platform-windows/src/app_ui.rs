@@ -26,7 +26,7 @@ use windows_sys::Win32::{
         COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, ClientToScreen, CreateSolidBrush,
         DT_CENTER, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteObject, EndPaint, GetStockObject,
         GetSysColorBrush, HBRUSH, HDC, HFONT, InvalidateRect, NULL_BRUSH, PAINTSTRUCT, SetBkColor,
-        SetBkMode, SetTextColor, TRANSPARENT,
+        SetBkMode, SetTextColor, TRANSPARENT, UpdateWindow,
     },
     UI::{
         Controls::{
@@ -48,13 +48,13 @@ use windows_sys::Win32::{
             MIIM_STRING, MIM_BACKGROUND, MNC_EXECUTE, MSG, PostMessageW, SW_HIDE, SW_SHOW,
             SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW,
             SetForegroundWindow, SetMenuInfo, SetPropW, SetWindowLongPtrW, SetWindowPos,
-            ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WA_INACTIVE, WM_ACTIVATE,
-            WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DRAWITEM,
-            WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+            ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WA_INACTIVE, WINDOWPOS,
+            WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
+            WM_DRAWITEM, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
             WM_MEASUREITEM, WM_MENUCHAR, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY,
-            WM_NULL, WM_PAINT, WM_PRINTCLIENT, WM_SETFONT, WM_SETREDRAW, WNDCLASSW, WS_CAPTION,
-            WS_CLIPCHILDREN, WS_EX_COMPOSITED, WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_POPUP,
-            WS_SYSMENU, WS_TABSTOP,
+            WM_NULL, WM_PAINT, WM_PRINTCLIENT, WM_SETFONT, WM_SETREDRAW, WM_WINDOWPOSCHANGED,
+            WM_WINDOWPOSCHANGING, WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_COMPOSITED,
+            WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU, WS_TABSTOP,
         },
     },
 };
@@ -498,6 +498,8 @@ struct Tool {
     detail: HWND,
     rows: Vec<app_menu::Item>,
     scheme: Scheme,
+    /// Palette on Windows 7-10: the rounded card behind it (Aero and modern).
+    frame: Option<crate::card::Frame>,
     /// Surface and field brushes for the native controls.
     brushes: [HBRUSH; 2],
     /// About: the large application-name font and the 64 px icon art.
@@ -562,7 +564,8 @@ pub fn open(
             "Voyager7AppTool"
         });
         let definition = WNDCLASSW {
-            // The palette is a captionless popup; it takes the system menu shadow.
+            // The palette is a captionless popup; it takes the system menu shadow
+            // unless its rounded card draws one (card::prepare, per window).
             style: if palette { CS_DROPSHADOW } else { 0 },
             lpfnWndProc: Some(procedure),
             lpszClassName: class.as_ptr(),
@@ -573,6 +576,12 @@ pub fn open(
         let look = Look::new();
         let kind = kind(owner, look.contrast);
         let scheme = scheme(kind, ink);
+        let system = kind == Kind::System;
+        let frame = if palette {
+            crate::card::Frame::create(owner, system, scheme.surface, scheme.border)
+        } else {
+            None
+        };
         let state = Box::new(Tool {
             look,
             palette,
@@ -583,6 +592,7 @@ pub fn open(
             detail: ptr::null_mut(),
             rows: Vec::new(),
             scheme,
+            frame,
             brushes: [
                 CreateSolidBrush(scheme.surface),
                 CreateSolidBrush(scheme.field),
@@ -660,10 +670,17 @@ pub fn open(
         if window.is_null() {
             return Err(String::from("Could not create native application tool"));
         }
-        if !palette {
+        if palette {
+            crate::card::prepare(window, (*raw).frame.is_some(), system, scheme.border);
+        } else {
             ABOUT.store(window, Ordering::Relaxed);
         }
+        // The palette's WM_WINDOWPOSCHANGING shows its card first; paint the
+        // palette at once so the card is never seen empty for long.
         ShowWindow(window, SW_SHOW);
+        if palette {
+            UpdateWindow(window);
+        }
         SetFocus(if palette {
             (*raw).edit
         } else {
@@ -814,7 +831,10 @@ fn paint_palette(state: &Tool, window: HWND, dc: HDC) {
     unsafe {
         GetClientRect(window, &raw mut client);
     }
-    look::fill(dc, &client, s.border);
+    // With a card behind it, the card draws the rounded border; the palette's
+    // edge is plain surface that continues the card's interior.
+    let framed = state.frame.as_ref().is_some_and(|frame| !frame.failed());
+    look::fill(dc, &client, if framed { s.surface } else { s.border });
     let inner = RECT {
         left: 1,
         top: 1,
@@ -1456,6 +1476,17 @@ unsafe extern "system" fn procedure(
             // Composited popup: paint the complete parent during WM_PAINT, then
             // let Windows publish it with its native children in one buffered pass.
             WM_ERASEBKGND if state.palette => 1,
+            WM_WINDOWPOSCHANGING | WM_WINDOWPOSCHANGED if state.frame.is_some() => {
+                let position = &*(long as *const WINDOWPOS);
+                if let Some(frame) = state.frame.as_mut() {
+                    if message == WM_WINDOWPOSCHANGING {
+                        frame.changing(window, position);
+                    } else {
+                        frame.changed(window, position);
+                    }
+                }
+                DefWindowProcW(window, message, word, long)
+            }
             WM_PAINT if state.palette => {
                 let mut paint: PAINTSTRUCT = core::mem::zeroed();
                 let dc = BeginPaint(window, &raw mut paint);

@@ -27,12 +27,15 @@ const CAP: usize = 65536;
 const WAKE: u32 = 0x8001;
 type Create = unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut isize) -> i32;
 type Resize = unsafe extern "system" fn(isize, COORD) -> i32;
+// Microsoft conpty-static.h: HRESULT WINAPI (HPCON, BOOL).
+type Clear = unsafe extern "system" fn(isize, i32) -> i32;
 type Close = unsafe extern "system" fn(isize);
 #[derive(Debug)]
 struct Api {
     create: Create,
     resize: Resize,
     close: Close,
+    clear: Option<Clear>,
     module: Option<Module>,
 }
 impl Api {
@@ -48,6 +51,24 @@ impl Api {
         unsafe {
             Some(Self {
                 module: None,
+                clear: GetProcAddress(
+                    module,
+                    if sidecar {
+                        c"ConptyClearPseudoConsole"
+                    } else {
+                        c"ClearPseudoConsole"
+                    }
+                    .as_ptr()
+                    .cast(),
+                )
+                .or_else(|| {
+                    sidecar
+                        .then(|| GetProcAddress(module, c"ClearPseudoConsole".as_ptr().cast()))
+                        .flatten()
+                })
+                .map(|address| {
+                    core::mem::transmute::<unsafe extern "system" fn() -> isize, Clear>(address)
+                }),
                 create: core::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(
                     GetProcAddress(
                         module,
@@ -152,6 +173,7 @@ impl Shared {
 #[derive(Debug)]
 pub struct Report {
     pub bundled: bool,
+    pub clear: bool,
     pub module: alloc::string::String,
     pub module_version: alloc::string::String,
     pub companion: alloc::string::String,
@@ -190,6 +212,7 @@ impl ConPty {
         let pid = unsafe { windows_sys::Win32::System::Threading::GetProcessId(self.child.0) };
         let mut report = Report {
             bundled: self.api.module.is_some(),
+            clear: self.api.clear.is_some(),
             module: alloc::string::String::new(),
             module_version: alloc::string::String::new(),
             companion: alloc::string::String::new(),
@@ -513,6 +536,22 @@ impl ConPty {
             return Err(result.cast_unsigned());
         }
         Ok(())
+    }
+    /// Ask the active provider to clear its buffer. The caller must match the local screen.
+    /// `keep_cursor_row` retains the prompt and column, moving its row to the top.
+    /// Returns false without side effects when the export is absent.
+    /// # Errors
+    /// Returns the provider's HRESULT if the request cannot be sent.
+    pub fn clear(&mut self, keep_cursor_row: bool) -> Result<bool, u32> {
+        let Some(clear) = self.api.clear else {
+            return Ok(false);
+        };
+        // SAFETY: Resolved from this console's owning module, retained until Drop.
+        let result = unsafe { clear(self.console, i32::from(keep_cursor_row)) };
+        if result < 0 {
+            return Err(result.cast_unsigned());
+        }
+        Ok(true)
     }
     #[must_use]
     pub fn exit_code(&self) -> Option<u32> {

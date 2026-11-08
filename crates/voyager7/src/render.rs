@@ -452,7 +452,7 @@ impl Presentation {
                 window.app_menu(&self.settings.bindings, terminal.has_selection(), false);
                 Ok(())
             }
-            // F10: focus the ☰; without a visible ☰ the menu opens directly.
+            // Bound action: focus the ☰; without a visible ☰ the menu opens directly.
             Action::AppMenuFocus => {
                 if !window.focus_app_menu() {
                     window.app_menu(&self.settings.bindings, terminal.has_selection(), false);
@@ -478,14 +478,28 @@ impl Presentation {
             Action::Inspector => window.toggle_inspector(),
             Action::ClearScreen => {
                 if terminal.active_screen().unwrap_or(1) == 0 {
-                    terminal.write(b"\x1b[2J\x1b[3J\x1b[H");
+                    let coordinated = input.backend.as_mut().map_or(Ok(false), |b| b.clear(true));
+                    match coordinated {
+                        Ok(true) => {
+                            let _ = terminal.clear_keep_cursor_row();
+                        }
+                        Ok(false) => terminal.write(b"\x1b[2J\x1b[3J\x1b[H"),
+                        Err(error) => {
+                            return failure_notice(
+                                window,
+                                action,
+                                &format!("ConPTY clear failed: {error:#x}"),
+                                &self.settings.bindings,
+                            );
+                        }
+                    }
                     mouse.selection.clear();
                     let _ = terminal.select(None, self.screen.cols);
                 }
                 Ok(())
             }
             Action::Reset => {
-                terminal.write(b"\x1bc");
+                reset_terminal(terminal, input.backend.as_mut());
                 mouse.selection.clear();
                 Ok(())
             }
@@ -2366,4 +2380,19 @@ fn reload_notice(window: &mut platform::Window, diagnostics: &str, restart: bool
         open: warnings,
         severity: platform::Severity::Information,
     }));
+}
+
+fn reset_terminal(terminal: &mut v7_vt::Terminal, backend: Option<&mut v7_backend_conpty::ConPty>) {
+    // Reset the display and provider together, retaining the negotiated
+    // Win32 input transport (clearing does not renegotiate that protocol).
+    let win32_input = terminal.mode(9001);
+    let coordinated = backend.map_or(Ok(false), |b| b.clear(false));
+    terminal.write(b"\x1bc");
+    match coordinated {
+        Ok(true) if win32_input => terminal.write(b"\x1b[?9001h"),
+        Err(error) => {
+            platform::debug(&format!("ConPTY reset clear failed: {error:#x}\n"));
+        }
+        _ => {}
+    }
 }

@@ -1,5 +1,5 @@
 //! Keyboard focus on the ☰, as a menu bar or `WordPad`'s application button takes
-//! it when Alt is tapped alone or F10 is pressed.
+//! it when Alt is tapped alone or the focus action is bound.
 //!
 //! Focus moves to a real BUTTON child with an empty window region. Windows' own
 //! accessibility proxy then gives it a name ("Application menu"), the push-button

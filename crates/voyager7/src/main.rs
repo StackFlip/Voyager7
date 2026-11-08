@@ -20,6 +20,7 @@ use v7_platform_windows as platform;
 use v7_vt::{Options, Terminal};
 platform::entry!(run);
 fn run() -> u32 {
+    platform::app_id::initialize();
     let start = platform::fonts::ticks();
     let arguments = platform::arguments();
     if let Some(code) = cli::dispatch(&arguments) {
@@ -101,6 +102,18 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
     let Ok(settings) = settings::Settings::load(arguments) else {
         return 1;
     };
+    // A shell/taskbar launch of the standalone exe must join the existing
+    // instance just like +new-window, before trying to own its named pipe.
+    let mut request = alloc::vec![String::from("+new-window")];
+    request.extend(surface_args);
+    match platform::ipc::send(&settings.class, &request) {
+        Ok(true) => return 0,
+        Ok(false) => {}
+        Err(error) => {
+            platform::debug(&format!("Voyager7: startup IPC failed: {error}\n"));
+            return 1;
+        }
+    }
     if terminal.set_colors(&settings.colors).is_err() {
         return 1;
     }
