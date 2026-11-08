@@ -1,0 +1,143 @@
+Tabs Part 2 implementation ledger — 2026-11-08
+
+Application ownership
+One UI thread routes each queued message to its owning terminal HWND (including
+owned tools), with bounded 256-message batches. Each window owns its tab vector,
+input press ownership, Inspector, presentation, renderer, device and swap chain.
+Closing a window drops all its sessions and leaves other windows alive. quit drops
+all windows before returning to process exit. The native close button and Alt+F4
+use the same existing HWND destruction path. No caption or approved golden changed.
+
+new_window = Ctrl+Shift+N, quit = Ctrl+Shift+Q. close_window is available for custom
+bindings. +list-actions, +list-keybinds and Inspector matched-action names use the
+same action inventory. Settings is one native editor per process; reload applies
+to every window and every tab. Each Inspector follows its own active tab.
+New windows share an Rc configuration snapshot. Font discovery uses the existing
+shared disk cache and mapped font files; shaping/raster caches remain per window.
+D3D devices remain per window: the renderer currently encapsulates device/atlas
+and swap-chain lifetime together. Device sharing is deferred; swap chains remain
+independent. --warp is propagated to new windows for consistent provider testing.
+
+quit-after-last-window-closed defaults true on Windows, matching Ghostty Linux.
+False keeps the process and IPC endpoint alive with zero windows; either CLI
+creation action can reopen a window. Explicit quit always exits. The optional
+Ghostty quit delay remains unsupported. This boolean reloads live; class changes
+require restart because the endpoint remains bound to its startup class.
+
+IPC transport and security
+Endpoint: \\.\pipe\Voyager7-v1-<logon SID>-<UTF-8 class encoded as hex>.
+The logon SID identifies both the user and this Windows logon session; another
+session of the same account has a different SID. A protected explicit DACL grants
+I/O access only to this logon SID. An OWNER RIGHTS ACE grants only READ_CONTROL
+to the account owner, suppressing implicit WRITE_DAC from another logon of the
+same account. Reference: https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers
+Handles are non-inheritable. PIPE_REJECT_REMOTE_CLIENTS
+rejects network clients. FILE_FLAG_FIRST_PIPE_INSTANCE prevents server replacement;
+endpoint/ACL failures fail closed. The CLI queries the server PID and token logon
+SID before sending, to reject a pipe squatted by another logon.
+
+Version 1 framing is UTF-8: V7IPC1 NUL, action NUL, option NUL ... . Complete
+messages are limited to 16,384 bytes and 64 nonempty fields. Unknown versions,
+invalid UTF-8, absent terminators, unsupported actions, excess fields and oversized
+messages are rejected. Semantic options are validated before acknowledgement.
+One byte acknowledges accepted/rejected framing and options. A successful reply
+means creation was accepted, not that the child command subsequently succeeded.
+Creation errors retain existing windows and are emitted to the debug output.
+The server has one connection and bounded storage; it allocates no unbounded queue.
+
+The message-mode server uses PIPE_NOWAIT for connect/read/write. It never waits
+on client I/O on the UI thread. A 50 ms thread timer services idle connections;
+other dispatches may service them sooner. Unfinished connections are abandoned
+after two seconds measured with GetTickCount64, independent of UI message rate. The CLI waits at most two seconds for pipe availability and two
+seconds for an acknowledgement; it never reads stdin. A client that stalls can
+hold this one IPC slot temporarily, but cannot block UI input or allocate a queue.
+All imported APIs are available on Windows 7; no vendor code was copied or edited.
+
+CLI behavior
+Action                         Instance exists            No instance
++new-window                    New window, same PID       Detached startup
++new-tab                       New tab, same PID          Detached startup, one tab
+Both default to configured class, otherwise Voyager7. --class overrides instance
+selection; it supports up to 96 UTF-8 bytes (hex encoding stays within pipe name
+limits). A normal bare startup registers its class. Only one server can register
+a given class within one logon. Use distinct classes for distinct instances.
++new-tab selects the focused terminal window, otherwise the newest window.
+--surface-id=0 accepts this default; nonzero IDs remain unsupported.
+
+--working-directory defaults to the invoking CLI process's directory. Relative
+paths resolve there and must exist. home uses USERPROFILE; inherit uses the CLI
+cwd. A UI-thread-only process creation transaction temporarily changes Voyager7's
+cwd and restores it before message dispatch resumes; existing shells are unaffected.
+--command is a Windows command line. -e quotes each remaining argument according
+to Windows command-line rules; no subsequent options are interpreted. --title
+keeps a terminal title override rather than accepting OSC title changes.
+Shell integration overrides fail clearly. Command/cwd require ConPTY on Windows
+10+; Windows 7 retains the explicit backend-unavailable terminal. Bare startup
+accepts --command=, --working-directory= and --title=; bare -e remains pending.
+voyager7.com already forwards all +actions and needs no protocol-specific changes.
+Help is regenerated by scripts/gen-ghostty-cli.py; ADR 0010 and CLI acceptance rows
+are updated. CLI inventory tests no longer classify these two actions as pending.
+
+Close confirmation gap
+confirm-close-surface remains unsupported. Closing a tab/window or quitting is
+immediate, including when a foreground job is running. Ghostty defaults to true
+(and supports false and always). This implementation does not silently claim that
+default is enforced. ConPTY currently exposes the initial process handle and byte
+pipes, with no reliable foreground-job notification. A future Windows heuristic
+could snapshot descendants of the original shell, excluding the ConPTY provider,
+and consider any surviving descendant a running command. That overcounts idle
+shell helpers/background jobs and misses shell builtins; reliable behavior needs
+shell integration or a separately validated process-tree policy. No unreliable
+confirmation prompt was added in this part.
+
+Validation and measurements
+PASS: lint; 229 workspace tests; size; Win7 imports; vm-smoke (46 replay fixtures
+per guest plus backend checks); vm-cli; A/B/C; W44; W46; expanded W47 on both guests.
+W47 verifies same-PID Ctrl+Shift+N, tab independence, per-window Inspectors, one
+Settings editor, close-one/quit/last-close, both CLI actions through cmd and
+PowerShell COM forwarding, class routing, fresh cwd/command output on Win10,
+both missing-instance activation paths, headless keep-alive/reopen, malformed and
+oversized rejection, and a delayed acknowledgement under a 200-message UI flood.
+
+Responsiveness: Win7 passes all functional and timing assertions (9.664 ms submit).
+Win10 passes every functional assertion, including zero frames and zero CPU over
+five idle seconds, exactly one ResizeBuffers and one atlas configuration on resize,
+selection, clipboard, IME, input and paste. Its sole failure is latency: 22.344 ms
+submission and 56.946 ms compositor-completion bound against unchanged 17/35 ms
+limits. Host load was 13.64 -> 13.94. This is reported under the owner's latency-only
+loaded-host exception; no regression attribution is made. The existing console
+fixture mouse-delivery limitation is retained; submitted PTY bytes are checked.
+
+Authoritative results: build/tabs-w47/final-vm-gates.json and final-*.log.
+The desktop exit code is 1 solely for the Win10 timing miss. Earlier logs/gates.json
+preserve intermediate failures and are not the final verdict. The Win7 probe uses
+explicit C# 2 types; compiler output and completion markers prevent silent harness
+stalls. Direct protocol probes find their unique registered test-class endpoint
+because .NET WindowsIdentity.Groups omitted the logon SID. CLI server authentication
+continues to use native token queries. Reply expiry uses clock time, rather than
+message counts, so UI traffic cannot prematurely discard an unread acknowledgement.
+
+Idle memory, one tab per window, --warp and ConPTY auto. Samples follow five seconds
+initial idle and two seconds after creating the second window; they are process
+snapshots, excluding shell/provider child processes, not peak/leak measurements.
+win7
+1 window(s): private 29,990,912 bytes (28.60 MiB), working 26,161,152 bytes (24.95 MiB)
+2 window(s): private 55,685,120 bytes (53.11 MiB), working 42,360,832 bytes (40.40 MiB)
+win10
+1 window(s): private 41,189,376 bytes (39.28 MiB), working 40,857,600 bytes (38.96 MiB)
+2 window(s): private 73,281,536 bytes (69.89 MiB), working 63,410,176 bytes (60.47 MiB)
+Win10 incremental private bytes: 32,092,160 (30.61 MiB).
+Separate per-window GPU/atlas/shaping resources account for substantially more
+memory than another tab; GPU/device sharing remains a documented future improvement.
+
+Release size: 3,954,176 bytes, +34,304 versus the supplied
+3,919,872-byte baseline, under the unchanged 5,000,000-byte budget.
+SHA-256: 7e8139248d652d1fb0de310f3eadfae0adf16da152547dd3c7b79596d8862081
+No approved golden or vendor implementation was edited. No branch or push was used.
+VM writes remain under C:\v7; the owner's installed Voyager7 was not modified.
+Final inventory.log finds no Voyager7/OpenConsole/PowerShell test processes and no
+Voyager7 test scheduled tasks remaining on either guest. docs/filepilot.md is untouched.
+
+Screenshots (native desktop captures, arranged side by side):
+/home/sal/dev/Voyager7/build/tabs-w47/win7-two-windows.png
+/home/sal/dev/Voyager7/build/tabs-w47/win10-two-windows.png

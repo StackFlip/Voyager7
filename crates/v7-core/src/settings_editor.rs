@@ -71,12 +71,14 @@ pub fn choices(key: &str) -> &'static [&'static str] {
     match key {
         "v7-bidi" => &["implicit", "off"],
         "v7-bidi-base" => &["auto", "ltr", "rtl"],
+        "window-show-tab-bar" => &["auto", "always", "never"],
         "v7-conpty" => &["auto", "bundled", "system"],
         "mouse-shift-capture" => &["false", "true", "always", "never"],
         "copy-on-select" => &["none", "clipboard", "primary", "both", "true", "false"],
         "clipboard-read" | "clipboard-write" => &["allow", "deny", "ask"],
         "right-click-action" => &["copy-or-paste", "copy", "paste", "ignore", "context-menu"],
-        "v7-legacy-default-colors"
+        "quit-after-last-window-closed"
+        | "v7-legacy-default-colors"
         | "selection-clear-on-typing"
         | "selection-clear-on-copy"
         | "mouse-reporting"
@@ -163,6 +165,8 @@ pub fn valid(key: &str, text: &str) -> bool {
             font.set(key, value)
         } else if crate::interaction::KEYS.contains(&key) {
             interaction.set(key, value)
+        } else if key == "class" {
+            value.len() <= 96 && !value.contains('\0')
         } else if key == "keybind" {
             bindings.set(value)
         } else {
@@ -341,6 +345,9 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         .collect();
     entries.extend(crate::colors::Colors::default().entries());
     for (k, v) in [
+        ("class", "Voyager7"),
+        ("quit-after-last-window-closed", "true"),
+        ("window-show-tab-bar", "auto"),
         ("font-family", ""),
         ("font-size", "12"),
         ("font-feature", ""),

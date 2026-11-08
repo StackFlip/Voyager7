@@ -125,7 +125,11 @@ pub fn editor_detached(command: &str, path: &str) -> Result<(), u32> {
     editor_launch(command, path, false)
 }
 fn editor_launch(command: &str, path: &str, wait: bool) -> Result<(), u32> {
-    let text: String = alloc::format!("{command} \"{path}\"");
+    let text: String = if path.is_empty() {
+        command.into()
+    } else {
+        alloc::format!("{command} \"{path}\"")
+    };
     let mut wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     // SAFETY: Both C structs permit zero initialization; cb is filled before use.
     let mut startup: STARTUPINFOW = unsafe { core::mem::zeroed() };

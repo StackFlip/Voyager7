@@ -8,6 +8,7 @@ mod clipboard;
 mod conpty_smoke;
 mod fonts;
 mod inspector;
+mod instances;
 mod memory;
 mod mouse;
 mod render;
@@ -67,6 +68,19 @@ fn run() -> u32 {
     }
 }
 fn interactive(arguments: &[String], start: i64) -> u32 {
+    let surface_args: alloc::vec::Vec<_> = arguments
+        .iter()
+        .skip(1)
+        .filter(|a| {
+            a.starts_with("--command=")
+                || a.starts_with("--working-directory=")
+                || a.starts_with("--title=")
+        })
+        .cloned()
+        .collect();
+    let Ok(options) = instances::Options::parse(&surface_args) else {
+        return 1;
+    };
     let shell = arguments
         .iter()
         .position(|a| a == "--shell")
@@ -90,13 +104,16 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
     if terminal.set_colors(&settings.colors).is_err() {
         return 1;
     }
+    let shell = options.command.as_deref().unwrap_or(&shell);
     let session = render::Session {
+        cwd: options.cwd.as_deref(),
+        title: options.title.as_deref(),
         conpty: settings.conpty,
         interaction: &settings.interaction,
         sprites: !arguments.iter().any(|a| a == "--no-sprites"),
         bidi: settings.implicit,
         bidi_base: settings.base,
-        shell: Some(&shell),
+        shell: Some(shell),
     };
     u32::from(
         render::render(
@@ -172,6 +189,8 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
                 bidi: settings.implicit,
                 bidi_base: settings.base,
                 shell: None,
+                cwd: None,
+                title: None,
             },
         );
     };

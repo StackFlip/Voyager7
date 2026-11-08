@@ -40,7 +40,10 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
     let Some((_, options)) = inventory::ACTIONS.iter().find(|(name, _)| *name == action) else {
         return Err(unsupported(&format!("+{action}")));
     };
-    let help_requested = args.iter().any(|a| a == "--help" || a == "-h");
+    let help_requested = args
+        .iter()
+        .take_while(|a| a.as_str() != "-e")
+        .any(|a| a == "--help" || a == "-h");
     // --version wins over everything, as upstream; +version --help shows help.
     if action == "version" && (!help_requested || args.iter().any(|a| a == "--version")) {
         for arg in args {
@@ -59,6 +62,9 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
     }
     if !help::implemented(action) {
         return Err(unsupported(&format!("+{action}")));
+    }
+    if matches!(action, "new-window" | "new-tab") {
+        return crate::instances::action(args);
     }
     validate_options(action, options, args)?;
     match action {

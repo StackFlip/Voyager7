@@ -51,6 +51,15 @@ fn load_config(
     }
     let mut args = arguments.iter();
     while let Some(arg) = args.next() {
+        if arg == "-e" {
+            break;
+        }
+        if ["--command=", "--working-directory=", "--title="]
+            .iter()
+            .any(|prefix| arg.starts_with(prefix))
+        {
+            continue;
+        }
         if let Some(entry) = arg.strip_prefix("--").filter(|a| a.contains('=')) {
             config.entry(entry, "");
         } else if arg == "--v7-bidi" || arg == "--v7-bidi-base" {

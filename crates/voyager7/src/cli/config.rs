@@ -124,7 +124,12 @@ fn validate(config: &mut Config) {
     let mut keys = Vec::from(v7_core::interaction::KEYS);
     keys.extend_from_slice(v7_core::config::EXTENSION_KEYS);
     keys.extend_from_slice(v7_core::colors::KEYS);
-    keys.push("keybind");
+    keys.extend_from_slice(&[
+        "keybind",
+        "class",
+        "quit-after-last-window-closed",
+        "window-show-tab-bar",
+    ]);
     keys.extend_from_slice(v7_core::font_config::KEYS);
     config.classify(&keys);
     let mut bindings = v7_core::bindings::Bindings::default();
@@ -134,6 +139,9 @@ fn validate(config: &mut Config) {
     for (key, val) in config.entries.clone() {
         let valid = match key.as_str() {
             "keybind" => bindings.set(&val),
+            "class" => val.len() <= 96 && !val.contains('\0'),
+            "quit-after-last-window-closed" => ["", "true", "false"].contains(&val.as_str()),
+            "window-show-tab-bar" => ["", "auto", "always", "never"].contains(&val.as_str()),
             k if v7_core::font_config::KEYS.contains(&k) => font.set(k, &val),
             "v7-bidi" => ["", "implicit", "off"].contains(&val.as_str()),
             "v7-legacy-default-colors" => ["", "true", "false"].contains(&val.as_str()),

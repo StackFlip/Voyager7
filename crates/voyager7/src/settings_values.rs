@@ -3,6 +3,8 @@ use core::fmt::Write;
 use v7_text::bidi::BaseSetting;
 #[derive(Debug, Clone)]
 pub struct Settings {
+    pub class: String,
+    pub quit_last: bool,
     pub tab_bar: &'static str,
     pub bindings: v7_core::bindings::Bindings,
     pub font: v7_core::font_config::FontConfig,
@@ -20,7 +22,12 @@ impl Settings {
         implemented.extend_from_slice(v7_core::interaction::KEYS);
         implemented.extend_from_slice(v7_core::colors::KEYS);
         implemented.extend_from_slice(v7_core::font_config::KEYS);
-        implemented.extend_from_slice(&["keybind", "window-show-tab-bar"]);
+        implemented.extend_from_slice(&[
+            "keybind",
+            "window-show-tab-bar",
+            "class",
+            "quit-after-last-window-closed",
+        ]);
         config.classify(&implemented);
         if config
             .entries
@@ -68,6 +75,8 @@ impl Settings {
     }
     pub fn defaults() -> Self {
         Self {
+            class: String::from("Voyager7"),
+            quit_last: true,
             tab_bar: "auto",
             bindings: v7_core::bindings::Bindings::default(),
             font: v7_core::font_config::FontConfig::default(),
@@ -98,10 +107,18 @@ impl Settings {
             };
         }
         match (key, value) {
+            ("class", value) if value.len() <= 96 && !value.contains('\0') => {
+                self.class = if value.is_empty() {
+                    "Voyager7".into()
+                } else {
+                    value.into()
+                }
+            }
+            ("quit-after-last-window-closed", "true" | "") => self.quit_last = true,
+            ("quit-after-last-window-closed", "false") => self.quit_last = false,
             ("window-show-tab-bar", "auto" | "") => self.tab_bar = "auto",
             ("window-show-tab-bar", "always") => self.tab_bar = "always",
             ("window-show-tab-bar", "never") => self.tab_bar = "never",
-            ("window-show-tab-bar", _) => return Err(()),
             ("v7-legacy-default-colors", "" | "true") => self.legacy_default_colors = true,
             ("v7-legacy-default-colors", "false") => self.legacy_default_colors = false,
             ("v7-conpty", "auto" | "") => self.conpty = "auto",
@@ -112,7 +129,16 @@ impl Settings {
             ("v7-bidi-base", "auto" | "") => self.base = BaseSetting::Auto,
             ("v7-bidi-base", "ltr") => self.base = BaseSetting::Ltr,
             ("v7-bidi-base", "rtl") => self.base = BaseSetting::Rtl,
-            ("v7-bidi" | "v7-bidi-base" | "v7-conpty" | "v7-legacy-default-colors", _) => {
+            (
+                "class"
+                | "quit-after-last-window-closed"
+                | "window-show-tab-bar"
+                | "v7-bidi"
+                | "v7-bidi-base"
+                | "v7-conpty"
+                | "v7-legacy-default-colors",
+                _,
+            ) => {
                 return Err(());
             }
             _ => {}

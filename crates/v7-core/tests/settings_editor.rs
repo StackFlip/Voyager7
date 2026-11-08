@@ -110,7 +110,12 @@ fn defaults_cover_exactly_the_implemented_inventory() {
     keys.extend_from_slice(v7_core::interaction::KEYS);
     keys.extend_from_slice(v7_core::colors::KEYS);
     keys.extend_from_slice(v7_core::font_config::KEYS);
-    keys.push("keybind");
+    keys.extend_from_slice(&[
+        "keybind",
+        "class",
+        "quit-after-last-window-closed",
+        "window-show-tab-bar",
+    ]);
     keys.sort_unstable();
     let m = Editor::new(
         &Config::default(),

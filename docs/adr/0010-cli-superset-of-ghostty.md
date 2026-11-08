@@ -41,8 +41,8 @@ and the MIT notice next to the data.
 | `+show-face` | Implemented; cp/string, style, presentation, real discovery candidates and cmap |
 | `+crash-report` | Pending |
 | `+boo` | Implemented temporarily at the owner's explicit request; remove later |
-| `+new-window` | Pending |
-| `+new-tab` | Pending |
+| `+new-window` | Implemented; class-selected local IPC, detached startup fallback |
+| `+new-tab` | Implemented; focused-window IPC, detached startup fallback |
 | `+toggle-quick-terminal` | Pending |
 
 `show-config` describes Voyager7's implemented effective defaults, not imagined

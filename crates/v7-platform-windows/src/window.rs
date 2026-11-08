@@ -521,61 +521,110 @@ impl Window {
         if self.state.closed.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        // SAFETY: The window and message dispatch remain on their creating thread.
+        let Some(message) = Message::next()? else {
+            return Ok(None);
+        };
+        self.dispatch_message(&message)
+    }
+    /// Whether a queued message belongs to this window or one of its tools.
+    #[must_use]
+    pub fn owns_message(&self, message: &Message) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GA_ROOT, GW_OWNER, GetAncestor, GetWindow,
+        };
+        // SAFETY: Read-only HWND ancestry query on the owning UI thread.
         unsafe {
-            let mut message: MSG = core::mem::zeroed();
-            match GetMessageW(&raw mut message, ptr::null_mut(), 0, 0) {
-                -1 => Err(5),
-                0 => Ok(None),
-                _ => {
-                    if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
-                        crate::desktop::trace_mark(0);
-                    }
-                    let dialog = crate::settings_ui::dialog(self.settings, &message)
-                        || crate::inspector_ui::dialog(self.inspector, &message);
-                    if self.state.closed.load(Ordering::Relaxed) {
-                        return Ok(None);
-                    }
-                    if dialog {
-                        self.input.resolve(&MSG::default());
-                        self.mouse = None;
-                        self.command = None;
-                        return Ok(Some(self.events()));
-                    }
-                    if self.dispatch_strip(&message) {
-                        return Ok(Some(self.events()));
-                    }
-                    TranslateMessage(&raw const message);
-                    self.backend_wake = message.hwnd == self.handle && message.message == 0x8001;
-                    if self.backend_wake {
-                        self.state.damage.fetch_or(BACKEND_WAKE, Ordering::Relaxed);
-                    }
-                    if message.hwnd == self.handle {
-                        self.input.resolve(&message);
-                        self.mouse = crate::mouse::resolve(&message);
-                        if let Some(mouse) = &mut self.mouse {
-                            mouse.y -= i32::try_from(self.strip.height).unwrap_or(0);
-                        }
-                        if matches!(message.message, 0x0200..=0x0208 | 0x02a3 | 0x0215) {
-                            self.inspector_mouse(&message);
-                        }
-                    } else {
-                        self.input.resolve(&MSG::default());
-                        self.mouse = None;
-                    }
-                    DispatchMessageW(&raw const message);
-                    if self.state.closed.load(Ordering::Relaxed) {
-                        return Ok(None);
-                    }
-                    let command = self.state.config_command.swap(0, Ordering::Relaxed);
-                    self.command = crate::config_ui::COMMANDS
-                        .iter()
-                        .find(|(id, _, _)| u32::try_from(*id) == Ok(command))
-                        .map(|(_, a, _)| *a)
-                        .or_else(|| tab_command(command));
-                    Ok(Some(self.events()))
-                }
+            let root = GetAncestor(message.0.hwnd, GA_ROOT);
+            root == self.handle || GetWindow(root, GW_OWNER) == self.handle
+        }
+    }
+    /// Dispatch a message selected by the application coordinator.
+    /// # Errors
+    /// Returns a native dispatch failure.
+    pub fn dispatch_message(&mut self, message: &Message) -> Result<Option<Events>, u32> {
+        if self.closed() {
+            return Ok(None);
+        }
+        let message = message.0;
+        // SAFETY: Message was retrieved on this UI thread, and HWND state remains owned.
+        unsafe {
+            if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
+                crate::desktop::trace_mark(0);
             }
+            let dialog = crate::settings_ui::dialog(self.settings, &message)
+                || crate::inspector_ui::dialog(self.inspector, &message);
+            if self.state.closed.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            if dialog {
+                self.input.resolve(&MSG::default());
+                self.mouse = None;
+                self.command = None;
+                return Ok(Some(self.events()));
+            }
+            if self.dispatch_strip(&message) {
+                return Ok(Some(self.events()));
+            }
+            TranslateMessage(&raw const message);
+            self.backend_wake = message.hwnd == self.handle && message.message == 0x8001;
+            if self.backend_wake {
+                self.state.damage.fetch_or(BACKEND_WAKE, Ordering::Relaxed);
+            }
+            if message.hwnd == self.handle {
+                self.input.resolve(&message);
+                self.mouse = crate::mouse::resolve(&message);
+                if let Some(mouse) = &mut self.mouse {
+                    mouse.y -= i32::try_from(self.strip.height).unwrap_or(0);
+                }
+                if matches!(message.message, 0x0200..=0x0208 | 0x02a3 | 0x0215) {
+                    self.inspector_mouse(&message);
+                }
+            } else {
+                self.input.resolve(&MSG::default());
+                self.mouse = None;
+            }
+            DispatchMessageW(&raw const message);
+            if self.state.closed.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            let command = self.state.config_command.swap(0, Ordering::Relaxed);
+            self.command = crate::config_ui::COMMANDS
+                .iter()
+                .find(|(id, _, _)| u32::try_from(*id) == Ok(command))
+                .map(|(_, a, _)| *a)
+                .or_else(|| tab_command(command));
+            Ok(Some(self.events()))
+        }
+    }
+    #[must_use]
+    pub fn closed(&self) -> bool {
+        self.state.closed.load(Ordering::Relaxed)
+    }
+}
+/// One thread-queue message, routed once by the application.
+pub struct Message(MSG);
+impl core::fmt::Debug for Message {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("Message").field(&self.0.message).finish()
+    }
+}
+impl Message {
+    /// # Errors
+    /// Returns a native message retrieval failure.
+    pub fn next() -> Result<Option<Self>, u32> {
+        let mut message = MSG::default();
+        // SAFETY: Writable stack MSG on this UI thread.
+        match unsafe { GetMessageW(&raw mut message, ptr::null_mut(), 0, 0) } {
+            -1 => Err(5),
+            0 => Ok(None),
+            _ => Ok(Some(Self(message))),
+        }
+    }
+    pub fn dispatch(&self) {
+        // SAFETY: Retrieved message is dispatched exactly once on its UI thread.
+        unsafe {
+            TranslateMessage(&raw const self.0);
+            DispatchMessageW(&raw const self.0);
         }
     }
 }

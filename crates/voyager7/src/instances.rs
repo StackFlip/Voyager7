@@ -1,0 +1,107 @@
+//! Surface creation options shared by startup and local IPC.
+use crate::platform;
+use alloc::{format, string::String, vec::Vec};
+#[derive(Default)]
+pub struct Options {
+    pub command: Option<String>,
+    pub cwd: Option<String>,
+    pub title: Option<String>,
+}
+impl Options {
+    pub fn parse(args: &[String]) -> Result<Self, String> {
+        let mut result = Self::default();
+        let mut iter = args.iter();
+        while let Some(arg) = iter.next() {
+            if arg == "-e" {
+                let words: Vec<_> = iter.map(|word| quote(word)).collect();
+                if words.is_empty() {
+                    return Err("-e requires a command".into());
+                }
+                result.command = Some(words.join(" "));
+                break;
+            }
+            if let Some(value) = arg.strip_prefix("--command=") {
+                result.command = Some(value.into());
+            } else if let Some(value) = arg.strip_prefix("--working-directory=") {
+                result.cwd = Some(value.into());
+            } else if let Some(value) = arg.strip_prefix("--title=") {
+                result.title = Some(value.into());
+            } else if arg.starts_with('+') || arg.starts_with("--class=") || arg == "--surface-id=0"
+            {
+            } else {
+                return Err(format!("not supported yet in Voyager7: {arg}"));
+            }
+        }
+        if let Some(cwd) = &mut result.cwd {
+            *cwd = platform::ipc::absolute_directory(cwd)
+                .map_err(|e| format!("working-directory: {e}"))?;
+        }
+        Ok(result)
+    }
+}
+pub fn quote(value: &str) -> String {
+    if !value.is_empty() && !value.chars().any(|c| c.is_whitespace() || c == '"') {
+        return value.into();
+    }
+    let mut result = String::from("\"");
+    let mut slashes = 0;
+    for c in value.chars() {
+        if c == '\\' {
+            slashes += 1;
+            continue;
+        }
+        result.extend(core::iter::repeat_n(
+            '\\',
+            if c == '"' { slashes * 2 + 1 } else { slashes },
+        ));
+        slashes = 0;
+        result.push(c);
+    }
+    result.extend(core::iter::repeat_n('\\', slashes * 2));
+    result.push('"');
+    result
+}
+pub fn action(args: &[String]) -> Result<(), String> {
+    let mut options = Options::parse(args)?;
+    if options.cwd.is_none() {
+        options.cwd =
+            Some(platform::ipc::absolute_directory(".").map_err(|e| format!("cwd: {e}"))?);
+    }
+    let settings = crate::settings::Settings::load(&platform::arguments())?;
+    let class = args
+        .iter()
+        .take_while(|a| a.as_str() != "-e")
+        .filter_map(|a| a.strip_prefix("--class="))
+        .last()
+        .filter(|class| !class.is_empty())
+        .unwrap_or(&settings.class);
+    let mut request = Vec::new();
+    request.push(
+        args.iter()
+            .find(|a| a.starts_with('+'))
+            .ok_or("missing action")?
+            .clone(),
+    );
+    request.push(format!(
+        "--working-directory={}",
+        options.cwd.as_deref().unwrap_or(".")
+    ));
+    if let Some(command) = options.command {
+        request.push(format!("--command={command}"));
+    }
+    if let Some(title) = options.title {
+        request.push(format!("--title={title}"));
+    }
+    if platform::ipc::send(class, &request).map_err(|e| format!("IPC: {e}"))? {
+        return Ok(());
+    }
+    let mut command =
+        quote(&platform::ipc::executable_path().map_err(|e| format!("executable: {e}"))?);
+    command.push(' ');
+    command.push_str(&quote(&format!("--class={class}")));
+    for arg in request.iter().skip(1) {
+        command.push(' ');
+        command.push_str(&quote(arg));
+    }
+    platform::cli::editor_detached(&command, "").map_err(|e| format!("launch: {e}"))
+}

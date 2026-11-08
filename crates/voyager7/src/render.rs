@@ -1,5 +1,5 @@
 use crate::{platform, screen::Screen};
-use alloc::{format, string::String, vec, vec::Vec};
+use alloc::{format, rc::Rc, string::String, vec, vec::Vec};
 use v7_core::{
     Cell, Column, ColumnCount, DisplayScale, Geometry, GridSize, LogicalPx, Row, RowCount,
     ViewportOrigin,
@@ -17,6 +17,8 @@ pub struct Session<'a> {
     pub bidi: bool,
     pub bidi_base: BaseSetting,
     pub shell: Option<&'a str>,
+    pub cwd: Option<&'a str>,
+    pub title: Option<&'a str>,
     pub conpty: &'a str,
 }
 
@@ -30,7 +32,29 @@ pub fn render(
     start: i64,
     session: Session<'_>,
 ) -> Result<(), ()> {
-    let settings = crate::settings::Settings::load(&platform::arguments()).map_err(|_| ())?;
+    if let Some((window, scene)) =
+        prepare(terminal, font, output, warp, smoke, start, session, None)?
+    {
+        window_loop(window, terminal, scene, session)?;
+    }
+    Ok(())
+}
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+fn prepare(
+    terminal: &mut v7_vt::Terminal,
+    font: &str,
+    output: Option<&String>,
+    warp: bool,
+    smoke: bool,
+    start: i64,
+    session: Session<'_>,
+    shared: Option<Rc<crate::settings::Settings>>,
+) -> Result<Option<(platform::Window, Presentation)>, ()> {
+    let settings = if let Some(settings) = shared {
+        settings
+    } else {
+        Rc::new(crate::settings::Settings::load(&platform::arguments()).map_err(|_| ())?)
+    };
     let sprites = session.sprites;
     let mut state = v7_vt::render::RenderState::new().map_err(|_| ())?;
     state.update(terminal).map_err(|_| ())?;
@@ -83,9 +107,8 @@ pub fn render(
     }
     if let Some(window) = window {
         window.presented();
-        window_loop(
+        return Ok(Some((
             window,
-            terminal,
             Presentation {
                 top: 0,
                 settings,
@@ -97,10 +120,9 @@ pub fn render(
                 state,
                 engine,
             },
-            session,
-        )?;
+        )));
     }
-    Ok(())
+    Ok(None)
 }
 fn configure_window(
     window: &platform::Window,
@@ -217,7 +239,7 @@ fn capture_diagnostic(input: &mut crate::backend::SurfaceInput, arguments: &[Str
 }
 struct Presentation {
     top: u32,
-    settings: crate::settings::Settings,
+    settings: Rc<crate::settings::Settings>,
     attrs: Attrs<'static>,
     renderer: Renderer,
     frame: Frame,
@@ -316,14 +338,17 @@ impl Presentation {
             let limits = v7_vt::Options::parse("scrollback-max-bytes 10000000").map_err(|_| ())?;
             terminal.configure(&limits).map_err(|_| ())?;
         }
-        let mut input = crate::backend::SurfaceInput::new(
-            window,
-            terminal,
-            self.screen.cols,
-            self.screen.rows,
-            session.shell,
-            (session.conpty, self.settings.legacy_default_colors),
-        )?;
+        let mut input = platform::ipc::in_directory(session.cwd, || {
+            crate::backend::SurfaceInput::new(
+                window,
+                terminal,
+                self.screen.cols,
+                self.screen.rows,
+                session.shell,
+                (session.conpty, self.settings.legacy_default_colors),
+            )
+        })
+        .map_err(|_| ())??;
         install_clipboard(
             terminal,
             window,
@@ -436,7 +461,7 @@ impl Presentation {
             .map_err(|_| String::from("client size failed"))?;
         let grid =
             resized_grid(size.0, size.1, geometry).map_err(|()| String::from("invalid grid"))?;
-        let restart = next.conpty != session.conpty;
+        let restart = next.conpty != session.conpty || next.class != self.settings.class;
         terminal
             .set_colors(&next.colors)
             .map_err(|_| String::from("colors failed"))?;
@@ -460,7 +485,7 @@ impl Presentation {
             },
         )
         .map_err(|()| String::from("clipboard failed"))?;
-        self.settings = next;
+        self.settings = Rc::new(next);
         self.engine = engine;
         self.attrs = attrs;
         self.state =

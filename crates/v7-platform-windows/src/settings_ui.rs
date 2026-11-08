@@ -139,6 +139,7 @@ fn read(w: HWND, id: i32) -> String {
 /// Reuse a live owned window, otherwise load a fresh staging snapshot.
 /// # Errors
 /// Returns configuration or native creation failures.
+#[allow(clippy::too_many_lines)] // Native creation and singleton activation transaction.
 pub(crate) fn open(
     owner: HWND,
     previous: HWND,
@@ -148,7 +149,32 @@ pub(crate) fn open(
 ) -> Result<HWND, String> {
     // SAFETY: Called only on the terminal UI thread; strings are copied by Win32.
     unsafe {
-        if !previous.is_null() && IsWindow(previous) != 0 {
+        let previous = if !previous.is_null() && IsWindow(previous) != 0 {
+            previous
+        } else {
+            let mut found = ptr::null_mut();
+            loop {
+                found = windows_sys::Win32::UI::WindowsAndMessaging::FindWindowExW(
+                    ptr::null_mut(),
+                    found,
+                    windows_sys::core::w!("Voyager7Settings"),
+                    ptr::null(),
+                );
+                if found.is_null() {
+                    break;
+                }
+                let mut pid = 0;
+                windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                    found,
+                    &raw mut pid,
+                );
+                if pid == windows_sys::Win32::System::Threading::GetCurrentProcessId() {
+                    break;
+                }
+            }
+            found
+        };
+        if !previous.is_null() {
             ShowWindow(previous, SW_RESTORE);
             SetForegroundWindow(previous);
             return Ok(previous);

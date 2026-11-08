@@ -22,8 +22,8 @@ while `--version` still wins over every other argument.
 | `+list-actions` | Implemented | `copy_to_clipboard`, `paste_from_clipboard`, own docs, exit 0 |
 | `+boo` | Temporary implementation | all 235 frames redirected; `dir` reports 980,076 bytes on each VM, exit 0 |
 | `+list-themes` | Pending | `Voyager7: +list-themes: not supported yet in Voyager7`, exit 1 |
-| `+new-window` | Pending | `Voyager7: +new-window: not supported yet in Voyager7`, exit 1 |
-| `+new-tab` | Pending | `Voyager7: +new-tab: not supported yet in Voyager7`, exit 1 |
+| `+new-window` | Implemented | Class-selected local IPC; starts instance if missing; see W47 ledger |
+| `+new-tab` | Implemented | Active-window IPC; starts instance if missing; see W47 ledger |
 | `+toggle-quick-terminal` | Pending | `Voyager7: +toggle-quick-terminal: not supported yet in Voyager7`, exit 1 |
 | `+crash-report` | Pending | `Voyager7: +crash-report: not supported yet in Voyager7`, exit 1 |
 | `+ssh-cache` | Pending | `Voyager7: +ssh-cache: not supported yet in Voyager7`, exit 1 |
@@ -96,3 +96,9 @@ are applied by `+show-config` with no diagnostics. Both logs end with
 `ALL CLI CHECKS PASSED`; Win7 imports are clean. Release executable:
 **3,656,704 bytes**, **+4,096** over the 3,652,608-byte build of the previous
 commit. Logs: build/help-{lint,tests,size,vm}.log and vm-cli/{win7,win10}.log.
+
+W47 (2026-11-08): +new-window and +new-tab now use logon/class-selected local
+IPC, including through voyager7.com. Their current options and limitations are
+in scripts/voyager7-cli-help.txt; acceptance and measurements are recorded in
+docs/tabs-w47-2026-11-08.txt. Historical pending-action counts above describe
+the original CLI delivery; five actions remain pending after W47.

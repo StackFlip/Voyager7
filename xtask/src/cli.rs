@@ -94,8 +94,6 @@ fn script() -> Result<String, Box<dyn std::error::Error>> {
     }
     for action in [
         "list-themes",
-        "new-window",
-        "new-tab",
         "toggle-quick-terminal",
         "crash-report",
         "ssh-cache",
@@ -231,8 +229,6 @@ mod tests {
         "ssh",
         "ssh-cache",
         "crash-report",
-        "new-window",
-        "new-tab",
         "toggle-quick-terminal",
     ];
     #[test]

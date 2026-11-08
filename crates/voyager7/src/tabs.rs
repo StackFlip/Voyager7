@@ -11,6 +11,7 @@ struct Tab {
     mouse: crate::mouse::Input,
     hold: RenderHold,
     title: String,
+    fixed_title: Option<String>,
     grid: (u16, u16),
 }
 impl Tab {
@@ -34,10 +35,15 @@ impl Tab {
             mouse,
             hold: RenderHold::default(),
             title: String::new(),
+            fixed_title: session.title.map(String::from),
             grid: (scene.screen.cols, scene.screen.rows),
         })
     }
     fn title(&mut self, shell: Option<&str>) {
+        if let Some(title) = &self.fixed_title {
+            self.title.clone_from(title);
+            return;
+        }
         let report = self.terminal.inspector_screen();
         self.title = if report.title.is_empty() {
             let shell = shell.unwrap_or("Voyager7").trim();
@@ -182,58 +188,73 @@ impl Tabs {
         Ok(())
     }
 }
-#[allow(clippy::too_many_lines)] // Bounded message batch followed by one presentation.
-pub(super) fn run(
-    mut window: platform::Window,
-    terminal: &mut v7_vt::Terminal,
-    mut scene: Presentation,
-    session: Session<'_>,
-) -> Result<(), ()> {
-    let (input, mouse) = scene.surface_input(&window, terminal, session)?;
-    let terminal = core::mem::replace(terminal, v7_vt::Terminal::new(1, 1).map_err(|_| ())?);
-    let mut tabs = Tabs {
-        items: vec![Tab {
-            terminal,
-            input,
-            mouse,
-            hold: RenderHold::default(),
-            title: String::new(),
-            grid: (scene.screen.cols, scene.screen.rows),
-        }],
-        active: 0,
-        capture: false,
-    };
-    let mut consumed = v7_core::bindings::Presses::default();
-    let arguments = platform::arguments();
-    let diagnostic = diagnostic_path(&arguments);
-    let (mut dispatches, mut builds, mut changed) = (0_u64, 1_u64, false);
-    loop {
-        let mut events = platform::Events::default();
-        for index in 0..256 {
-            if index > 0 && !window.pending() {
-                break;
-            }
-            let Some(event) = window.dispatch().map_err(|_| ())? else {
-                return Ok(());
-            };
-            events.merge(event);
-            dispatches += 1;
-            changed |= dispatch(&mut tabs, &mut window, &mut scene, session, &mut consumed)?;
-            if tabs.items.is_empty() {
-                return Ok(());
-            }
-        }
+struct LiveWindow {
+    window: platform::Window,
+    scene: Presentation,
+    tabs: Tabs,
+    consumed: v7_core::bindings::Presses,
+    dispatches: u64,
+    builds: u64,
+    changed: bool,
+    events: platform::Events,
+}
+impl LiveWindow {
+    fn new(
+        window: platform::Window,
+        terminal: &mut v7_vt::Terminal,
+        scene: Presentation,
+        session: Session<'_>,
+    ) -> Result<Self, ()> {
+        let (input, mouse) = scene.surface_input(&window, terminal, session)?;
+        let terminal = core::mem::replace(terminal, v7_vt::Terminal::new(1, 1).map_err(|_| ())?);
+        let tabs = Tabs {
+            items: vec![Tab {
+                terminal,
+                input,
+                mouse,
+                hold: RenderHold::default(),
+                title: String::new(),
+                fixed_title: session.title.map(String::from),
+                grid: (scene.screen.cols, scene.screen.rows),
+            }],
+            active: 0,
+            capture: false,
+        };
+        Ok(Self {
+            window,
+            scene,
+            tabs,
+            consumed: v7_core::bindings::Presses::default(),
+            dispatches: 0,
+            builds: 1,
+            changed: false,
+            events: platform::Events::default(),
+        })
+    }
+    fn present(&mut self, session: Session<'_>) -> Result<(), ()> {
+        let Self {
+            window,
+            scene,
+            tabs,
+            dispatches,
+            builds,
+            changed,
+            events,
+            ..
+        } = self;
+        let arguments = platform::arguments();
+        let diagnostic = diagnostic_path(&arguments);
         events.merge(window.events());
         if diagnostic.is_some() && events.surface() {
             let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
             diagnostic_write(&mut tab.terminal, &arguments)?;
             capture_diagnostic(&mut tab.input, &arguments);
-            changed = true;
+            *changed = true;
         }
         for tab in &mut tabs.items {
             tab.title(session.shell);
         }
-        let layout = tabs.layout(&mut window, &mut scene)?;
+        let layout = tabs.layout(window, scene)?;
         let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
         window.title(&tab.title);
         if tabs.capture {
@@ -246,41 +267,209 @@ pub(super) fn run(
             tabs.capture = false;
         }
         if window.inspector_open() {
-            scene.refresh_inspector(&window, &tab.terminal, &mut tab.input);
+            scene.refresh_inspector(window, &tab.terminal, &mut tab.input);
         }
         let size = window.client_size().map_err(|_| ())?;
-        if !tab.hold.active(&mut tab.terminal, &window, &mut changed)?
+        if !tab.hold.active(&mut tab.terminal, window, changed)?
             && size.0 > 0
             && size.1 > 0
             && !window.sizing()
         {
-            builds += scene.present_changes(
+            *builds += scene.present_changes(
                 size,
                 &mut tab.terminal,
                 &mut tab.input,
                 &mut tab.mouse,
                 session,
-                changed || layout,
+                *changed || layout,
                 (events.exposed(), window.focused()),
             )?;
-            changed = false;
+            *changed = false;
         }
         if events.diagnostic()
             && let Some(path) = &diagnostic
         {
-            scene.snapshot(path, dispatches, builds)?;
+            scene.snapshot(path, *dispatches, *builds)?;
             scene.snapshot_grid(path, &tab.terminal, &arguments)?;
+        }
+        *events = platform::Events::default();
+        Ok(())
+    }
+}
+#[allow(clippy::too_many_lines)] // Application dispatch and bounded surface creation transaction.
+pub(super) fn run(
+    window: platform::Window,
+    terminal: &mut v7_vt::Terminal,
+    scene: Presentation,
+    session: Session<'_>,
+) -> Result<(), ()> {
+    use v7_core::bindings::Action;
+    let mut quit_last = scene.settings.quit_last;
+    let mut ipc = platform::ipc::Server::open(&scene.settings.class).map_err(|_| ())?;
+    let mut windows = vec![LiveWindow::new(window, terminal, scene, session)?];
+    loop {
+        for batch in 0..256 {
+            if batch > 0 && windows.first().is_some_and(|w| !w.window.pending()) {
+                break;
+            }
+            let Some(message) = platform::Message::next().map_err(|_| ())? else {
+                return Ok(());
+            };
+            let request = ipc
+                .poll(|args| {
+                    crate::instances::Options::parse(args.get(1..).unwrap_or_default()).is_ok()
+                })
+                .and_then(|args| {
+                    crate::instances::Options::parse(args.get(1..).unwrap_or_default())
+                        .ok()
+                        .map(|options| (args, options))
+                });
+            let mut new_window = false;
+            let mut reload = false;
+            if let Some(index) = windows.iter().position(|w| w.window.owns_message(&message)) {
+                let w = windows.get_mut(index).ok_or(())?;
+                if let Some(event) = w.window.dispatch_message(&message).map_err(|_| ())? {
+                    w.events.merge(event);
+                    w.dispatches += 1;
+                    let binding @ (_, action) =
+                        bound_action(&w.window, &w.scene.settings.bindings, &mut w.consumed);
+                    reload = action == Some(Action::Reload);
+                    match action {
+                        Some(Action::Quit) => return Ok(()),
+                        Some(Action::CloseWindow) => {
+                            windows.remove(index);
+                        }
+                        Some(Action::NewWindow) => {
+                            w.changed |= dispatch(
+                                &mut w.tabs,
+                                &mut w.window,
+                                &mut w.scene,
+                                session,
+                                binding,
+                            )?;
+                            new_window = true;
+                        }
+                        _ => {
+                            w.changed |= dispatch(
+                                &mut w.tabs,
+                                &mut w.window,
+                                &mut w.scene,
+                                session,
+                                binding,
+                            )?;
+                        }
+                    }
+                }
+            } else {
+                message.dispatch();
+            }
+            if reload {
+                for w in &mut windows {
+                    if w.window.owns_message(&message) {
+                        continue;
+                    }
+                    let tab = w.tabs.items.get_mut(w.tabs.active).ok_or(())?;
+                    w.scene.action(
+                        Action::Reload,
+                        &mut w.window,
+                        &mut tab.terminal,
+                        &mut tab.input,
+                        &mut tab.mouse,
+                        session,
+                    );
+                    w.tabs.reload(&w.window, &w.scene, session)?;
+                    w.changed = true;
+                }
+            }
+            if reload && let Some(settings) = windows.first().map(|w| w.scene.settings.clone()) {
+                quit_last = settings.quit_last;
+                for w in &mut windows {
+                    w.scene.settings = settings.clone();
+                }
+            }
+            windows.retain(|w| !w.window.closed() && !w.tabs.items.is_empty());
+            let options = request.as_ref().map(|(_, options)| options);
+            let create_session = Session {
+                shell: options.and_then(|o| o.command.as_deref()).or(session.shell),
+                cwd: options.and_then(|o| o.cwd.as_deref()).or(session.cwd),
+                title: options.and_then(|o| o.title.as_deref()),
+                ..session
+            };
+            if request
+                .as_ref()
+                .is_some_and(|(args, _)| args.first().is_some_and(|a| a == "+new-tab"))
+                && !windows.is_empty()
+            {
+                let index = windows
+                    .iter()
+                    .position(|w| w.window.focused())
+                    .unwrap_or(windows.len() - 1);
+                let w = windows.get_mut(index).ok_or(())?;
+                if w.tabs
+                    .action(Action::NewTab, &w.window, &w.scene, create_session)
+                    .is_ok()
+                {
+                    w.tabs.capture = true;
+                    w.changed = true;
+                } else {
+                    platform::debug("Voyager7: new tab could not be created\n");
+                }
+            } else if request.is_some() {
+                new_window = true;
+            }
+            if new_window {
+                let shared = windows.first().map(|w| w.scene.settings.clone());
+                match open_window(create_session, shared) {
+                    Ok(window) => windows.push(window),
+                    Err(()) => platform::debug("Voyager7: new window could not be created\n"),
+                }
+            }
+            if windows.is_empty() && quit_last {
+                return Ok(());
+            }
+        }
+        for w in &mut windows {
+            w.present(session)?;
         }
     }
 }
+
+fn open_window(
+    session: Session<'_>,
+    shared: Option<alloc::rc::Rc<crate::settings::Settings>>,
+) -> Result<LiveWindow, ()> {
+    let shared = if let Some(shared) = shared {
+        shared
+    } else {
+        alloc::rc::Rc::new(crate::settings::Settings::load(&platform::arguments()).map_err(|_| ())?)
+    };
+    let mut terminal = v7_vt::Terminal::new(80, 24).map_err(|_| ())?;
+    terminal.set_colors(&shared.colors).map_err(|_| ())?;
+    if !v7_backend_conpty::ConPty::available() {
+        terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
+    }
+    let (window, scene) = super::prepare(
+        &mut terminal,
+        "",
+        None,
+        platform::arguments().iter().any(|arg| arg == "--warp"),
+        false,
+        platform::fonts::ticks(),
+        session,
+        Some(shared),
+    )?
+    .ok_or(())?;
+    LiveWindow::new(window, &mut terminal, scene, session)
+}
+
 fn dispatch(
     tabs: &mut Tabs,
     window: &mut platform::Window,
     scene: &mut Presentation,
     session: Session<'_>,
-    consumed: &mut v7_core::bindings::Presses,
+    binding: (bool, Option<v7_core::bindings::Action>),
 ) -> Result<bool, ()> {
-    let (skip, action) = bound_action(window, &scene.settings.bindings, consumed);
+    let (skip, action) = binding;
     let mut changed = false;
     if let Some(action) = action {
         changed = tabs.action(action, window, scene, session)?;

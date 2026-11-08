@@ -29,8 +29,9 @@ not all of them take effect yet; +validate-config reports those that do not.
   voyager7 +show-config --default --docs   implemented options with docs
   voyager7 +explain-config <key>           documentation for one option
 
-Ghostty's -e <command> is not supported yet: Voyager7 ignores the command and
-starts the default shell.
+Use +new-window or +new-tab with -e <command>... to run a command. These
+actions also accept --command, --working-directory, --title and --class.
+Bare startup accepts --command=<Windows command line>; bare -e is pending.
 
 In cmd and PowerShell, voyager7 runs voyager7.com, which waits for an action
 to finish and shows its output in the console. voyager7.exe works too, but an
@@ -271,38 +272,33 @@ Usage: voyager7 +boo
 
 Boo! A temporary easter egg; press Escape or Ctrl+C to stop it.
 [new-window] New window in a running Voyager7
-Not yet supported in Voyager7: running it prints an error and exits with
-status 1. Run voyager7 without an action to open a new window instead.
+Usage: voyager7 +new-window [options]
 
-When implemented, +new-window will ask a running Voyager7 to open a new
-window. Options after +new-window will apply to the new window's first
-terminal.
+Open a window in the instance selected by --class (default: configured class,
+otherwise Voyager7). Start a detached instance if none is running.
 
-Planned options:
+  --class=<class>            Select an instance (maximum 96 UTF-8 bytes).
+  --working-directory=<dir>  Start in this folder; default: invoking folder.
+                             Relative paths resolve in the invoking process.
+                             home and inherit are accepted.
+  --title=<title>            Keep this terminal title instead of OSC titles.
+  --command=<command>        Run this Windows command line instead of the shell.
+  -e <command>...            Quote all following arguments as a Windows command.
 
-  --class=<class>            Send the request to the Voyager7 instance
-                             started with this class.
-  --working-directory=<dir>  Start in <dir> (default: the current folder).
-  --title=<title>            Set the window title.
-  --command=<command>        Run <command> instead of the default shell.
-  -e <command>...            The same, taking everything after -e.
+Commands and working directories require a shell backend (Windows 10+).
+Shell integration overrides are not supported yet and return an error.
 [new-tab] New tab in a running Voyager7
-Not yet supported in Voyager7: running it prints an error and exits with
-status 1. Voyager7 does not have tabs yet.
+Usage: voyager7 +new-tab [options]
 
-When implemented, +new-tab will ask a running Voyager7 to open a new tab.
-Options after +new-tab will apply to the new tab's first terminal.
+Open a tab in the focused window of the selected instance (otherwise the
+most recently created window). With no instance, start a detached instance
+with one window and one tab, matching Ghostty's activation behavior.
 
-Planned options:
+Options: --class, --working-directory, --title, --command and -e have the
+same meaning as +new-window. --surface-id=0 selects the default window;
+nonzero surface IDs and shell integration overrides are not supported yet.
 
-  --class=<class>            Send the request to the Voyager7 instance
-                             started with this class.
-  --surface-id=<id>          Add the tab to the window containing this
-                             terminal (default: the focused one).
-  --working-directory=<dir>  Start in <dir> (default: the current folder).
-  --title=<title>            Set the tab title.
-  --command=<command>        Run <command> instead of the default shell.
-  -e <command>...            The same, taking everything after -e.
+IPC requests are limited to 16 KiB and 64 arguments.
 [toggle-quick-terminal] Show or hide the quick terminal
 Not yet supported in Voyager7: running it prints an error and exits with
 status 1. Voyager7 does not have a quick terminal yet.
