@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
@@ -9,20 +10,23 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    IDC_ARROW, LoadCursorW, MSG, PostQuitMessage, RegisterClassW, SIZE_MINIMIZED, SW_SHOW,
-    SetTimer, ShowWindow, TranslateMessage, WM_DESTROY, WM_DWMCOMPOSITIONCHANGED, WM_ENTERSIZEMOVE,
-    WM_EXITSIZEMOVE, WM_KILLFOCUS, WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW,
+    IDC_ARROW, LoadCursorW, MSG, RegisterClassW, SIZE_MINIMIZED, SW_SHOW, SetTimer, ShowWindow,
+    TranslateMessage, WM_DESTROY, WM_DWMCOMPOSITIONCHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+    WM_KILLFOCUS, WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows_sys::core::w;
 
-// One Surface/window per UI thread. WndProc also sees sent/reentrant modal messages.
-// An owned modal loop may consume WM_QUIT after destroying the terminal.
-static CLOSED: AtomicBool = AtomicBool::new(false);
-static CONFIG_COMMAND: AtomicU32 = AtomicU32::new(0);
-static DAMAGE: AtomicU32 = AtomicU32::new(0);
-static SIZING: AtomicBool = AtomicBool::new(false);
-static SMOKE: AtomicBool = AtomicBool::new(false);
+// The stable allocation is borrowed by WndProc until DestroyWindow returns.
+// Shared references and atomics permit synchronous/reentrant Win32 messages.
+#[derive(Debug, Default)]
+struct WindowState {
+    closed: AtomicBool,
+    config_command: AtomicU32,
+    damage: AtomicU32,
+    sizing: AtomicBool,
+    smoke: AtomicBool,
+    minimized: AtomicBool,
+}
 const EXPOSED: u32 = 1;
 const COMPOSITION: u32 = 2;
 const DIAGNOSTIC: u32 = 4;
@@ -30,7 +34,6 @@ const SURFACE: u32 = 8;
 const CLIENT_RESIZE: u32 = 16;
 const FOCUS: u32 = 32;
 const BACKEND_WAKE: u32 = 64;
-static MINIMIZED: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Events(u32);
 impl Events {
@@ -69,6 +72,7 @@ impl Events {
 }
 #[derive(Debug)]
 pub struct Window {
+    state: Box<WindowState>,
     handle: HWND,
     input: crate::input::Input,
     backend_wake: bool,
@@ -166,9 +170,8 @@ impl Window {
         // SAFETY: Class strings are static; the callback follows the Win32 ABI. Window
         // ownership and message dispatch stay on this thread for the entire lifetime.
         unsafe {
-            SMOKE.store(smoke, Ordering::Relaxed);
-            CLOSED.store(false, Ordering::Relaxed);
-            DAMAGE.store(0, Ordering::Relaxed);
+            let state = Box::new(WindowState::default());
+            state.smoke.store(smoke, Ordering::Relaxed);
             let instance = GetModuleHandleW(ptr::null());
             if instance.is_null() {
                 return Err(1);
@@ -181,7 +184,9 @@ impl Window {
                 hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
                 ..core::mem::zeroed()
             };
-            if RegisterClassW(&raw const class) == 0 {
+            if RegisterClassW(&raw const class) == 0
+                && windows_sys::Win32::Foundation::GetLastError() != 1410
+            {
                 return Err(2);
             }
             let window = CreateWindowExW(
@@ -196,7 +201,7 @@ impl Window {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 instance,
-                ptr::null(),
+                core::ptr::from_ref(state.as_ref()).cast(),
             );
             if window.is_null() {
                 return Err(3);
@@ -208,6 +213,7 @@ impl Window {
                 return Err(4);
             }
             Ok(Self {
+                state,
                 handle: window,
                 input: crate::input::Input::default(),
                 backend_wake: false,
@@ -246,7 +252,7 @@ impl Window {
         unsafe {
             windows_sys::Win32::Graphics::Gdi::ValidateRect(self.handle, ptr::null());
         }
-        DAMAGE.fetch_and(!EXPOSED, Ordering::Relaxed);
+        self.state.damage.fetch_and(!EXPOSED, Ordering::Relaxed);
     }
     /// Whether another queued message can be drained without blocking.
     #[must_use]
@@ -266,12 +272,12 @@ impl Window {
     /// Consume damage recorded by both queued and synchronous window messages.
     #[must_use]
     pub fn events(&self) -> Events {
-        let flags = DAMAGE.swap(0, Ordering::Relaxed);
+        let flags = self.state.damage.swap(0, Ordering::Relaxed);
         Events(flags)
     }
     #[must_use]
     pub fn sizing(&self) -> bool {
-        SIZING.load(Ordering::Relaxed)
+        self.state.sizing.load(Ordering::Relaxed)
     }
     #[must_use]
     pub fn command(&self) -> Option<v7_core::bindings::Action> {
@@ -422,6 +428,9 @@ impl Window {
     }
     fn dispatch_next(&mut self) -> Result<Option<Events>, u32> {
         assert!(!self.handle.is_null());
+        if self.state.closed.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         // SAFETY: The window and message dispatch remain on their creating thread.
         unsafe {
             let mut message: MSG = core::mem::zeroed();
@@ -434,7 +443,7 @@ impl Window {
                     }
                     let dialog = crate::settings_ui::dialog(self.settings, &message)
                         || crate::inspector_ui::dialog(self.inspector, &message);
-                    if CLOSED.load(Ordering::Relaxed) {
+                    if self.state.closed.load(Ordering::Relaxed) {
                         return Ok(None);
                     }
                     if dialog {
@@ -444,9 +453,9 @@ impl Window {
                         return Ok(Some(self.events()));
                     }
                     TranslateMessage(&raw const message);
-                    self.backend_wake = message.message == 0x8001;
+                    self.backend_wake = message.hwnd == self.handle && message.message == 0x8001;
                     if self.backend_wake {
-                        DAMAGE.fetch_or(BACKEND_WAKE, Ordering::Relaxed);
+                        self.state.damage.fetch_or(BACKEND_WAKE, Ordering::Relaxed);
                     }
                     if message.hwnd == self.handle {
                         self.input.resolve(&message);
@@ -459,16 +468,28 @@ impl Window {
                         self.mouse = None;
                     }
                     DispatchMessageW(&raw const message);
-                    if CLOSED.load(Ordering::Relaxed) {
+                    if self.state.closed.load(Ordering::Relaxed) {
                         return Ok(None);
                     }
-                    let command = CONFIG_COMMAND.swap(0, Ordering::Relaxed);
+                    let command = self.state.config_command.swap(0, Ordering::Relaxed);
                     self.command = crate::config_ui::COMMANDS
                         .iter()
                         .find(|(id, _, _)| u32::try_from(*id) == Ok(command))
                         .map(|(_, a, _)| *a);
                     Ok(Some(self.events()))
                 }
+            }
+        }
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        // SAFETY: Drop runs on the creating thread, before state is released.
+        // DestroyWindow also destroys owned Settings/Inspector/notice windows.
+        unsafe {
+            if !self.state.closed.load(Ordering::Relaxed) {
+                DestroyWindow(self.handle);
             }
         }
     }
@@ -483,6 +504,37 @@ unsafe extern "system" fn window_proc(
     // SAFETY: Win32 supplies a valid window and message arguments. The paint struct
     // is initialized by BeginPaint and passed back unchanged to EndPaint.
     unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CREATESTRUCTW, GWLP_USERDATA, GetWindowLongPtrW, SetWindowLongPtrW, WM_NCCREATE,
+            WM_NCDESTROY,
+        };
+        if message == WM_NCCREATE {
+            let create = &*(long as *const CREATESTRUCTW);
+            SetWindowLongPtrW(window, GWLP_USERDATA, create.lpCreateParams as isize);
+        }
+        let data = GetWindowLongPtrW(window, GWLP_USERDATA) as *const WindowState;
+        if data.is_null() {
+            return DefWindowProcW(window, message, word, long);
+        }
+        // The owning Box outlives the HWND, including its final callbacks.
+        let state = &*data;
+        if message == WM_NCDESTROY {
+            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+            return DefWindowProcW(window, message, word, long);
+        }
+        window_message(state, window, message, word, long)
+    }
+}
+
+unsafe fn window_message(
+    state: &WindowState,
+    window: HWND,
+    message: u32,
+    word: WPARAM,
+    long: LPARAM,
+) -> LRESULT {
+    // SAFETY: Called only by WndProc with its live HWND and owned state.
+    unsafe {
         if message == 0x0003 || message == WM_SIZE {
             crate::config_ui::follow(window); // Keep the notice pinned (WM_MOVE, WM_SIZE).
         }
@@ -492,39 +544,35 @@ unsafe extern "system" fn window_proc(
                     .iter()
                     .any(|(id, _, _)| *id == word & 0xfff0) =>
             {
-                CONFIG_COMMAND.store(u32::try_from(word & 0xfff0).unwrap_or(0), Ordering::Relaxed);
+                state
+                    .config_command
+                    .store(u32::try_from(word & 0xfff0).unwrap_or(0), Ordering::Relaxed);
                 0
             }
-            WM_PAINT => {
-                let mut paint: PAINTSTRUCT = core::mem::zeroed();
-                BeginPaint(window, &raw mut paint);
-                EndPaint(window, &raw const paint);
-                if paint.rcPaint.right > paint.rcPaint.left
-                    && paint.rcPaint.bottom > paint.rcPaint.top
-                {
-                    DAMAGE.fetch_or(EXPOSED, Ordering::Relaxed);
-                }
-                0
-            }
+            WM_PAINT => paint_damage(state, window),
             WM_SIZE => {
                 let minimized = word == SIZE_MINIMIZED as usize;
-                let restored = MINIMIZED.swap(minimized, Ordering::Relaxed) && !minimized;
-                DAMAGE.fetch_or(
+                let restored = state.minimized.swap(minimized, Ordering::Relaxed) && !minimized;
+                state.damage.fetch_or(
                     CLIENT_RESIZE | if restored { EXPOSED } else { 0 },
                     Ordering::Relaxed,
                 );
                 DefWindowProcW(window, message, word, long)
             }
             WM_SETFOCUS | WM_KILLFOCUS => {
-                DAMAGE.fetch_or(FOCUS, Ordering::Relaxed);
+                state.damage.fetch_or(FOCUS, Ordering::Relaxed);
                 DefWindowProcW(window, message, word, long)
             }
             WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {
-                SIZING.store(message == WM_ENTERSIZEMOVE, Ordering::Relaxed);
+                state
+                    .sizing
+                    .store(message == WM_ENTERSIZEMOVE, Ordering::Relaxed);
                 0
             }
             WM_DWMCOMPOSITIONCHANGED => {
-                DAMAGE.fetch_or(COMPOSITION | EXPOSED, Ordering::Relaxed);
+                state
+                    .damage
+                    .fetch_or(COMPOSITION | EXPOSED, Ordering::Relaxed);
                 0
             }
             0x8004 => {
@@ -532,25 +580,65 @@ unsafe extern "system" fn window_proc(
                 0
             }
             0x8002 => {
-                DAMAGE.fetch_or(DIAGNOSTIC, Ordering::Relaxed);
+                state.damage.fetch_or(DIAGNOSTIC, Ordering::Relaxed);
                 0
             }
             0x8003 => {
-                DAMAGE.fetch_or(SURFACE, Ordering::Relaxed);
+                state.damage.fetch_or(SURFACE, Ordering::Relaxed);
                 0
             }
-            WM_TIMER if word == 1 && SMOKE.load(Ordering::Relaxed) => {
+            WM_TIMER if word == 1 && state.smoke.load(Ordering::Relaxed) => {
                 DestroyWindow(window);
                 0
             }
             WM_DESTROY => {
-                CLOSED.store(true, Ordering::Relaxed);
-                PostQuitMessage(0);
+                state.closed.store(true, Ordering::Relaxed);
                 0
             }
             _ => DefWindowProcW(window, message, word, long),
         }
     }
+}
+
+unsafe fn paint_damage(state: &WindowState, window: HWND) -> LRESULT {
+    // SAFETY: WndProc supplies the live HWND; BeginPaint initializes the struct.
+    unsafe {
+        let mut paint: PAINTSTRUCT = core::mem::zeroed();
+        BeginPaint(window, &raw mut paint);
+        EndPaint(window, &raw const paint);
+        if paint.rcPaint.right > paint.rcPaint.left && paint.rcPaint.bottom > paint.rcPaint.top {
+            state.damage.fetch_or(EXPOSED, Ordering::Relaxed);
+        }
+    }
+    0
+}
+
+/// Exercise actual HWND ownership on both guest versions in --smoke.
+pub(crate) fn smoke_check() -> Result<(), u32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PeekMessageW, SendMessageW, WM_QUIT};
+    let first = Window::open(false)?;
+    let second = Window::open(false)?;
+    let _ = first.events();
+    let _ = second.events();
+    // SAFETY: Both windows belong to this thread and remain alive throughout.
+    unsafe {
+        SendMessageW(first.handle, 0x8003, 0, 0);
+        SendMessageW(first.handle, WM_ENTERSIZEMOVE, 0, 0);
+        assert!(first.events().surface());
+        assert!(!second.events().surface());
+        assert!(first.sizing());
+        assert!(!second.sizing());
+        DestroyWindow(first.handle);
+        assert!(first.state.closed.load(Ordering::Relaxed));
+        assert!(!second.state.closed.load(Ordering::Relaxed));
+        let mut message = MSG::default();
+        assert_eq!(
+            PeekMessageW(&raw mut message, ptr::null_mut(), WM_QUIT, WM_QUIT, 0),
+            0
+        );
+    }
+    // Drop destroys the second HWND before freeing its callback state.
+    Ok(())
 }
 
 /// System DPI using only APIs present on Windows 7; no per-monitor DPI import.

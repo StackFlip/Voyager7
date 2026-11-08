@@ -1,0 +1,80 @@
+W45 window chrome + tabs: partial implementation ledger, 2026-11-08
+
+DELIVERY IS INCOMPLETE. This change only removes the native window singleton.
+It does not provide real tabs or user-facing multiple windows.
+
+Implemented foundation
+- Each Window owns a stable Box<WindowState>. WM_NCCREATE attaches it through
+  GWLP_USERDATA; WM_NCDESTROY detaches it before the owner frees the allocation.
+- Damage, close state, minimized/sizing state, smoke timers and config commands
+  belong to the HWND. Backend wake detection is restricted to the owning HWND.
+- Repeated Window::open accepts an already registered class.
+- Destroying one HWND no longer posts a thread-wide WM_QUIT. Dispatch also checks
+  close state before blocking, including after owned modal teardown.
+- Drop destroys a surviving HWND and its owned tools before freeing callback state.
+- Existing --smoke now creates two real HWNDs, sends surface/sizing messages,
+  checks isolation, destroys one and verifies the other remains live and no
+  WM_QUIT was posted. Both VM smoke suites exercise this invariant.
+- No caption drawing, terminal rendering, golden, vendor code or CLI changes.
+
+Research
+See docs/filepilot.md, Tabs. Runtime screenshots exist for both guests under
+build/tabs-w45/. Their count-based filenames are exploratory labels, not proven
+counts: the repeat study restored prior File Pilot session state. An attempted
+empty-strip double-click hit a tab and opened Properties. Exact animation timing,
+width rules, drag and overflow interactions are not yet established. REA/Ghidra
+was available and used against the approved v0.8.5 binary; string inventory
+Evidence is exported to build/tabs-w45/filepilot-evidence.json. No recovered
+implementation was copied into Voyager7.
+
+Pinned Ghostty facts for the next implementation
+- Ctrl+Shift+W = close_surface, not close_tab. Without splits they coincide.
+- window-show-tab-bar defaults auto (show with at least two tabs).
+- window-inherit-working-directory and tab-inherit-working-directory are
+  separate settings, both default true. Window/tab insertion must follow the
+  appropriate setting; the default tab insertion position is after current.
+- confirm-close-surface defaults true, false suppresses confirmation and always
+  confirms regardless of shell-integration process detection.
+- move_tab wraps at the ends. See vendor/ghostty/src/input/Binding.zig.
+- cosmic-term keeps terminal objects keyed by tab entities and applies config
+  across all tab models; only the focused tab contributes visible content.
+
+Remaining required work
+- Move terminal, ConPTY, selection, scrollback, synchronization hold, key encoder
+  and inspector target into owned per-tab sessions. Background sessions must
+  continue draining/parsing fairly even if not visible. Render resources can
+  stay per window; invalidate visible caches on tab switch.
+- Replace render::window_loop with application dispatch to the owning window,
+  then bounded drain of all sessions and presentation only for visible damage.
+  Current Window::dispatch still consumes a thread queue for its single caller;
+  HWND-local state alone is not a multi-window application dispatcher.
+- Add actions/default bindings, OSC title/CWD integration and close confirmation.
+- Add class-selected local IPC for +new-window/+new-tab, CLI help regeneration
+  and CLI acceptance. Existing pending diagnostics remain accurate.
+- Win10/11 custom caption with native hit tests, snap and caption buttons.
+- Win7 native caption preserved, separate Aero glass strip and theme fallback.
+- Measured File Pilot tab layout/drag/overflow, animation policy, full new
+  tab/window desktop acceptance and titlebar region pixel comparison.
+- One-versus-five-tab RSS measurement: unavailable because tabs are not built.
+
+Validation and size
+Final successful host lint, workspace tests, size and Win7 imports are logged
+under build/tabs-w45/. vm-smoke and vm-cli pass on both guests. The executable
+is 3,898,368 bytes, delta -512 against the supplied 3,898,880-byte baseline,
+within the unchanged 5,000,000-byte budget. Approved goldens were not edited.
+The default desktop run stops on Win7 latency only (40.523 ms submission,
+17 ms gate); functional checks pass. Host load was elevated. Final Parts A/B/C and W44 pass on both guests. A separate Win10 system-provider
+run (--only=win10 --conpty=system --runs=1) passes functional assertions and the
+17 ms submission threshold (14.941 ms), but misses the 35 ms compositor bound
+(58.797 ms). Host load was 2.90 -> 2.58 for that run; no causal attribution or
+regression claim is made. Logs: desktop.log, desktop-win10.log, part-a.log,
+part-b.log, part-c.log, w44.log. No timing threshold was changed.
+
+Final release SHA-256:
+17f2f7d718578f4103f3abb16c69f61fd8b0ddecbfaa60ead7413c2fcba2d464
+
+Study cleanup found no FPilot.exe process remaining on either guest. No owner's
+installed Voyager7 files were changed, no branch created, and nothing pushed.
+Real-tab/window acceptance, Win7 glass/Basic captures, Win10 custom-caption
+captures and one-versus-five-tab RSS are NOT RUN because those features do not
+exist in this partial change.

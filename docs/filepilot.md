@@ -6,8 +6,9 @@ later, and it draws its whole UI with its own GPU renderer. Those constraints ma
 closely, so this document records how File Pilot gets there and what we should copy.
 
 Sources: static inspection of `FPilot.exe` v0.8.5 (Ghidra through REA, PE parsing, disassembly)
-and the developer's published notes, checked 2026-11-05. The executable was never run, so this
-document contains **no runtime measurements** (startup, idle CPU, RAM, GPU). Each claim is marked:
+and the developer's published notes, checked 2026-11-05. The original investigation did not run the executable. The Tabs section below
+adds a separate runtime study; startup, idle CPU, RAM and GPU remain unmeasured.
+The original sections use these labels:
 
 - **Observed**: seen in the binary.
 - **Published**: stated by the developer.
@@ -161,3 +162,57 @@ Checklist when evaluating a change:
 
 Inspected binary SHA-256: `ab5e7bbfa50872225f24856697ef7341a58e51a5e521435ba0dfeeb8ab3b2676`.
 The full HTML explanation and the raw research notes are kept locally in `.scratch/` (gitignored).
+
+
+## Tabs
+
+Partial study on 2026-11-08, using the same v0.8.5 SHA-256 above. Copies in
+`C:\v7\tabs-w45` were launched on the interactive Win7 and Win10 desktops.
+Screenshots and the exploratory probe are in `build/tabs-w45/`. This is an
+initial observation ledger, **not a completed behavioral specification**.
+
+- **Observed-runtime:** On both guests the tabs occupy a custom caption row.
+  On Win7 File Pilot replaces the Aero caption appearance. Voyager7 must not
+  adopt that Win7 treatment: the owner requires the native caption untouched.
+- **Observed-runtime:** In the first clean launch the tab strip remained visible
+  with one tab; the plus button immediately followed the tab. That first capture
+  was overwritten by the repeat study and is not retained as a golden.
+- **Observed-runtime:** The retained 1000-pixel-wide window captures have a
+  caption row ending at approximately y=32. Visible repeated tab boundaries
+  are approximately 125 physical pixels apart; the hovered shape starts at y=5.
+  These are screenshot measurements, not logical-DPI constants or proven min/max
+  width rules. DPI was not independently recorded.
+- **Observed-runtime:** A hovered tab shows a close cross at its right edge and
+  a contrasting filled background. Other visible inactive tabs have separators
+  and no close cross. See `win7-fp-hover.png` and `win10-fp-hover.png`.
+- **Observed-runtime:** Middle-clicking the hovered tab removed it in the recorded
+  sequence and the remaining visible tabs shifted left. The plus button became
+  visible after the remaining tabs. See `*-fp-middle-close.png`.
+- **Observed-runtime:** The tab tooltip reports Ctrl+W, Ctrl+F4 and MouseMiddle
+  for closing, and Ctrl+Shift+Down / MouseRight for the tab menu.
+- **Observed-runtime:** Crowded-strip captures show left/right chevrons before
+  the tabs and a clipped rightmost tab before the caption's reserved area.
+- **Inference:** The chevrons appear to be overflow navigation controls. Their
+  actual scroll behavior and whether the plus button scrolls with tab content
+  still need interaction testing.
+- **Observed-binary:** Ghidra string inventory contains separate new, duplicate,
+  shift-left/right, close-other/left/right, reopen, next/previous, numbered-tab,
+  last-tab and search-tab command descriptions. It also contains tab drop-marker
+  names. Evidence `ev_58af37a285d1e7b649e5baab762f64623c6e8e39277b32778fc2cd8c8a03a767`.
+  These strings establish vocabulary, not implementation or bindings.
+- **Observed-binary:** An animations setting description mentions popups, view
+  scrolling and text cursors, without establishing tab animation timing.
+  Evidence `ev_ac8fbfbc235d024fb0735908a9a5a417d04d66ec040ca4746255552cc2182c66`.
+
+Measurement limitations: File Pilot restores prior session state. The exploratory
+probe named captures `1-tab`, `5-tabs` and `15-tabs` from the number of shortcuts
+it attempted, without verifying restored tab counts. **Those filenames are not
+count assertions.** The attempted empty-strip double-click hit an existing tab
+and opened a folder Properties dialog; it does not establish empty-strip behavior.
+Exact min/max widths, shrinking thresholds, overflow scrolling, drag hit-testing,
+drag animation, open/close animation curves/durations and keyboard wrap behavior
+remain unknown. No decompiled code was copied into Voyager7.
+
+The follow-up function-analysis request produced no usable function evidence;
+the Ghidra session was closed. The exported string ledger remains in
+`build/tabs-w45/filepilot-evidence.json`.

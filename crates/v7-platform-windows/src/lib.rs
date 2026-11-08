@@ -34,10 +34,14 @@ pub use window::{Events, Window, system_dpi};
 pub mod desktop;
 #[cfg(windows)]
 pub mod diagnostics;
+/// Exercise allocator, memory and independent native window ownership.
+/// # Panics
+/// Panics if any platform smoke invariant fails.
 #[cfg(windows)]
 pub fn smoke_check() {
     heap::smoke_check();
     memory::smoke_check();
+    assert!(window::smoke_check().is_ok());
 }
 
 /// Own the raw OS entry while the supplied safe application function owns policy.
