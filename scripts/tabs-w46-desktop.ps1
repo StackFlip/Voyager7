@@ -80,6 +80,15 @@ function Key($vk,$mods) {
  [array]::Reverse($mods);foreach($m in $mods) {[Native]::keybd_event($m,0,2,[UIntPtr]::Zero)}
  Start-Sleep -Milliseconds 400
 }
+function CaptionOffset {
+ if([Native]::GetProp($h,'V7Caption').ToInt64() -eq 0){return 0}
+ $count=[Native]::GetProp($h,'V7TabCount').ToInt32()
+ if([Native]::GetProp($h,'V7CaptionRegions').ToInt32() -eq ($count+2)) {
+  $index=$count+1;$suffix=[string][char](65+[int][Math]::Floor($index/26))+[string][char](65+($index%26))
+  return ([Native]::GetProp($h,('V7C'+$suffix+'R')).ToInt32()-1)
+ }
+ return 41
+}
 function Prop($name) { [Native]::GetProp($h,"V7Tab$name").ToInt64() }
 function Active($id) { for($wait=0;$wait -lt 50;$wait++){if((Prop 'Active') -eq (($id-0x2000)/2+1)){return $true};Start-Sleep -Milliseconds 100};return $false }
 function Button($id) {
@@ -87,13 +96,23 @@ function Button($id) {
  if($id -eq 0x3000 -or (($id-0x2000)/2) -lt (Prop 'Count')) {return $h};return [IntPtr]::Zero
 }
 function Click($id) {
+ # A narrow caption host can scroll the trailing close target out of view.
+ if((CaptionOffset) -gt 0 -and $id -ne 0x3000 -and ($id%2) -eq 1) {
+  $index=[int][Math]::Floor(($id-0x2000)/2);Key (49+$index) @(18)
+ }
  for($settle=0;$settle -lt 100;$settle++){if((Prop 'ReadyCount') -eq (Prop 'Count') -and (Prop 'Moving') -eq 0){break};Start-Sleep -Milliseconds 50}
  $expected=Prop 'Count';if($id -eq 0x3000){$expected++}elseif(($id%2) -eq 1){$expected--}
  $point=New-Object Native+Point;$point.Y=16;$pitch=Prop 'Pitch'
  if($id -eq 0x3000){$point.X=(Prop 'Count')*$pitch+14}
  elseif(($id%2) -eq 1){$point.X=([int](($id-0x2001)/2)+1)*$pitch-19}
  else{$point.X=[int](($id-0x2000)/2)*$pitch+10}
- $null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
+ if((CaptionOffset) -gt 0) {
+  $index=0;if($id -eq 0x3000){$index=Prop 'Count'}else{$index=[int][Math]::Floor(($id-0x2000)/2)}
+  $suffix=[string][char](65+[int][Math]::Floor($index/26))+[string][char](65+($index%26))
+  $left=[Native]::GetProp($h,('V7C'+$suffix+'L')).ToInt32()-1
+  $right=[Native]::GetProp($h,('V7C'+$suffix+'R')).ToInt32()-1
+  if($id -ne 0x3000 -and ($id%2) -eq 1){$point.X=$right-14}else{$point.X=$left+10}
+ }else{$point.X += CaptionOffset};$null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
  [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
  for($wait=0;$wait -lt 50;$wait++){if((Prop 'Count') -eq $expected){break};Start-Sleep -Milliseconds 100}
 }
@@ -113,7 +132,7 @@ try {
  [IO.File]::WriteAllText("$base\loop.cmd", "@echo off`r`necho $esc]2;FIRST$([char]7)`r`nping -n 8 127.0.0.1 >nul`r`nfor /l %%i in (1,1,2000) do @echo TABSEQ%%i`r`necho COMPLETE`r`n")
  $p=Start-Process "$base\voyager7.exe" -ArgumentList '--shell "cmd.exe /k C:\v7\tabs-w46\loop.cmd" --config C:\v7\tabs-w46\config --diag-file C:\v7\tabs-w46\diag --diag-capture --diag-vt C:\v7\tabs-w46\osc.vt --warp' -PassThru
  $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3;$p.Refresh();$h=$p.MainWindowHandle
- Check ($h -ne [IntPtr]::Zero) 'window opens';Check ((Button 0x3000) -eq [IntPtr]::Zero) 'auto hides one tab'
+ Check ($h -ne [IntPtr]::Zero) 'window opens';Check (((Button 0x3000) -eq [IntPtr]::Zero) -eq ((CaptionOffset) -eq 0)) 'auto visibility matches frame host'
  $p.Refresh();Report "LOAD-MEMORY1 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
  Shot '1-tab'
  Key 84 @(17,16);Check ((Button 0x3000) -ne [IntPtr]::Zero) 'ctrl shift t shows strip'
@@ -168,14 +187,14 @@ try {
  Key 49 @(18);$size2=(Capture);$grid2=([IO.File]::ReadAllText("$base\diag.vt.txt") -split "`n")[1]
  Check ($grid1 -eq $grid2 -and $grid1 -ne $gridBefore) 'font reload changes all tab grids equally'
  Click 0x2009;Check ((Button 0x2008) -eq [IntPtr]::Zero) 'close button'
- $point=New-Object Native+Point; $point.X=2*(Prop 'Pitch')+6;$point.Y=16;$null=[Native]::ClientToScreen($h,[ref]$point)
+ $point=New-Object Native+Point; $point.X=2*(Prop 'Pitch')+6;if((CaptionOffset) -gt 0){$point.X=[Native]::GetProp($h,"V7CACL").ToInt32()-1+6-(CaptionOffset)};$point.Y=16;$null=[Native]::ClientToScreen($h,[ref]$point)
  $null=[Native]::SetCursorPos($point.X,$point.Y);[Native]::mouse_event(32,0,0,0,[UIntPtr]::Zero);[Native]::mouse_event(64,0,0,0,[UIntPtr]::Zero);Start-Sleep -Seconds 1
  Check ((Button 0x2006) -eq [IntPtr]::Zero) 'middle close'
- Key 87 @(17,16);Key 87 @(17,16);Check ((Button 0x3000) -eq [IntPtr]::Zero) 'auto hides after close binding'
+ Key 87 @(17,16);Key 87 @(17,16);Check (((Button 0x3000) -eq [IntPtr]::Zero) -eq ((CaptionOffset) -eq 0)) 'auto visibility after close matches frame host'
  [IO.File]::AppendAllText("$base\config","window-show-tab-bar = always`r`n");Key 188 @(17,16)
  Check ((Button 0x3000) -ne [IntPtr]::Zero) 'always shows one tab'
  [IO.File]::AppendAllText("$base\config","window-show-tab-bar = never`r`n");Key 188 @(17,16)
- Check ((Button 0x3000) -eq [IntPtr]::Zero) 'never hides strip'
+ Check (((Button 0x3000) -eq [IntPtr]::Zero) -eq ((CaptionOffset) -eq 0)) 'never visibility matches frame host'
  Key 87 @(17,16);Check ($p.WaitForExit(10000)) 'last tab closes window'
  # Fresh idle shells separate base overhead from the output-loop scrollback load.
  $p=Start-Process "$base\voyager7.exe" -ArgumentList '--shell cmd.exe --config C:\v7\tabs-w46\idle-config --warp' -PassThru

@@ -9,6 +9,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Native {
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h,string key);
  [DllImport("uxtheme.dll")] public static extern bool IsAppThemed();
  [DllImport("uxtheme.dll")] public static extern IntPtr GetWindowTheme(IntPtr h);
  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out Rect r);
@@ -221,7 +222,7 @@ try {
  $null=[Native]::SetWindowPos($h,[IntPtr]::Zero,10,30,490,520,0x14)
  $null=[Native]::SetWindowPos($inspector,[IntPtr]::Zero,510,20,740,650,0x14)
  [Native]::Focus($inspector);Start-Sleep -Seconds 2
- function PointerAt($window,$x,$y) { $point=New-Object Native+Point;$point.X=$x;$point.Y=$y;$null=[Native]::ClientToScreen($window,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y);Start-Sleep -Milliseconds 700 }
+ function PointerAt($window,$x,$y) { $point=New-Object Native+Point;$point.X=$x;$point.Y=$y;if($window -eq $h){$point.Y += [Native]::GetProp($h,"V7TabHeight").ToInt32()};$null=[Native]::ClientToScreen($window,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y);Start-Sleep -Milliseconds 700 }
  function Counter($index) { return [Native]::SendMessage($inspector,0x8044,[IntPtr]$index,[IntPtr]::Zero).ToInt64() }
  function RowText($index) { $t=New-Object Text.StringBuilder 4096;$null=[Native]::ReadText($content,0x0189,[IntPtr]$index,$t);return $t.ToString() }
  $hoverGrid=($rows | ForEach-Object -Begin {$i=0} -Process {if($_.StartsWith("Hover grid`t")){$i};$i++})
@@ -251,9 +252,9 @@ try {
  Panel 6 'inspector-surface'
  $text=New-Object Text.StringBuilder 4096;$null=[Native]::ReadText($content,0x0189,[IntPtr]1,$text)
  $client=New-Object Native+Rect;$null=[Native]::GetClientRect($h,[ref]$client)
- Assert ($text.ToString() -match ('Screen size\s+'+[string]$client.Right+'.+'+[string]$client.Bottom+' px')) 'Surface dimensions match terminal client' 
- Panel 0 'inspector-screen' 
- $null=[Native]::PostMessage($h,0x0201,[IntPtr]1,[IntPtr](5+28*65536));$null=[Native]::PostMessage($h,0x0202,[IntPtr]::Zero,[IntPtr](5+28*65536));Start-Sleep -Seconds 1
+ Assert ($text.ToString() -match ('Screen size\s+'+[string]$client.Right+'.+'+[string]($client.Bottom-[Native]::GetProp($h,'V7TabHeight').ToInt32())+' px')) 'Surface dimensions match terminal client'
+ Panel 0 'inspector-screen'
+ $null=[Native]::PostMessage($h,0x0201,[IntPtr]1,[IntPtr](5+(28+[Native]::GetProp($h,'V7TabHeight').ToInt32())*65536));$null=[Native]::PostMessage($h,0x0202,[IntPtr]::Zero,[IntPtr](5+(28+[Native]::GetProp($h,'V7TabHeight').ToInt32())*65536));Start-Sleep -Seconds 1
  Panel 5 'inspector-cell'
  Panel 6 'inspector-surface'
  Keys $h @(@(88,0x2d),@(89,0x15))

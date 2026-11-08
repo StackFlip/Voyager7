@@ -246,7 +246,12 @@ pub fn follow(owner: HWND) {
         let height = arrange(state, width);
         let mut corner = POINT {
             x: client.right - margin.0 - width,
-            y: margin.1,
+            y: margin.1
+                + if crate::caption::enabled(owner) {
+                    crate::caption::height()
+                } else {
+                    0
+                },
         };
         windows_sys::Win32::Graphics::Gdi::ClientToScreen(owner, &raw mut corner);
         SetWindowPos(

@@ -458,3 +458,5 @@ pub mod tool_layout;
 pub mod ipc;
 
 pub mod tab_strip;
+
+pub mod caption;

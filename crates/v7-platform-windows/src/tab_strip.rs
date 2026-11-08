@@ -38,6 +38,8 @@ pub(crate) struct Strip {
     tooltip_text: Vec<u16>,
     tooltip_tab: Option<u64>,
     frames: usize,
+    caption_glyphs: Option<crate::caption::Glyphs>,
+    caption_font_tried: bool,
 }
 impl Strip {
     pub fn menu_pending(&self) -> bool {
@@ -57,7 +59,10 @@ impl Strip {
         let previous_height = self.height;
         self.diagnostics(owner, tabs);
         let unit = f32::from(crate::system_dpi()) / 8.0;
-        self.height = if mode == "always" || (mode == "auto" && tabs.len() >= 2) {
+        self.height = if crate::caption::enabled(owner)
+            || mode == "always"
+            || (mode == "auto" && tabs.len() >= 2)
+        {
             v7_core::tab_strip::pixels(unit * 2.7) as u32
         } else {
             0
@@ -103,19 +108,56 @@ impl Strip {
             }
         }
         self.animations = animations && enabled != 0;
-        let theme = system_theme(colors);
+        let mut theme = system_theme(colors);
+        let caption = crate::caption::enabled(owner);
+        if caption {
+            // SAFETY: Read-only foreground query for this window's independent state.
+            if unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() != owner
+            } {
+                let dim = |color: [u8; 3]| {
+                    core::array::from_fn(|i| {
+                        u8::midpoint(
+                            *color.get(i).unwrap_or(&0),
+                            *theme.background.get(i).unwrap_or(&0),
+                        )
+                    })
+                };
+                theme.foreground = dim(theme.foreground);
+                theme.active_foreground = dim(theme.active_foreground);
+            }
+        }
         let widget = self.widget.as_mut().ok_or(8_u32)?;
         if widget.theme != theme {
             widget.theme = theme;
             widget.dirty = true;
         }
+        widget.host = if caption {
+            v7_core::tab_strip::Host::Caption
+        } else {
+            v7_core::tab_strip::Host::Client
+        };
         let was_pressed = widget.pressed();
-        let atlas_changed = widget.update(
-            tabs,
-            Rect::new(0.0, 0.0, width as f32, self.height as f32),
-            unit,
-            self.engine.as_mut().ok_or(8_u32)?,
-        );
+        let mut row = Rect::new(0.0, 0.0, width as f32, self.height as f32);
+        if caption {
+            let button = crate::caption::button() as f32;
+            row.x = button;
+            row.width = (row.width - button * 4.0 - unit * 3.0).max(0.0);
+            // Cancel the widget's restored inset when maximized: tabs touch y=0.
+            if crate::caption::layout(owner).maximized {
+                row.y = -v7_core::tab_strip::pixels(unit / 3.0);
+                row.height -= row.y;
+            }
+        }
+        let mut atlas_changed = widget.update(tabs, row, unit, self.engine.as_mut().ok_or(8_u32)?);
+        if caption && !self.caption_font_tried {
+            self.caption_font_tried = true;
+            self.caption_glyphs = crate::caption::Glyphs::load();
+            atlas_changed = true;
+        }
+        if atlas_changed && let Some(glyphs) = &self.caption_glyphs {
+            glyphs.atlas(&mut widget.atlas);
+        }
         if was_pressed && !widget.pressed() {
             // SAFETY: A model change cancelled this host's drag, never a terminal selection.
             unsafe {
@@ -184,6 +226,10 @@ impl Strip {
         }
         let moving = widget.frame(dt, self.animations);
         self.animating = moving;
+        if crate::caption::enabled(owner) {
+            crate::caption::regions(owner, widget);
+            crate::caption::draw(owner, widget, self.caption_glyphs.as_ref());
+        }
         // Convert shared physical-pixel geometry to the renderer's NDC ABI.
         for instance in &mut widget.instances {
             instance.rect[0] = instance.rect[0] * 2.0 / self.size.0 as f32 - 1.0;
@@ -250,7 +296,10 @@ impl Strip {
             widget.cancel();
             return None;
         }
-        if message.message == 0x804b || message.message == 0x031a {
+        if message.message == 0x804b
+            || message.message == 0x031a
+            || (crate::caption::enabled(owner) && message.message == 0x0006)
+        {
             widget.dirty = true;
             return None;
         }
@@ -277,13 +326,19 @@ impl Strip {
             widget.wheel(f32::from((message.wParam >> 16) as i16) / 120.0);
             return Some(None);
         }
-        if message.message == 0x02a3 {
+        if matches!(message.message, 0x02a3 | 0x804c) {
             // Capture transfers input from the child to its owner. That child
             // leave must not overwrite the captured drag's actual pointer.
             if !widget.pressed() {
                 widget.pointer(-1.0, -1.0);
             }
-            return Some(None);
+            // The terminal child forwards the same leave notification. Caption
+            // hosts must let Inspector clear its terminal hover as well.
+            return if message.message == 0x02a3 && crate::caption::enabled(owner) {
+                None
+            } else {
+                Some(None)
+            };
         }
         if message.message == 0x0200 {
             let mut track = windows_sys::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT {
@@ -736,6 +791,16 @@ unsafe extern "system" fn strip_proc(
 ) -> isize {
     // SAFETY: Win32 supplies the live child; painting never invalidates terminal damage.
     unsafe {
+        if message == 0x02a3 && crate::caption::enabled(GetParent(window)) {
+            PostMessageW(GetParent(window), 0x804c, 0, 0);
+            return 0;
+        }
+        if message == 0x0084
+            && crate::caption::enabled(GetParent(window))
+            && crate::caption::hit(GetParent(window), long) != 1
+        {
+            return -1;
+        }
         if message == 0x000f {
             windows_sys::Win32::Graphics::Gdi::ValidateRect(window, ptr::null());
             PostMessageW(GetParent(window), 0x804b, 0, 0);

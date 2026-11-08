@@ -136,6 +136,8 @@ pub fn file_version(path: &str) -> alloc::string::String {
 mod inspector_model;
 
 #[cfg(windows)]
+mod caption;
+#[cfg(windows)]
 mod tab_strip;
 
 #[cfg(windows)]

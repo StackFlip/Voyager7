@@ -20,6 +20,7 @@ use windows_sys::core::w;
 // Shared references and atomics permit synchronous/reentrant Win32 messages.
 #[derive(Debug, Default)]
 struct WindowState {
+    custom_frame: AtomicBool,
     closed: AtomicBool,
     config_command: AtomicU32,
     damage: AtomicU32,
@@ -213,7 +214,19 @@ impl Window {
                 0,
                 0,
                 rect.right - rect.left,
-                rect.bottom - rect.top,
+                rect.bottom
+                    - rect.top
+                    - if crate::caption::enabled(self.handle) {
+                        windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                            windows_sys::Win32::UI::WindowsAndMessaging::SM_CYCAPTION,
+                        ) + windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                            windows_sys::Win32::UI::WindowsAndMessaging::SM_CYSIZEFRAME,
+                        ) + windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                            windows_sys::Win32::UI::WindowsAndMessaging::SM_CXPADDEDBORDER,
+                        ) - crate::caption::height()
+                    } else {
+                        0
+                    },
                 SWP_NOMOVE | SWP_NOZORDER,
             ) == 0
             {
@@ -242,6 +255,9 @@ impl Window {
         unsafe {
             let state = Box::new(WindowState::default());
             state.smoke.store(smoke, Ordering::Relaxed);
+            state
+                .custom_frame
+                .store(crate::caption::supported(), Ordering::Relaxed);
             let instance = GetModuleHandleW(ptr::null());
             if instance.is_null() {
                 return Err(1);
@@ -276,6 +292,9 @@ impl Window {
             );
             if window.is_null() {
                 return Err(3);
+            }
+            if crate::caption::enabled(window) {
+                crate::caption::frame(window);
             }
             ShowWindow(window, SW_SHOW);
             UpdateWindow(window);
@@ -518,6 +537,17 @@ impl Window {
         if message.hwnd != self.handle {
             return false;
         }
+        // Captured caption-button releases belong to WndProc, not the tab widget.
+        // SAFETY: Read-only scalar property on this owned window.
+        if unsafe {
+            !windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(
+                self.handle,
+                w!("V7CaptionPressed"),
+            )
+            .is_null()
+        } {
+            return false;
+        }
         let event = if message.message == 0x804a {
             Some(Some(v7_core::bindings::Action::MoveTab(
                 if message.wParam == 0 { -1 } else { 1 },
@@ -586,12 +616,29 @@ impl Window {
             if self.dispatch_strip(&message) {
                 return Ok(Some(self.events()));
             }
+            if crate::caption::enabled(self.handle)
+                && message.message == 0x0104
+                && message.wParam == 32
+            {
+                // Input translation normally consumes WM_SYSCHAR. Preserve the native
+                // Alt+Space system-menu gesture before terminal encoding does so.
+                self.input.resolve(&MSG::default());
+                self.mouse = None;
+                self.command = None;
+                windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+                    self.handle,
+                    0x0112,
+                    0xf100,
+                    32,
+                );
+                return Ok(Some(self.events()));
+            }
             TranslateMessage(&raw const message);
             self.backend_wake = message.hwnd == self.handle && message.message == 0x8001;
             if self.backend_wake {
                 self.state.damage.fetch_or(BACKEND_WAKE, Ordering::Relaxed);
             }
-            if message.hwnd == self.handle {
+            if message.hwnd == self.handle && !crate::caption::pressed(self.handle) {
                 self.input.resolve(&message);
                 self.mouse = crate::mouse::resolve(&message);
                 if let Some(mouse) = &mut self.mouse {
@@ -683,6 +730,19 @@ unsafe extern "system" fn window_proc(
         if data.is_null() {
             return DefWindowProcW(window, message, word, long);
         }
+        if message == WM_NCCREATE
+            && (*data).custom_frame.load(Ordering::Relaxed)
+            && !crate::caption::high_contrast()
+        {
+            windows_sys::Win32::UI::WindowsAndMessaging::SetPropW(
+                window,
+                w!("V7Caption"),
+                1_usize as _,
+            );
+        }
+        if let Some(result) = crate::caption::message(window, message, word, long) {
+            return result;
+        }
         // The owning Box outlives the HWND, including its final callbacks.
         let state = &*data;
         if message == WM_NCDESTROY {
@@ -705,6 +765,24 @@ unsafe fn window_message(
     unsafe {
         if message == 0x0003 || message == WM_SIZE {
             crate::config_ui::follow(window); // Keep the notice pinned (WM_MOVE, WM_SIZE).
+        }
+        if message == 0x001a && state.custom_frame.load(Ordering::Relaxed) {
+            let enabled = !crate::caption::high_contrast();
+            if enabled != crate::caption::enabled(window) {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    RemovePropW, SetPropW, SetWindowPos,
+                };
+                if enabled {
+                    SetPropW(window, w!("V7Caption"), 1_usize as _);
+                    crate::caption::frame(window);
+                } else {
+                    RemovePropW(window, w!("V7Caption"));
+                }
+                SetWindowPos(window, ptr::null_mut(), 0, 0, 0, 0, 0x37);
+                state
+                    .damage
+                    .fetch_or(CLIENT_RESIZE | EXPOSED, Ordering::Relaxed);
+            }
         }
         match message {
             0x0112

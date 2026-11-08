@@ -100,8 +100,17 @@ function Key($vk,$mods) {
  Start-Sleep -Milliseconds 400
  if($newTab){$null=WaitCount ([Math]::Min(64,$before+1))}
 }
+function CaptionOffset {
+ if([Native]::GetProp($h,'V7Caption').ToInt64() -eq 0){return 0}
+ $count=[Native]::GetProp($h,'V7TabCount').ToInt32()
+ if([Native]::GetProp($h,'V7CaptionRegions').ToInt32() -eq ($count+2)) {
+  $index=$count+1;$suffix=[string][char](65+[int][Math]::Floor($index/26))+[string][char](65+($index%26))
+  return ([Native]::GetProp($h,('V7C'+$suffix+'R')).ToInt32()-1)
+ }
+ return 41
+}
 function Prop($name) { [Native]::GetProp($h,"V7Tab$name").ToInt64() }
-function Active($id) { for($wait=0;$wait -lt 50;$wait++){if((Prop 'Active') -eq (($id-0x2000)/2+1) -and ($id -ne 0x2000 -or ([Math]::Abs((Prop 'ActiveLeft')-32768) -lt 2 -and (Prop 'Moving') -eq 0))){return $true};Start-Sleep -Milliseconds 100};return $false }
+function Active($id) { for($wait=0;$wait -lt 50;$wait++){if((Prop 'Active') -eq (($id-0x2000)/2+1) -and ($id -ne 0x2000 -or ([Math]::Abs((Prop 'ActiveLeft')-32768-(CaptionOffset)) -lt 2 -and (Prop 'Moving') -eq 0))){return $true};Start-Sleep -Milliseconds 100};return $false }
 function Button($id) {
  if((Prop 'Height') -eq 0) { return [IntPtr]::Zero }
  if($id -eq 0x3000 -or (($id-0x2000)/2) -lt (Prop 'Count')) {return $h};return [IntPtr]::Zero
@@ -114,7 +123,13 @@ function Click($id) {
  if($id -eq 0x3000){$point.X=(Prop 'Count')*$pitch+14}
  elseif(($id%2) -eq 1){$point.X=([int](($id-0x2001)/2)+1)*$pitch-19}
  else{$point.X=[int](($id-0x2000)/2)*$pitch+10}
- $null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
+ if((CaptionOffset) -gt 0) {
+  $index=0;if($id -eq 0x3000){$index=Prop 'Count'}else{$index=[int][Math]::Floor(($id-0x2000)/2)}
+  $suffix=[string][char](65+[int][Math]::Floor($index/26))+[string][char](65+($index%26))
+  $left=[Native]::GetProp($h,('V7C'+$suffix+'L')).ToInt32()-1
+  $right=[Native]::GetProp($h,('V7C'+$suffix+'R')).ToInt32()-1
+  if($id -ne 0x3000 -and ($id%2) -eq 1){$point.X=$right-14}else{$point.X=$left+10}
+ }else{$point.X += CaptionOffset};$null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
  [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
  $null=WaitCount $expected
 }
@@ -127,8 +142,9 @@ function Content {
 function Capture { $null=[Native]::PostMessage($h,0x8002,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Seconds 2;[IO.File]::ReadAllText("$base\diag.screen.txt") }
 function Point($x,$y) {
  $point=New-Object Native+Point;$point.X=$x;$point.Y=$y
- $null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
+ $point.X += CaptionOffset;$null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
 }
+function DragTarget { if((CaptionOffset) -gt 0){return 400};return 500 }
 function BeginDrag {
  Point 20 16;Mouse 2 0
  for($wait=0;$wait -lt 100;$wait++){if(([Native]::Gui($h)).capture -eq $h){break};Start-Sleep -Milliseconds 50}
@@ -180,16 +196,16 @@ try {
  Report "TOOLTIP visible=$([Native]::IsWindowVisible($tip)) tools=$([Native]::SendMessage($tip,0x040d,[IntPtr]::Zero,[IntPtr]::Zero))"
  Check ([Native]::IsWindowVisible($tip)) 'title tooltip appears after initial delay'
  Shot 'tooltip'
- BeginDrag;Point 500 16
- for($wait=0;$wait -lt 100;$wait++){if([Math]::Abs((Prop 'ActiveLeft')-32768-480) -lt 2){break};Start-Sleep -Milliseconds 50}
- Check ([Math]::Abs((Prop 'ActiveLeft')-32768-480) -lt 2) 'dragged tab follows captured pointer'
+ BeginDrag;Point (DragTarget) 16
+ for($wait=0;$wait -lt 100;$wait++){if([Math]::Abs((Prop 'ActiveLeft')-32768-(DragTarget)+20-(CaptionOffset)) -lt 2){break};Start-Sleep -Milliseconds 50}
+ Check ([Math]::Abs((Prop 'ActiveLeft')-32768-(DragTarget)+20-(CaptionOffset)) -lt 2) 'dragged tab follows captured pointer'
  Start-Sleep -Milliseconds 300;Shot 'drag';Mouse 4 0;Start-Sleep -Seconds 1
  Check ((Prop 'Active') -gt 1) 'drag changes active index'
- Key 49 @(18);Check (Active 0x2000) 'first tab selected before drag';BeginDrag;Point 500 16;RawKey 27;Mouse 4 0;Start-Sleep -Seconds 1
+ Key 49 @(18);Check (Active 0x2000) 'first tab selected before drag';BeginDrag;Point (DragTarget) 16;RawKey 27;Mouse 4 0;Start-Sleep -Seconds 1
  Check ((Prop 'Active') -eq 1) 'escape cancels drag'
- for($wait=0;$wait -lt 100;$wait++){if([Math]::Abs((Prop 'ActiveLeft')-32768) -lt 2 -and (Prop 'Moving') -eq 0){break};Start-Sleep -Milliseconds 50}
- Check ([Math]::Abs((Prop 'ActiveLeft')-32768) -lt 2 -and (Prop 'Moving') -eq 0) 'Escape restores original tab geometry'
- BeginDrag;Point 500 16;Key 9 @(17)
+ for($wait=0;$wait -lt 100;$wait++){if([Math]::Abs((Prop 'ActiveLeft')-32768-(CaptionOffset)) -lt 2 -and (Prop 'Moving') -eq 0){break};Start-Sleep -Milliseconds 50}
+ Check ([Math]::Abs((Prop 'ActiveLeft')-32768-(CaptionOffset)) -lt 2 -and (Prop 'Moving') -eq 0) 'Escape restores original tab geometry'
+ BeginDrag;Point (DragTarget) 16;Key 9 @(17)
  for($wait=0;$wait -lt 100;$wait++){if(([Native]::Gui($h)).capture -ne $h){break};Start-Sleep -Milliseconds 50}
  Check (([Native]::Gui($h)).capture -ne $h) 'keyboard selection cancels drag capture'
  Mouse 4 0;Start-Sleep -Milliseconds 500

@@ -268,9 +268,10 @@ static int clipboard_equals(const WCHAR *expected) {
     if (p) { for (unsigned i=0; i<1024; ++i) { if (p[i]!=expected[i]) { equal=0; break; } if (!p[i]) break; } GlobalUnlock(h); }
     CloseClipboard(); return equal;
 }
+static int tab_height(void) { return (int)(INT_PTR)GetPropW(window,L"V7TabHeight"); }
 static void copy_row(int row) {
     RECT r; GetClientRect(window, &r);
-    int cw=(r.right-8)/80, ch=(r.bottom-8)/24, y=4+row*ch+ch/2;
+    int cw=(r.right-8)/80, ch=(r.bottom-tab_height()-8)/24, y=tab_height()+4+row*ch+ch/2;
     PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(4,y));
     PostMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(4+79*cw,y));
     PostMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(4+79*cw,y));
@@ -340,8 +341,8 @@ static void clipboard_policy_checks(void) {
     copy_row(0);
     clipboard_put(L"sentinel"); chord(VK_CONTROL,'C');
     check(clipboard_equals(L"sentinel"),"Ctrl+C with selection does not copy");
-    PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
-    PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(200);
+    PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10+tab_height()));
+    PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10+tab_height())); Sleep(200);
     HANDLE f=CreateFileW(L"C:\\v7\\w18\\sent.bin",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);
     static char bytes[8192]; DWORD n=0; if(f!=INVALID_HANDLE_VALUE) { ReadFile(f,bytes,sizeof(bytes),&n,0); CloseHandle(f); }
     unsigned pastes=0;
@@ -376,8 +377,8 @@ static void mouse_checks(void) {
     copy_row(0); check(clipboard_equals(L"mouse selection"),"drag select and copy ASCII");
     copy_row(1); check(clipboard_equals(L"\x645\x631\x62d\x628\x627"),"drag select and copy Arabic logical order");
     RECT path_rect; GetClientRect(window,&path_rect);
-    int path_cw=(path_rect.right-8)/80, path_ch=(path_rect.bottom-8)/24;
-    int path_x=4+8*path_cw, path_y=4+2*path_ch+path_ch/2;
+    int path_cw=(path_rect.right-8)/80, path_ch=(path_rect.bottom-tab_height()-8)/24;
+    int path_x=4+8*path_cw, path_y=tab_height()+4+2*path_ch+path_ch/2;
     for(unsigned i=0;i<2;++i) {
         PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(path_x,path_y));
         PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(path_x,path_y)); Sleep(50);
@@ -386,17 +387,17 @@ static void mouse_checks(void) {
     PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(path_x,path_y)); Sleep(150);
     check(clipboard_equals(L"C:\\Users\\sal\\file.txt"),"double click selects whole path with configured boundaries");
     copy_row(0);
-    POINT point={10,10}; ClientToScreen(window,&point);
+    POINT point={10,10+tab_height()}; ClientToScreen(window,&point);
     PostMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,120),MAKELPARAM(point.x,point.y)); Sleep(150);
-    PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
-    PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(150);
+    PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10+tab_height()));
+    PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10+tab_height())); Sleep(150);
     check(clipboard_equals(L"mouse selection"),"selection scrolls with content and still copies");
     copy_row(0); check(clipboard_equals(L"history"),"wheel scrolls into history");
     PostMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,-120),MAKELPARAM(point.x,point.y)); Sleep(150);
     copy_row(0); check(clipboard_equals(L"mouse selection"),"wheel returns to bottom");
     set_modes("\x1b[10;1Hnew output",sizeof("\x1b[10;1Hnew output")-1);
-    PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
-    PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(150);
+    PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10+tab_height()));
+    PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10+tab_height())); Sleep(150);
     check(clipboard_equals(L"mouse selection"),"selection survives unrelated new output");
     clipboard_put(L"sentinel"); chord(VK_CONTROL,VK_INSERT);
     check(clipboard_equals(L"mouse selection"),"Ctrl+Insert copies without requiring a Backend");
@@ -406,26 +407,26 @@ static void mouse_checks(void) {
     copy_row(0);
     if(live) {
         PostMessageW(window, WM_APP + 3, 0, 0); Sleep(150);
-        PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
-        PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(150);
+        PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10+tab_height()));
+        PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10+tab_height())); Sleep(150);
         check(clipboard_equals(L"mouse selection"),"selection survives new output");
-        PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(10,10));
-        PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(10,10)); Sleep(150);
+        PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(10,10+tab_height()));
+        PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(10,10+tab_height())); Sleep(150);
         // Starting IME composition clears selection without feeding bytes to the fixture.
         PostMessageW(window,WM_IME_STARTCOMPOSITION,0,0); PostMessageW(window,WM_IME_ENDCOMPOSITION,0,0); Sleep(150);
         // With selection cleared by application input, right click pastes.
-        PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10));
-        PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10)); Sleep(300);
+        PostMessageW(window,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(10,10+tab_height()));
+        PostMessageW(window,WM_RBUTTONUP,0,MAKELPARAM(10,10+tab_height())); Sleep(300);
         HANDLE modes=CreateFileW(L"C:\\v7\\w18\\mouse-modes.vt",GENERIC_WRITE,FILE_SHARE_READ,0,CREATE_ALWAYS,0,0);
         DWORD written; WriteFile(modes,"\x1b[?1000h\x1b[?1006h",16,&written,0); CloseHandle(modes);
         PostMessageW(window,WM_APP+3,0,0); Sleep(150);
-        PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(4,4));
-        PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(4,4)); Sleep(300);
+        PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(4,4+tab_height()));
+        PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(4,4+tab_height())); Sleep(300);
         modes=CreateFileW(L"C:\\v7\\w18\\mouse-modes.vt",GENERIC_WRITE,FILE_SHARE_READ,0,CREATE_ALWAYS,0,0);
         WriteFile(modes,"\x1b[?1006l\x1b[?1000h",16,&written,0); CloseHandle(modes);
         PostMessageW(window,WM_APP+3,0,0); Sleep(150);
-        PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(4,4));
-        PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(4,4)); Sleep(300);
+        PostMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(4,4+tab_height()));
+        PostMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(4,4+tab_height())); Sleep(300);
         HANDLE f=CreateFileW(L"C:\\v7\\w18\\receipt.bin",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);
         static char bytes[8192]; DWORD n=0; if(f!=INVALID_HANDLE_VALUE) { ReadFile(f,bytes,sizeof(bytes),&n,0); CloseHandle(f); }
         check(contains(bytes,n,"mouse selection",15),"interactive paste reaches app through ConPTY");

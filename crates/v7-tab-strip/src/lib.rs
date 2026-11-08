@@ -357,7 +357,7 @@ impl Widget {
                     cursor.1 += cursor.2 + 1;
                     cursor.2 = 0;
                 }
-                if cursor.1 + h >= ATLAS_SIZE {
+                if cursor.1 + h >= ATLAS_SIZE - if self.host == Host::Caption { 64 } else { 0 } {
                     break;
                 }
                 for y in 0..h {

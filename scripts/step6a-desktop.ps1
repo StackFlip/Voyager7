@@ -8,6 +8,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Native {
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h,string key);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string c,string t);
  [DllImport("user32.dll",EntryPoint="GetWindowThreadProcessId")] static extern uint WindowProcess(IntPtr window,out uint id);
  public static IntPtr Settings(int process) {
@@ -79,7 +80,7 @@ function Metrics {
  return [IO.File]::ReadAllBytes("$base\diag")
 }
 function Background {
- $pt=New-Object Native+Point; $pt.X=2;$pt.Y=2;$null=[Native]::ClientToScreen($h,[ref]$pt)
+ $pt=New-Object Native+Point; $pt.X=2;$pt.Y=2+[Native]::GetProp($h,"V7TabHeight").ToInt32();$null=[Native]::ClientToScreen($h,[ref]$pt)
  $bmp=New-Object Drawing.Bitmap 1,1;$g=[Drawing.Graphics]::FromImage($bmp);$g.CopyFromScreen($pt.X,$pt.Y,0,0,$bmp.Size)
  $c=$bmp.GetPixel(0,0);$g.Dispose();$bmp.Dispose();return ('{0:x2}{1:x2}{2:x2}' -f $c.R,$c.G,$c.B)
 }

@@ -1,0 +1,131 @@
+Tabs Part 4 — Windows 10+ caption host (2026-11-08)
+
+Frame design
+RtlGetVersion is dynamically resolved from the already-loaded ntdll. Build 10240
+is the minimum. Windows 7/8/8.1 retain the existing native frame and client strip.
+High contrast uses the native caption, including live WM_SETTINGCHANGE fallback.
+WS_OVERLAPPEDWINDOW, its system menu and native resize borders remain installed.
+WM_NCCALCSIZE retains DefWindowProc's left/right/bottom borders and replaces only
+the top inset (zero restored; native frame thickness maximized). A dynamically
+resolved one-pixel DWM extension retains the compositor frame/shadow policy.
+Windows 11 corner policy is left to DWM. No fullscreen implementation exists.
+
+The caption is the existing independent strip child/swap chain. It reserves one
+3.4u leading hamburger slot (inert), three 3.4u trailing caption buttons and 3u
+of guaranteed empty draggable space. The strip owns the remaining rectangle,
+including its plus/overflow controls. The row is round(2.7u), with a round(0.3u)
+top resize band. System metrics define native frame/corner thickness. The custom
+button width follows the observed 3.4u (41 pixels at 96 DPI); SM_CXSIZE describes
+legacy caption buttons, rather than this custom row. System DPI is retained as
+in part 3; no per-monitor DPI migration is introduced.
+
+WM_NCHITTEST uses copied scalar HWND regions from the painted widget, avoiding
+reentrant references into GPU/widget state. Native side/bottom hits take priority;
+restored top/corner hits precede strip input. Tab/plus/chevron regions return
+HTCLIENT, empty caption returns HTCAPTION, buttons return HTMINBUTTON,
+HTMAXBUTTON and HTCLOSE. The child returns HTTRANSPARENT over nonclient regions
+so Windows reaches the host. Maximized widget inset is removed so tabs touch the
+top edge. Native caption drag/double-click/right-click behavior stays with Windows.
+Button down/up/capture cancellation feed native SC_MINIMIZE/MAXIMIZE/RESTORE/CLOSE.
+DefWindowProc still receives maximize hover for Windows 11 Snap Layouts.
+Alt+Space explicitly routes SC_KEYMENU before terminal translation consumes
+WM_SYSCHAR. Caption button capture cannot enter terminal mouse reporting.
+
+Rendering and decisions
+No visible window title text; active-session title continues through SetWindowText.
+Caption mode ALWAYS shows the single tab and +, including never/auto settings.
+This keeps new-tab creation reachable and uses the title row consistently. No
+new configuration key is needed. Native-caption hosts retain prior visibility.
+Colors come from the terminal theme; inactive foregrounds are blended with the
+strip background. Button hover/pressed colors are flat, with red close hover.
+Segoe Fluent Icons (SegoeIcons.ttf), then Segoe MDL2 Assets (segmdl2.ttf), supply
+caption glyphs when present. Missing/invalid fonts use vector geometry. Four
+cached masks occupy the last 64 rows of the widget's existing atlas, reserved
+only for Host::Caption. No font reads or shaping occur per frame. Caption damage
+uses the strip's event-driven rendering; no idle timer was added.
+The terminal remains its own child at y=strip height; mouse/IME/grid coordinates
+retain that child origin. Configuration notices add caption height to their
+client top-right anchor. Settings/Inspector remain native owned windows.
+
+Regression probes now account for the caption/terminal boundary: old background
+samples and Inspector/mouse input target the terminal, rather than caption pixels.
+No approved golden or vendor file is changed. New screenshots are candidates.
+Root/ancestor AGENTS.md and CLAUDE.md were absent in this checkout.
+
+Artifact and evidence
+Baseline standalone-min: 3,990,016 bytes. Final: 4,006,400 bytes.
+Delta: +16,384 bytes (+16 KiB); 993,600 bytes below the 5,000,000-byte cap.
+SHA-256: 2a2b651c34765e65483867ffb1a983ae7ed910cb9c5375ccf669d1657ec20a94
+Artifact: /home/sal/dev/Voyager7/target/x86_64-pc-windows-gnu/release/voyager7.exe
+PASS lint, 239 workspace tests (including pure caption hit-map tests), size and
+Win7 imports. Exact commands/log: build/tabs-w50/release-build-gates.log.
+Final regression sweep: build/tabs-w50/release-regressions.json and release-*.log.
+Earlier failures and their intermediate probes remain in the directory. The
+final release sweep supersedes those intermediate statuses.
+
+Win7 title proof compares the same positioned, focused test window with the
+part-3 executable and this implementation. The 800x32 title-region images have
+zero differing pixels and identical SHA-256:
+b8c976b76340526d83a0c870c7e95b05f6bcbe6e233affaedd3b72cbe207cc9e
+See build/tabs-w50/win7-proof.log. Native frame behavior remains behind the same
+pre-10240 path; caption-only atlas reservation and child leave routing do not run.
+
+Win10 caption acceptance: build/tabs-w50/caption-release.log, RESULT PASS.
+Includes the row hit map, actual pointer drag/double-click, maximize and restore
+button clicks, top/corner resizing, taskbar boundary, Alt+Space and right-click
+menus, Win+Up/Down/Left/Right with rectangle assertions, inactive capture,
+minimize and close. Windows' first Win+Right from a left-snapped window restores
+it; the next press snaps it right. The probe follows that native sequence.
+The initial grid-size calculation reserves the caption row so requested terminal
+rows retain their full height. The notice remains anchored below the caption.
+
+Only win7 and win10 guests are installed. Windows 11 Snap Layouts flyout, rounded
+corners and animations have NOT been visually verified on Win11. HTMAXBUTTON is
+implemented and verified by the pure map and actual Win10 HWND queries; native
+maximize hover remains forwarded. This is not a claim that the Win11 flyout was
+observed. 100% DPI was exercised. A live 150% desktop/DPI transition and high-
+contrast switching were not exercised; system-DPI behavior remains as in part 3.
+
+Screenshot candidates (absolute paths)
+/home/sal/dev/Voyager7/build/tabs-w50/win10-1-tab.png
+/home/sal/dev/Voyager7/build/tabs-w50/win10-5-tabs.png
+/home/sal/dev/Voyager7/build/tabs-w50/win10-maximized.png
+/home/sal/dev/Voyager7/build/tabs-w50/win10-hover-close.png
+/home/sal/dev/Voyager7/build/tabs-w50/win10-hover-max.png
+/home/sal/dev/Voyager7/build/tabs-w50/win10-inactive.png
+/home/sal/dev/Voyager7/build/tabs-w50/win7-1-tab.png
+/home/sal/dev/Voyager7/build/tabs-w50/win7-before.png
+/home/sal/dev/Voyager7/build/tabs-w50/win7-after.png
+
+The shared widget's UIA/MSAA provider gap from part 3 remains. No owner-installed
+Voyager7 or unrelated application is modified. VM writes are test artifacts in
+C:\v7. No branch or push is used; delivery is one commit directly on main.
+
+
+Final gate verdict (all commands in nix develop; one frozen release)
+PASS cargo xtask lint
+PASS cargo test --workspace: 239 tests
+PASS cargo xtask size: 4,006,400 / 5,000,000 bytes
+PASS cargo xtask check-imports
+PASS cargo xtask vm-smoke: 46 replay fixtures per guest and native smoke checks
+PASS cargo xtask vm-cli: both guests
+PASS desktop A/B/C/W44/W46/W47/W49: both guests
+PASS caption acceptance: Win10; Win7 native-title pixel proof
+PASS cargo xtask vm-desktop: both guests, functional AND timing checks
+Win7: submit 7.797 ms (<17 ms), host load 3.52 -> 3.02.
+Win10: submit 14.973 ms (<17 ms), compositor-completion bound 25.976 ms
+(<35 ms), host load 1.84 -> 1.66. No latency exceptions are needed.
+Both guests: five idle seconds have zero strip frames and 0 ms measured CPU.
+CPU is quantized process accounting, not an infinitely precise zero-time claim.
+One wheel transition: Win7 3 strip frames, Win10 8; both have zero terminal
+builds/presents. Reduced motion is one strip frame. Logs: release-w49.log.
+
+Machine-readable final statuses: /home/sal/dev/Voyager7/build/tabs-w50/release-gates.json
+Final desktop regression logs: build/tabs-w50/release-{a,b,c,w44,w46,w47,w49}.log
+Smoke/CLI logs: build/tabs-w50/final-{smoke,cli}.log
+Responsiveness log: build/tabs-w50/desktop.log
+Caption log: build/tabs-w50/caption-release.log
+Pixel comparison: build/tabs-w50/win7-proof.log
+VM inventory: build/tabs-w50/inventory.log
+Direct VM scripts hold build/vm.lock; xtask VM commands lock it themselves.
+No approved golden was changed; all fixture comparisons pass.
