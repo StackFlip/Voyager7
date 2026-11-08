@@ -25,13 +25,12 @@ use windows_sys::Win32::{
             LB_GETCURSEL, LB_GETTOPINDEX, LB_RESETCONTENT, LB_SETITEMDATA, LB_SETITEMHEIGHT,
             LB_SETTOPINDEX, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
             LBS_OWNERDRAWFIXED, LoadCursorW, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MSG,
-            MessageBoxW, PostMessageW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
-            SendDlgItemMessageW, SendMessageW, SetDlgItemTextW, SetForegroundWindow,
-            SetWindowLongPtrW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX,
-            WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MEASUREITEM,
-            WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_SETREDRAW, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW,
-            WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW,
-            WS_TABSTOP, WS_VSCROLL,
+            MessageBoxW, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SendDlgItemMessageW,
+            SendMessageW, SetDlgItemTextW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
+            WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM,
+            WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MEASUREITEM, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY,
+            WM_SETREDRAW, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
+            WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VSCROLL,
         },
     },
 };
@@ -209,7 +208,7 @@ pub(crate) fn open(
             hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
             ..core::mem::zeroed()
         };
-        RegisterClassW(&raw const class);
+        crate::look::register(&class);
         let data = ptr::from_mut(shared.as_mut());
         let w = CreateWindowExW(
             WS_EX_CONTROLPARENT,

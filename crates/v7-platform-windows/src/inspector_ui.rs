@@ -27,13 +27,12 @@ use windows_sys::Win32::{
             LB_INSERTSTRING, LB_SETCURSEL, LB_SETITEMDATA, LB_SETITEMHEIGHT, LB_SETTOPINDEX,
             LBN_KILLFOCUS, LBN_SELCHANGE, LBN_SETFOCUS, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT,
             LBS_NOTIFY, LBS_OWNERDRAWFIXED, LBS_OWNERDRAWVARIABLE, LoadCursorW, MF_BYCOMMAND,
-            MF_CHECKED, MF_UNCHECKED, MINMAXINFO, MSG, PostMessageW, RegisterClassW, SW_HIDE,
-            SW_SHOW, SendDlgItemMessageW, SendMessageW, SetTimer, SetWindowLongPtrW,
-            SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX,
-            WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-            WM_MEASUREITEM, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_SETREDRAW, WM_SIZE,
-            WM_SYSCOMMAND, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW,
-            WS_TABSTOP, WS_VSCROLL,
+            MF_CHECKED, MF_UNCHECKED, MINMAXINFO, MSG, PostMessageW, SW_HIDE, SW_SHOW,
+            SendDlgItemMessageW, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowTextW,
+            ShowWindow, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC,
+            WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MEASUREITEM, WM_NCCREATE,
+            WM_NCDESTROY, WM_NOTIFY, WM_SETREDRAW, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW,
+            WS_CLIPCHILDREN, WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VSCROLL,
         },
     },
 };
@@ -138,7 +137,7 @@ pub(crate) fn toggle(owner: HWND, previous: HWND) -> Result<HWND, String> {
             hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
             ..core::mem::zeroed()
         };
-        RegisterClassW(&raw const class);
+        crate::look::register(&class);
         let look = Rc::new(Look::new());
         let size = (look.x(470), look.y(300));
         let state = Box::new(Data {

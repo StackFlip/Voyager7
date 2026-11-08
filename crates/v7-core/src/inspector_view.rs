@@ -27,6 +27,33 @@ pub const NOTE: char = 'N';
 /// Fields longer than this are cut so a row stays a bounded single line.
 const FIELD_CHARS_MAX: usize = 512;
 
+/// A byte count in binary units with the exact count: "388 KiB (397,312 bytes)".
+#[must_use]
+pub fn bytes(value: usize) -> String {
+    let mut exact = String::new();
+    let digits = format!("{value}");
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            exact.push(',');
+        }
+        exact.push(digit);
+    }
+    let (unit, scale) = match value {
+        0..1024 => return format!("{exact} bytes"),
+        1024..0x10_0000 => ("KiB", 1024),
+        0x10_0000..0x4000_0000 => ("MiB", 0x10_0000),
+        _ => ("GiB", 0x4000_0000),
+    };
+    // Whole units from 100 up or when exact, otherwise one rounded decimal.
+    let tenths = (value as u64 * 10 + scale / 2) / scale;
+    let size = if tenths >= 1000 || tenths.is_multiple_of(10) {
+        format!("{}", (value as u64 + scale / 2) / scale)
+    } else {
+        format!("{}.{}", tenths / 10, tenths % 10)
+    };
+    format!("{size} {unit} ({exact} bytes)")
+}
+
 #[derive(Debug, Default)]
 pub struct Sheet {
     text: String,
@@ -228,6 +255,19 @@ pub fn seconds(millis: u64) -> String {
     format!("{}.{:03}", millis / 1000, millis % 1000)
 }
 
+#[cfg(test)]
+mod byte_tests {
+    #[test]
+    fn binary_units_with_exact_count() {
+        assert_eq!(super::bytes(0), "0 bytes");
+        assert_eq!(super::bytes(1023), "1,023 bytes");
+        assert_eq!(super::bytes(397_312), "388 KiB (397,312 bytes)");
+        assert_eq!(super::bytes(1536), "1.5 KiB (1,536 bytes)");
+        assert_eq!(super::bytes(1_048_575), "1024 KiB (1,048,575 bytes)");
+        assert_eq!(super::bytes(5_767_168), "5.5 MiB (5,767,168 bytes)");
+        assert_eq!(super::bytes(3 << 30), "3 GiB (3,221,225,472 bytes)");
+    }
+}
 #[cfg(test)]
 mod mode_inventory_tests {
     #[test]

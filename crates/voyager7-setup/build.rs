@@ -1,6 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-env-changed=VOYAGER7_SETUP_TEST_ID");
     println!("cargo:rerun-if-changed=setup.manifest");
+    println!("cargo:rerun-if-changed=../voyager7/voyager7.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -9,7 +10,15 @@ fn main() {
     let manifest = std::path::Path::new("setup.manifest")
         .canonicalize()
         .unwrap_or_default();
-    let contents = format!("1 24 \"{}\"\n", manifest.display());
+    // The setup, and the uninstall.exe copied from it, carry the application icon.
+    let icon = std::path::Path::new("../voyager7/voyager7.ico")
+        .canonicalize()
+        .unwrap_or_default();
+    let contents = format!(
+        "1 24 \"{}\"\n1 ICON \"{}\"\n",
+        manifest.display(),
+        icon.display()
+    );
     if std::fs::write(&resource, contents).is_err() {
         std::process::exit(1);
     }

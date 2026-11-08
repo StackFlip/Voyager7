@@ -380,10 +380,12 @@ fn active_page(sheet: &mut Sheet, report: &v7_vt::ScreenReport) {
     ] {
         sheet.field(
             name,
-            &if report.page_available {
-                format!("{value}")
-            } else {
+            &if !report.page_available {
                 String::from("Not available (active-page getter failed)")
+            } else if name == "Memory size" {
+                view::bytes(value)
+            } else {
+                format!("{value}")
             },
         );
     }

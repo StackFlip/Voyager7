@@ -415,6 +415,7 @@ dependencies = [
 name = "v7-platform-windows"
 version = "0.0.0"
 dependencies = [
+ "libm",
  "v7-core",
  "v7-gpu-d3d11",
  "v7-tab-strip",

@@ -137,7 +137,8 @@ function Shot($name) {
  $g.CopyFromScreen($r.Location,[Drawing.Point]::Empty,$r.Size);$b.Save("$base\$name.png");$g.Dispose();$b.Dispose()
 }
 function Command($index) {$null=[Native]::PostMessage($h,0x111,[IntPtr](0x4000+$index),[IntPtr]::Zero);Start-Sleep -Milliseconds 600}
-function Tool { $all=[Native]::Tools($p.Id,'Voyager7AppTool');if($all.Length -gt 0){return $all[0]};return [IntPtr]::Zero }
+# W56: the palette has its own captionless class; About keeps Voyager7AppTool.
+function Tool { $all=@([Native]::Tools($p.Id,'Voyager7Palette'))+@([Native]::Tools($p.Id,'Voyager7AppTool'));if($all.Length -gt 0){return $all[0]};return [IntPtr]::Zero }
 function MenuLabel($index) {
  $popup=[Native]::FindWindow('#32768',$null)
  $menu=[Native]::SendMessage($popup,0x1e1,[IntPtr]::Zero,[IntPtr]::Zero)
@@ -185,9 +186,10 @@ try {
  Command 18;$about=Tool;Check ($about -ne [IntPtr]::Zero) 'About opens';Shot 'about'
  Command 18;Check (([Native]::Tools($p.Id,'Voyager7AppTool')).Length -eq 1) 'About single instance'
  $beforeBrowsers=@(Get-Process | Where-Object {$_.ProcessName -match '^(iexplore|msedge|chrome|firefox)$'} | ForEach-Object {$_.Id})
- $link=[Native]::GetDlgItem($about,23);Check ($link -ne [IntPtr]::Zero) 'native SysLink exists'
- foreach($linkX in @(10,80)) {
-  $null=[Native]::RemoveProp($h,'V7AboutShellExecuteResult');[Native]::Focus($about);$point=New-Object Native+Point;$point.X=$linkX;$point.Y=8;$null=[Native]::ClientToScreen($link,[ref]$point)
+ # W56: one native SysLink per row, Website (23) and Report an Issue (25).
+ foreach($linkId in @(23,25)) {
+  $link=[Native]::GetDlgItem($about,$linkId);Check ($link -ne [IntPtr]::Zero) "native SysLink $linkId exists"
+  $null=[Native]::RemoveProp($h,'V7AboutShellExecuteResult');[Native]::Focus($about);$point=New-Object Native+Point;$point.X=10;$point.Y=8;$null=[Native]::ClientToScreen($link,[ref]$point)
   $null=[Native]::SetCursorPos($point.X,$point.Y);[Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 70;[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Seconds 2
   $shellResult=[Native]::GetProp($h,'V7AboutShellExecuteResult').ToInt64();Check ($shellResult -ne 0) "About link ShellExecute invoked (result $shellResult)"
  }

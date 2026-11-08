@@ -29,14 +29,14 @@ use windows_sys::Win32::{
             ES_AUTOHSCROLL, ES_READONLY, GWL_STYLE, GWLP_USERDATA, GetClientRect, GetDlgCtrlID,
             GetDlgItem, GetDlgItemTextW, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
             GetWindowRect, IDC_ARROW, IDRETRY, IsDialogMessageW, LoadCursorW, MB_ICONERROR,
-            MB_RETRYCANCEL, MSG, MessageBoxW, NONCLIENTMETRICSW, PostQuitMessage, RegisterClassW,
-            SM_CXMENUCHECK, SPI_GETHIGHCONTRAST, SPI_GETNONCLIENTMETRICS, SPI_GETWORKAREA, SW_HIDE,
-            SW_SHOW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SendDlgItemMessageW,
-            SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-            SystemParametersInfoW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COMMAND,
-            WM_CREATE, WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_NCCREATE, WM_PRINTCLIENT,
-            WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
-            WS_EX_DLGMODALFRAME, WS_GROUP, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+            MB_RETRYCANCEL, MSG, MessageBoxW, NONCLIENTMETRICSW, PostQuitMessage, SM_CXMENUCHECK,
+            SPI_GETHIGHCONTRAST, SPI_GETNONCLIENTMETRICS, SPI_GETWORKAREA, SW_HIDE, SW_SHOW,
+            SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SendDlgItemMessageW, SendMessageW,
+            SetDlgItemTextW, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
+            TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COMMAND, WM_CREATE,
+            WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_NCCREATE, WM_PRINTCLIENT, WM_SETFONT,
+            WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_GROUP,
+            WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
         },
     },
 };
@@ -117,6 +117,39 @@ enum View {
     Done,
 }
 
+/// Register the setup window class with the application icon (resource 1) at
+/// the system's large and small sizes.
+fn register(instance: windows_sys::Win32::Foundation::HMODULE) {
+    // SAFETY: Integer resource 1 of this module; the class strings are static.
+    unsafe {
+        // The application icon (resource 1) at the large and small system sizes.
+        let icon = |metric| {
+            let size = windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(metric);
+            windows_sys::Win32::UI::WindowsAndMessaging::LoadImageW(
+                instance,
+                core::ptr::without_provenance::<u16>(1),
+                windows_sys::Win32::UI::WindowsAndMessaging::IMAGE_ICON,
+                size,
+                size,
+                0,
+            )
+        };
+        let class = windows_sys::Win32::UI::WindowsAndMessaging::WNDCLASSEXW {
+            cbSize: u32::try_from(core::mem::size_of::<
+                windows_sys::Win32::UI::WindowsAndMessaging::WNDCLASSEXW,
+            >())
+            .unwrap_or(0),
+            lpfnWndProc: Some(procedure),
+            hInstance: instance,
+            lpszClassName: windows_sys::core::w!("Voyager7Setup"),
+            hCursor: LoadCursorW(core::ptr::null_mut(), IDC_ARROW),
+            hIcon: icon(windows_sys::Win32::UI::WindowsAndMessaging::SM_CXICON),
+            hIconSm: icon(windows_sys::Win32::UI::WindowsAndMessaging::SM_CXSMICON),
+            ..core::mem::zeroed()
+        };
+        windows_sys::Win32::UI::WindowsAndMessaging::RegisterClassExW(&raw const class);
+    }
+}
 pub fn show(options: Options, uninstall: bool) -> u32 {
     let sizes = if uninstall { None } else { component_sizes() };
     let shared = Shared {
@@ -131,14 +164,7 @@ pub fn show(options: Options, uninstall: bool) -> u32 {
     // SAFETY: The registered class and stack-owned state outlive the message loop.
     unsafe {
         let instance = GetModuleHandleW(core::ptr::null());
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(procedure),
-            hInstance: instance,
-            lpszClassName: windows_sys::core::w!("Voyager7Setup"),
-            hCursor: LoadCursorW(core::ptr::null_mut(), IDC_ARROW),
-            ..core::mem::zeroed()
-        };
-        RegisterClassW(&raw const class);
+        register(instance);
         let controls = INITCOMMONCONTROLSEX {
             dwSize: u32::try_from(core::mem::size_of::<INITCOMMONCONTROLSEX>()).unwrap_or(0),
             dwICC: ICC_PROGRESS_CLASS,
@@ -147,7 +173,7 @@ pub fn show(options: Options, uninstall: bool) -> u32 {
         // Created hidden; WM_CREATE sizes and centers it from the laid-out content.
         let window = CreateWindowExW(
             EX_STYLE,
-            class.lpszClassName,
+            windows_sys::core::w!("Voyager7Setup"),
             windows_sys::core::w!("Voyager7 Setup"),
             STYLE,
             0,

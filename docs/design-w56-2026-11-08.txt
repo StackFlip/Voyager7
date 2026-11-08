@@ -1,0 +1,302 @@
+W56 — design pass: Command Palette, About, app menu, Inspector memory (2026-11-08)
+
+Status: uncommitted, for the owner's review. Nothing pushed.
+
+Why
+W55 (2eb4be9, 4bdc30f) made the app menu, Command Palette and About work, but
+they looked like raw Win32 defaults. The palette was a captioned dialog with a
+large empty white list and a footer description. About was mostly empty space
+with a tiny icon and the name in body text. This pass changes look and feel only.
+Commands, bindings, the dispatcher and the native menu loop are unchanged.
+
+Prior art (look only; all code and drawing are our own, no assets copied)
+- Ghostty GTK command palette (vendor/ghostty/src/apprt/gtk/ui/1.5/
+  command-palette.blp): a search entry over a list. Each row has a title, a
+  muted subtitle and a ShortcutLabel. Single click activates.
+- Ghostty/Adwaita About: a large centred icon, the bold name, the developer, a
+  version pill and boxed link rows.
+- WordPad's About box (Win7) and the Win10 task-dialog layout (white body,
+  gray command area) for the native About take.
+- Explorer's Win7 selection gloss; the Win10 text-box focus underline; the
+  Windows 11 list selection pill.
+
+1. Command Palette
+Shape: a captionless owned popup ("Voyager7Palette" class) that floats near the
+top centre of the terminal, 8 px below the tab row/caption. It is
+min(560, client - 32) px wide, at least 320. It has the system menu shadow
+(CS_DROPSHADOW, the same shadow Windows uses for menus on every version), a 1 px
+border, and a rounded search well with a magnifier and the placeholder "Search
+commands". It sizes to its content: up to 8 rows, then it scrolls with a thin
+drawn scroll indicator; with no matches it shows one muted "No matching
+commands" line. Rows have two lines: the title, and below it the command's
+description in muted text. Shortcuts are right-aligned key caps, one per key
+(Ctrl, Shift, T), visually secondary to the title.
+
+Theme decision:
+- Windows 10/11: the palette follows the terminal's own colours, as Ghostty's
+  palette follows its window. Surface = foreground mixed 10% into the
+  background; border 26%; selection 18%; muted text 58%. A dark terminal gets a
+  dark palette and a light terminal gets a light one (see
+  after-win10-light-palette.png). The selected row has the Win11-style accent
+  pill. The focused search well has the accent underline of a focused Win10
+  text box. The accent is COLOR_HIGHLIGHT.
+  Why: the palette is drawn over the terminal; a white system dialog over a
+  dark terminal flashes and looks foreign.
+- Windows 7 Aero/Basic: a light, native-looking popup: a white surface, a Win7
+  menu-gray border, a blue-tinted focused field, and Explorer's selection gloss
+  (rounded, light-blue gradient, 1 px blue edge). Key caps are small glossy
+  white caps.
+  Why: Win7 popups are light, and this matches the strip's "cute Aero" look
+  rather than a flat dark slab.
+- Windows Classic and any High Contrast theme: system colours only, with flat
+  COLOR_HIGHLIGHT selection, a square field, and caps outlined in the text
+  colour.
+
+Accessibility and behaviour kept: the search box is still the real EDIT (id 10)
+and the list the real LISTBOX (id 11), now LBS_OWNERDRAWFIXED | LBS_HASSTRINGS.
+Each item string is "Title<TAB>Shortcut<TAB>Description", so screen readers
+read the description as part of the row. The empty state is a real STATIC (id
+12). Drawing is GDI plus our own software anti-aliasing, independent of the
+D3D device, so it works under WARP (all captures use --warp). Enter, Escape,
+the palette toggle key and close-on-deactivation are unchanged.
+Small behaviour additions:
+- A click on a row selects it and a click on the selected row runs it, as
+  Ghostty's single-click-activate does.
+- The mouse wheel scrolls; PgUp/PgDn move by a page.
+- Focus stays in the search box.
+- Results list title matches before description-only matches, so "tab"
+  starts with New Tab instead of Close Window.
+
+2. About
+A fixed 392 px native dialog (same caption, class and single-instance rule).
+White body, gray command area with the OK default button (native Aero push
+button on Win7):
+- A 64 px app emblem, centred.
+- "Voyager7" at 200% in Segoe UI Semibold.
+- MrPancakes39 in muted text.
+- A version pill, "Version 0.0.0" (CARGO_PKG_VERSION): a soft accent tint on
+  Win10, a glossy light-blue pill on Win7, outlined system colours on
+  Classic/HC.
+- A rounded links card with two rows: the native SysLink on the left and the
+  muted repository path on the right.
+  - Website (id 23): MrPancakes39/Voyager7
+  - Report an Issue (id 25): MrPancakes39/Voyager7/issues
+- The libghostty-vt (MIT) · Microsoft ConPTY (MIT) credit and the NOTICE
+  pointer, centred and muted.
+The emblem is our own drawing: a blue rounded tile with a soft top light, a
+white prompt chevron and a cyan cursor. It is computed at any size from
+distance fields. The same drawing now also produces the 32 px class icon and a
+16 px small icon for the About caption (the old icon was a hard-edged 32 px
+bitmap).
+URLs, strings and ShellExecuteW behaviour are unchanged. Text is in real
+STATIC controls, so screen readers still read the name, author, version and
+credits.
+
+3. App menu
+Decision: on Windows 10/11 with a dark terminal, the ☰ menu (and the
+right-click context menu that shares it) is dark, in the terminal's colours.
+Everywhere else it remains the native menu, untouched: Windows 7 Aero, Basic
+and Classic, any High Contrast theme, and Win10 with a light terminal.
+Approach (documented APIs only):
+- Items are inserted with InsertMenuItemW as MFT_OWNERDRAW and also given
+  their string (MIIM_STRING). Windows therefore keeps native mnemonics
+  (New &Tab), GetMenuString and the automation names. The item data begins
+  with MSAAMENUINFO, the documented screen-reader signature for owner-drawn
+  items. WM_MENUCHAR has a fallback mnemonic handler.
+- Disabled items keep MFS_GRAYED (Copy without a selection) and draw in a
+  dimmer text colour. Keyboard navigation, the accelerators column, the
+  modal loop and the dismissal latch are the native menu's own.
+- Drawing: 26 px items, 16 px side padding, right-aligned shortcuts in muted
+  text, a rounded hover pill, and 1 px separators inset 12 px. MIM_BACKGROUND
+  paints the menu's padding in the same surface colour.
+- Remaining native part: Windows draws the popup's 1 px frame in its standard
+  (160,160,160). It reads as a light outline (Win11's dark menus have a subtle
+  outline too). Recolouring it would mean subclassing the system #32768 menu
+  window, so it was not done.
+Not chosen: the undocumented uxtheme dark-mode ordinals (#135
+SetPreferredAppMode/AllowDarkModeForApp, #136 FlushMenuThemes, #133
+AllowDarkModeForWindow). They would also darken the frame, the tab context
+menu and the Alt+Space system menu, with less code. The risks:
+- They are unnamed ordinal exports. #135 changed signature between 1809
+  (BOOL) and 1903 (enum), so the build must be gated.
+- If Microsoft ever reassigns an ordinal, we would call an unrelated function
+  with wrong arguments: a crash, not a fallback.
+- They follow the system app theme rather than the terminal colours.
+Recommendation: keep owner-draw. Revisit the ordinals only if Microsoft
+documents them, or if the owner accepts that risk for the system and tab menus
+too.
+Spacing check on the native menus (Win7 and Win10 light): separators and the
+right-aligned shortcut column are already consistent; no change was needed.
+Named keys now use Windows menu conventions everywhere labels are built (menu,
+palette and caps): PgUp, PgDn, Up/Down/Left/Right, Esc, Del, +, -, =, .
+Fix: "Application Menu" no longer shows the tab-navigation description.
+
+4. Inspector
+Active Page "Memory size" reads "388 KiB (397,312 bytes)":
+v7_core::inspector_view::bytes, which uses KiB/MiB/GiB with one decimal below
+100 units, plus the grouped exact count. Other rows are unchanged; the W44/step6
+probe's "Memory size<TAB>[0-9]+" assertion still holds.
+
+Code
+- crates/v7-platform-windows/src/app_ui.rs: the palette, About, owner-drawn
+  menu, scheme and emblem.
+- crates/v7-platform-windows/src/look.rs: rgb, lerp, rounded/segment distance,
+  raster (one SetDIBitsToDevice blit over a known background colour, so no
+  AlphaBlend/msimg32 import) and rounded, plus scaled_font.
+- window.rs routes WM_MEASUREITEM/WM_DRAWITEM/WM_MENUCHAR to the active menu
+  and passes the terminal colours (Strip::ink) and the tab-row height.
+- v7-core: app_menu ranking and the AppMenu description; bindings key names;
+  inspector_view::bytes.
+- libm (already linked by v7-tab-strip) is now a direct dependency of the
+  platform crate for sqrtf. No new imports; check-imports passes.
+- Probes: menu-w55-desktop.ps1 finds the palette by its new class and clicks
+  both links by id. New scripts/design-w56-shots.{py,ps1} and
+  design-w56-cleanup.ps1 capture the screenshots. The cleanup ends only
+  processes under C:\v7\design-w56.
+
+Size
+standalone-min 4,121,088 bytes vs. the 4,095,488 HEAD baseline (rebuilt here,
+same SHA-256 8d61b3a9… as W55): +25,600 bytes (+0.63%). 878,912 bytes remain
+under the 5,000,000 cap.
+The first draft was +45,568. The platform crate builds at opt-level 3, which
+inlined and vectorised every pixel closure and helper. Per-function sizes from
+a non-LTO build located it, and these brought it back down:
+- raster takes &dyn Fn;
+- the small helpers are #[inline(never)];
+- the menu is built in one pass;
+- a partition replaces sort_by_key (which pulled in the stable-sort code).
+
+Gates (logs in build/design-w56)
+PASS:
+- nix develop -c cargo xtask package (package-release.log)
+- cargo xtask lint (lint.log)
+- workspace tests: 253 passed, 0 failed (tests.log)
+- check-imports
+- vm-smoke: 46 replay fixtures pixel-identical on each guest
+  (smoke-gate.log); no approved golden changed
+- W55 menu/palette/About probe on both guests (menu-w55-gate.log): the
+  keyboard mnemonic and GetMenuString on the owner-drawn Win10 menu, both
+  links, palette Enter/Esc/focus loss, hidden-strip context menu, and the
+  Basic/Classic menus
+- inspector-w44 desktop probe on both guests (w44-gate.log)
+- design-w56 captures on both guests (shots-final.log)
+vm-desktop: Win7 PASS; Win10 latency FAIL under heavy unrelated host load,
+and HEAD fails the same way under the same load (see "Unverified").
+
+Screenshots (cropped pairs; full-screen originals in build/design-w56/raw)
+- overview.png: side-by-side before/after.
+- before-/after-win7-palette.png, before-/after-win10-palette.png: filter
+  typed. The before shots filter "new tab", the after shots "tab", to show
+  ranking and caps.
+- before-/after-win7-about.png, before-/after-win10-about.png
+- before-/after-win10-menu.png, before-/after-win7-menu-basic.png (unchanged
+  native)
+- before-/after-win10-inspector-memory.png,
+  after-win7-inspector-memory.png
+- Extras: after-win10-palette-unfiltered.png, after-win10-palette-empty.png,
+  after-win7-palette-unfiltered.png, after-win7-classic-palette.png,
+  after-win7-classic-about.png, after-win10-light-palette.png,
+  after-win10-light-menu.png
+The "before" W55 shots come from build/menu-w55. Running the W55 probe as a
+regression gate overwrote them during this pass. They were regenerated with
+HEAD's own probe script and the HEAD binary (same SHA-256). Both guests passed
+(w55-restore.log), so they show the same UI; only the desktop clock differs.
+This gate's own outputs are in build/design-w56/w55-probe.
+
+Unverified, needs a later check
+- Real Aero composition on Windows 7 (QEMU/QXL has no Aero): the palette's
+  shadow and the Aero-styled pill and selection over glass. The colours are
+  the Basic ones, and the palette sits over the opaque terminal, so little
+  should change.
+- High Contrast on Windows 10 (System scheme). Win7 Classic exercises the same
+  code path.
+- Windows 11 (not installed): the palette and About are not given DWM rounded
+  corners. The dark menu's frame there is the Win11 one.
+- DPI above 100% (all layout scales by system DPI, untested).
+- A manual screen-reader session (NVDA/Narrator) on the owner-drawn menu and
+  the palette rows.
+- vm-desktop latency. The first run, during heavy unrelated host load (load
+  average 10-17 from darlingserver/mldr and other processes), passed Win7 but
+  failed Win10's latency limits (submit 20 ms > 17, compositor 56 ms > 35).
+  This change's only hot-path additions are one atomic load per window
+  message and one field store per strip update. For comparison, HEAD
+  (stashed tree, same load, load average about 15) gave the identical result:
+  Win7 PASS, Win10 FAIL (submit 23.6 ms, compositor 70.5 ms;
+  desktop-head-gate.log). The failure is the host, not this change, but a
+  quiet-host vm-desktop run is still owed.
+
+Owner decisions (2026-11-08)
+1. Dark Win10 menu via owner-draw: approved, kept.
+2. The new >_ tile icon: approved, to be used everywhere (section 5).
+3. Command Palette descriptions: one accurate line per command (section 6).
+Still open: recolouring the dark menu's 1 px native frame; the palette's
+subtitle (description vs. Ghostty's action key); the tab-strip context menu
+and Alt+Space menu staying native light on Win10.
+
+5. Application icon everywhere
+Source: xtask/src/icon.rs draws the icon in code; nothing was copied.
+`cargo xtask icon [preview-dir]` writes crates/voyager7/voyager7.ico. A test
+(committed_icon_matches_the_drawing) fails if the committed file and the
+drawing ever differ.
+Design:
+- A blue rounded tile (radius 22%), a vertical gradient and a soft top light.
+- A darker rim, 1 px up to 64 px and 4 px at 256.
+- A white prompt chevron and a cyan cursor.
+Sizes: 16, 20, 24, 32, 40, 48, 64 and 256.
+- 32 px and larger are anti-aliased distance fields.
+- 16, 20 and 24 px are pixel-hinted: the chevron is a whole-pixel 45 degree
+  staircase (2 px runs at 16, 3 px at 20/24) and the cursor sits on whole
+  rows. Win7's small caption and list icons are therefore crisp, not blurred
+  downscales. A test checks that these sizes have no partially white glyph
+  pixel.
+- 32 px and smaller are uncompressed 32-bit DIBs with AND masks, the format
+  every Windows 7 code path reads; 40 px and up are PNG-compressed (Vista+).
+  The .ico is 22,169 bytes.
+Where it is used:
+- voyager7.exe embeds it as icon group 1, its executable icon (build.rs adds
+  `1 ICON` to the resource script).
+- Every captioned window registers with it through look::register
+  (WNDCLASSEXW): hIcon at SM_CXICON for the taskbar and Alt+Tab, hIconSm at
+  SM_CXSMICON for the caption, each from its own .ico entry. That covers the
+  terminal window, Settings, the Terminal Inspector, About and the palette
+  class.
+- About draws the same resource at 64 px with DrawIconEx, so the About art
+  and the exe icon are one image. The W56 runtime emblem drawing was removed.
+- The installer, voyager7-setup.exe, embeds the same .ico, and its window
+  class uses it. uninstall.exe is a copy of the setup stub, so the uninstaller
+  has it too. The Start Menu shortcuts point at voyager7.exe and uninstall.exe
+  and show their exe icons. Apps & Features' DisplayIcon is voyager7.exe
+  (index 0). The setup UI has no header art showing the app icon, so there was
+  nothing to replace.
+- voyager7.com (voyager7-console) gets no icon. Explorer shows .com files with
+  the fixed comfile icon rather than one from the file, and it runs inside the
+  calling shell's console, so an icon would add 22 KB per copy unseen.
+Previews (host-rendered from the .ico entries) in build/design-w56/icon/:
+  contact-sheet.png, taskbars.png, taskbars-zoom4x.png, png/voyager7-*.png
+Size:
+- standalone-min: 4,143,104 bytes, +22,016 over the earlier W56 build (the
+  .ico, minus the removed emblem code), +47,616 (+1.16%) over HEAD's
+  4,095,488. 856,896 bytes remain under the 5,000,000 cap.
+- Setup stub: 93,184 bytes (was 70,144). Voyager7-Setup.exe: 14,065,064
+  bytes.
+- Storing 20, 24 and 32 as PNG too would save about 6.4 KB per copy, but
+  relies on Win7 reading PNG entries in every small-icon path, so it was not
+  done.
+Gate impact: tabs-w51 compares the Win7 native title region with an older
+baseline.exe pixel for pixel. That region now contains the new caption icon,
+so the check will report differences in the icon box by design. Either the
+baseline exe is refreshed or the small-icon box is excluded. That is the
+owner's call, because it changes an acceptance gate.
+
+6. Command Palette descriptions
+Every palette command now has its own accurate line, matching the
+implementation:
+- Next Tab and Previous Tab wrap around.
+- Last Tab is the rightmost tab.
+- Move Tab Left and Move Tab Right move one place.
+- Clear erases the screen and scrollback, but not in full-screen apps
+  (primary screen only).
+- Reset resets modes, colours and screen.
+Wording was tightened for Copy, Paste, New Window, Close Window, New Tab,
+Settings, Open, Reload and Quit. A test asserts that the descriptions of all
+palette commands are distinct and none uses the fallback.

@@ -4,6 +4,7 @@ mod cli;
 mod decoder_size;
 mod desktop;
 mod fonts;
+mod icon;
 mod package;
 mod package_shells;
 mod package_vm;
@@ -43,6 +44,7 @@ fn main() -> ExitCode {
 fn dispatch() -> TaskResult {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("icon") => icon::icon(args),
         Some("check-imports") => {
             let mut paths: Vec<String> = args.collect();
             if paths.is_empty() {

@@ -10,9 +10,9 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    IDC_ARROW, LoadCursorW, MSG, RegisterClassW, SIZE_MINIMIZED, SW_SHOW, SetTimer, ShowWindow,
-    TranslateMessage, WM_DESTROY, WM_DWMCOMPOSITIONCHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
-    WM_KILLFOCUS, WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    IDC_ARROW, LoadCursorW, MSG, SIZE_MINIMIZED, SW_SHOW, SetTimer, ShowWindow, TranslateMessage,
+    WM_DESTROY, WM_DWMCOMPOSITIONCHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_KILLFOCUS,
+    WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows_sys::core::w;
 
@@ -293,7 +293,7 @@ impl Window {
                 hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
                 ..core::mem::zeroed()
             };
-            if RegisterClassW(&raw const class) == 0
+            if crate::look::register(&class) == 0
                 && windows_sys::Win32::Foundation::GetLastError() != 1410
             {
                 return Err(2);
@@ -589,6 +589,8 @@ impl Window {
             palette,
             &self.menu_bindings.borrow(),
             selection,
+            self.strip.ink,
+            i32::try_from(self.strip.height).unwrap_or(0),
         )?;
         if palette {
             self.palette = window;
@@ -602,12 +604,26 @@ impl Window {
         context: bool,
     ) {
         self.strip.app_pressed(self.handle, true);
-        crate::app_ui::menu(self.handle, bindings, selection, context, self.strip.height);
+        crate::app_ui::menu(
+            self.handle,
+            bindings,
+            selection,
+            context,
+            self.strip.height,
+            self.strip.ink,
+        );
         self.strip.app_pressed(self.handle, false);
     }
     pub fn context_menu(&self, selection: bool) {
         let bindings = self.menu_bindings.borrow().clone();
-        crate::app_ui::menu(self.handle, &bindings, selection, true, self.strip.height);
+        crate::app_ui::menu(
+            self.handle,
+            &bindings,
+            selection,
+            true,
+            self.strip.height,
+            self.strip.ink,
+        );
     }
     pub fn config_menu(&self, bindings: &v7_core::bindings::Bindings) {
         *self.menu_bindings.borrow_mut() = bindings.clone();
@@ -902,6 +918,9 @@ unsafe fn window_message(
 ) -> LRESULT {
     // SAFETY: Called only by WndProc with its live HWND and owned state.
     unsafe {
+        if let Some(result) = crate::app_ui::menu_message(message, word, long) {
+            return result;
+        }
         if message == 0x0003 || message == WM_SIZE {
             crate::config_ui::follow(window); // Keep the notice pinned (WM_MOVE, WM_SIZE).
         }

@@ -51,6 +51,8 @@ pub(crate) struct Strip {
     glass_bitmap: Vec<u8>,
     /// Windows 7 application button state: hovered, pressed.
     app: (bool, bool),
+    /// Terminal background and foreground for surfaces that float over it.
+    pub ink: crate::app_ui::Ink,
 }
 impl Strip {
     pub fn software_notice(&self) -> bool {
@@ -106,6 +108,7 @@ impl Strip {
         animations: bool,
     ) -> Result<(), u32> {
         let previous_height = self.height;
+        self.ink = Some((colors.background, colors.foreground));
         let unit = f32::from(crate::system_dpi()) / 8.0;
         self.height = if crate::caption::enabled(owner)
             || mode == "always"

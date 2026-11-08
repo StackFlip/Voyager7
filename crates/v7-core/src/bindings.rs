@@ -165,6 +165,19 @@ impl Bindings {
                 "alt" => label.push_str("Alt"),
                 "super" => label.push_str("Super"),
                 "comma" => label.push(','),
+                // Windows menu conventions for named keys.
+                "page_up" => label.push_str("PgUp"),
+                "page_down" => label.push_str("PgDn"),
+                "arrow_up" => label.push_str("Up"),
+                "arrow_down" => label.push_str("Down"),
+                "arrow_left" => label.push_str("Left"),
+                "arrow_right" => label.push_str("Right"),
+                "escape" => label.push_str("Esc"),
+                "delete" => label.push_str("Del"),
+                "plus" => label.push('+'),
+                "minus" => label.push('-'),
+                "equal" => label.push('='),
+                "period" => label.push('.'),
                 p => {
                     let mut chars = p.chars();
                     if let Some(c) = chars.next() {

@@ -101,6 +101,7 @@ impl Look {
         (units * self.unit.1 + 4) / 8
     }
     /// Pixel width of one line of text in `font`.
+    #[inline(never)]
     pub(crate) fn width(font: HFONT, text: &str) -> i32 {
         let text = wide(text);
         // SAFETY: The screen DC is borrowed, restored and released on this thread.
@@ -263,6 +264,7 @@ pub(crate) fn control(
         handle
     }
 }
+#[inline(never)]
 pub(crate) fn fill(dc: HDC, rect: &RECT, color: COLORREF) {
     // SAFETY: The DC belongs to the caller's paint request.
     unsafe {
@@ -282,6 +284,7 @@ pub(crate) fn rule(dc: HDC, look: &Look, left: i32, right: i32, top: i32) {
         fill(dc, &rect, sys(COLOR_3DLIGHT));
     }
 }
+#[inline(never)]
 pub(crate) fn text(
     dc: HDC,
     font: HFONT,
@@ -424,4 +427,221 @@ pub(crate) fn positions(w: HWND, rects: &[(i32, [i32; 4])]) {
         }
         windows_sys::Win32::Graphics::Gdi::InvalidateRect(w, core::ptr::null(), 1);
     }
+}
+
+/// `COLORREF` from an RGB triple.
+#[inline(never)]
+pub(crate) fn rgb([red, green, blue]: [u8; 3]) -> COLORREF {
+    u32::from(red) | u32::from(green) << 8 | u32::from(blue) << 16
+}
+/// Per-channel interpolation from `a` (t = 0) to `b` (t = 1).
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)] // Pixel channels and bounded geometry.
+#[inline(never)]
+pub(crate) fn lerp(a: COLORREF, b: COLORREF, t: f32) -> COLORREF {
+    let t = t.clamp(0.0, 1.0);
+    let mut result = 0;
+    for shift in [0, 8, 16] {
+        let from = ((a >> shift) & 0xff) as f32;
+        let to = ((b >> shift) & 0xff) as f32;
+        result |= ((from + (to - from) * t + 0.5) as u32 & 0xff) << shift;
+    }
+    result
+}
+/// Signed distance from a point to the rounded rectangle `[0, w] x [0, h]`.
+#[inline(never)]
+pub(crate) fn rounded_distance(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+    let qx = (x - w / 2.0).abs() - (w / 2.0 - radius);
+    let qy = (y - h / 2.0).abs() - (h / 2.0 - radius);
+    let (ox, oy) = (qx.max(0.0), qy.max(0.0));
+    libm::sqrtf(ox * ox + oy * oy) + qx.max(qy).min(0.0) - radius
+}
+/// Distance from a point to the segment `a`-`b`.
+#[inline(never)]
+pub(crate) fn segment_distance(x: f32, y: f32, from: (f32, f32), to: (f32, f32)) -> f32 {
+    let (px, py, sx, sy) = (x - from.0, y - from.1, to.0 - from.0, to.1 - from.1);
+    let along = ((px * sx + py * sy) / (sx * sx + sy * sy).max(1e-6)).clamp(0.0, 1.0);
+    let (dx, dy) = (px - sx * along, py - sy * along);
+    libm::sqrtf(dx * dx + dy * dy)
+}
+/// Rasterize an anti-aliased shape over the opaque `under` color and blit it.
+/// `paint` maps a pixel centre, relative to `rect`, to (coverage, color). GDI has
+/// no anti-aliasing on Windows 7, and a known background avoids alpha blending.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)] // Pixel channels and bounded geometry.
+#[inline(never)]
+pub(crate) fn raster(
+    dc: HDC,
+    rect: &RECT,
+    under: COLORREF,
+    paint: &dyn Fn(f32, f32) -> (f32, COLORREF),
+) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, SetDIBitsToDevice,
+    };
+    let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+    if width <= 0 || height <= 0 || width > 4096 || height > 4096 {
+        return;
+    }
+    let mut pixels = Vec::with_capacity((width * height) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let (coverage, color) = paint(x as f32 + 0.5, y as f32 + 0.5);
+            let c = lerp(under, color, coverage);
+            // COLORREF is 0x00BBGGRR; a 32-bit DIB pixel is 0x00RRGGBB.
+            pixels.push((c & 0xff) << 16 | (c & 0xff00) | (c >> 16) & 0xff);
+        }
+    }
+    // SAFETY: The header describes exactly `pixels`; the DC is the caller's.
+    unsafe {
+        let mut info: BITMAPINFO = core::mem::zeroed();
+        info.bmiHeader = BITMAPINFOHEADER {
+            biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..core::mem::zeroed()
+        };
+        SetDIBitsToDevice(
+            dc,
+            rect.left,
+            rect.top,
+            width as u32,
+            height as u32,
+            0,
+            0,
+            0,
+            height as u32,
+            pixels.as_ptr().cast(),
+            &raw const info,
+            DIB_RGB_COLORS,
+        );
+    }
+}
+/// Anti-aliased rounded rectangle: a vertical `fill` gradient inside a `stroke`
+/// pixel border (no border when `stroke` is 0), over the opaque `under` color.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)] // Pixel channels and bounded geometry.
+#[inline(never)]
+pub(crate) fn rounded(
+    dc: HDC,
+    rect: &RECT,
+    radius: f32,
+    under: COLORREF,
+    fill: [COLORREF; 2],
+    border: COLORREF,
+    stroke: f32,
+) {
+    let (w, h) = (
+        (rect.right - rect.left) as f32,
+        (rect.bottom - rect.top) as f32,
+    );
+    raster(dc, rect, under, &|x, y| {
+        let distance = rounded_distance(x, y, w, h, radius);
+        let outer = (0.5 - distance).clamp(0.0, 1.0);
+        let inner = (0.5 - distance - stroke).clamp(0.0, 1.0);
+        let body = lerp(fill[0], fill[1], y / h);
+        let color = if outer > 0.0 {
+            lerp(border, body, inner / outer)
+        } else {
+            body
+        };
+        (outer, color)
+    });
+}
+/// The system message font at `percent` of its size; bold uses Segoe UI
+/// Semibold where the message font is Segoe UI, as the headings do.
+pub(crate) fn scaled_font(percent: i32, bold: bool) -> HFONT {
+    // SAFETY: NONCLIENTMETRICSW is plain data; the size is set before the query.
+    unsafe {
+        let mut metrics: NONCLIENTMETRICSW = core::mem::zeroed();
+        metrics.cbSize = u32::try_from(core::mem::size_of::<NONCLIENTMETRICSW>()).unwrap_or(0);
+        SystemParametersInfoW(
+            SPI_GETNONCLIENTMETRICS,
+            metrics.cbSize,
+            (&raw mut metrics).cast(),
+            0,
+        );
+        let mut font = metrics.lfMessageFont;
+        font.lfHeight = font.lfHeight * percent / 100;
+        if bold {
+            let segoe = wide("Segoe UI");
+            if font.lfFaceName.get(..segoe.len()) == Some(segoe.as_slice()) {
+                copy_face(&mut font.lfFaceName, "Segoe UI Semibold");
+            } else {
+                font.lfWeight = i32::try_from(FW_BOLD).unwrap_or(700);
+            }
+        }
+        CreateFontIndirectW(&raw const font)
+    }
+}
+/// The executable's embedded application icon (icon group 1, generated by
+/// `cargo xtask icon`) at `size` pixels. The caller owns the handle; it is null
+/// when the module has no icon resource.
+pub(crate) fn app_icon(size: i32) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    // SAFETY: Integer resource 1 in this process's own executable module.
+    unsafe {
+        LoadImageW(
+            GetModuleHandleW(ptr::null()),
+            core::ptr::without_provenance::<u16>(1),
+            IMAGE_ICON,
+            size,
+            size,
+            0,
+        )
+    }
+}
+/// Register a window class with the application icon at the system's large
+/// (taskbar, Alt+Tab) and small (caption) sizes, each from its own .ico entry.
+pub(crate) fn register(class: &windows_sys::Win32::UI::WindowsAndMessaging::WNDCLASSW) -> u16 {
+    use core::sync::atomic::{AtomicPtr, Ordering};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, RegisterClassExW, SM_CXICON, SM_CXSMICON, WNDCLASSEXW,
+    };
+    // Loaded once and kept for the process lifetime, shared by every class.
+    static ICONS: [AtomicPtr<core::ffi::c_void>; 2] = [
+        AtomicPtr::new(ptr::null_mut()),
+        AtomicPtr::new(ptr::null_mut()),
+    ];
+    let [large, small] = [SM_CXICON, SM_CXSMICON].map(|metric| {
+        let slot = if metric == SM_CXICON {
+            &ICONS[0]
+        } else {
+            &ICONS[1]
+        };
+        let mut icon = slot.load(Ordering::Relaxed);
+        if icon.is_null() {
+            // SAFETY: Reading a system metric has no preconditions.
+            icon = app_icon(unsafe { GetSystemMetrics(metric) });
+            slot.store(icon, Ordering::Relaxed);
+        }
+        icon
+    });
+    let extended = WNDCLASSEXW {
+        cbSize: u32::try_from(core::mem::size_of::<WNDCLASSEXW>()).unwrap_or(0),
+        style: class.style,
+        lpfnWndProc: class.lpfnWndProc,
+        cbClsExtra: class.cbClsExtra,
+        cbWndExtra: class.cbWndExtra,
+        hInstance: class.hInstance,
+        hIcon: large,
+        hCursor: class.hCursor,
+        hbrBackground: class.hbrBackground,
+        lpszMenuName: class.lpszMenuName,
+        lpszClassName: class.lpszClassName,
+        hIconSm: small,
+    };
+    // SAFETY: The class strings and procedure outlive registration (static data).
+    unsafe { RegisterClassExW(&raw const extended) }
 }
