@@ -277,6 +277,9 @@ impl Strip {
             self.size = size;
             widget.dirty = true;
         }
+        if crate::caption::supported() {
+            crate::caption::clip_strip(owner, self.handle, size.0, size.1, recreated);
+        }
         if atlas_changed || recreated {
             self.renderer
                 .as_mut()

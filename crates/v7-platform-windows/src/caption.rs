@@ -11,11 +11,11 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{
         DefWindowProcW, GetClientRect, GetCursorPos, GetPropW, GetSystemMenu, GetSystemMetrics,
         IsZoomed, NCCALCSIZE_PARAMS, PostMessageW, RemovePropW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE,
-        SC_RESTORE, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SendMessageW, SetPropW,
-        SystemParametersInfoW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_ACTIVATE,
-        WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONUP, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
-        WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCRBUTTONDOWN,
-        WM_NCRBUTTONUP, WM_SYSCOMMAND,
+        SC_RESTORE, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYCAPTION, SM_CYSIZEFRAME, SendMessageW,
+        SetPropW, SystemParametersInfoW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+        WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONUP, WM_NCACTIVATE, WM_NCCALCSIZE,
+        WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+        WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SYSCOMMAND,
     },
 };
 use windows_sys::w;
@@ -219,7 +219,8 @@ pub unsafe fn message(window: HWND, message: u32, word: usize, long: isize) -> O
                 repaint(window);
                 Some(DefWindowProcW(window, message, word, -1))
             }
-            WM_ACTIVATE => {
+            WM_ACTIVATE | 0x031a | 0x0320 | 0x02e0 => {
+                frame(window);
                 repaint(window);
                 None
             }
@@ -307,6 +308,28 @@ pub unsafe fn message(window: HWND, message: u32, word: usize, long: isize) -> O
                 None
             }
             _ => None,
+        }
+    }
+}
+
+/// Keep the restored top pixel on the parent's DWM surface. The child keeps
+/// its existing coordinates, so caption hit tests and tab geometry do not move.
+pub fn clip_strip(owner: HWND, child: HWND, width: u32, height: u32, resized: bool) {
+    // SAFETY: Both HWNDs belong to this strip host. SetWindowRgn owns a successful
+    // region; on failure we retain ownership and must delete it.
+    unsafe {
+        use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+        let top = i32::from(enabled(owner) && IsZoomed(owner) == 0);
+        if !resized && GetPropW(child, w!("V7FrameTop")) as usize == (top + 1) as usize {
+            return;
+        }
+        let region = CreateRectRgn(0, top, width as i32, height as i32);
+        if !region.is_null() {
+            if SetWindowRgn(child, region, 1) == 0 {
+                DeleteObject(region);
+            } else {
+                SetPropW(child, w!("V7FrameTop"), (top + 1) as usize as _);
+            }
         }
     }
 }
@@ -437,7 +460,7 @@ pub fn pressed(window: HWND) -> bool {
     // SAFETY: Read-only scalar property, owned by the window callback.
     unsafe { !GetPropW(window, w!("V7CaptionPressed")).is_null() }
 }
-/// Preserve DWM shadow/corner policy with a one-pixel frame extension. Kept
+/// Preserve DWM frame policy with an exposed one-pixel top border. Kept
 /// dynamic so the Windows 7 path neither loads DWM nor alters its native frame.
 pub fn frame(window: HWND) {
     // SAFETY: The DLL remains loaded during the synchronous documented ABI call.
@@ -448,11 +471,27 @@ pub fn frame(window: HWND) {
         if dll.is_null() {
             return;
         }
+        if let Some(address) = GetProcAddress(dll, c"DwmSetWindowAttribute".as_ptr().cast()) {
+            let set: unsafe extern "system" fn(HWND, u32, *const i32, u32) -> i32 =
+                core::mem::transmute(address);
+            let dark = 1;
+            // DWM caches this separately from the application's colour theme.
+            // Set it before the first nonclient paint (as Windows Terminal does).
+            // Older Win10 builds used attribute 19; both are resolved dynamically.
+            if set(window, 20, &raw const dark, 4) < 0 && build() >= 17763 {
+                set(window, 19, &raw const dark, 4);
+            }
+        }
         if let Some(address) = GetProcAddress(dll, c"DwmExtendFrameIntoClientArea".as_ptr().cast())
         {
             let extend: unsafe extern "system" fn(HWND, *const i32) -> i32 =
                 core::mem::transmute(address);
-            let margins = [0, 0, 1, 0];
+            // Extending only one pixel loses the inactive top border on Win10.
+            // Extend the native caption height, then expose only its first row.
+            let top = GetSystemMetrics(SM_CYCAPTION)
+                + GetSystemMetrics(SM_CYSIZEFRAME)
+                + GetSystemMetrics(SM_CXPADDEDBORDER);
+            let margins = [0, 0, top, 0];
             extend(window, margins.as_ptr());
         }
         FreeLibrary(dll);

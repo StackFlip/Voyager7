@@ -761,6 +761,7 @@ unsafe extern "system" fn window_proc(
                 w!("V7Caption"),
                 1_usize as _,
             );
+            crate::caption::frame(window);
         }
         if crate::caption::legacy() {
             // The strip DIB and terminal child paint the complete client. Avoid
@@ -914,7 +915,13 @@ unsafe fn paint_damage(state: &WindowState, window: HWND) -> LRESULT {
     // SAFETY: WndProc supplies the live HWND; BeginPaint initializes the struct.
     unsafe {
         let mut paint: PAINTSTRUCT = core::mem::zeroed();
-        BeginPaint(window, &raw mut paint);
+        let dc = BeginPaint(window, &raw mut paint);
+        if crate::caption::enabled(window) && paint.rcPaint.top == 0 {
+            use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, FillRect, GetStockObject};
+            let mut top = paint.rcPaint;
+            top.bottom = top.bottom.min(1);
+            FillRect(dc, &raw const top, GetStockObject(BLACK_BRUSH) as HBRUSH);
+        }
         EndPaint(window, &raw const paint);
         if paint.rcPaint.right > paint.rcPaint.left && paint.rcPaint.bottom > paint.rcPaint.top {
             state.damage.fetch_or(EXPOSED, Ordering::Relaxed);

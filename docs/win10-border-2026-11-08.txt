@@ -1,0 +1,154 @@
+Win10 DWM border correction (W54) — 2026-11-08
+
+Starting point: main 168ba03. All Windows work uses QEMU, copies below C:\v7,
+and the existing interactive Sal session. The installed Voyager7 is untouched.
+No VirtualBox operations, guest resets, branch creation or push.
+
+Reproduction and ownership
+The HEAD executable reproduces bright active left/right/bottom borders on the
+Win10 guest. At window rect (200,140)-(1000,690), DWM extended frame bounds are
+(207,140)-(993,683), client origin (208,140), client size 784x542. Thus x=207,
+x=992 and y=682 are NONCLIENT pixels; the top y=140 is a CLIENT row. Windows
+Terminal 1.25.2733.0 has exactly the same bounds. The bright pixels cannot be
+uncovered client/swap-chain pixels or an off-by-one in the computed client size.
+
+Measured modal RGB, ordered TOP / LEFT / RIGHT / BOTTOM (corners excluded).
+Wallpaper is spatially varying: even a correct translucent border has different
+RGB at different positions. The probe captures sequentially at the same position,
+not overlapping windows. Windows Terminal's resize rounds width one pixel larger;
+its right-edge mode therefore differs there. Maximized windows have NO visible
+DWM frame: edge samples in that state are app content, not a border failure.
+
+Final Voyager7: active/inactive/resize/restore/snap have exactly the reference
+modal RGB listed below, on all four edges. Active/inactive/snap additionally
+compare every sampled edge pixel: T/L/R/B differences = 0/0/0/0 in each state.
+Resize and restore retain the one-pixel width difference described below.
+
+HEAD Voyager7:
+active      66,69,76 / 255,255,255 / 255,255,255 / 255,255,255
+inactive    66,69,76 / 43,135,170  / 44,113,168  / 43,134,168
+resize      66,69,76 / 255,255,255 / 255,255,255 / 255,255,255
+restore     66,69,76 / 255,255,255 / 255,255,255 / 255,255,255
+snap        66,69,76 / 255,255,255 / 255,255,255 / 255,255,255
+maximized   66,69,76 / 40,44,52    / 40,44,52    / 40,44,52
+
+Windows Terminal reference:
+active      38,95,122 / 38,100,124 / 39,86,124 / 38,100,123
+inactive    43,126,166 / 43,135,170 / 44,113,168 / 43,134,168
+resize      38,95,122 / 38,100,124 / 49,95,125 / 38,100,123
+restore     38,95,122 / 38,100,124 / 49,95,125 / 38,100,123
+snap        38,94,122 / 38,99,124 / 38,91,121 / 38,99,122
+maximized   46,46,46 / 12,12,12 / 12,12,12 / 12,12,12
+
+Cause and experiments
+There are two independent faults: DWM frame initialization and an opaque top row.
+Do not infer the native frame state from the application's light/dark palette.
+The baseline reports DWM attribute 20 = 0; Terminal reports 1. Setting attribute
+20 on the already active baseline does NOT change its pixels, even after a
+frame-changed SetWindowPos and RedrawWindow. After setting it and cycling native
+activation, all three white edges become exactly Terminal's measured pixels.
+Initializing it at WM_NCCREATE fixes the very first active frame and every tested
+resize/restore/snap state. This is DWM's cached native frame state, independent of
+terminal content colours. An attribute reset on an already themed HWND likewise
+need not immediately undo the cached state; query values alone are insufficient.
+
+Removing the special WM_NCACTIVATE lParam=-1 handling alone did not fix it.
+Extending the frame by 31 instead of 1 pixels alone did not fix white side edges.
+Setting WS_EX_NOREDIRECTIONBITMAP live did not fix them. Setting it at creation
+also failed and disrupted child composition; that experiment was discarded.
+No WS_EX change, NC geometry change, NC paint suppression or client sizing change
+is retained. Baseline and Terminal both have style 0x14cf0000 and exstyle 0x100,
+except Terminal adds 0x200000. The fixed application keeps its original styles.
+
+Separately, the strip's opaque child swap chain covers y=0. Clipping just that
+child row exposes DWM without moving drawing coordinates, tabs or hit regions.
+The parent paints that row black with zero GDI alpha. A one-pixel extension then
+matches Terminal when active but disappears when inactive (measured top mode
+1,166,246). Extending the native caption height, while exposing only its first
+row, fixes this second fault. Terminal documents precisely this inactive Win10
+transparency issue in its frame-margin implementation.
+
+Implementation
+caption::frame dynamically resolves DwmSetWindowAttribute, setting native frame
+attribute 20 (fallback 19 on older Win10) before the first nonclient paint.
+It extends the native caption height and refreshes on activation, theme,
+composition and DPI notifications. The child region excludes y=0 restored,
+including snapped windows, and includes it when maximized or native high-contrast
+caption mode is used. Region ownership follows SetWindowRgn's ownership contract.
+Tab geometry and W50 hit testing are unchanged; HTMAXBUTTON and default native
+hover handling remain. All new behavior is guarded by the Win10 caption path;
+the Win7 native frame and glass strip code is unchanged.
+
+Primary implementation reference (downloaded copies in build/border-w54):
+https://github.com/microsoft/terminal/blob/main/src/cascadia/WindowsTerminal/IslandWindow.cpp
+https://github.com/microsoft/terminal/blob/main/src/cascadia/WindowsTerminal/NonClientIslandWindow.cpp
+UseDarkTheme/OnNcCreate; _UpdateFrameMargins; _OnPaint and _GetTopBorderHeight.
+
+Repeatable probe (host lock required):
+flock build/vm.lock env WIN7VM_DOMAIN=win10 python3 scripts/border-w54-desktop.py final
+python3 scripts/border-w54-measure.py build/border-w54/final
+The same measurement command against build/border-w54/before fails on HEAD.
+It compares every sampled pixel on all four edges, active/inactive/snapped,
+not just the modal RGB. Resize/maximize/restore captures and bounds are retained.
+
+Evidence root: /home/sal/dev/Voyager7/build/border-w54/
+before/: HEAD captures and metrics.json; four-corners.png; edge-table.txt
+activation/: causal live attribute + activation experiment
+experiments/: attribute/frame repaint and extension experiments
+ncpaint/: default WM_NCACTIVATE experiment
+exstyle/, excreate/: rejected extended-style experiments
+darkcreate/: attribute initialization fixes sides without changing opaque top
+after/: intermediate one-pixel extension exposes the inactive top-line bug
+final/: final paired captures, metrics.json, four-corners.png, edge-table.txt
+package-final.log: packaged binary size and hashes
+All screenshot paths above are below the absolute evidence root. Build evidence
+and binaries are intentionally untracked.
+
+Win7 proof: HEAD vs fixed caption, 800x30 RGB pixels,
+0 differences; both SHA-256 6c483a5908d1c3a3d0ff5b19e9b1360ef78a397baa4f8cc0e9874e49610641aa.
+Absolute screenshot paths:
+/home/sal/dev/Voyager7/build/border-w54/win7-caption-before.png
+/home/sal/dev/Voyager7/build/border-w54/win7-caption-after.png
+The QEMU Win7 guest has composition off (Basic); this comparison proves the
+native caption is unchanged there. Aero-specific runtime pixels cannot be
+claimed from this guest; the Aero/legacy implementation is untouched.
+
+Final gates and limitations
+PASS nix develop -c cargo xtask package (includes size and import gates).
+PASS cargo xtask lint (lint-final.log), 250 workspace tests (tests.log).
+PASS cargo xtask size: 4,073,984 B, +512 B from 4,073,472 B;
+926,016 B below the 5,000,000 B cap. Standalone-min and release executable
+SHA-256: 5238394d4e6ff3ebcc20411fc3b2ae15197f42f0ccd6cbd920f907b1d0633e82.
+PASS border-w54-measure on final; FAIL on before, as required for regression.
+The COMPLETE perimeter, corners included, matches Terminal pixel-for-pixel:
+active 0/2654 differences; inactive 0/2654; snapped 0/3316.
+PASS tabs-w50 and tabs-w51, both guests (w50-final.log,
+w51-win7-final.log, w51-win10-final.log).
+PASS cargo xtask vm-smoke: 46 replay fixtures plus native smoke on each guest;
+approved goldens unchanged (smoke-final.log).
+PASS cargo xtask vm-desktop, both guests (desktop-final.log), no retry needed:
+Win7 submit 5.818 ms; Win10 submit 15.487 ms, compositor bound 25.606 ms.
+Limits remain <17 ms submit and <35 ms ConPTY compositor completion.
+Both guests remain running; no internal-error, freeze or reset occurred.
+
+W51's Win7 comparison uses the saved HEAD executable. W51's Win10 same-caption
+comparison uses the fixed executable with tab visibility never vs always; its
+strict zero-difference assertion is unchanged. Comparing the complete Win10
+caption against HEAD would contradict the requested border correction. The
+new border differential against Windows Terminal independently tests the changed
+pixels. Existing native and replay goldens and their tolerances are unchanged.
+The W50/W51 Python runners now wait for the scheduled task's DONE marker after
+RESULT before pulling stdout; the earlier W51 pull raced the theme-restoration
+finally block's open stdout handle. No product assertion was relaxed.
+An intermediate lint failure (import after statements, then import wrapping) was
+corrected; lint-final.log is the passing result. Recompiling after import/format
+cleanup produces the byte-identical frozen executable used by all final probes.
+
+Win11 Snap Layouts UI itself is not available on these Win7/Win10 guests.
+W50/W51 verify HTMAXBUTTON and native hover routing, plus actual maximize,
+restore, caption drag, resize and Win-key Snap on Win10. Those handlers were
+preserved. The older attribute-19 fallback is not exercised by this Win10 guest.
+No build artifacts are committed. All commits remain local on main.
+Final process audit: no remaining Voyager7/reference test processes below C:\v7
+on either guest (audit.log). The border probe closes its titled Terminal window
+and deletes its interactive scheduled task; W50/W51 clean up their own windows.

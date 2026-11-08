@@ -40,6 +40,13 @@ for domain in (__import__('sys').argv[1:] or ['win7', 'win10']):
                 break
         print(report, flush=True)
         failed |= 'RESULT PASS' not in report
+        # RESULT is written before PowerShell's finally block restores the theme.
+        # Wait for cmd to close redirected stdout before pulling it through QGA.
+        for _ in range(30):
+            _, done, _ = vm.run(r'if exist C:\v7\tabs-w50\done.txt echo DONE')
+            if 'DONE' in done:
+                break
+            time.sleep(1)
         names = ['acceptance.txt', 'before.png', 'after.png', '1-tab.png', 'stdout.txt']
         if domain != 'win7':
             names += ['5-tabs.png', 'maximized.png', 'hover-close.png', 'hover-max.png', 'inactive.png']
