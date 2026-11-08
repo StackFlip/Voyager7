@@ -1,6 +1,6 @@
 #![allow(clippy::float_cmp)]
 use v7_core::{colors::Colors, tab_strip::Rect};
-use v7_tab_strip::{Hit, Theme, Widget};
+use v7_tab_strip::{App, Chrome, Hit, Theme, Widget};
 use v7_text::{Engine, Limits};
 fn widget(count: usize) -> Widget {
     let mut engine = Engine::new(
@@ -89,4 +89,139 @@ fn external_tab_order_or_selection_changes_cancel_drag() {
         assert!(!widget.pressed());
         assert_eq!(widget.release(), None);
     }
+}
+
+#[test]
+fn flat_chrome_is_the_default_windows_10_path() {
+    let widget = widget(2);
+    assert_eq!(widget.chrome, Chrome::Flat);
+    assert!(widget.app.is_none());
+    // The Flat strip paints its opaque row first.
+    let first = widget.instances.first().map(|q| q.rect);
+    assert_eq!(first, Some([0.0, 0.0, 800.0, 32.0]));
+}
+
+fn aero(count: usize) -> Widget {
+    let mut widget = widget(count);
+    widget.chrome = Chrome::Aero;
+    widget.app = Some(App {
+        rect: Rect::new(2.0, 4.0, 47.0, 27.0),
+        hot: false,
+        pressed: false,
+    });
+    widget.dirty = true;
+    widget.frame(0.020, false);
+    widget
+}
+fn covers(instance: &v7_gpu_d3d11::Instance, x: f32, y: f32) -> bool {
+    let [left, top, right, bottom] = instance.rect;
+    x >= left && x < right && y >= top && y < bottom
+}
+fn alpha_at(widget: &Widget, x: f32, y: f32) -> f32 {
+    widget
+        .instances
+        .iter()
+        .filter(|q| covers(q, x, y) && q.uv == [0.5 / 2048.0; 4])
+        .fold(0.0, |a, q| q.color[3] + a * (1.0 - q.color[3]))
+}
+
+#[test]
+fn aero_keeps_glass_clear_and_selected_tab_opaque_into_terminal() {
+    let widget = aero(2);
+    // Empty strip space stays glass; the selected tab is opaque down to the
+    // terminal, with no edge line under it.
+    assert_eq!(alpha_at(&widget, 700.0, 20.0), 0.0);
+    assert_eq!(alpha_at(&widget, 60.0, 31.5), 1.0);
+    assert_eq!(alpha_at(&widget, 60.0, 20.0), 1.0);
+    // The light edge continues beside the tab.
+    assert!(alpha_at(&widget, 700.0, 31.5) > 0.5);
+    for instance in &widget.instances {
+        let [red, green, blue, alpha] = instance.color;
+        assert!(red <= alpha + 1e-6 && green <= alpha + 1e-6 && blue <= alpha + 1e-6);
+    }
+}
+
+#[test]
+fn aero_inactive_tabs_are_translucent_plates_that_brighten_on_hover() {
+    let x = widget(2).layout.pitch() + 100.0;
+    let mut widget = aero(2);
+    let normal = alpha_at(&widget, x, 29.0);
+    assert!(normal > 0.2 && normal < 1.0, "translucent plate {normal}");
+    widget.pointer(x, 20.0);
+    widget.frame(0.020, false);
+    assert!(alpha_at(&widget, x, 12.0) > normal, "hover brightens");
+}
+
+#[test]
+fn app_button_is_opaque_blue_and_reacts_to_hover_and_press() {
+    let mut widget = aero(1);
+    let sample = |w: &Widget| {
+        w.instances
+            .iter()
+            .rev()
+            .find(|q| covers(q, 8.0, 12.0) && q.color[3] == 1.0)
+            .map(|q| q.color)
+            .unwrap_or_default()
+    };
+    let normal = sample(&widget);
+    assert!(normal[2] > normal[0] + 0.25, "saturated blue {normal:?}");
+    for (hot, pressed, lighter) in [(true, false, true), (true, true, false)] {
+        widget.app = widget.app.map(|a| App { hot, pressed, ..a });
+        widget.dirty = true;
+        widget.frame(0.020, false);
+        let state = sample(&widget);
+        assert_eq!(state[2] > normal[2], lighter, "{hot} {pressed} {state:?}");
+    }
+}
+
+#[test]
+fn basic_and_classic_rows_are_opaque() {
+    for chrome in [Chrome::Basic, Chrome::Classic] {
+        let mut widget = aero(5);
+        widget.chrome = chrome;
+        widget.dirty = true;
+        widget.frame(0.020, false);
+        for x in [1.0, 300.0, 790.0] {
+            assert_eq!(alpha_at(&widget, x, 2.0), 1.0, "{chrome:?} at {x}");
+        }
+        assert!(widget.instances.len() < v7_gpu_d3d11::INSTANCE_CAP);
+    }
+}
+
+#[test]
+fn glass_glow_with_overlapping_marks_stays_within_renderer_budget() {
+    let mut engine = Engine::new(
+        &[include_bytes!("../../v7-text/tests/fonts/Latin.ttf")],
+        Limits::default(),
+    )
+    .unwrap_or_else(|_| unreachable!());
+    let title = format!("a{}", "\u{301}".repeat(250));
+    let model: Vec<_> = (0..64).map(|i| (i, title.clone(), i == 0)).collect();
+    let mut widget = Widget::new(Theme::terminal(&Colors::default()));
+    widget.chrome = Chrome::Aero;
+    widget.update(&model, Rect::new(0.0, 0.0, 8192.0, 32.0), 12.0, &mut engine);
+    widget.frame(0.020, false);
+    assert!(widget.instances.len() < v7_gpu_d3d11::INSTANCE_CAP);
+}
+
+#[test]
+fn new_tab_button_is_a_plate_on_the_tab_baseline() {
+    let mut widget = aero(2);
+    let slot = widget.new_tab_bounds();
+    let (x, y) = (slot.x + slot.width * 0.5, 16.0);
+    assert_eq!(widget.hit(x, y), Hit::New);
+    // Same plate top and baseline as an inactive tab plate.
+    let tab = widget.tab_bounds(0).map_or(0.0, |r| r.x + 30.0);
+    for row in [7.0, 29.5] {
+        assert!(alpha_at(&widget, slot.x + 3.0, row) > 0.2, "plate at {row}");
+        assert!(alpha_at(&widget, tab, row) > 0.2, "tab plate at {row}");
+    }
+    assert!(alpha_at(&widget, slot.x + 3.0, 4.5) < 0.05);
+    let normal = alpha_at(&widget, slot.x + 3.0, 12.0);
+    widget.pointer(x, y);
+    widget.frame(0.020, false);
+    assert!(
+        alpha_at(&widget, slot.x + 3.0, 12.0) > normal,
+        "hover brightens"
+    );
 }

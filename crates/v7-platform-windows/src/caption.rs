@@ -21,6 +21,24 @@ use windows_sys::Win32::{
 use windows_sys::w;
 
 pub fn supported() -> bool {
+    build() >= 10240
+}
+pub fn legacy() -> bool {
+    let version = build();
+    (6000..7602).contains(&version)
+}
+fn build() -> u32 {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static BUILD: AtomicU32 = AtomicU32::new(0);
+    let cached = BUILD.load(Ordering::Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    let version = query_build();
+    BUILD.store(version, Ordering::Relaxed);
+    version
+}
+fn query_build() -> u32 {
     // SAFETY: Resolve the stable ntdll ABI without adding a post-Win7 import.
     unsafe {
         use windows_sys::Win32::System::{
@@ -29,7 +47,7 @@ pub fn supported() -> bool {
         };
         let module = GetModuleHandleW(w!("ntdll.dll"));
         let Some(address) = GetProcAddress(module, c"RtlGetVersion".as_ptr().cast()) else {
-            return false;
+            return 0;
         };
         let query: unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32 =
             core::mem::transmute(address);
@@ -37,7 +55,11 @@ pub fn supported() -> bool {
             dwOSVersionInfoSize: core::mem::size_of::<OSVERSIONINFOW>() as u32,
             ..core::mem::zeroed()
         };
-        query(&raw mut version) == 0 && version.dwBuildNumber >= 10240
+        if query(&raw mut version) == 0 {
+            version.dwBuildNumber
+        } else {
+            0
+        }
     }
 }
 pub fn high_contrast() -> bool {
@@ -84,12 +106,18 @@ pub fn hit(window: HWND, long: isize) -> i32 {
             y: i32::from((long >> 16) as i16),
         };
         windows_sys::Win32::Graphics::Gdi::ScreenToClient(window, &raw mut p);
-        let interactive = (0..GetPropW(window, w!("V7CaptionRegions")) as usize).any(|i| {
+        let interactive = interactive(window, p.x);
+        layout(window).hit(p.x, p.y, interactive)
+    }
+}
+pub fn interactive(window: HWND, x: i32) -> bool {
+    // SAFETY: Read-only copied hit intervals on the owner HWND.
+    unsafe {
+        (0..GetPropW(window, w!("V7CaptionRegions")) as usize).any(|i| {
             let left = GetPropW(window, key(i, false).as_ptr()) as isize as i32 - 1;
             let right = GetPropW(window, key(i, true).as_ptr()) as isize as i32 - 1;
-            left >= 0 && p.x >= left && p.x < right
-        });
-        layout(window).hit(p.x, p.y, interactive)
+            left >= 0 && x >= left && x < right
+        })
     }
 }
 fn key(index: usize, right: bool) -> [u16; 8] {

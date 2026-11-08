@@ -9,6 +9,7 @@ pub struct Selection {
     pub dragging: bool,
     drag_origin: Option<(u32, u32)>,
     granularity: u8,
+    moved: bool,
 }
 impl Selection {
     pub fn contains(self, index: u32) -> bool {
@@ -19,11 +20,23 @@ impl Selection {
         *self = Self::default();
     }
     pub fn start(&mut self, index: u32) {
+        self.moved = false;
         self.drag_origin = None;
         self.granularity = 0;
         self.anchor = Some(index);
         self.end = index;
         self.dragging = true;
+    }
+    pub fn release(&mut self) {
+        if self.dragging && self.granularity == 0 && !self.moved {
+            self.clear();
+        }
+        self.dragging = false;
+    }
+    pub fn shift_extend(&mut self, index: u32, screen: &Screen, boundaries: &str) {
+        self.moved = true;
+        self.dragging = true;
+        self.extend(index, screen, boundaries);
     }
     #[cfg(test)]
     pub fn expand(&mut self, screen: &Screen, line: bool) {
@@ -98,6 +111,7 @@ impl Selection {
     }
     /// Extend from the original unit, including both edges when direction reverses.
     pub fn extend(&mut self, index: u32, screen: &Screen, boundaries: &str) {
+        self.moved |= self.anchor != Some(index);
         let Some((start, end)) = self.drag_origin else {
             self.end = index;
             return;

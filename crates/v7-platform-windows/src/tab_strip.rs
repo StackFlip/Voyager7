@@ -22,6 +22,12 @@ use windows_sys::Win32::{
         TrackPopupMenu, WNDCLASSW, WS_CHILD, WS_VISIBLE,
     },
 };
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Graphics {
+    #[default]
+    Hardware,
+    Software,
+}
 #[derive(Debug, Default)]
 pub(crate) struct Strip {
     pub height: u32,
@@ -30,6 +36,7 @@ pub(crate) struct Strip {
     engine: Option<v7_text::Engine>,
     renderer: Option<v7_gpu_d3d11::Renderer>,
     size: (u32, u32),
+    graphics: Graphics,
     clock: i64,
     animations: bool,
     animating: bool,
@@ -40,8 +47,30 @@ pub(crate) struct Strip {
     frames: usize,
     caption_glyphs: Option<crate::caption::Glyphs>,
     caption_font_tried: bool,
+    glass_surface: Option<crate::glass::Surface>,
+    glass_bitmap: Vec<u8>,
+    /// Windows 7 application button state: hovered, pressed.
+    app: (bool, bool),
 }
 impl Strip {
+    pub fn software_notice(&self) -> bool {
+        self.renderer
+            .as_ref()
+            .is_some_and(|r| r.software_notice.replace(false))
+    }
+    pub fn recovering(&self) -> bool {
+        self.renderer
+            .as_ref()
+            .is_some_and(v7_gpu_d3d11::Renderer::recovering)
+    }
+    pub fn software_rendering(&mut self) {
+        self.graphics = Graphics::Software;
+        if self.renderer.as_ref().is_some_and(|r| !r.warp.get()) {
+            self.renderer = None;
+            self.size = (0, 0);
+        }
+    }
+
     pub fn menu_pending(&self) -> bool {
         self.menu.is_some()
     }
@@ -57,7 +86,6 @@ impl Strip {
         animations: bool,
     ) -> Result<(), u32> {
         let previous_height = self.height;
-        self.diagnostics(owner, tabs);
         let unit = f32::from(crate::system_dpi()) / 8.0;
         self.height = if crate::caption::enabled(owner)
             || mode == "always"
@@ -67,12 +95,22 @@ impl Strip {
         } else {
             0
         };
+        // Publish the computed height even when hiding returns before painting.
+        self.diagnostics(owner, tabs);
+        let legacy = crate::caption::legacy();
+        if legacy && (previous_height != self.height || crate::glass::mode(owner) == 0) {
+            crate::glass::refresh(owner, self.height);
+        }
         // SAFETY: Visibility only affects our strip child.
         if !self.handle.is_null() && (previous_height == 0) != (self.height == 0) {
             unsafe {
                 ShowWindow(
                     self.handle,
-                    if self.height == 0 { SW_HIDE } else { SW_SHOW },
+                    if self.height == 0 || legacy {
+                        SW_HIDE
+                    } else {
+                        SW_SHOW
+                    },
                 );
             }
         }
@@ -98,6 +136,12 @@ impl Strip {
             );
             self.widget = Some(Widget::new(Theme::terminal(colors)));
             self.handle = strip_surface(owner);
+            if legacy {
+                // SAFETY: Legacy frame is painted directly on the parent DWM surface.
+                unsafe {
+                    ShowWindow(self.handle, SW_HIDE);
+                }
+            }
             self.clock = crate::fonts::ticks();
         }
         let mut enabled = 1_i32;
@@ -132,11 +176,37 @@ impl Strip {
             widget.theme = theme;
             widget.dirty = true;
         }
-        widget.host = if caption {
+        let chrome = if legacy {
+            crate::glass::chrome(owner)
+        } else {
+            v7_tab_strip::Chrome::Flat
+        };
+        // SAFETY: Read-only foreground query for this window's chrome state.
+        let focused =
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == owner };
+        let palette = crate::glass::palette(focused);
+        let app = (chrome != v7_tab_strip::Chrome::Flat).then(|| v7_tab_strip::App {
+            rect: crate::glass::app_rect(self.height, unit),
+            hot: self.app.0,
+            pressed: self.app.0 && self.app.1,
+        });
+        widget.dirty |= widget.chrome != chrome
+            || widget.palette != palette
+            || widget.focused != focused
+            || widget.app != app;
+        widget.chrome = chrome;
+        widget.palette = palette;
+        widget.focused = focused;
+        widget.app = app;
+        widget.host = if caption || legacy {
             v7_core::tab_strip::Host::Caption
         } else {
             v7_core::tab_strip::Host::Client
         };
+        widget.dirty |= self
+            .renderer
+            .as_ref()
+            .is_some_and(v7_gpu_d3d11::Renderer::recovering);
         let was_pressed = widget.pressed();
         let mut row = Rect::new(0.0, 0.0, width as f32, self.height as f32);
         if caption {
@@ -148,6 +218,10 @@ impl Strip {
                 row.y = -v7_core::tab_strip::pixels(unit / 3.0);
                 row.height -= row.y;
             }
+        }
+        if legacy {
+            row.x = crate::glass::slot() as f32;
+            row.width = (row.width - row.x).max(0.0);
         }
         let mut atlas_changed = widget.update(tabs, row, unit, self.engine.as_mut().ok_or(8_u32)?);
         if caption && !self.caption_font_tried {
@@ -171,9 +245,18 @@ impl Strip {
         if recreated {
             // A strip-only swap chain leaves the terminal surface untouched.
             self.renderer = Some(
-                v7_gpu_d3d11::Renderer::new(Some(self.handle), size.0, size.1, false)
-                    .map_err(|_| 8_u32)?,
+                v7_gpu_d3d11::Renderer::new(
+                    if legacy { None } else { Some(self.handle) },
+                    size.0,
+                    size.1,
+                    self.graphics == Graphics::Software
+                        || self.renderer.as_ref().is_some_and(|r| r.warp.get()),
+                )
+                .map_err(|_| 8_u32)?,
             );
+            if let Some(renderer) = &mut self.renderer {
+                renderer.log = Some(crate::debug);
+            }
             // SAFETY: Child strip is owned by this host and never takes focus.
             unsafe {
                 SetWindowPos(
@@ -185,6 +268,11 @@ impl Strip {
                     size.1 as i32,
                     SWP_NOZORDER | 0x10,
                 );
+            }
+            if legacy {
+                self.glass_surface = Some(crate::glass::Surface::new(size.0, size.1)?);
+                self.glass_bitmap
+                    .resize(54 + size.0 as usize * size.1 as usize * 4, 0);
             }
             self.size = size;
             widget.dirty = true;
@@ -230,6 +318,9 @@ impl Strip {
             crate::caption::regions(owner, widget);
             crate::caption::draw(owner, widget, self.caption_glyphs.as_ref());
         }
+        if crate::glass::mode(owner) != 0 {
+            crate::caption::regions(owner, widget);
+        }
         // Convert shared physical-pixel geometry to the renderer's NDC ABI.
         for instance in &mut widget.instances {
             instance.rect[0] = instance.rect[0] * 2.0 / self.size.0 as f32 - 1.0;
@@ -241,7 +332,15 @@ impl Strip {
         renderer
             .update_instances(&widget.instances)
             .map_err(|_| 8_u32)?;
-        renderer.paint().map_err(|_| 8_u32)?;
+        if let Some(surface) = &self.glass_surface {
+            renderer.paint_alpha(0.0).map_err(|_| 8_u32)?;
+            renderer
+                .bitmap_into(&mut self.glass_bitmap)
+                .map_err(|_| 8_u32)?;
+            surface.present(owner, &self.glass_bitmap)?;
+        } else {
+            renderer.paint().map_err(|_| 8_u32)?;
+        }
         self.frames += 1;
         // SAFETY: Scalar diagnostics identify the model actually painted, including settlement.
         unsafe {
@@ -297,7 +396,7 @@ impl Strip {
             return None;
         }
         if message.message == 0x804b
-            || message.message == 0x031a
+            || matches!(message.message, 0x031a | 0x031e | 0x0015 | 0x000f)
             || (crate::caption::enabled(owner) && message.message == 0x0006)
         {
             widget.dirty = true;
@@ -332,6 +431,11 @@ impl Strip {
             if !widget.pressed() {
                 widget.pointer(-1.0, -1.0);
             }
+            widget.down = false;
+            if self.app != (false, false) {
+                self.app = (false, false);
+                widget.dirty = true;
+            }
             // The terminal child forwards the same leave notification. Caption
             // hosts must let Inspector clear its terminal hover as well.
             return if message.message == 0x02a3 && crate::caption::enabled(owner) {
@@ -346,7 +450,11 @@ impl Strip {
                     windows_sys::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT,
                 >() as u32,
                 dwFlags: 2,
-                hwndTrack: self.handle,
+                hwndTrack: if crate::caption::legacy() {
+                    owner
+                } else {
+                    self.handle
+                },
                 dwHoverTime: 0,
             };
             // SAFETY: Track leave notifications only for our live strip child.
@@ -365,6 +473,30 @@ impl Strip {
         // the terminal even when the pointer crosses the widget.
         if captured && !widget.pressed() {
             return None;
+        }
+        if matches!(message.message, 0x0201 | 0x0203) {
+            widget.down = true;
+        } else if message.message == 0x0202 || message.wParam & 1 == 0 {
+            widget.down = false;
+        }
+        if crate::caption::legacy() && !widget.pressed() {
+            // The Windows 7 application button: hover and pressed visuals only.
+            // It stays inert, like the Windows 10 caption's menu slot.
+            let inside =
+                x >= 0.0 && x < crate::glass::slot() as f32 && y >= 0.0 && y < self.height as f32;
+            let app = (inside, inside && widget.down);
+            if app != self.app {
+                self.app = app;
+                widget.dirty = true;
+                // SAFETY: Queued strip-only repaint on this live owner.
+                unsafe {
+                    PostMessageW(owner, 0x804b, 0, 0);
+                }
+            }
+            if inside {
+                widget.pointer(-1.0, -1.0);
+                return Some(None);
+            }
         }
         if !captured && !widget.layout.row.contains(x, y) {
             widget.pointer(-1.0, -1.0);
@@ -558,6 +690,15 @@ impl Strip {
             }
         }
     }
+    fn tooltip_target(&self) -> HWND {
+        if crate::caption::legacy() {
+            // SAFETY: The strip is an owned child, hidden for parent-frame GDI.
+            // Native tooltips require a visible registered target HWND.
+            unsafe { GetParent(self.handle) }
+        } else {
+            self.handle
+        }
+    }
     fn show_tooltip(&mut self, owner: HWND) {
         // SAFETY: A tooltip request is a one-shot. It cannot retain an idle timer.
         unsafe {
@@ -585,7 +726,7 @@ impl Strip {
         if widget.model.get(index).map(|tab| tab.0) != self.tooltip_tab {
             return;
         }
-        tooltip_relay(self.tooltip, self.handle);
+        tooltip_relay(self.tooltip, self.tooltip_target());
         // Explicit popup avoids the Win7 automatic-hover cancellation after
         // forwarded child messages. Text, wrapping and accessibility stay native.
         // SAFETY: The tooltip belongs to this host and its retained tool is live.
@@ -644,14 +785,14 @@ impl Strip {
             &mut self.tooltip_text,
             title.encode_utf16().chain(Some(0)).collect(),
         );
-        // SAFETY: The tool subclasses only our strip. The retained text lives until replacement.
+        // SAFETY: The tool subclasses our visible UI target. Text lives until replacement.
         unsafe {
             let owner = GetParent(self.handle);
             let mut info = TTTOOLINFOW {
                 cbSize: core::mem::size_of::<TTTOOLINFOW>() as u32,
                 uFlags: TTF_IDISHWND | TTF_SUBCLASS,
                 hwnd: owner,
-                uId: self.handle as usize,
+                uId: self.tooltip_target() as usize,
                 lpszText: self.tooltip_text.as_mut_ptr(),
                 ..core::mem::zeroed()
             };
@@ -683,7 +824,7 @@ impl Strip {
                 SendMessageW(self.tooltip, 0x0439, 0, (&raw mut info) as isize);
             }
         }
-        tooltip_relay(self.tooltip, self.handle);
+        tooltip_relay(self.tooltip, self.tooltip_target());
         drop(previous);
     }
 }

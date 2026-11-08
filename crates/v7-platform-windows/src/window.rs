@@ -123,6 +123,9 @@ impl Window {
                 SWP_NOZORDER | 0x10,
             );
         }
+        if previous_height != self.strip.height && crate::caption::legacy() {
+            crate::config_ui::follow_at(self.handle, self.notice);
+        }
         Ok(self.strip.height)
     }
     #[must_use]
@@ -324,6 +327,25 @@ impl Window {
         }
     }
 
+    pub fn graphics_software_notice(&self) -> bool {
+        self.strip.software_notice()
+    }
+    pub fn graphics_recovering(&self) -> bool {
+        self.strip.recovering()
+    }
+    pub fn software_rendering(&mut self) {
+        self.strip.software_rendering();
+    }
+    pub fn gpu_retry_timer(&self, enabled: bool) {
+        // SAFETY: Timer belongs to this live window; destruction cancels it.
+        unsafe {
+            if enabled {
+                SetTimer(self.handle, 3, 1000, None);
+            } else {
+                windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(self.handle, 3);
+            }
+        }
+    }
     /// Wake the loop at the synchronized-output safety deadline, without idle polling.
     pub fn render_hold_timer(&self, enabled: bool) {
         // SAFETY: Timer belongs to this live window and is canceled on destruction.
@@ -616,7 +638,7 @@ impl Window {
             if self.dispatch_strip(&message) {
                 return Ok(Some(self.events()));
             }
-            if crate::caption::enabled(self.handle)
+            if (crate::caption::enabled(self.handle) || crate::caption::legacy())
                 && message.message == 0x0104
                 && message.wParam == 32
             {
@@ -739,6 +761,37 @@ unsafe extern "system" fn window_proc(
                 w!("V7Caption"),
                 1_usize as _,
             );
+        }
+        if crate::caption::legacy() {
+            // The strip DIB and terminal child paint the complete client. Avoid
+            // the class brush's intermediate white erase during native resize;
+            // nonclient frame painting still belongs entirely to Windows.
+            if message == 0x0014 {
+                return 1;
+            }
+            if let Some(result) = crate::glass::message(window, message, word, long) {
+                return result;
+            }
+            if matches!(message, 0x0006 | 0x0086) {
+                // Activation changes the strip's focused/unfocused chrome.
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(window, 0x804b, 0, 0);
+            }
+            if matches!(message, 0x031a | 0x031e | 0x0015) {
+                let height = u32::try_from(windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(
+                    window,
+                    w!("V7TabHeight"),
+                ) as usize)
+                .unwrap_or(0);
+                crate::glass::refresh(window, height);
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(window, 0x804b, 0, 0);
+            }
+            if message == 0x0084 {
+                let native = DefWindowProcW(window, message, word, long);
+                if native == 1 {
+                    return crate::glass::hit(window, long);
+                }
+                return native;
+            }
         }
         if let Some(result) = crate::caption::message(window, message, word, long) {
             return result;

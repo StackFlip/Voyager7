@@ -1,0 +1,202 @@
+W51/W52/W53 QEMU integration release — 2026-11-08
+
+Scope
+W51 native Win7 caption preservation and extended glass host, W52's owner-
+approved Aero/Basic/Classic/high-contrast strip, and W53 renderer recovery and
+plain-click selection fix are integrated on main. Existing W52/W53 changes and
+VirtualBox evidence are retained. No VirtualBox script was executed for this
+release; only the owner's QEMU guests and test copies below C:\v7 were used.
+The installed Win10 C:\Program Files\Voyager7 was not modified.
+
+One combined commit is appropriate: the shared widget, window host, strip and
+renderer changes overlap in the same hunks and depend on each other's interfaces.
+Splitting them would require reconstructing intermediate implementations rather
+than separating independent file/hunk changes. No build artifacts or binaries
+belong to the commit.
+
+Integration corrections
+- Explicit --warp now applies to the strip as well as the terminal. Otherwise
+  the strip could attempt unsupported hardware on QXL and produce a spurious
+  startup "Graphics driver reset" notice despite the explicit software choice.
+- Native probes locate Voyager7Window by process ID rather than relying on
+  .NET MainWindowHandle, which selected the graphics-notice popup in the first
+  Win7 run. That run captured wallpaper for the candidate title region; the
+  strict native-caption pixel comparison was retained and rerun correctly.
+- The live Win10 probe reads redirected stderr with FileShare.ReadWrite while
+  the application is running. It records the actual driver and recovery path.
+
+Exact W52 expectation changes
+Only the legacy non-overflow app-slot offset in the W46/W49 helpers changed:
+41 -> 54 physical pixels at 96 DPI, as specified by W52. Overflow still uses
+the published viewport interval; the Win10 offset remains 41. No tab width,
+row height, close hit target, gesture, timing threshold, native-caption pixel
+comparison or Win10 caption pixel tolerance was relaxed. W51 has no strip-
+colour golden assertion to update; its new screenshots record W52's look.
+New W53 checks assert real output and pixel equality/difference, rather than
+replacing existing assertions.
+
+Frozen standalone-min
+4,073,472 bytes, below the 5,000,000-byte cap by 926,528 bytes.
+Delta from HEAD/W50 (4,006,400): +67,072 bytes.
+The explicit-software integration correction does not change the packaged size.
+SHA-256: 6b3d415889153029d2feab02e6d6ab7b29ca4af490f00943231ddeaf33fa8495
+Artifact: /home/sal/dev/Voyager7/target/x86_64-pc-windows-gnu/release/voyager7.exe
+
+Win10 real ConPTY and hardware recovery
+scripts/gpu-w53-qemu-desktop.{py,ps1} runs a separate interactive scheduled task
+against C:\v7\w53-qemu\voyager7.exe. It supplies no --diag-vt fixture and no
+--warp for the recovery case. The initial renderer reports hardware, feature
+level b100. The script identifies the real child cmd.exe by parent PID, sets
+an environment variable in that shell, and obtains BEFORE_W53_QEMU_TOKEN by
+expanding it. After the first injected loss, it types another command and
+obtains AFTER_W53_QEMU_TOKEN from the same variable in the same cmd.exe PID.
+The typed command contains the variable reference, not the expanded expected
+output, so a terminal-input echo cannot satisfy the output assertion.
+Both diagnostic-triggered losses report REMOVED (887a0005) with the injected
+GetDeviceRemovedReason=00000000. Recreate attempts 1 and 2 report warp=false;
+no WARP recreation appears. Thus hardware is retained after successful recovery,
+and the actual ConPTY session survives, rather than just a replay or a VT fixture.
+
+Win10 click selection
+A second isolated replay window has a static line and a hidden VT cursor, so
+terminal BMP differences measure selection rather than cursor blink or OS mouse
+pixels. A plain click is byte-identical to the unselected baseline. A drag and
+a double click both differ from baseline and from each other (range vs word).
+Escape returns to the baseline. The process and its scheduled task are closed.
+
+QEMU Win7 look and native caption
+Composition is off (mode 2, margin 0), so this QXL guest exercises W52 Basic.
+Visual inspection confirms the light blue gradient, blue app button, plated
+inactive tabs, green plus on its mini plate, and dark selected tab joining the
+terminal. The native caption is compared with a positioned HEAD executable
+whose tab bar is hidden. Basic and Classic switch live; Aero theme selection
+and the original composition state are restored. An existing notice moves down
+when auto visibility shows the strip and back when it hides.
+W52's real Aero and high-contrast captures remain documented in tabs-w52-
+2026-11-08.txt. QEMU composition-off results do not replace those Aero captures.
+
+Hypervisor incident from the paused session
+On 2026-11-08 around 09:25:34 and 09:25:44 UTC+02, the host kernel logged
+kvm_intel VMCS vmread/vmwrite failures and both QEMU guests entered internal-error.
+Resume demanded a reset. The likely cause is VirtualBox and KVM competing for
+VMX state while the owner was installing the VirtualBox guest; the timing and
+shared host-level failures support that inference, but it is not proven. This
+was not a DXGI device-loss result from the terminal. Diagnostics are retained
+in build/tabs-w51/kvm-failure.log. One owner-approved power cycle occurred before
+the explicit pause. For this resumed release, the owner shut VirtualBox down
+and booted the QEMU guests. The release driver checks QEMU state before and
+after each gate, stops on errors, and contains no reset action.
+
+Final gate results (same frozen binary throughout)
+PASS lint, 250 workspace tests, size, Win7 imports. No forbidden CRT or known
+post-Win7 imports; dwmapi/uxtheme remain dynamically resolved. Approved replay
+goldens were not changed.
+PASS ping on win7 and win10.
+PASS tabs-w51 desktop, both guests: Win7 native-caption equality, Basic/Classic
+live changes, empty-strip caption hit tests, restored/maximized; Win10 part-4
+caption pixel equality and all caption interactions.
+PASS vm-smoke, both: 46 replay fixtures and native smoke each.
+PASS vm-cli, both.
+PASS step6a, step6b and step6c desktop, both.
+PASS inspector-w44 desktop, both.
+PASS tabs-w46 desktop, both.
+PASS tabs-w47 desktop, both (after input-harness correction below).
+PASS tabs-w46 --strip / W49, both (after harness corrections below).
+PASS tabs-w50 desktop, both.
+PASS vm-desktop functional checks, both. Latency passes obtained in separate
+runs with unchanged thresholds: Win7 submit 10.524 ms (<17); Win10 submit
+7.296 ms (<17), compositor completion 23.631 ms (<35). The Win10-only run uses
+the supported --only=win10 --conpty=system --runs=1 option, the same probe and
+the same limits; it additionally verifies that the system provider was used.
+Earlier latency-only misses remain visible: initial Win7 41.052 ms submit;
+retry Win10 23.509 ms submit / 34.137 ms completion; second full retry Win7
+18.028 ms submit. Host 1-minute load was approximately 8.7-12.9 in those runs,
+and 9.6-9.9 in the final Win10 run. These results show host-sensitive latency;
+they do not prove a product latency regression or justify relaxing the limits.
+PASS added Win10 W53 real-ConPTY recovery, hardware retention, explicit-WARP
+notice suppression and click/drag/double-click selection checks.
+No guest freeze/internal-error or VM reset occurred during this resumed sweep.
+Final QEMU states: both running. Process-path audits find no remaining Voyager7,
+reference or probe processes on either guest. Interactive test tasks clean up
+after their runs. All VM lock holders from this work have exited.
+
+Additional harness corrections (no product assertion relaxed)
+- W51 host adaptations in W46 distinguish V7Caption (the always-present Win10
+  caption) from the legacy client strip for auto/never visibility. Middle-close
+  uses root-client region coordinates without subtracting the strip origin.
+  These preserve the existing assertions on the new below-caption host.
+- W46/W49 wait for the PID-owned root HWND rather than using a startup-null
+  MainWindowHandle; W51/new W53 use the same PID-owned root discovery.
+- W47 now uses the existing physical-key injection convention of the other
+  probes: mapped scan codes, explicit extended navigation flags, foreground
+  verification and a short key-down hold. An instantaneous zero-scan Ctrl+Shift+Q
+  did not reliably reach Win10; the final unmodified quit assertion passes.
+- W49 parks the pointer on the leading chevron for the wheel-damage check. A
+  tab-hover tooltip otherwise reappeared after the wheel and damaged the
+  terminal. The zero terminal-build/present assertions are unchanged.
+- W49 records cursor position and native capture ownership around drag release.
+  One Win10 drag-index miss passed in an unchanged-binary diagnostic rerun;
+  the final paired run also passes. No reorder assertion or input gesture was
+  weakened. The final paired probe observes zero idle strip frames on both:
+  Win7 idle CPU 0; Win10 one 15.625 ms CPU accounting tick over five seconds.
+
+Evidence
+Logs and machine-readable gate summaries:
+/home/sal/dev/Voyager7/build/w51-w53-release/
+  build-gates.json, vm-gates.json, desktop-resolution.json, caption-pixels.json
+  lint.log, tests.log, size.log, imports.log
+  w51.log, smoke.log, cli.log, a.log, b.log, c.log, w44.log, w46.log
+  w47-recheck.log, w49-final.log, w50.log, w53-win10.log
+  desktop-initial.log, desktop-recheck.log, desktop-recheck-2.log
+  desktop-win10-targeted.log
+Exploratory failures are retained as initial-w51/initial-w47/initial-w49 logs
+and w49-recheck/w49-win10-diagnostic logs; successful reruns are named above.
+
+Strict caption proof against HEAD 6a508c15cac6e555dc7621269764791638b19a0a:
+Win7: 800x30 RGB pixels, 0 differences, SHA-256 both
+6c483a5908d1c3a3d0ff5b19e9b1360ef78a397baa4f8cc0e9874e49610641aa
+Win10: 800x32 RGB pixels, 0 differences, SHA-256 both
+dd2bef969c57993a840738c0bc0f70a2d2b0031fb6e5ee3ff7bbcf6ff3f44819
+
+Win10 screenshots (absolute paths)
+/home/sal/dev/Voyager7/build/w51-w53-release/win10-caption-head.png
+/home/sal/dev/Voyager7/build/w51-w53-release/win10-caption-current.png
+/home/sal/dev/Voyager7/build/w51-w53-release/win10-current-full.png
+/home/sal/dev/Voyager7/build/w51-w53-release/w53-win10-before-loss.png
+/home/sal/dev/Voyager7/build/w51-w53-release/w53-win10-recovered.png
+/home/sal/dev/Voyager7/build/w51-w53-release/w53-win10-live-shell-after-recovery.png
+/home/sal/dev/Voyager7/build/w51-w53-release/w53-win10-selection-baseline.png
+/home/sal/dev/Voyager7/build/w51-w53-release/w53-win10-plain-click.png
+/home/sal/dev/Voyager7/build/w51-w53-release/w53-win10-drag-selection.png
+/home/sal/dev/Voyager7/build/w51-w53-release/w53-win10-double-click-selection.png
+/home/sal/dev/Voyager7/build/w51-w53-release/w53-win10-selection-cleared.png
+
+Win7 screenshots (absolute paths)
+/home/sal/dev/Voyager7/build/w51-w53-release/win7-caption-head.png
+/home/sal/dev/Voyager7/build/w51-w53-release/win7-caption-current.png
+/home/sal/dev/Voyager7/build/w51-w53-release/win7-w52-basic.png
+/home/sal/dev/Voyager7/build/w51-w53-release/win7-w52-classic.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-1-tab.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-5-tabs.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-hover-close.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-hover-max.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-maximized.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-inactive.png
+Build artifacts and screenshots are intentionally not committed.
+
+Rendering and remaining owner checks
+The Win7 bitblt-model child swap chain has no alpha-mode contract for parent
+frame glass. W51 therefore renders only the shared strip offscreen, reads it
+into a persistent premultiplied BGRA DIB and SRCCOPYs that DIB to the parent's
+extended DWM frame. The terminal has its separate, unchanged swap chain below.
+Empty Aero pixels have alpha zero, W52 inactive plates are translucent with
+dark labels and a faint mask halo, and the opaque active-tab bottom matches
+the terminal exactly. Native nonclient painting and height are untouched.
+Fallbacks use live system colours: Basic's blue-gray gradient and Classic's
+3DFACE row and 3D bevels. Missing/disabled DWM never claims glass.
+The final QEMU guest cannot validate composition-on pixels. W52's owner-accepted
+VirtualBox Aero/Scenes/Basic/Classic/high-contrast captures remain in its report.
+For the integrated binary on Aero-capable Win7, hand-check contrasting wallpaper
+through empty strip space, caption equality, readable labels, the opaque active
+join, live resize without flicker, and Aero -> Basic/Classic -> Aero transitions.
+Vista and Windows 8/8.1 are not installed here; their existing build gates remain.

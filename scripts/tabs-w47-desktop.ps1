@@ -12,6 +12,13 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Native {
+ [DllImport("user32.dll",EntryPoint="MapVirtualKeyW")] public static extern uint MapVirtualKey(uint key,uint kind);
+ public static void InjectKey(byte key,bool release) {
+  uint scan=MapVirtualKey(key,4);
+  bool extended=scan>255 || (key>=33 && key<=40) || key==45 || key==46 || key==91 || key==92 || key==163 || key==165;
+  keybd_event(key,(byte)scan,(extended?1u:0u)|(release?2u:0u),UIntPtr.Zero);
+ }
+
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h,string name);
  public static IntPtr[] Windows(int process) { return Tools(process,"Voyager7Window"); }
  public static IntPtr[] Tools(int process,string kind) {
@@ -81,9 +88,13 @@ function Shot($name) {
 function Key($vk,$mods) {
  if((Prop 'Height') -gt 0){for($settle=0;$settle -lt 100;$settle++){if((Prop 'ReadyCount') -eq (Prop 'Count') -and (Prop 'Moving') -eq 0){break};Start-Sleep -Milliseconds 50}}
  [Native]::Focus($h)
- foreach($m in $mods) {[Native]::keybd_event($m,0,0,[UIntPtr]::Zero)}
- [Native]::keybd_event($vk,0,0,[UIntPtr]::Zero);[Native]::keybd_event($vk,0,2,[UIntPtr]::Zero)
- [array]::Reverse($mods);foreach($m in $mods) {[Native]::keybd_event($m,0,2,[UIntPtr]::Zero)}
+ for($focusWait=0;$focusWait -lt 50;$focusWait++){if([Native]::GetForegroundWindow() -eq $h){break};Start-Sleep -Milliseconds 20}
+ if([Native]::GetForegroundWindow() -ne $h){throw 'keyboard target is not foreground'}
+ Start-Sleep -Milliseconds 50
+ foreach($m in $mods) {[Native]::InjectKey($m,$false)}
+ Start-Sleep -Milliseconds 50
+ [Native]::InjectKey($vk,$false);Start-Sleep -Milliseconds 50;[Native]::InjectKey($vk,$true)
+ [array]::Reverse($mods);foreach($m in $mods) {[Native]::InjectKey($m,$true)}
  Start-Sleep -Milliseconds 400
 }
 function Prop($name) { [Native]::GetProp($h,"V7Tab$name").ToInt64() }

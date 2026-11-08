@@ -5,7 +5,6 @@ use crate::{
         Mode, Raw, Sample, Sampler, Swap, Texture, check, com,
     },
 };
-use alloc::vec::Vec;
 use core::{cell::Cell, ffi::c_void, ptr};
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::{Win32::Foundation::HWND, core::GUID};
@@ -14,7 +13,7 @@ const PS: &[u8] = include_bytes!("../shaders/ps.dxbc");
 
 /// All resources remain alive until after submission and readback.
 #[derive(Debug)]
-pub struct Renderer {
+pub struct GpuObjects {
     device: Com,
     context: Com,
     swap: Com,
@@ -40,7 +39,7 @@ pub struct Renderer {
     pub sync_interval: u32,
     pub metrics: Cell<[u64; 6]>,
 }
-impl Renderer {
+impl GpuObjects {
     /// Create a Windows 7 blt/discard swap chain or an offscreen Surface.
     /// # Errors
     /// Returns the failing D3D HRESULT. Hardware failure falls back to WARP.
@@ -82,6 +81,10 @@ impl Renderer {
         r.create_target()?;
         r.create_pipeline()?;
         Ok(r)
+    }
+    pub fn removed_reason(&self) -> i32 {
+        // SAFETY: ID3D11Device slot 39 is GetDeviceRemovedReason.
+        unsafe { com!(self.device.0,39,fn()->i32;) }
     }
     /// Resize the blt buffers after dropping every reference to the old target.
     /// # Errors
@@ -397,10 +400,10 @@ impl Renderer {
         self.count = u32::try_from(instances.len()).map_err(|_| -1)?;
         Ok(())
     }
-    /// Paint the cached frame with one instanced triangle strip draw.
+    /// Draw with an explicit clear alpha for an offscreen glass surface.
     /// # Errors
-    /// Returns the Present HRESULT, including device loss.
-    pub fn paint(&self) -> Result<(), i32> {
+    /// Returns the failing presentation HRESULT.
+    pub fn paint_alpha(&self, alpha: f32) -> Result<(), i32> {
         let stride = 48_u32;
         let offset = 0_u32;
         let viewport = [
@@ -415,7 +418,7 @@ impl Renderer {
         unsafe {
             com!(self.context.0,33,fn(u32,*const Raw,Raw)->();1,&raw const self.view.0,ptr::null_mut());
             com!(self.context.0,44,fn(u32,*const f32)->();1,viewport.as_ptr());
-            com!(self.context.0,50,fn(Raw,*const f32)->();self.view.0,[0.0,0.0,0.0,1.0].as_ptr());
+            com!(self.context.0,50,fn(Raw,*const f32)->();self.view.0,[0.0,0.0,0.0,alpha].as_ptr());
             com!(self.context.0,17,fn(Raw)->();self.layout.0);
             com!(self.context.0,18,fn(u32,u32,*const Raw,*const u32,*const u32)->();0,1,&raw const self.instances.0,&raw const stride,&raw const offset);
             com!(self.context.0,24,fn(u32)->();5);
@@ -443,17 +446,19 @@ impl Renderer {
         }
         Ok(())
     }
-    /// Read back an offscreen Surface as a top-down 32-bit BGRA BMP.
+    /// Read into a preallocated BMP buffer, avoiding allocation during strip frames.
     /// # Errors
-    /// Returns Map failure or invalid dimensions.
-    pub fn bitmap(&self) -> Result<Vec<u8>, i32> {
+    /// Returns Map failure or invalid buffer dimensions.
+    pub fn bitmap_into(&self, out: &mut [u8]) -> Result<(), i32> {
         let bytes = self
             .width
             .checked_mul(self.height)
             .and_then(|n| n.checked_mul(4))
             .ok_or(-1)?;
-        let mut out = alloc::vec![0;54 + bytes as usize];
-        bmp_header(&mut out, self.width, self.height, bytes)?;
+        if out.len() != 54 + bytes as usize {
+            return Err(-1);
+        }
+        bmp_header(out, self.width, self.height, bytes)?;
         let mut mapped = Mapped::default();
         // SAFETY: Staging matches target dimensions, is CPU-readable, and is unmapped after copying each pitched row.
         unsafe {
@@ -474,7 +479,7 @@ impl Renderer {
             }
             com!(self.context.0,15,fn(Raw,u32)->();self.staging.0,0);
         }
-        Ok(out)
+        Ok(())
     }
 }
 fn element(name: *const u8, offset: u32) -> Element {

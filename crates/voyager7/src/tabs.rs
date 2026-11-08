@@ -294,7 +294,14 @@ impl LiveWindow {
                 *changed || layout,
                 (events.exposed(), window.focused()),
             )?;
+            super::gpu_notice(window, &scene.renderer);
+            window.gpu_retry_timer(scene.renderer.recovering() || window.graphics_recovering());
             *changed = false;
+        }
+        if events.diagnostic() && arguments.iter().any(|a| a == "--gpu-loss-on-diagnostic") {
+            scene.renderer.inject_after.set(Some(0));
+            scene.paint()?;
+            super::gpu_notice(window, &scene.renderer);
         }
         if events.diagnostic()
             && let Some(path) = &diagnostic

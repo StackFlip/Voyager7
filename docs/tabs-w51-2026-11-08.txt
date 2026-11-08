@@ -1,0 +1,154 @@
+Tabs Part 5 — Vista/Windows 7 native frame host (2026-11-08)
+
+Implementation
+The native nonclient frame is retained in its entirety: no NCCALCSIZE override,
+no caption height change, no caption/icon/button painting. Build numbers
+6000..7601 select this host; Windows 8/8.1 retain the part-4 client host and
+Windows 10+ retain the part-4 custom caption. OS version is cached. Root and
+ancestor AGENTS.md/CLAUDE.md were absent; docs/STYLE.md was consulted.
+
+The independent shared widget is offset by a 3.4u inert hamburger slot, below
+the native caption. Existing auto/always/never visibility remains in force. Native tool registration
+and mouse-leave tracking use the visible parent HWND on this host, because
+the strip child is hidden for glass/GDI presentation.
+Its terminal child stays at y=strip height, retaining mouse-reporting and IME
+origins. Notices use the same strip height. Auto-visibility changes re-anchor the specific
+notice owned by that window; the computed height is published before a hidden
+strip can return early. The desktop probe checks both showing and hiding an
+already-open notice. Settings/Inspector ownership stays
+with the existing implementation. Empty space returns HTCAPTION, after native
+resize/caption hits take priority. Native move/double-click handling is retained;
+right-click and Alt+Space explicitly route to the native system menu before
+terminal input translation. Hit regions are copied scalar HWND properties.
+
+Glass rendering
+The existing DXGI 1.0 swap chain uses DXGI_SWAP_EFFECT_DISCARD (bitblt), one BGRA
+buffer, and has no DXGI_ALPHA_MODE field. Giving that child swap chain transparent
+pixels would not establish a reliable parent-frame composition contract.
+Instead, this host hides the strip child and renders the same widget instances
+with the existing D3D11 renderer into an offscreen BGRA target. Only the strip
+is read back into a persistent, top-down 32-bit DIB and transferred with one
+SRCCOPY BitBlt onto the parent's DWM redirection surface. The terminal retains
+its original independent D3D swap chain. No flip model, layered HWND, new shader,
+new text engine, vendor code, or terminal-frame readback is involved.
+
+DwmIsCompositionEnabled and DwmExtendFrameIntoClientArea are resolved dynamically
+from dwmapi.dll. A successful extension sets margins [0,0,strip_height,0].
+The strip clears to transparent black; empty space has alpha zero, inactive
+tab plates have premultiplied 82% pale fill, and the selected tab is opaque in
+the terminal background color, reaching the content below. Dark Segoe UI text
+on the pale inactive plates has a small white glow made from the same grayscale
+glyph masks (eight neighboring offsets at each of two DPI-scaled radii, with
+16%/8% premultiplied white). The foreground mask is drawn last to stay crisp.
+The active tab uses the terminal foreground on its opaque fill. No new font
+or GDI text rasterizer is needed. The hamburger has an opaque pale plate.
+Glow stops at half the fixed instance budget, reserving capacity for
+foreground glyphs and controls even with overlapping combining marks.
+The DIB and readback buffer are allocated only on resize; updates use existing damage/motion timers.
+WM_ERASEBKGND returns 1 on this host: the complete strip DIB and terminal child
+cover the client, preventing the class COLOR_WINDOW brush from flashing white
+before a copy. Native nonclient drawing still goes to DefWindowProc.
+A single completed strip bitmap is copied per damaged frame.
+Readback synchronizes the GPU during strip motion; this is a deliberate cost
+for the old DWM/GDI path, limited to the small strip and absent at idle.
+
+Sources informing the composition contract:
+https://learn.microsoft.com/en-us/windows/win32/dwm/customframe
+https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmextendframeintoclientarea
+https://devblogs.microsoft.com/oldnewthing/20110113-00/?p=11763
+
+Fallbacks
+WM_DWMCOMPOSITIONCHANGED, WM_THEMECHANGED and WM_SYSCOLORCHANGE refresh both the
+extension and strip damage. uxtheme!IsThemeActive distinguishes Basic from
+Classic. Basic uses system COLOR_3DFACE tinted one eighth toward the system
+active-caption color for a light blue-gray row; Classic uses COLOR_3DFACE
+unchanged. Text uses COLOR_BTNTEXT and raised edges frame the row without
+crossing the active tab's join to content. These colors follow live system
+changes. Missing/failed DWM APIs select the plain themed or Classic row.
+V7GlassMode reports 1=glass, 2=Basic, 3=Classic; V7GlassMargin reports only a
+successful composition-enabled extension. They are automation diagnostics.
+
+Verification limits and owner hand-test
+The installed Win7 VM reports composition disabled. Selecting Aero cannot
+provide glass without a composition-capable display environment; WARP supports
+the widget renderer but does not enable the desktop compositor. Consequently,
+the alpha-zero glass appearance, translucent inactive plates, Aero caption
+pixel equality and live composition-on/off transitions need an owner test on
+an Aero-capable Win7 desktop. API success is not claimed in this environment.
+
+On that desktop: select Aero, set window-show-tab-bar=always, compare the native
+caption against the same-sized no-tabs reference, place contrasting wallpaper
+or a window behind empty strip space, and check that the strip shares the native
+frame glass. Verify dark labels over the pale inactive tabs and the selected
+tab's opaque join. Exercise hover, reorder/overflow, maximize/restore and live
+resize for alpha artifacts/flicker. Switch Basic/Classic and back to Aero with
+the window open, checking colors, drag/double-click/right-click and retained
+terminal/IME origin after each switch. Vista and Win8/8.1 are not installed;
+Vista shares the documented API path, and Win8/8.1 remain excluded by build gate.
+The prior UIA/MSAA tab-provider gap remains. No new goldens are approved.
+
+The release is measured and tested after the glass text treatment is frozen.
+
+Frozen artifact and caption evidence
+Baseline: 4,006,400 bytes (part 4). Final: 4,015,104 bytes.
+Delta: +8,704 bytes (+8.5 KiB); 984,896 bytes below the 5,000,000-byte cap.
+SHA-256: 617f3f17b84449acf4bdae492fa66d27f361318c184fd8203cb55ebe0fc0d779
+Artifact: /home/sal/dev/Voyager7/target/x86_64-pc-windows-gnu/release/voyager7.exe
+
+PASS lint, 241 workspace tests, size and Win7 imports.
+Logs: build/tabs-w51/{lint,tests,size,imports}.log
+PASS Win7 W51 desktop: native caption vs part-4 no-tabs reference, 800x30
+actual nonclient pixels, zero differing pixels. The first exploratory probe's
+fixed 32-pixel crop included two client rows; the final probe derives caption
+height from ClientToScreen. RGB SHA-256 for both final native captions:
+6c483a5908d1c3a3d0ff5b19e9b1360ef78a397baa4f8cc0e9874e49610641aa
+PASS Win10 W51 desktop: all part-4 caption interaction checks, and pixel equality
+against part 4, 800x32, zero differing pixels. RGB SHA-256 for both captions:
+dd2bef969c57993a840738c0bc0f70a2d2b0031fb6e5ee3ff7bbcf6ff3f44819
+Machine-readable proof: build/tabs-w51/caption-proofs.json
+
+Win7: composition=off, V7GlassMode=2, margin=0. Live Basic selects mode 2;
+live Classic selects mode 3. Both fallbacks are verified on the same open HWND.
+Aero theme selection and original composition state are restored in finally.
+Driver inventory: Red Hat QXL GPU, version 6.1.0.10024 (win7-display.log).
+No claim is made that the QXL driver supports Aero glass. This environment's
+composition-off result is the measured limitation, rather than a WARP failure.
+Final native/fallback acceptance: build/tabs-w51/final-w51.log
+Win10 caption/pixel acceptance: build/tabs-w51/final-w51.log
+Screenshots are review candidates, not approved goldens.
+
+Screenshot candidates (absolute paths)
+/home/sal/dev/Voyager7/build/tabs-w51/win7-1-tab.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-5-tabs.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-hover.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-maximized.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-inactive.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-basic-fallback.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-classic-fallback.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-before.png
+/home/sal/dev/Voyager7/build/tabs-w51/win7-after.png
+/home/sal/dev/Voyager7/build/tabs-w51/win10-before.png
+/home/sal/dev/Voyager7/build/tabs-w51/win10-after.png
+/home/sal/dev/Voyager7/build/tabs-w51/win10-1-tab.png
+/home/sal/dev/Voyager7/build/tabs-w51/win10-5-tabs.png
+/home/sal/dev/Voyager7/build/tabs-w51/win10-maximized.png
+/home/sal/dev/Voyager7/build/tabs-w51/win10-inactive.png
+
+Probe corrections and exploratory failures
+The hidden strip required both native tooltip registration AND mouse-leave
+tracking to move to the visible parent; tracking the hidden child immediately
+cleared hover and cancelled the tooltip timer. Both guests pass the complete
+focused W49 strip probe after that correction.
+Keyboard probes now verify foreground focus, map scan codes, retain a short
+key-down interval, and explicitly mark navigation keys extended. Inspector
+tracing showed MapVirtualKeyW(PageDown,4)=0x51 on this guest; injecting it without
+the extended flag produced numpad_page_down and an OS-generated Shift release,
+so it could not exercise Ctrl+Shift+PageDown. This is a harness correction;
+production keyboard translation and bindings are unchanged. W46 new-tab input
+waits for the observed session count before clicking the next control.
+Earlier Inspector discovery/input misses, failed tooltip probes and intermediate
+runs are retained under build/tabs-w51/exploratory and preflight-*.log.
+The raw injected-navigation trace is build/tabs-w51/nav-audit.log.
+
+QEMU integration release: see docs/w51-w53-qemu-2026-11-08.txt for the final
+combined artifact, desktop validation, probe corrections and delivery status.

@@ -1,0 +1,258 @@
+Tabs Part 6 (W52): Windows 7 strip look pass (2026-11-08)
+
+Status: the owner accepted the look. Uncommitted on top of W51; W51 and W52
+are committed together after the QEMU gates.
+
+Why
+The owner tried W51 on a real Aero desktop: "nice glass extension but tabs
+and stuff look terrible". The inactive tab was a flat, pale, opaque slab. The
+active tab was a dark block with a hard rectangular join. The menu glyph sat
+on a white square. Labels had no glass treatment, and nothing read as Windows 7.
+This pass changes the look only. Behaviour, metrics, easing, width clamp, the
+native title bar and the Windows 10/11 caption are unchanged.
+
+References studied (look and proportions only; nothing copied)
+- WordPad (Win7 Basic): the application button and the "Home"/"View" row.
+- Better Explorer on Aero: a coloured app button on glass, and an opaque
+  active tab with a thin light border flowing into the surface below.
+- Chrome with a Win7 theme: a gray translucent inactive plate, slightly
+  shorter, with a thin outline. Its slanted tab shape was deliberately not
+  used; tabs stay File Pilot-style rounded rectangles.
+- Windows Terminal's split "+ ▾" control (future direction only).
+- Windows 7's glossy green "add" icons.
+All drawing is our own code in crates/v7-tab-strip/src/legacy.rs:
+anti-aliased spans, distance fields and integer bevels. No bitmaps, theme
+parts, icons, Microsoft or third-party assets are used.
+
+Owner decisions during review
+1. Inactive tabs: B, translucent plates. A, a bare label on glass with a white
+   glow cloud and a plate only on hover, was built and shown, then removed.
+2. ☰ alone. The WordPad-style drop arrow was removed.
+3. "+": a green "add" glyph on a mini tab plate. Bare green and a dark cross on
+   a plate were built and shown, then removed.
+Cleanup after the decisions: the `inactive_plates` field, the label cloud
+(label_cloud and the Look.plates branches), and the PLUS candidate switch
+with its two losing glyph paths are deleted; only plates and green-on-plate
+remain. The faint 1 px label mask halo (0.14) is kept, since it helps dark
+text on translucent plates. The size saving was 2,560 bytes (4,059,136 ->
+4,056,576). The removed code is the label_cloud function, the Plus
+enum, the Look.plates flag with its branches, and the glow paths of the two
+losing glyphs. The comparison
+binaries (plus-candidate-*.exe, variant-b-plates.exe) are deleted from
+build/tabs-w52.
+
+Structure
+- v7-tab-strip gains `Chrome` (Flat, Aero, Basic, Classic), `Palette` (system
+  colours) and `App` (the application-button rect and its hover/pressed
+  state). The widget gains the fields `focused` and `down`, and
+  `new_tab_bounds()`, the one place that defines the new-tab slot for both
+  hit-testing and drawing.
+- Flat is the Windows 8/10/11 strip. Its draw path was restored byte-for-byte
+  to HEAD: the W51 glass branches were removed from it, and every Windows 7
+  look lives in legacy.rs. Proof: a host harness built HEAD's widget beside the
+  new one and compared every instance (rect, uv, colour), the atlas, and hit()
+  on a 3 px grid. That covered 5 layouts (1-20 tabs, 96 and 192 DPI, client
+  and caption hosts), hover sequences, and animation steps of 4/16/200 ms.
+  Result: 8157 instances, all identical, and all hits identical.
+- glass.rs: `theme()` and `decorate()` are removed. They are replaced by
+  `chrome()`, `palette()` (live GetSysColor, active or inactive caption set),
+  `slot()` and `app_rect()`. chrome() selects Classic whenever high contrast
+  is on, so the high-contrast strip uses system colours only.
+- tab_strip.rs sets chrome, palette, focus and the app button each update. It
+  tracks app-button hover and press, and the held left button for pressed
+  states. window.rs posts a strip repaint on WM_ACTIVATE/WM_NCACTIVATE on the
+  legacy host, so the inactive-window look follows activation.
+- The app button is still inert, as the Win10 ☰ slot is. It gives hover and
+  press feedback, and its clicks are consumed so they no longer reach the
+  terminal. Wiring it to the planned ☰ menu is separate work.
+
+Metrics (96 DPI; everything scales with unit = dpi/8, s = unit/12)
+Strip height 32 (unchanged). Tab top 4, pitch, width clamp 120-192, gap 5,
+close slot 29 and + slot 29 are all unchanged from W51/File Pilot.
+- App slot: 54 px (W51: 41). Button: x 2, y 4 (same top as the tabs), 47x27,
+  radius 3. It stands on the strip's bottom edge, as WordPad's button does.
+  Glyph: three 10x2 white bars at a 4 px step, centred, with a 1 px navy
+  shadow; no drop arrow.
+- Tab corner radius: 4 (W51: 9, which looked too Chrome-like). Inactive plates
+  start 2 px below the selected tab (y 6..31), so the selected tab stands
+  taller.
+- Edge line: 1 px at y = 31 across the full width, broken only under the
+  selected tab. The selected tab's outline and this edge form one continuous
+  contour.
+- Close: × 7 px, 1.3 px stroke, anti-aliased. Its hover box is 16x16, radius 3.
+- New tab: a mini plate in the new_tab_bounds slot, x = slot.x and width =
+  slot - 2 (27). It has the inactive-plate top and baseline (6..31) and radius
+  4. Glyph: green plus, 11 px with 5 px arms.
+
+Colours
+Aero (premultiplied over DWM glass):
+- Empty strip: alpha 0 (pure glass).
+- Edge line and selected-tab outline: (196,212,232) at 0.92 alpha, or 0.62
+  when the window is inactive.
+- Selected tab: the terminal background, opaque. A 1 px inner highlight mixes
+  it 24%->0 toward white over the top 60%. A 7% sheen fades out over the upper
+  half, so the bottom equals the terminal colour exactly and there is no seam.
+- Inactive plate: outer (10,24,40) at 0.40, then a white inner line
+  0.50->0.20, then a (226,230,236) gloss body 0.46->0.38 | 0.30->0.34. All of
+  these are x0.7 when the window is inactive. Labels are black, or (48,48,48)
+  when inactive, with a faint 1 px white mask halo.
+- Hover plate: outer (0,28,60) at 0.55, then a white inner line 0.90->0.40,
+  then a white gloss body 0.70->0.52 | 0.30->0.46 with a pale blue lower half.
+  Pressed uses a darker, flatter body.
+- Close hover: glossy red (238,136,120)->(224,94,76) | (199,43,28)->
+  (222,92,66) with a white ×. Pressed is darker.
+- Green plus: a (30,110,30) 1 px outline. The body shades from (80,180,60) to
+  (50,150,40) with a white gloss 50%->18% over the upper half, and the corners
+  are rounded by 1 px. It sits on the mini plate, which takes the inactive,
+  hover and pressed plate states.
+App button (Aero and Basic), four-stop gloss: a light upper half, a dark split
+at the middle, and a bottom that brightens to cyan.
+- Border (52,94,172)/(30,66,134)|(26,60,126)/(52,100,182).
+- Inner line (158,198,236)/(86,146,204)|(34,76,148)/(96,178,226).
+- Body (108,166,220)/(56,116,188)|(22,60,130)/(68,158,212).
+- Hover: x1.22+14 (brighter, still saturated). Pressed: x0.78.
+Basic: the row is a vertical gradient from WINDOW mixed 40% to 52% toward
+GRADIENT(IN)ACTIVECAPTION, about (227,237,247) -> (222,233,244) by default,
+WordPad's row. The edge is GRADIENT mixed 30% toward BTNSHADOW. Plates use
+the edge colour with a white gloss. The hover plate is the Win7 push-button hot
+state: border (60,127,177) and a pale-blue gloss. Labels use BTNTEXT. The
+green plus and blue app button are as on Aero.
+Classic: the row is 3DFACE. Tabs are chamfered tab-control bevels:
+3DHILIGHT left/top, 3DDKSHADOW and 3DSHADOW right. The selected tab is in the
+terminal colour and breaks the 3DHILIGHT page edge. The app button is a
+COLOR_(IN)ACTIVECAPTION push button with a CAPTIONTEXT glyph: raised normally,
+sunken with a 1 px offset when pressed, and 30% toward the gradient caption on
+hover. "+" is a BTNTEXT 2 px cross on a raised 3DFACE push button, sunken when
+pressed. Green and blue gloss would look out of place among Classic bevels.
+High contrast: the Classic chrome with the high-contrast system colours.
+All Basic/Classic/high-contrast colours are live system colours, refreshed on
+WM_THEMECHANGED/WM_SYSCOLORCHANGE as in W51.
+
+Decision: selected tab colour
+I chose the terminal background. A light Aero-coloured selected tab, Better
+Explorer style, was rendered too (build/tabs-w52/preview-ab.png). Above a dark
+terminal it creates the hard seam the owner objected to. In Better Explorer the
+tab works because the surface below is light too; ours is the terminal.
+
+Decision: the "+"
+The green "add" glyph on a mini tab plate. The plate makes the "+" a member of
+the plated tab row and keeps the shape the [+ | ▾] split needs. The green
+"add" is period-correct Win7 iconography and pairs with the red close hover.
+Comparison: build/tabs-w52/plus-compare.png.
+
+Future [+ | ▾] split button (not implemented)
+The ▾ attaches as a second segment to the right of "+":
+- new_tab_bounds() widens by a dropdown width, roughly 0.6 x the "+" width.
+- hit() returns a new Hit for the ▾ part.
+- caption::regions publishes the wider interval, because the glass host uses
+  it for client/caption hit-testing.
+Drawing: new_tab_button keeps one plate shape spanning both segments and
+paints it per segment, clipped to each span in that segment's own state. The
+outer corners stay rounded and the halves join square. A 1 px separator in the
+plate edge colour (inset 4 px top and bottom) divides them. Plate, radius,
+baseline and colours do not change.
+
+Inactive window
+Plate, edge and label alpha drop by about 30%, labels go to dark gray, and the
+native caption dims as usual. The Basic row switches to the inactive gradient
+caption colour, and the Classic/high-contrast app button to INACTIVECAPTION.
+The WordPad-style blue app button keeps its colour, as WordPad's does.
+
+Final theme overview (VBox win7, final build, live theme switching on one window)
+build/tabs-w52/w52-themes.png. Raw captures are theme-<name>-<state>.png:
+- names: windows7, scenes, basic, classic, highcontrast;
+- states: 5tabs, hover, plus (hover over "+"), inactive.
+Logged per theme (GlassMode / composition / high contrast):
+- Windows 7: 1 / 1 / off.
+- Scenes: 1 / 1 / off.
+- Windows 7 Basic: 2 / 0 / off.
+- Windows Classic: 3 / 0 / off.
+- High Contrast Black (hcblack.theme): 3 / 0 / on.
+Afterwards aero.theme was re-applied: composition=1, high contrast off
+(SPI_GETHIGHCONTRAST), Windows 7 wallpaper, and the Personalization window
+closed.
+Findings:
+- Windows 7 and Basic look as designed.
+- Scenes: the light lavender glass makes the translucent gray plates very low
+  contrast. The plate outline and labels stay readable, but the plates are
+  faint. This is a property of the Scenes glass colour, which plates inherit
+  by design. A stronger outline for very light glass is a possible follow-up.
+- Classic: the hover on an inactive tab and on "+" gives no visual change
+  except that the × appears. That is native Classic behaviour, since tab
+  controls do not hot-track, but it is weaker feedback than Aero/Basic.
+- High Contrast Black: first time this path has been seen. The strip is
+  entirely system colours: a black row, white bevel edges and labels, the
+  selected tab in the highlight colour (purple), and the app button in the
+  caption colour (purple when active, green when inactive, matching the native
+  title bar). A white "+" sits on a white-edged black push button. It is fully
+  readable, with no blue or green gloss leaking in. Two weak points:
+  (1) The selected tab (system highlight) sits on the terminal, which keeps its
+  configured dark-gray background because the terminal itself is not
+  high-contrast aware. So the HC selected tab does not join seamlessly; the
+  white edge line still separates the strip and the terminal clearly.
+  (2) As in Classic, hover only shows the ×, with no hot-tracking plate.
+  Only High Contrast Black was captured. HC #1, #2 and White take the same
+  code path with different system colours.
+
+Stray cursor (owner screenshot)
+This was not caused by the strip or tab code. Reproduced on the VM:
+plates-terminal-click.png shows one plain left click leaving a one-cell block,
+and plates-terminal-click-esc.png shows Esc clearing it. Cause:
+crates/voyager7/src/mouse.rs `event()`: a button-1 press calls
+`selection.start(index)` (anchor = end = index), and release never clears a
+zero-length, never-dragged selection, so a click renders as a one-cell
+inverted selection. mouse.rs is unchanged by W51/W52. Suggested fix, not
+applied: clear the selection on a release with no movement and single-click
+granularity, as Ghostty does.
+
+Verification
+- Lint: PASS (build/tabs-w52/lint.log).
+- Workspace tests: 246 passed, 0 failed (build/tabs-w52/tests.log); W51 had
+  241. The W51 glass tests were replaced by widget tests for: the Flat default,
+  clear glass with the selected tab opaque into the terminal, translucent
+  plates that brighten on hover, the app button's blue/hover/press, opaque
+  Basic/Classic rows, the instance budget with pathological titles, and the
+  new-tab plate on the tab baseline. Approved goldens were not touched and
+  still pass.
+- Size gate: standalone-min 4,056,576 bytes (W51 4,015,104; +41,472 bytes),
+  943,424 below the 5,000,000 cap. SHA-256
+  aea7d8a496b1b86a5daa2a321347c2381334143c93d09bc4afbf970957fb1e7c.
+  Without `#[inline(never)]` on the rasterizer helpers fat LTO duplicated them
+  per call site (+57,856), so they stay out of line. Win7 imports: OK
+  (build/tabs-w52/package.log).
+- VM desktop: the final dist/Voyager7-Setup.exe (13,995,318 bytes) and
+  standalone-min exe were copied to C:\Users\vboxuser\Desktop\. The "Voyager7
+  (WARP)" shortcut runs the standalone with --warp.
+- Real Aero: VirtualBox `win7` (VBoxSVGA 3D), run with --warp. The capture
+  scripts are scripts/tabs-w52-desktop.{py,ps1} with modes full, plus and
+  themes. They run as a scheduled task with an interactive token, close what
+  they open, and restore Aero with high contrast off. The guest folder
+  C:\v7\w52 was removed afterwards.
+
+Unverified (needs a later check)
+- Windows 10/11 desktop. The Flat draw path and hit-test are proven identical
+  to HEAD at the instance level, and the Win10 host still receives chrome=Flat
+  and app=None. Two host-side changes on that path are not screen-verified:
+  `down` tracking, and an extra strip repaint when focus changes the widget's
+  `focused` flag. Re-run the W51 Win10 caption pixel check on a Win10 desktop
+  (QEMU/libvirt was off limits during this pass).
+- DPI above 96 (120/144/192): metrics scale with unit, and host tests cover
+  192 DPI geometry, but no Win7 desktop capture was taken above 96 DPI.
+- High Contrast #1, #2 and White: same path as Black, not captured.
+- Vista: shares the legacy host; not installed.
+- The real QXL/QEMU win7 guest, where the owner's first screenshot was taken,
+  was not used. VirtualBox Aero stood in for it.
+
+Screenshots (absolute paths, /home/sal/dev/Voyager7/build/tabs-w52/)
+- w52-themes.png: the final design across the five themes.
+- theme-{windows7,scenes,basic,classic,highcontrast}-{5tabs,hover,plus,inactive}.png:
+  the raw captures behind it.
+- plus-compare.png: the "+" before and the three candidates.
+- {before,green,plate,greenplate}-plus-*.png: the raw "+" captures.
+- before-*.png: W51 (SHA-256 617f3f17…), first look pass.
+- after-*.png and plates-*.png: the earlier A/B review captures, before the "+"
+  redesign.
+- w52-overview.png: the A/B review overview (historical).
+
+QEMU integration release: see docs/w51-w53-qemu-2026-11-08.txt for the final
+combined artifact, desktop validation, probe corrections and delivery status.

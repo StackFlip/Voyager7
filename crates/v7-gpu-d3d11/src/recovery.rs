@@ -1,0 +1,245 @@
+//! GPU-only recovery. CPU uploads survive while every COM reference is released.
+use crate::{
+    Instance,
+    loss_policy::{LossPolicy, device_lost},
+    renderer::GpuObjects,
+};
+use alloc::{format, vec::Vec};
+use core::cell::{Cell, RefCell};
+use windows_sys::Win32::{
+    Foundation::HWND,
+    System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+};
+#[derive(Debug)]
+struct State {
+    device: Option<GpuObjects>,
+    atlas: Vec<u8>,
+    color: Vec<u8>,
+    instances: Vec<Instance>,
+    size: (u32, u32),
+    policy: LossPolicy,
+    retry: u64,
+    attempts: u32,
+}
+#[derive(Debug)]
+pub struct Renderer {
+    state: RefCell<State>,
+    window: Option<HWND>,
+    pub warp: Cell<bool>,
+    pub feature_level: u32,
+    pub sync_interval: u32,
+    pub metrics: Cell<[u64; 6]>,
+    pub software_notice: Cell<bool>,
+    pub log: Option<fn(&str)>,
+    pub diagnostic_log: RefCell<Vec<u8>>,
+    /// Hidden probe: inject one loss after this many successful frames.
+    pub inject_after: Cell<Option<u64>>,
+    alpha: Cell<f32>,
+}
+impl Renderer {
+    /// # Errors
+    /// Returns device creation failure after hardware and WARP have been tried.
+    pub fn new(window: Option<HWND>, width: u32, height: u32, warp: bool) -> Result<Self, i32> {
+        let device = GpuObjects::new(window, width, height, warp).or_else(|code| {
+            if warp {
+                Err(code)
+            } else {
+                GpuObjects::new(window, width, height, true)
+            }
+        })?;
+        let software = device.warp;
+        Ok(Self {
+            feature_level: device.feature_level,
+            warp: Cell::new(software),
+            sync_interval: 1,
+            metrics: Cell::new([0; 6]),
+            software_notice: Cell::new(software && !warp),
+            log: None,
+            diagnostic_log: RefCell::new(Vec::new()),
+            inject_after: Cell::new(None),
+            alpha: Cell::new(1.0),
+            window,
+            state: RefCell::new(State {
+                device: Some(device),
+                atlas: Vec::new(),
+                color: Vec::new(),
+                instances: Vec::with_capacity(crate::INSTANCE_CAP),
+                size: (width, height),
+                policy: LossPolicy::default(),
+                retry: 0,
+                attempts: 0,
+            }),
+        })
+    }
+    pub fn software_rendering(&self) {
+        if !self.warp.replace(true) {
+            self.state.borrow_mut().device = None;
+        }
+    }
+    pub fn recovering(&self) -> bool {
+        self.state.borrow().device.is_none()
+    }
+    fn report(&self, message: &str) {
+        let mut history = self.diagnostic_log.borrow_mut();
+        if history.len() + message.len() <= 65536 {
+            history.extend_from_slice(message.as_bytes());
+        }
+        if let Some(log) = self.log {
+            log(message);
+        }
+    }
+    fn restore(&self, s: &mut State) -> Result<(), i32> {
+        s.attempts += 1;
+        self.report(&format!(
+            "D3D recreate attempt={} warp={}\n",
+            s.attempts,
+            self.warp.get()
+        ));
+        let mut d = GpuObjects::new(self.window, s.size.0, s.size.1, self.warp.get())?;
+        if d.warp && !self.warp.replace(d.warp) {
+            self.software_notice.set(true);
+        }
+        d.sync_interval = self.sync_interval;
+        if !s.atlas.is_empty()
+            && let Err(code) = d.configure(&s.atlas, &s.color, &s.instances)
+        {
+            self.report(&format!(
+                "D3D restore upload {code:08x} GetDeviceRemovedReason={:08x}\n",
+                d.removed_reason()
+            ));
+            return Err(code);
+        }
+        s.device = Some(d);
+        Ok(())
+    }
+    fn run(
+        &self,
+        mut operation: impl FnMut(&mut GpuObjects, bool) -> Result<(), i32>,
+    ) -> Result<(), i32> {
+        let mut s = self.state.borrow_mut();
+        if now_ms() < s.retry {
+            return Ok(());
+        }
+        for _ in 0..3 {
+            let restored = s.device.is_none();
+            if s.device.is_none()
+                && let Err(code) = self.restore(&mut s)
+            {
+                self.report(&format!("D3D recreate failed {code:08x}\n"));
+                if !self.warp.replace(true) {
+                    self.software_notice.set(true);
+                }
+                s.retry = now_ms() + 1000;
+                return Ok(());
+            }
+            let Some(d) = s.device.as_mut() else {
+                return Ok(());
+            };
+            d.sync_interval = self.sync_interval;
+            match operation(d, restored) {
+                Ok(()) => {
+                    self.metrics.set(d.metrics.get());
+                    return Ok(());
+                }
+                Err(code) if device_lost(code) => {
+                    self.report(&format!(
+                        "D3D loss {code:08x} GetDeviceRemovedReason={:08x}\n",
+                        d.removed_reason()
+                    ));
+                    let software = s.policy.lost(now_ms());
+                    if software && !self.warp.replace(true) {
+                        self.software_notice.set(true);
+                    }
+                    s.device = None;
+                }
+                Err(code) => return Err(code),
+            }
+        }
+        s.retry = now_ms() + 1000;
+        Ok(())
+    }
+    /// # Errors
+    /// Returns non-device-loss upload failures.
+    pub fn configure(
+        &mut self,
+        atlas: &[u8],
+        color: &[u8],
+        instances: &[Instance],
+    ) -> Result<(), i32> {
+        {
+            let s = self.state.get_mut();
+            s.atlas.clear();
+            s.atlas.extend_from_slice(atlas);
+            s.color.clear();
+            s.color.extend_from_slice(color);
+            s.instances.clear();
+            s.instances.extend_from_slice(instances);
+        }
+        self.run(|d, _| d.configure(atlas, color, instances))
+    }
+    /// # Errors
+    /// Returns non-device-loss buffer failures.
+    pub fn update_instances(&mut self, instances: &[Instance]) -> Result<(), i32> {
+        let s = self.state.get_mut();
+        s.instances.clear();
+        s.instances.extend_from_slice(instances);
+        self.run(|d, _| d.update_instances(instances))
+    }
+    /// # Errors
+    /// Returns invalid dimensions or non-device-loss resize failures.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), i32> {
+        self.state.get_mut().size = (width, height);
+        self.run(|d, _| d.resize(width, height))
+    }
+    /// # Errors
+    /// Returns non-device-loss presentation failures.
+    pub fn paint(&self) -> Result<(), i32> {
+        self.paint_alpha(1.0)
+    }
+    /// # Errors
+    /// Returns non-device-loss presentation failures.
+    pub fn paint_alpha(&self, alpha: f32) -> Result<(), i32> {
+        self.alpha.set(alpha);
+        self.run(|d, _| {
+            let frames = self.metrics.get().first().copied().unwrap_or(0);
+            if self.inject_after.get().is_some_and(|n| frames >= n) {
+                self.inject_after.set(None);
+                return Err(0x887a_0005_u32.cast_signed());
+            }
+            d.paint_alpha(alpha)
+        })?;
+        let mut s = self.state.borrow_mut();
+        if s.device.is_some() {
+            s.policy.presented();
+        }
+        Ok(())
+    }
+    /// # Errors
+    /// Returns readback failures.
+    pub fn bitmap(&self) -> Result<Vec<u8>, i32> {
+        let size = self.state.borrow().size;
+        let mut out = alloc::vec![0;54+size.0 as usize*size.1 as usize*4];
+        self.bitmap_into(&mut out)?;
+        Ok(out)
+    }
+    /// # Errors
+    /// Returns non-device-loss readback failures.
+    pub fn bitmap_into(&self, out: &mut [u8]) -> Result<(), i32> {
+        self.run(|d, restored| {
+            if restored {
+                d.paint_alpha(self.alpha.get())?;
+            }
+            d.bitmap_into(out)
+        })
+    }
+}
+fn now_ms() -> u64 {
+    let mut ticks = 0;
+    let mut frequency = 0;
+    // SAFETY: Valid output pointers, performance counter is available on supported Windows.
+    unsafe {
+        QueryPerformanceCounter(&raw mut ticks);
+        QueryPerformanceFrequency(&raw mut frequency);
+    }
+    u64::try_from(ticks / (frequency / 1000).max(1)).unwrap_or(0)
+}

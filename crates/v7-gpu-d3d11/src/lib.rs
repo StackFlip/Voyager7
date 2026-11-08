@@ -4,11 +4,14 @@
 extern crate alloc;
 #[cfg(windows)]
 mod abi;
+pub mod loss_policy;
+#[cfg(windows)]
+mod recovery;
 #[cfg(windows)]
 mod renderer;
 pub mod row_cache;
 #[cfg(windows)]
-pub use renderer::Renderer;
+pub use recovery::Renderer;
 
 /// One instanced quad: NDC edges, normalized atlas edges, premultiplied color.
 #[repr(C)]

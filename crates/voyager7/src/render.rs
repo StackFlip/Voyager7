@@ -82,6 +82,13 @@ fn prepare(
         warp,
     )
     .map_err(|code| platform::debug(&format!("D3D create {code:08x}\n")))?;
+    renderer.log = Some(platform::debug);
+    renderer
+        .inject_after
+        .set(platform::arguments().iter().find_map(|a| {
+            a.strip_prefix("--gpu-loss-after=")
+                .and_then(|n| n.parse().ok())
+        }));
     renderer.sync_interval = 0;
     initial_focus(window.as_ref(), &mut screen, state.cursor.shape);
     let mut frame = Frame::new(width, height, session.bidi, &screen);
@@ -105,7 +112,11 @@ fn prepare(
             sprites,
         )?;
     }
-    if let Some(window) = window {
+    if let Some(mut window) = window {
+        if warp {
+            window.software_rendering();
+        }
+        gpu_notice(&mut window, &renderer);
         window.presented();
         return Ok(Some((
             window,
@@ -123,6 +134,21 @@ fn prepare(
         )));
     }
     Ok(None)
+}
+fn gpu_notice(window: &mut platform::Window, renderer: &Renderer) {
+    let strip_notice = window.graphics_software_notice();
+    if renderer.software_notice.replace(false) || strip_notice {
+        renderer.software_rendering();
+        window.software_rendering();
+        window.config_notice(Some(&platform::Notice {
+            heading: "Graphics driver reset",
+            detail: "Switched to software rendering.",
+            lines: "",
+            hint: "",
+            open: false,
+            severity: platform::Severity::Warning,
+        }));
+    }
 }
 fn configure_window(
     window: &platform::Window,
@@ -169,7 +195,11 @@ fn export(
     let (width, height) = (frame.width, frame.height);
     let report = format!(
         "path={} feature-level={:04x} size={}x{} cell={}x{} draw-calls=1 paint-allocations=0 missing-clusters={} color-glyphs={}\n",
-        if renderer.warp { "WARP" } else { "hardware" },
+        if renderer.warp.get() {
+            "WARP"
+        } else {
+            "hardware"
+        },
         renderer.feature_level,
         width,
         height,
@@ -384,7 +414,7 @@ impl Presentation {
         if dirty {
             builds += 1;
         }
-        if dirty || visibility.0 || resized {
+        if dirty || visibility.0 || resized || self.renderer.recovering() {
             self.paint()?;
         }
         Ok(builds)
@@ -679,6 +709,11 @@ impl Presentation {
             return Ok(());
         }
         let path = String::from_utf16(path.strip_suffix(&[0]).unwrap_or(path)).map_err(|_| ())?;
+        platform::write_file(
+            &format!("{path}.gpu.txt"),
+            &self.renderer.diagnostic_log.borrow(),
+        )
+        .map_err(|_| ())?;
         let dump = terminal.dump().map_err(|_| ())?;
         platform::write_file(&format!("{path}.vt.txt"), dump.as_bytes()).map_err(|_| ())?;
         let mut text = String::new();

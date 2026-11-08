@@ -1,0 +1,123 @@
+Voyager7 GPU device loss and mouse selection — 2026-11-08
+
+Problem
+Present errors escaped prepare()/paint() and terminated the terminal. VBoxSVGA
+reproduces DXGI_ERROR_DEVICE_REMOVED (887a0005) on its first hardware Present;
+GetDeviceRemovedReason returns DRIVER_INTERNAL_ERROR (887a0020).
+A plain mouse press also created an inclusive one-cell selection which release
+never cleared.
+
+Implementation
+v7-gpu-d3d11 now separates GpuObjects (all COM device, context, swap-chain,
+textures, views, staging, shaders, layout, blend/sampler and buffers) from a
+recovering Renderer. All callers, including the tab strip, use this wrapper.
+The wrapper caches the last CPU atlas and instance uploads. On device loss it
+logs the HRESULT and GetDeviceRemovedReason through platform::debug, releases
+all old COM objects before creating a replacement, restores the uploads, and
+retries the operation. Readback after replacement first paints the cached frame
+with the previous alpha, so offscreen glass readback cannot return a fresh blank
+target. Resize, upload, presentation and readback all use the same error boundary.
+Only the renderer changes: no Terminal, backend, ConPTY, tab, selection, font
+engine or scrollback is replaced. Each window owns its recovery state.
+
+Fallback policy
+Handles REMOVED (887a0005), HUNG (887a0006), RESET (887a0007) and
+DRIVER_INTERNAL_ERROR (887a0020). Three losses in a rolling 30-second window,
+or another loss before a successful paint after recreation, make WARP sticky
+for the window. Hardware device/resource creation failure also tries WARP.
+Fallback on either the terminal or strip switches both to software. The strip
+retains software mode across size-dependent recreation.
+Each operation makes at most three attempts. Failed recreation or exhausted
+attempts defer further GPU work for one second; a window-owned retry timer wakes
+the event loop. Input and VT processing continue while GPU work is deferred.
+Non-device-loss errors still propagate. If WARP keeps failing the window stays
+alive and retries one bounded batch per second, rather than spinning or exiting.
+The existing nonactivating config notice displays "Graphics driver reset" /
+"Switched to software rendering." once. Explicit --warp does not show it.
+CPU upload mirrors add memory proportional to the two atlases and instance
+capacity per renderer (roughly 4.25 MiB for the mask/color atlases plus 3.2 MiB of reserved instances). Normal
+paint and unchanged-capacity instance updates do not allocate these again.
+
+Mouse selection
+Selection tracks whether dragging ever crossed a cell. Single-granularity
+release with no such movement clears it, including release outside the grid.
+Word/line selection, shift extension and drags remain selected (including a drag
+that returns to its starting cell). Empty clicks do not invoke copy-on-select.
+Reporting-mode routing remains ahead of local selection handling.
+
+Test hooks
+--gpu-loss-after=N injects one REMOVED result after N successful Present frames.
+--gpu-loss-on-diagnostic injects on the existing diagnostic message (WM_APP+2).
+This lets scripts place visible VT content first, then inject and snapshot the
+recovered VT, frame bitmap and bounded GPU event history (*.gpu.txt).
+An injected loss intentionally leaves GetDeviceRemovedReason at S_OK (00000000);
+it tests recovery without actually crashing the driver.
+
+Validation commands (VirtualBox only)
+nix develop -c cargo xtask lint
+nix develop -c cargo test --workspace
+nix develop -c cargo xtask package
+python3 scripts/gpu-w53-desktop.py dist/voyager7-0.0.0-win64-standalone-min.exe recovery 0
+python3 scripts/gpu-w53-goldens.py
+
+Host tests cover all four HRESULTs, immediate-repeat escalation, three losses
+within 30 seconds including a sliding boundary, expiry of the window, and
+selection release for stationary clicks, same-cell motion, outward-and-back
+drag, word/line expansion, single-cell expanded selection and shift extension.
+
+VirtualBox evidence
+Directory: /home/sal/dev/Voyager7/build/gpu-w53/
+report.txt and desktop-run.log record the interactive scheduled-task probe.
+recovery-hardware-fallback.png shows the surviving hardware launch on WARP.
+The real VBox fault returns Present=887a0005, removed reason=887a0020 twice:
+  recreation attempt 1: hardware, lost again on its first Present;
+  recreation attempt 2: WARP, successful.
+recovery-injected-recovered.png shows W53_SESSION_SURVIVES still visible after
+an additional injected loss. That loss logs reason=00000000 and recreation
+attempt 3 succeeds on WARP. The process remains alive and opens another tab
+(recovery-second-tab.png). Its diagnostic capture injects a second loss, recovered
+by WARP recreation attempt 4. Thus there are four recreations in the complete
+probe: two for the real startup driver failure and two for injected losses.
+probe.gpu.txt contains the full sequence. The click and Esc captures compare
+pixel-identical.
+The probe asserts process liveness, marker in captured rendered screen, second
+tab creation and click/Esc image equality. It closes its application and removes
+its scheduled task, without changing themes or the owner's existing install.
+
+The golden comparison replays 08-sgr-16, 09-sgr-256, 10-sgr-rgb, 19-utf8-wide
+and alpha through WARP in VBox, using guest Consolas. All five BMPs compare
+byte-for-byte with build/tabs-w52/before-w51.exe. No approved golden is changed.
+See goldens.log and the paired *-baseline.bmp / *-current.bmp files.
+
+Environment limitations
+Win7 setup explicitly disables the ConPTY payload (modern_console requires
+build >=17763). An attempted isolated current-user silent install returned 1638
+because C:\Program Files\Voyager7 is already installed for all users. That
+installation was preserved. The allowed alternative on-screen test therefore
+uses a diagnostic VT marker and the standalone executable. It proves VT/frame
+and tab survival, not survival of an actual running ConPTY shell on Win7.
+Win10, real ConPTY session survival, RDP/TDR/GPU switching, multiple simultaneous
+windows recovering independently, persistent WARP failure timing, and a real
+hardware-create failure still require platform gates. Unit tests cover policy;
+the VM covers a real driver loss and an injected loss. QEMU/libvirt gates were
+not run, as requested. No virsh, vm-* or win7vm.py command was used.
+
+Delivery
+Final setup and standalone-min are copied to C:\Users\vboxuser\Desktop.
+No commits or pushes. Existing W51/W52 work is retained.
+
+Final validation: 250 host tests passed; lint passed; package/import/size gates
+passed. Final standalone-min is 4,073,472 bytes versus 4,056,576 before W53:
++16,896 bytes, with 926,528 bytes remaining under the 5,000,000-byte limit.
+Final standalone SHA-256:
+2177549fc45195e69c2287608b3044701f105466965bc34cd7dbffd75b553f35
+Final setup SHA-256:
+eaf0b1e6c3b43a869267ccf1b764da90cab273c8fee5221cfef95cf68e4773a5
+See lint.log, tests.log and package-delivery.log in the evidence directory.
+
+Desktop delivery was verified by copying both guest files back and comparing
+SHA-256 with dist; see delivery.txt. Probe process and scheduled task are absent.
+Desktop after cleanup: build/gpu-w53/desktop-restored.png.
+
+QEMU integration release: see docs/w51-w53-qemu-2026-11-08.txt for the final
+combined artifact, desktop validation, probe corrections and delivery status.

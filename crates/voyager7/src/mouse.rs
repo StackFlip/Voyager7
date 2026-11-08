@@ -107,7 +107,7 @@ impl Input {
         }
         let Some(cell) = cell else {
             if event.action == 1 {
-                self.selection.dragging = false;
+                self.selection.release();
             }
             return Ok(false);
         };
@@ -125,7 +125,13 @@ impl Input {
                 1
             };
             self.last_click = Some((event.time, index));
-            self.selection.start(index);
+            if event.mods & 1 != 0 && self.selection.anchor.is_some() {
+                self.selection
+                    .shift_extend(index, screen, &self.settings.boundaries);
+                self.clicks = 1;
+            } else {
+                self.selection.start(index);
+            }
             if self.clicks > 1 {
                 self.selection.expand_with_boundaries(
                     screen,
@@ -136,9 +142,9 @@ impl Input {
         } else if event.action == 2 && event.pressed && self.selection.dragging {
             self.selection
                 .extend(index, screen, &self.settings.boundaries);
-        } else if event.action == 1 {
-            self.selection.dragging = false;
-            if self.settings.copy_select {
+        } else if event.button == 1 && event.action == 1 {
+            self.selection.release();
+            if self.settings.copy_select && self.selection.anchor.is_some() {
                 terminal
                     .select(
                         self.selection.anchor.map(|a| (a, self.selection.end)),

@@ -138,6 +138,8 @@ mod inspector_model;
 #[cfg(windows)]
 mod caption;
 #[cfg(windows)]
+mod glass;
+#[cfg(windows)]
 mod tab_strip;
 
 #[cfg(windows)]

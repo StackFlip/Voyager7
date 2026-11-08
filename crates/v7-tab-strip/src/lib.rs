@@ -14,6 +14,8 @@ use v7_core::tab_strip::{Host, Layout, Motion, Rect, drop_slot};
 use v7_gpu_d3d11::{ATLAS_SIZE, Instance};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, GlyphRun};
 
+mod legacy;
+pub use legacy::{App, Chrome, Palette};
 pub type Model = (u64, String, bool);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Theme {
@@ -74,6 +76,16 @@ struct Drag {
 pub struct Widget {
     pub layout: Layout,
     pub host: Host,
+    /// Flat is the Windows 8/10/11 strip; the others are Windows 7 frames.
+    pub chrome: Chrome,
+    /// System colours for the Basic and Classic chromes.
+    pub palette: Palette,
+    /// Window activation; the Windows 7 chromes dim when inactive.
+    pub focused: bool,
+    /// Left button held over a control, for pressed states.
+    pub down: bool,
+    /// Host-owned application button drawn in the Windows 7 chromes.
+    pub app: Option<App>,
     pub theme: Theme,
     pub model: Vec<Model>,
     pub atlas: Vec<u8>,
@@ -96,6 +108,11 @@ impl Widget {
         Self {
             layout: Layout::new(Rect::default(), 12.0, 0),
             host: Host::Client,
+            chrome: Chrome::Flat,
+            palette: Palette::default(),
+            focused: true,
+            down: false,
+            app: None,
             theme,
             model: Vec::new(),
             atlas,
@@ -201,21 +218,26 @@ impl Widget {
                 };
             }
         }
+        if self.new_tab_bounds().contains(x, y) {
+            Hit::New
+        } else {
+            Hit::Empty
+        }
+    }
+    /// The new-tab slot right after the last tab. Hit-testing and the Windows 7
+    /// button share it; a later profile dropdown (the "▾" half of a split
+    /// "+ ▾" control) extends this slot to the right.
+    #[must_use]
+    pub fn new_tab_bounds(&self) -> Rect {
         let right = self.tabs.last().map_or(self.layout.viewport.x, |t| {
             t.x.value + t.width.value + self.layout.gap
         }) - self.scroll.value;
-        if Rect::new(
+        Rect::new(
             right,
             self.layout.row.y,
             self.layout.button,
             self.layout.row.height,
         )
-        .contains(x, y)
-        {
-            Hit::New
-        } else {
-            Hit::Empty
-        }
     }
     pub fn pointer(&mut self, x: f32, y: f32) {
         self.pointer = (x, y);
@@ -312,7 +334,11 @@ impl Widget {
             position += tab.width.value + self.layout.gap;
         }
         self.hover = self.hit(self.pointer.0, self.pointer.1);
-        self.draw();
+        if self.chrome == Chrome::Flat {
+            self.draw();
+        } else {
+            legacy::draw(self);
+        }
         self.dirty = moving;
         moving
     }

@@ -1,0 +1,262 @@
+//! Native Vista/Win7 frame extension. No nonclient painting or sizing is replaced.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+use core::ptr;
+use windows_sys::{
+    Win32::{
+        Foundation::HWND,
+        Graphics::Gdi::{
+            BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, GetSysColor, HBITMAP, HDC,
+            HGDIOBJ, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject,
+        },
+        UI::WindowsAndMessaging::{GetPropW, SetPropW},
+    },
+    w,
+};
+
+pub fn mode(window: HWND) -> usize {
+    // SAFETY: Scalar property, never a retained Rust reference.
+    unsafe { GetPropW(window, w!("V7GlassMode")) as usize }
+}
+pub fn refresh(window: HWND, height: u32) {
+    if !crate::caption::legacy() {
+        return;
+    }
+    // SAFETY: Dynamically resolved documented Vista APIs; libraries stay loaded through calls.
+    unsafe {
+        use windows_sys::Win32::{
+            Foundation::FreeLibrary,
+            System::LibraryLoader::{GetProcAddress, LoadLibraryW},
+        };
+        let dwm = LoadLibraryW(w!("dwmapi.dll"));
+        let theme = LoadLibraryW(w!("uxtheme.dll"));
+        let mut composition = 0_i32;
+        if let Some(address) = GetProcAddress(dwm, c"DwmIsCompositionEnabled".as_ptr().cast()) {
+            let query: unsafe extern "system" fn(*mut i32) -> i32 = core::mem::transmute(address);
+            if query(&raw mut composition) < 0 {
+                composition = 0;
+            }
+        }
+        let mut themed = false;
+        if let Some(address) = GetProcAddress(theme, c"IsThemeActive".as_ptr().cast()) {
+            let query: unsafe extern "system" fn() -> i32 = core::mem::transmute(address);
+            themed = query() != 0;
+        }
+        let mut extended = false;
+        if let Some(address) = GetProcAddress(dwm, c"DwmExtendFrameIntoClientArea".as_ptr().cast())
+        {
+            let extend: unsafe extern "system" fn(HWND, *const i32) -> i32 =
+                core::mem::transmute(address);
+            let margins = [0, 0, if composition != 0 { height as i32 } else { 0 }, 0];
+            extended = extend(window, margins.as_ptr()) >= 0 && composition != 0;
+        }
+        SetPropW(
+            window,
+            w!("V7GlassMode"),
+            (if extended {
+                1
+            } else if themed {
+                2
+            } else {
+                3
+            }) as usize as _,
+        );
+        SetPropW(
+            window,
+            w!("V7GlassMargin"),
+            (if extended { height } else { 0 }) as usize as _,
+        );
+        if !dwm.is_null() {
+            FreeLibrary(dwm);
+        }
+        if !theme.is_null() {
+            FreeLibrary(theme);
+        }
+    }
+}
+/// Windows 7 strip chrome selected by the current composition/theme state.
+pub fn chrome(window: HWND) -> v7_tab_strip::Chrome {
+    // High contrast uses the Classic chrome: system colours only, no gloss.
+    if mode(window) != 0 && crate::caption::high_contrast() {
+        return v7_tab_strip::Chrome::Classic;
+    }
+    match mode(window) {
+        1 => v7_tab_strip::Chrome::Aero,
+        2 => v7_tab_strip::Chrome::Basic,
+        3 => v7_tab_strip::Chrome::Classic,
+        _ => v7_tab_strip::Chrome::Flat,
+    }
+}
+/// Live system colours for the Basic/Classic rows and the Classic app button.
+pub fn palette(focused: bool) -> v7_tab_strip::Palette {
+    let rgb = |id| {
+        // SAFETY: Read-only system colour query.
+        let color = unsafe { GetSysColor(id) };
+        [color as u8, (color >> 8) as u8, (color >> 16) as u8]
+    };
+    v7_tab_strip::Palette {
+        face: rgb(15),
+        highlight: rgb(20),
+        light: rgb(22),
+        shadow: rgb(16),
+        dark: rgb(21),
+        text: rgb(18),
+        window: rgb(5),
+        caption: rgb(if focused { 2 } else { 3 }),
+        caption_text: rgb(if focused { 9 } else { 19 }),
+        gradient: rgb(if focused { 27 } else { 28 }),
+    }
+}
+/// Width of the application-button slot left of the tabs (54 px at 96 DPI).
+pub fn slot() -> i32 {
+    (i32::from(crate::system_dpi()) * 9 + 8) / 16
+}
+/// Application button inside the slot, standing on the strip's bottom edge.
+#[allow(clippy::cast_precision_loss)]
+pub fn app_rect(height: u32, unit: f32) -> v7_core::tab_strip::Rect {
+    use v7_core::tab_strip::pixels;
+    let s = unit / 12.0;
+    let top = pixels(unit / 3.0);
+    let left = pixels(2.0 * s);
+    v7_core::tab_strip::Rect::new(
+        left,
+        top,
+        slot() as f32 - left - pixels(5.0 * s),
+        height as f32 - pixels(s).max(1.0) - top,
+    )
+}
+/// One persistent top-down DIB per strip size. SRCCOPY preserves premultiplied
+/// BGRA in the DWM redirection surface; no swap chain covers the glass margin.
+#[derive(Debug)]
+pub struct Surface {
+    dc: HDC,
+    bitmap: HBITMAP,
+    previous: HGDIOBJ,
+    bits: *mut u8,
+    width: i32,
+    height: i32,
+}
+impl Surface {
+    pub fn new(width: u32, height: u32) -> Result<Self, u32> {
+        // SAFETY: Bounded strip dimensions; selected bitmap remains alive until Drop.
+        unsafe {
+            let dc = CreateCompatibleDC(ptr::null_mut());
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width as i32,
+                    biHeight: -(height as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..core::mem::zeroed()
+                },
+                ..core::mem::zeroed()
+            };
+            let mut bits = ptr::null_mut();
+            let bitmap = CreateDIBSection(
+                dc,
+                &raw const info,
+                DIB_RGB_COLORS,
+                &raw mut bits,
+                ptr::null_mut(),
+                0,
+            );
+            if dc.is_null() || bitmap.is_null() {
+                if !dc.is_null() {
+                    DeleteDC(dc);
+                }
+                if !bitmap.is_null() {
+                    DeleteObject(bitmap);
+                }
+                return Err(8);
+            }
+            let previous = SelectObject(dc, bitmap);
+            Ok(Self {
+                dc,
+                bitmap,
+                previous,
+                bits: bits.cast(),
+                width: width as i32,
+                height: height as i32,
+            })
+        }
+    }
+    pub fn present(&self, window: HWND, bitmap: &[u8]) -> Result<(), u32> {
+        let bytes = self.width as usize * self.height as usize * 4;
+        let source = bitmap.get(54..54 + bytes).ok_or(8_u32)?;
+        // SAFETY: Source matches the persistent DIB allocation. Copy only the client strip.
+        unsafe {
+            GdiFlush();
+            ptr::copy_nonoverlapping(source.as_ptr(), self.bits, bytes);
+            let dc = GetDC(window);
+            let success = BitBlt(dc, 0, 0, self.width, self.height, self.dc, 0, 0, SRCCOPY);
+            ReleaseDC(window, dc);
+            if success == 0 {
+                return Err(8);
+            }
+        }
+        Ok(())
+    }
+}
+impl Drop for Surface {
+    fn drop(&mut self) {
+        // SAFETY: Restore selection before freeing our owned bitmap/DC.
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+pub fn hit(window: HWND, long: isize) -> isize {
+    // SAFETY: Convert screen coordinates; scalar properties describe the painted strip.
+    unsafe {
+        let mut point = windows_sys::Win32::Foundation::POINT {
+            x: i32::from(long as i16),
+            y: i32::from((long >> 16) as i16),
+        };
+        ScreenToClient(window, &raw mut point);
+        let height = GetPropW(window, w!("V7TabHeight")) as usize as i32;
+        if point.y >= 0
+            && point.y < height
+            && point.x >= slot()
+            && !crate::caption::interactive(window, point.x)
+        {
+            2
+        } else {
+            1
+        }
+    }
+}
+/// Keep the system menu on the frame host even when client input is translated.
+pub fn message(window: HWND, message: u32, word: usize, long: isize) -> Option<isize> {
+    if word != 2 || !matches!(message, 0x00a4 | 0x00a5) {
+        return None;
+    }
+    if message == 0x00a5 {
+        // SAFETY: Native popup on our live HWND; only a scalar command survives.
+        unsafe {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GetSystemMenu, SendMessageW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+                WM_SYSCOMMAND,
+            };
+            let command = TrackPopupMenu(
+                GetSystemMenu(window, 0),
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                i32::from(long as i16),
+                i32::from((long >> 16) as i16),
+                0,
+                window,
+                ptr::null(),
+            );
+            if command != 0 {
+                SendMessageW(window, WM_SYSCOMMAND, command as usize, 0);
+            }
+        }
+    }
+    Some(0)
+}

@@ -187,3 +187,37 @@ fn line_drag_retains_whole_soft_wrap_chains() {
     selection.extend(9, &screen, " ");
     assert_eq!((selection.anchor, selection.end), (Some(0), 11));
 }
+
+#[test]
+fn click_release_and_drag_granularity() {
+    let s = screen();
+    let mut sel = Selection::default();
+    sel.start(0);
+    sel.release();
+    assert_eq!(sel.anchor, None);
+    sel.start(0);
+    sel.extend(0, &s, "");
+    sel.release();
+    assert_eq!(sel.anchor, None);
+    sel.start(0);
+    sel.extend(1, &s, "");
+    sel.extend(0, &s, "");
+    sel.release();
+    assert_eq!(sel.anchor, Some(0));
+    sel.start(0);
+    sel.expand(&s, false);
+    sel.release();
+    assert_eq!(sel.anchor, Some(0));
+    sel.start(0);
+    sel.expand(&s, true);
+    sel.release();
+    assert_eq!(sel.anchor, Some(0));
+    sel.start(11);
+    sel.expand(&s, false);
+    sel.release();
+    assert_eq!(sel.anchor, Some(11));
+    sel.start(0);
+    sel.shift_extend(0, &s, "");
+    sel.release();
+    assert_eq!(sel.anchor, Some(0));
+}

@@ -225,7 +225,10 @@ fn entry(line: &str) -> Entry {
 }
 /// Keep the notice pinned to the terminal's top-right client corner.
 pub fn follow(owner: HWND) {
-    let window: HWND = NOTICE.load(Ordering::Relaxed);
+    follow_at(owner, NOTICE.load(Ordering::Relaxed));
+}
+/// Re-anchor the specific notice owned by a terminal whose strip height changed.
+pub(crate) fn follow_at(owner: HWND, window: HWND) {
     // SAFETY: Both windows belong to this UI thread; state is read only.
     unsafe {
         if window.is_null() || IsWindow(window) == 0 {
@@ -247,7 +250,13 @@ pub fn follow(owner: HWND) {
         let mut corner = POINT {
             x: client.right - margin.0 - width,
             y: margin.1
-                + if crate::caption::enabled(owner) {
+                + if crate::glass::mode(owner) != 0 {
+                    i32::try_from(windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(
+                        owner,
+                        windows_sys::w!("V7TabHeight"),
+                    ) as usize)
+                    .unwrap_or(0)
+                } else if crate::caption::enabled(owner) {
                     crate::caption::height()
                 } else {
                     0

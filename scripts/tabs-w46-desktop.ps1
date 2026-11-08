@@ -12,6 +12,18 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Native {
+ public static IntPtr Root(int process) {
+  IntPtr after=IntPtr.Zero;
+  for(int i=0;i<128;i++){after=FindWindowEx(IntPtr.Zero,after,"Voyager7Window",null);if(after==IntPtr.Zero)break;uint id;WindowProcess(after,out id);if(id==(uint)process)return after;}
+  return IntPtr.Zero;
+ }
+
+ [DllImport("user32.dll",EntryPoint="MapVirtualKeyW")] public static extern uint MapVirtualKey(uint key,uint kind);
+ public static void InjectKey(byte key,bool release) {
+  uint scan=MapVirtualKey(key,4);
+  bool extended=scan>255 || (key>=33 && key<=40) || key==45 || key==46 || key==91 || key==92 || key==163 || key==165;
+  keybd_event(key,(byte)scan,(extended?1u:0u)|(release?2u:0u),UIntPtr.Zero);
+ }
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h,string name);
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
@@ -73,20 +85,27 @@ function Shot($name) {
  $g.CopyFromScreen($r.Location,[Drawing.Point]::Empty,$r.Size);$b.Save("$base\$name.png");$g.Dispose();$b.Dispose()
 }
 function Key($vk,$mods) {
+ $newTab=($vk -eq 84 -and $mods -contains 17 -and $mods -contains 16);$before=Prop 'Count'
  if((Prop 'Height') -gt 0){for($settle=0;$settle -lt 100;$settle++){if((Prop 'ReadyCount') -eq (Prop 'Count') -and (Prop 'Moving') -eq 0){break};Start-Sleep -Milliseconds 50}}
  [Native]::Focus($h)
- foreach($m in $mods) {[Native]::keybd_event($m,0,0,[UIntPtr]::Zero)}
- [Native]::keybd_event($vk,0,0,[UIntPtr]::Zero);[Native]::keybd_event($vk,0,2,[UIntPtr]::Zero)
- [array]::Reverse($mods);foreach($m in $mods) {[Native]::keybd_event($m,0,2,[UIntPtr]::Zero)}
+ for($focusWait=0;$focusWait -lt 50;$focusWait++){if([Native]::GetForegroundWindow() -eq $h){break};Start-Sleep -Milliseconds 20}
+ if([Native]::GetForegroundWindow() -ne $h){throw 'keyboard target is not foreground'}
+ Start-Sleep -Milliseconds 50
+ foreach($m in $mods) {[Native]::InjectKey($m,$false)}
+ Start-Sleep -Milliseconds 50
+ [Native]::InjectKey($vk,$false);Start-Sleep -Milliseconds 50;[Native]::InjectKey($vk,$true)
+ [array]::Reverse($mods);foreach($m in $mods) {[Native]::InjectKey($m,$true)}
  Start-Sleep -Milliseconds 400
+ if($newTab){for($wait=0;$wait -lt 100;$wait++){if((Prop 'Count') -eq [Math]::Min(64,$before+1)){break};Start-Sleep -Milliseconds 50}}
 }
 function CaptionOffset {
- if([Native]::GetProp($h,'V7Caption').ToInt64() -eq 0){return 0}
+ if([Native]::GetProp($h,'V7Caption').ToInt64() -eq 0 -and [Native]::GetProp($h,'V7GlassMode').ToInt64() -eq 0){return 0}
  $count=[Native]::GetProp($h,'V7TabCount').ToInt32()
  if([Native]::GetProp($h,'V7CaptionRegions').ToInt32() -eq ($count+2)) {
   $index=$count+1;$suffix=[string][char](65+[int][Math]::Floor($index/26))+[string][char](65+($index%26))
   return ([Native]::GetProp($h,('V7C'+$suffix+'R')).ToInt32()-1)
  }
+ if([Native]::GetProp($h,'V7GlassMode').ToInt64() -ne 0){return 54}
  return 41
 }
 function Prop($name) { [Native]::GetProp($h,"V7Tab$name").ToInt64() }
@@ -131,12 +150,13 @@ try {
  # Delayed output starts after switching away; title is an OSC 2 sequence.
  [IO.File]::WriteAllText("$base\loop.cmd", "@echo off`r`necho $esc]2;FIRST$([char]7)`r`nping -n 8 127.0.0.1 >nul`r`nfor /l %%i in (1,1,2000) do @echo TABSEQ%%i`r`necho COMPLETE`r`n")
  $p=Start-Process "$base\voyager7.exe" -ArgumentList '--shell "cmd.exe /k C:\v7\tabs-w46\loop.cmd" --config C:\v7\tabs-w46\config --diag-file C:\v7\tabs-w46\diag --diag-capture --diag-vt C:\v7\tabs-w46\osc.vt --warp' -PassThru
- $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3;$p.Refresh();$h=$p.MainWindowHandle
- Check ($h -ne [IntPtr]::Zero) 'window opens';Check (((Button 0x3000) -eq [IntPtr]::Zero) -eq ((CaptionOffset) -eq 0)) 'auto visibility matches frame host'
+ $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3;$p.Refresh();$h=[Native]::Root($p.Id);for($rootWait=0;$rootWait -lt 50 -and $h -eq [IntPtr]::Zero;$rootWait++){Start-Sleep -Milliseconds 100;$h=[Native]::Root($p.Id)}
+ Check ($h -ne [IntPtr]::Zero) 'window opens';Check (((Button 0x3000) -eq [IntPtr]::Zero) -eq ([Native]::GetProp($h,'V7Caption').ToInt64() -eq 0)) 'auto visibility matches frame host'
  $p.Refresh();Report "LOAD-MEMORY1 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
  Shot '1-tab'
  Key 84 @(17,16);Check ((Button 0x3000) -ne [IntPtr]::Zero) 'ctrl shift t shows strip'
  Click 0x3000;Key 84 @(17,16);Click 0x3000
+ Report "FIVE-TABS count=$(Prop 'Count') ready=$(Prop 'ReadyCount') moving=$(Prop 'Moving')"
  Check ((Button 0x2008) -ne [IntPtr]::Zero) 'five tabs via keys and plus'
  Start-Sleep -Seconds 10;$p.Refresh();Report "LOAD-MEMORY5 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
  Shot '5-tabs'
@@ -187,18 +207,18 @@ try {
  Key 49 @(18);$size2=(Capture);$grid2=([IO.File]::ReadAllText("$base\diag.vt.txt") -split "`n")[1]
  Check ($grid1 -eq $grid2 -and $grid1 -ne $gridBefore) 'font reload changes all tab grids equally'
  Click 0x2009;Check ((Button 0x2008) -eq [IntPtr]::Zero) 'close button'
- $point=New-Object Native+Point; $point.X=2*(Prop 'Pitch')+6;if((CaptionOffset) -gt 0){$point.X=[Native]::GetProp($h,"V7CACL").ToInt32()-1+6-(CaptionOffset)};$point.Y=16;$null=[Native]::ClientToScreen($h,[ref]$point)
+ $point=New-Object Native+Point; $point.X=2*(Prop 'Pitch')+6;if((CaptionOffset) -gt 0){$point.X=[Native]::GetProp($h,"V7CACL").ToInt32()-1+6};$point.Y=16;$null=[Native]::ClientToScreen($h,[ref]$point)
  $null=[Native]::SetCursorPos($point.X,$point.Y);[Native]::mouse_event(32,0,0,0,[UIntPtr]::Zero);[Native]::mouse_event(64,0,0,0,[UIntPtr]::Zero);Start-Sleep -Seconds 1
  Check ((Button 0x2006) -eq [IntPtr]::Zero) 'middle close'
- Key 87 @(17,16);Key 87 @(17,16);Check (((Button 0x3000) -eq [IntPtr]::Zero) -eq ((CaptionOffset) -eq 0)) 'auto visibility after close matches frame host'
+ Key 87 @(17,16);Key 87 @(17,16);Check (((Button 0x3000) -eq [IntPtr]::Zero) -eq ([Native]::GetProp($h,'V7Caption').ToInt64() -eq 0)) 'auto visibility after close matches frame host'
  [IO.File]::AppendAllText("$base\config","window-show-tab-bar = always`r`n");Key 188 @(17,16)
  Check ((Button 0x3000) -ne [IntPtr]::Zero) 'always shows one tab'
  [IO.File]::AppendAllText("$base\config","window-show-tab-bar = never`r`n");Key 188 @(17,16)
- Check (((Button 0x3000) -eq [IntPtr]::Zero) -eq ((CaptionOffset) -eq 0)) 'never visibility matches frame host'
+ Check (((Button 0x3000) -eq [IntPtr]::Zero) -eq ([Native]::GetProp($h,'V7Caption').ToInt64() -eq 0)) 'never visibility matches frame host'
  Key 87 @(17,16);Check ($p.WaitForExit(10000)) 'last tab closes window'
  # Fresh idle shells separate base overhead from the output-loop scrollback load.
  $p=Start-Process "$base\voyager7.exe" -ArgumentList '--shell cmd.exe --config C:\v7\tabs-w46\idle-config --warp' -PassThru
- $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 4;$p.Refresh();$h=$p.MainWindowHandle
+ $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 4;$p.Refresh();$h=[Native]::Root($p.Id);for($rootWait=0;$rootWait -lt 50 -and $h -eq [IntPtr]::Zero;$rootWait++){Start-Sleep -Milliseconds 100;$h=[Native]::Root($p.Id)}
  $p.Refresh();Report "IDLE1 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
  for($i=0;$i -lt 4;$i++){Key 84 @(17,16)};Start-Sleep -Seconds 5
  $p.Refresh();Report "IDLE5 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"

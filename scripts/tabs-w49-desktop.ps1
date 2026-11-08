@@ -15,6 +15,19 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Native {
+ [DllImport("user32.dll")] public static extern bool GetCursorPos(ref Point p);
+ public static IntPtr Root(int process) {
+  IntPtr after=IntPtr.Zero;
+  for(int i=0;i<128;i++){after=FindWindowEx(IntPtr.Zero,after,"Voyager7Window",null);if(after==IntPtr.Zero)break;uint id;WindowProcess(after,out id);if(id==(uint)process)return after;}
+  return IntPtr.Zero;
+ }
+
+ [DllImport("user32.dll",EntryPoint="MapVirtualKeyW")] public static extern uint MapVirtualKey(uint key,uint kind);
+ public static void InjectKey(byte key,bool release) {
+  uint scan=MapVirtualKey(key,4);
+  bool extended=scan>255 || (key>=33 && key<=40) || key==45 || key==46 || key==91 || key==92 || key==163 || key==165;
+  keybd_event(key,(byte)scan,(extended?1u:0u)|(release?2u:0u),UIntPtr.Zero);
+ }
  public static IntPtr Tooltip(int process) {
   IntPtr after=IntPtr.Zero;
   for(int i=0;i<128;i++){after=FindWindowEx(IntPtr.Zero,after,"tooltips_class32",null);if(after==IntPtr.Zero)break;uint id;WindowProcess(after,out id);if(id==(uint)process)return after;}
@@ -94,19 +107,24 @@ function Key($vk,$mods) {
  $newTab=($vk -eq 84 -and $mods -contains 17 -and $mods -contains 16);$before=Prop 'Count'
  if((Prop 'Height') -gt 0){for($settle=0;$settle -lt 100;$settle++){if((Prop 'ReadyCount') -eq (Prop 'Count') -and (Prop 'Moving') -eq 0){break};Start-Sleep -Milliseconds 50}}
  [Native]::Focus($h)
- foreach($m in $mods) {[Native]::keybd_event($m,0,0,[UIntPtr]::Zero)}
- [Native]::keybd_event($vk,0,0,[UIntPtr]::Zero);[Native]::keybd_event($vk,0,2,[UIntPtr]::Zero)
- [array]::Reverse($mods);foreach($m in $mods) {[Native]::keybd_event($m,0,2,[UIntPtr]::Zero)}
+ for($focusWait=0;$focusWait -lt 50;$focusWait++){if([Native]::GetForegroundWindow() -eq $h){break};Start-Sleep -Milliseconds 20}
+ if([Native]::GetForegroundWindow() -ne $h){throw 'keyboard target is not foreground'}
+ Start-Sleep -Milliseconds 50
+ foreach($m in $mods) {[Native]::InjectKey($m,$false)}
+ Start-Sleep -Milliseconds 50
+ [Native]::InjectKey($vk,$false);Start-Sleep -Milliseconds 50;[Native]::InjectKey($vk,$true)
+ [array]::Reverse($mods);foreach($m in $mods) {[Native]::InjectKey($m,$true)}
  Start-Sleep -Milliseconds 400
  if($newTab){$null=WaitCount ([Math]::Min(64,$before+1))}
 }
 function CaptionOffset {
- if([Native]::GetProp($h,'V7Caption').ToInt64() -eq 0){return 0}
+ if([Native]::GetProp($h,'V7Caption').ToInt64() -eq 0 -and [Native]::GetProp($h,'V7GlassMode').ToInt64() -eq 0){return 0}
  $count=[Native]::GetProp($h,'V7TabCount').ToInt32()
  if([Native]::GetProp($h,'V7CaptionRegions').ToInt32() -eq ($count+2)) {
   $index=$count+1;$suffix=[string][char](65+[int][Math]::Floor($index/26))+[string][char](65+($index%26))
   return ([Native]::GetProp($h,('V7C'+$suffix+'R')).ToInt32()-1)
  }
+ if([Native]::GetProp($h,'V7GlassMode').ToInt64() -ne 0){return 54}
  return 41
 }
 function Prop($name) { [Native]::GetProp($h,"V7Tab$name").ToInt64() }
@@ -177,7 +195,7 @@ try {
  [IO.File]::WriteAllText("$base\config","window-show-tab-bar=always`r`n")
  [IO.File]::Delete("$base\diag")
  $p=Start-Process "$base\voyager7.exe" -ArgumentList '--shell cmd.exe --config C:\v7\tabs-w49\config --diag-file C:\v7\tabs-w49\diag --warp' -PassThru
- $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3;$p.Refresh();$h=$p.MainWindowHandle
+ $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3;$p.Refresh();$h=[Native]::Root($p.Id);for($rootWait=0;$rootWait -lt 50 -and $h -eq [IntPtr]::Zero;$rootWait++){Start-Sleep -Milliseconds 100;$h=[Native]::Root($p.Id)}
  Check ($h -ne [IntPtr]::Zero) 'window opens'
  $null=[Native]::SetWindowPos($h,[IntPtr](-1),60,60,0,0,65);[Native]::Focus($h)
  Check ((Prop 'Count') -eq 1) 'one tab';Shot '1-tab'
@@ -199,7 +217,11 @@ try {
  BeginDrag;Point (DragTarget) 16
  for($wait=0;$wait -lt 100;$wait++){if([Math]::Abs((Prop 'ActiveLeft')-32768-(DragTarget)+20-(CaptionOffset)) -lt 2){break};Start-Sleep -Milliseconds 50}
  Check ([Math]::Abs((Prop 'ActiveLeft')-32768-(DragTarget)+20-(CaptionOffset)) -lt 2) 'dragged tab follows captured pointer'
- Start-Sleep -Milliseconds 300;Shot 'drag';Mouse 4 0;Start-Sleep -Seconds 1
+ Start-Sleep -Milliseconds 300;Shot 'drag'
+ $cursor=New-Object Native+Point;$null=[Native]::GetCursorPos([ref]$cursor);$origin=New-Object Native+Point;$null=[Native]::ClientToScreen($h,[ref]$origin)
+ Report "DRAG before-release capture=$(([Native]::Gui($h)).capture) owner=$h client=$($cursor.X-$origin.X),$($cursor.Y-$origin.Y) active=$(Prop 'Active') left=$(Prop 'ActiveLeft') offset=$(CaptionOffset)"
+ Mouse 4 0;Start-Sleep -Seconds 1
+ Report "DRAG after-release capture=$(([Native]::Gui($h)).capture) active=$(Prop 'Active') last-x=$(Prop 'LastX') message=$(Prop 'LastMessage') moving=$(Prop 'Moving')"
  Check ((Prop 'Active') -gt 1) 'drag changes active index'
  Key 49 @(18);Check (Active 0x2000) 'first tab selected before drag';BeginDrag;Point (DragTarget) 16;RawKey 27;Mouse 4 0;Start-Sleep -Seconds 1
  Check ((Prop 'Active') -eq 1) 'escape cancels drag'
@@ -228,7 +250,9 @@ try {
  Key 87 @(17,16);Check (WaitCount 4) 'context menu test session closes'
  for($i=4;$i -lt 20;$i++){Key 84 @(17,16);Check (WaitCount ($i+1)) "new tab $($i+1)"}
  Check ((Prop 'Count') -eq 20) 'twenty tabs';Shot '20-tabs'
- Point 11 16;Start-Sleep -Seconds 2
+ # Wheel over the leading chevron, not a tab whose tooltip can expose the terminal.
+ $leading=41;if([Native]::GetProp($h,'V7GlassMode').ToInt64() -ne 0){$leading=54}
+ Point (11+$leading-(CaptionOffset)) 16;Start-Sleep -Seconds 2
  # Exclude popup exposure damage from the strip-only animation measurement.
  $null=[Native]::SendMessage([Native]::Tooltip($p.Id),0x041c,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Milliseconds 300
  $buildBefore=Builds;$terminalBefore=$script:terminalFrames;$framesBefore=Prop 'Frames';$p.Refresh();$animationCpu=$p.TotalProcessorTime.Ticks
@@ -236,6 +260,7 @@ try {
  $buildAfter=Builds;$terminalAfter=$script:terminalFrames;$framesAfter=Prop 'Frames';$p.Refresh();$animationCost=$p.TotalProcessorTime.Ticks-$animationCpu
  Check ($framesAfter -gt $framesBefore) 'wheel repaints strip'
  Check ($buildBefore -eq $buildAfter) 'strip animation does not rebuild terminal'
+ Report "DAMAGE terminal-builds=$($buildAfter-$buildBefore) terminal-presents=$($terminalAfter-$terminalBefore)"
  Check ($terminalBefore -eq $terminalAfter) 'strip animation does not present terminal swap chain'
  Report "ANIMATION cpu-ms=$($animationCost/10000.0) strip-frames=$($framesAfter-$framesBefore) terminal-builds=$($buildAfter-$buildBefore) terminal-presents=$($terminalAfter-$terminalBefore)"
  Start-Sleep -Seconds 2;$p.Refresh();$cpu=$p.TotalProcessorTime.Ticks;$frames=Prop 'Frames'
