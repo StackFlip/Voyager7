@@ -456,3 +456,5 @@ pub mod settings_editor;
 pub mod tool_layout;
 
 pub mod ipc;
+
+pub mod tab_strip;

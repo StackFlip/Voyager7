@@ -10,6 +10,7 @@ mod inventory;
 pub use inventory::GHOSTTY_KEYS;
 /// Voyager7-only settings reserve a separate namespace (ADR 0009).
 pub const EXTENSION_KEYS: &[&str] = &[
+    "v7-tab-animations",
     "v7-bidi",
     "v7-bidi-base",
     "v7-conpty",

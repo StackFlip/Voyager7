@@ -86,10 +86,20 @@ pub struct Window {
     hover: crate::inspector_model::Hover,
 }
 impl Window {
-    pub fn tabs(&mut self, tabs: &[(alloc::string::String, bool)], mode: &str) -> u32 {
+    /// Update the independently rendered client-area widget.
+    /// # Errors
+    /// Returns a native font or GPU initialization failure.
+    pub fn tabs(
+        &mut self,
+        tabs: &[v7_tab_strip::Model],
+        mode: &str,
+        colors: &v7_core::colors::Colors,
+        animations: bool,
+    ) -> Result<u32, u32> {
         let previous_height = self.strip.height;
         let width = self.client_size().map_or(800, |s| s.0);
-        self.strip.update(self.handle, tabs, mode, width);
+        self.strip
+            .update(self.handle, tabs, mode, width, colors, animations)?;
         let size = self.client_size().unwrap_or((800, 600));
         // SAFETY: The render child belongs to this window and does not take focus.
         unsafe {
@@ -100,7 +110,7 @@ impl Window {
                 && u32::try_from(rect.right).ok() == Some(size.0)
                 && u32::try_from(rect.bottom).ok() == Some(size.1)
             {
-                return self.strip.height;
+                return Ok(self.strip.height);
             }
             SetWindowPos(
                 self.surface,
@@ -112,7 +122,7 @@ impl Window {
                 SWP_NOZORDER | 0x10,
             );
         }
-        self.strip.height
+        Ok(self.strip.height)
     }
     #[must_use]
     pub fn render_handle(&self) -> HWND {
@@ -237,6 +247,7 @@ impl Window {
                 return Err(1);
             }
             let class = WNDCLASSW {
+                style: 0x0008,
                 lpfnWndProc: Some(window_proc),
                 hInstance: instance,
                 lpszClassName: w!("Voyager7Window"),
@@ -350,6 +361,11 @@ impl Window {
     #[must_use]
     pub fn command(&self) -> Option<v7_core::bindings::Action> {
         self.command
+    }
+    /// Flush selection before a modal tab menu blocks the presentation loop.
+    #[must_use]
+    pub fn tab_menu_pending(&self) -> bool {
+        self.strip.menu_pending()
     }
     /// # Errors
     /// Returns configuration loading or Settings creation failures.
@@ -499,14 +515,19 @@ impl Window {
         });
     }
     fn dispatch_strip(&mut self, message: &MSG) -> bool {
-        let action = if message.message == 0x0208 {
-            self.strip.command(message.hwnd, true)
-        } else {
-            None
-        };
-        if action.is_none() {
+        if message.hwnd != self.handle {
             return false;
         }
+        let event = if message.message == 0x804a {
+            Some(Some(v7_core::bindings::Action::MoveTab(
+                if message.wParam == 0 { -1 } else { 1 },
+            )))
+        } else {
+            self.strip.event(self.handle, message)
+        };
+        let Some(action) = event else {
+            return false;
+        };
         self.input.resolve(&MSG::default());
         self.mouse = None;
         self.command = action;

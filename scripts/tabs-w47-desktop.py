@@ -34,6 +34,7 @@ for domain in (__import__('sys').argv[1:] or ['win7', 'win10']):
             if attempt % 10 == 0: print(report[-2000:], flush=True)
             _, done, _ = vm.run(r'if exist C:\v7\tabs-w47\done.txt echo DONE')
             if 'RESULT ' in report or 'DONE' in done:
+                _, report, _ = vm.run(r'type C:\v7\tabs-w47\acceptance.txt')
                 print(vm.run(r'type C:\v7\tabs-w47\stdout.txt'), flush=True)
                 break
         print(report, flush=True)

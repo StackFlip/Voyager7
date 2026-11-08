@@ -7,3 +7,7 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# Already used by the text stack; no_std exponential UI animation and rounding.
+libm = "0.2"

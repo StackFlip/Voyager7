@@ -2,12 +2,17 @@ $ErrorActionPreference='Stop'
 $base='C:\v7\tabs-w47'
 $report="$base\acceptance.txt"
 Set-Content $report 'Tabs Part 2'
-function Check($ok,$name) { if (!$ok) { throw "FAIL $name" }; Add-Content $report "PASS $name" }
+function Report($text) {
+ for($retry=0;$retry -lt 50;$retry++){try{Add-Content $report $text;return}catch{Start-Sleep -Milliseconds 20}}
+ throw 'report remains locked'
+}
+function Check($ok,$name) { if (!$ok) { throw "FAIL $name" }; Report "PASS $name" }
 Add-Type @'
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Native {
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h,string name);
  public static IntPtr[] Windows(int process) { return Tools(process,"Voyager7Window"); }
  public static IntPtr[] Tools(int process,string kind) {
   System.Collections.Generic.List<IntPtr> found=new System.Collections.Generic.List<IntPtr>();IntPtr after=IntPtr.Zero;
@@ -74,20 +79,29 @@ function Shot($name) {
  $g.CopyFromScreen($r.Location,[Drawing.Point]::Empty,$r.Size);$b.Save("$base\$name.png");$g.Dispose();$b.Dispose()
 }
 function Key($vk,$mods) {
+ if((Prop 'Height') -gt 0){for($settle=0;$settle -lt 100;$settle++){if((Prop 'ReadyCount') -eq (Prop 'Count') -and (Prop 'Moving') -eq 0){break};Start-Sleep -Milliseconds 50}}
  [Native]::Focus($h)
  foreach($m in $mods) {[Native]::keybd_event($m,0,0,[UIntPtr]::Zero)}
  [Native]::keybd_event($vk,0,0,[UIntPtr]::Zero);[Native]::keybd_event($vk,0,2,[UIntPtr]::Zero)
  [array]::Reverse($mods);foreach($m in $mods) {[Native]::keybd_event($m,0,2,[UIntPtr]::Zero)}
  Start-Sleep -Milliseconds 400
 }
-function Active($id) {
- for($attempt=0;$attempt -lt 50;$attempt++) {if((Text (Button $id)).StartsWith([char]0x25cf)){return $true};Start-Sleep -Milliseconds 100};return $false
+function Prop($name) { [Native]::GetProp($h,"V7Tab$name").ToInt64() }
+function Active($id) { for($wait=0;$wait -lt 50;$wait++){if((Prop 'Active') -eq (($id-0x2000)/2+1)){return $true};Start-Sleep -Milliseconds 100};return $false }
+function Button($id) {
+ if((Prop 'Height') -eq 0) { return [IntPtr]::Zero }
+ if($id -eq 0x3000 -or (($id-0x2000)/2) -lt (Prop 'Count')) {return $h};return [IntPtr]::Zero
 }
-function Button($id) { [Native]::GetDlgItem($h,$id) }
 function Click($id) {
- $point=New-Object Native+Point;$point.X=6;$point.Y=6
- $null=[Native]::ClientToScreen((Button $id),[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
+ for($settle=0;$settle -lt 100;$settle++){if((Prop 'ReadyCount') -eq (Prop 'Count') -and (Prop 'Moving') -eq 0){break};Start-Sleep -Milliseconds 50}
+ $expected=Prop 'Count';if($id -eq 0x3000){$expected++}elseif(($id%2) -eq 1){$expected--}
+ $point=New-Object Native+Point;$point.Y=16;$pitch=Prop 'Pitch'
+ if($id -eq 0x3000){$point.X=(Prop 'Count')*$pitch+14}
+ elseif(($id%2) -eq 1){$point.X=([int](($id-0x2001)/2)+1)*$pitch-19}
+ else{$point.X=[int](($id-0x2000)/2)*$pitch+10}
+ $null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
  [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
+ for($wait=0;$wait -lt 50;$wait++){if((Prop 'Count') -eq $expected){break};Start-Sleep -Milliseconds 100}
 }
 function Text($w) { $b=New-Object Text.StringBuilder 1024;$null=[Native]::GetWindowText($w,$b,1024);$b.ToString() }
 function Content {
@@ -106,14 +120,18 @@ try {
  Start-Sleep -Seconds 5
  $h=([Native]::Windows($p.Id))[0]
  Check (([Native]::Windows($p.Id)).Length -eq 1) 'initial window'
- $p.Refresh();Add-Content $report "MEMORY 1 window private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
+ $p.Refresh();Report "MEMORY 1 window private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
  Key 78 @(17,16);Start-Sleep -Seconds 2
  $wins=[Native]::Windows($p.Id);Check ($wins.Length -eq 2) 'Ctrl Shift N same PID'
- $p.Refresh();Add-Content $report "MEMORY 2 windows private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
+ $p.Refresh();Report "MEMORY 2 windows private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
  $h=$wins[0];Key 84 @(17,16)
- Check ((Text (Button 0x2002)).Length -gt 0) 'new tab in second window'
- $h=$wins[1];Check ([Native]::GetDlgItem($h,0x2002) -eq [IntPtr]::Zero) 'first window tabs independent'
- $h=$wins[0];Key 73 @(17,16);$h=$wins[1];Key 73 @(17,16)
+ Check ((Prop 'Count') -eq 2) 'new tab in second window'
+ $h=$wins[1];Check ((Prop 'Count') -eq 1) 'first window tabs independent'
+ $h=$wins[0];Key 73 @(17,16)
+ for($wait=0;$wait -lt 100;$wait++){if(([Native]::Tools($p.Id,'Voyager7Inspector')).Length -eq 1){break};Start-Sleep -Milliseconds 50}
+ Check (([Native]::Tools($p.Id,'Voyager7Inspector')).Length -eq 1) 'first Inspector appears before changing focus'
+ $h=$wins[1];Key 73 @(17,16)
+ for($wait=0;$wait -lt 100;$wait++){if(([Native]::Tools($p.Id,'Voyager7Inspector')).Length -eq 2){break};Start-Sleep -Milliseconds 50}
  Check (([Native]::Tools($p.Id,'Voyager7Inspector')).Length -eq 2) 'Inspector per window'
  $h=$wins[0];Key 188 @(17);$h=$wins[1];Key 188 @(17)
  Check (([Native]::Tools($p.Id,'Voyager7Settings')).Length -eq 1) 'Settings one per process'
@@ -196,7 +214,7 @@ try {
  Start-Sleep -Seconds 3
  $h=([Native]::Windows($keep.Id))[0];Key 81 @(17,16);Start-Sleep -Seconds 2
  Check $keep.HasExited 'explicit quit overrides keep-alive'
- Add-Content $report 'RESULT PASS'
-} catch {Add-Content $report "RESULT FAIL $_"} finally {
+ Report 'RESULT PASS'
+} catch {Report "RESULT FAIL $_"} finally {
  foreach($proc in (@($p,$other,$keep)+@($activated))) {if($proc -and !$proc.HasExited){foreach($h in [Native]::Windows($proc.Id)){$null=[Native]::PostMessage($h,0x10,[IntPtr]::Zero,[IntPtr]::Zero)}}}
 }

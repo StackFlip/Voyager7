@@ -144,7 +144,9 @@ fn validate(config: &mut Config) {
             "window-show-tab-bar" => ["", "auto", "always", "never"].contains(&val.as_str()),
             k if v7_core::font_config::KEYS.contains(&k) => font.set(k, &val),
             "v7-bidi" => ["", "implicit", "off"].contains(&val.as_str()),
-            "v7-legacy-default-colors" => ["", "true", "false"].contains(&val.as_str()),
+            "v7-tab-animations" | "v7-legacy-default-colors" => {
+                ["", "true", "false"].contains(&val.as_str())
+            }
             "v7-conpty" => ["", "auto", "bundled", "system"].contains(&val.as_str()),
             "v7-bidi-base" => ["", "auto", "ltr", "rtl"].contains(&val.as_str()),
             k if v7_core::colors::KEYS.contains(&k) => colors.set(k, &val),
@@ -270,6 +272,9 @@ fn lookup<'a>(docs: &'a str, key: &str) -> Option<&'a str> {
 }
 fn extension(key: &str) -> Option<&'static str> {
     match key {
+        "v7-tab-animations" => Some(
+            "Animate tab opening, scrolling and reordering (true by default). Windows reduced motion also disables these animations.\n",
+        ),
         "v7-legacy-default-colors" => Some(
             "Voyager7 legacy PSReadLine compatibility: true (default) rewrites exactly ESC[37m immediately followed by ESC[40m to SGR 39;49, only for the active bundled ConPTY provider. false preserves all bytes. Empty resets to true.\n",
         ),

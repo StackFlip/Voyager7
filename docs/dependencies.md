@@ -14,6 +14,7 @@ on Windows, which must be `no_std` ([ADR 0004](adr/0004-no-std-on-windows.md)).
 | ttf-parser `=0.25.1` (already a cosmic-text dependency) | `v7-text` | Reads name, OS/2 and style tables for the font discovery index without a full cmap scan. | Yes |
 | unicode-bidi `=0.3.18` (already a cosmic-text dependency) | `v7-text` | UAX #9 row levels at a fixed LTR base, with whole-cell reordering. `no_std`, hardcoded Unicode data. | Yes |
 | unicode-segmentation (already a cosmic-text dependency) | `v7-text` | Splits text into extended grapheme clusters for per-cluster fallback. | Yes |
+| libm `0.2` (already a text-stack dependency) | `v7-core`, `v7-tab-strip` | `no_std` exponential animation, pixel rounding and rounded-corner geometry. | Yes |
 | wgpu | `v7-gpu-wgpu` (Linux and macOS only) | GPU backend selecting Vulkan, Metal or OpenGL. [ADR 0003](adr/0003-gpu-backends.md). | No |
 
 Transitive crates of cosmic-text (harfrust, swash, skrifa, fontdb, ttf-parser,

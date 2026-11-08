@@ -1,10 +1,12 @@
 use alloc::string::String;
 use core::fmt::Write;
 use v7_text::bidi::BaseSetting;
+#[allow(clippy::struct_excessive_bools)] // Independent user configuration switches.
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub class: String,
     pub quit_last: bool,
+    pub tab_animations: bool,
     pub tab_bar: &'static str,
     pub bindings: v7_core::bindings::Bindings,
     pub font: v7_core::font_config::FontConfig,
@@ -77,6 +79,7 @@ impl Settings {
         Self {
             class: String::from("Voyager7"),
             quit_last: true,
+            tab_animations: true,
             tab_bar: "auto",
             bindings: v7_core::bindings::Bindings::default(),
             font: v7_core::font_config::FontConfig::default(),
@@ -107,6 +110,8 @@ impl Settings {
             };
         }
         match (key, value) {
+            ("v7-tab-animations", "true" | "") => self.tab_animations = true,
+            ("v7-tab-animations", "false") => self.tab_animations = false,
             ("class", value) if value.len() <= 96 && !value.contains('\0') => {
                 self.class = if value.is_empty() {
                     "Voyager7".into()
@@ -133,6 +138,7 @@ impl Settings {
                 "class"
                 | "quit-after-last-window-closed"
                 | "window-show-tab-bar"
+                | "v7-tab-animations"
                 | "v7-bidi"
                 | "v7-bidi-base"
                 | "v7-conpty"

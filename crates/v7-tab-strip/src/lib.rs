@@ -1,0 +1,695 @@
+//! Shared tab widget. Hosts own windows, timers, menus and accessibility.
+#![no_std]
+#![forbid(unsafe_code)]
+// UI coordinates are finite and bounded by the host and the 64-session cap.
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::indexing_slicing
+)]
+extern crate alloc;
+use alloc::{string::String, vec, vec::Vec};
+use v7_core::tab_strip::{Host, Layout, Motion, Rect, drop_slot};
+use v7_gpu_d3d11::{ATLAS_SIZE, Instance};
+use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, GlyphRun};
+
+pub type Model = (u64, String, bool);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Theme {
+    pub background: [u8; 3],
+    pub foreground: [u8; 3],
+    pub active_foreground: [u8; 3],
+    pub hover_foreground: [u8; 3],
+    pub active: [u8; 3],
+    pub hover: [u8; 3],
+}
+impl Theme {
+    #[must_use]
+    pub fn terminal(colors: &v7_core::colors::Colors) -> Self {
+        let background = colors.background;
+        let foreground = colors.foreground;
+        let mix = |a: [u8; 3], b: [u8; 3]| {
+            core::array::from_fn(|i| {
+                (u16::from(*a.get(i).unwrap_or(&0)) * 7 / 8
+                    + u16::from(*b.get(i).unwrap_or(&255)) / 8) as u8
+            })
+        };
+        Self {
+            background: mix(background, foreground),
+            foreground,
+            active_foreground: foreground,
+            hover_foreground: foreground,
+            active: background,
+            hover: mix(background, colors.palette[4]),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Tab(usize),
+    Close(usize),
+    New,
+    Left,
+    Right,
+    Empty,
+}
+#[derive(Debug)]
+struct Tab {
+    id: u64,
+    x: Motion,
+    width: Motion,
+    glyphs: Vec<Instance>,
+}
+#[derive(Clone, Copy, Debug)]
+struct Drag {
+    source: usize,
+    press: (f32, f32),
+    pointer: (f32, f32),
+    offset: f32,
+    started: bool,
+    slot: usize,
+}
+#[derive(Debug)]
+pub struct Widget {
+    pub layout: Layout,
+    pub host: Host,
+    pub theme: Theme,
+    pub model: Vec<Model>,
+    pub atlas: Vec<u8>,
+    pub instances: Vec<Instance>,
+    pub hover: Hit,
+    pub dirty: bool,
+    tabs: Vec<Tab>,
+    pointer: (f32, f32),
+    scroll: Motion,
+    scroll_target: f32,
+    drag: Option<Drag>,
+}
+impl Widget {
+    #[must_use]
+    pub fn new(theme: Theme) -> Self {
+        let mut atlas = vec![0; (ATLAS_SIZE * ATLAS_SIZE) as usize];
+        if let Some(pixel) = atlas.first_mut() {
+            *pixel = 255;
+        }
+        Self {
+            layout: Layout::new(Rect::default(), 12.0, 0),
+            host: Host::Client,
+            theme,
+            model: Vec::new(),
+            atlas,
+            instances: Vec::with_capacity(v7_gpu_d3d11::INSTANCE_CAP),
+            hover: Hit::Empty,
+            dirty: true,
+            tabs: Vec::new(),
+            pointer: (-1.0, -1.0),
+            scroll: Motion::new(0.0),
+            scroll_target: 0.0,
+            drag: None,
+        }
+    }
+    /// Returns whether text atlas contents changed. Stable IDs retain motion.
+    #[allow(clippy::float_cmp)] // Layout inputs are pixel-snapped cache keys.
+    pub fn update(&mut self, model: &[Model], row: Rect, unit: f32, engine: &mut Engine) -> bool {
+        if let Some(drag) = self.drag {
+            let source = self.model.get(drag.source).map(|tab| tab.0);
+            if source.is_none()
+                || self
+                    .model
+                    .iter()
+                    .map(|tab| tab.0)
+                    .ne(model.iter().map(|tab| tab.0))
+                || model.iter().find(|tab| tab.2).map(|tab| tab.0) != source
+            {
+                self.cancel();
+            }
+        }
+        let changed =
+            self.model != model || self.layout.unit != unit || self.layout.row.width != row.width;
+        self.dirty |= changed || self.layout.row != row;
+        self.layout = Layout::new(row, unit, model.len() as u16);
+        if changed {
+            let mut previous = core::mem::take(&mut self.tabs);
+            let initial = previous.is_empty();
+            self.tabs = model
+                .iter()
+                .enumerate()
+                .map(|(i, (id, _, _))| {
+                    previous.iter().position(|t| t.id == *id).map_or_else(
+                        || Tab {
+                            id: *id,
+                            x: Motion::new(self.layout.tab(i as u16, 0.0).x),
+                            width: Motion::new(
+                                if initial
+                                    && (model.len() == 1 || !model.get(i).is_some_and(|t| t.2))
+                                {
+                                    self.layout.width
+                                } else {
+                                    0.0
+                                },
+                            ),
+                            glyphs: Vec::new(),
+                        },
+                        |n| previous.remove(n),
+                    )
+                })
+                .collect();
+            let selected = model.iter().position(|t| t.2);
+            if (selected != self.model.iter().position(|t| t.2) || model.len() != self.model.len())
+                && let Some(i) = selected
+            {
+                self.scroll_target = self.layout.reveal(i as u16, self.scroll_target);
+            }
+            self.model = model.to_vec();
+            self.text(engine);
+        }
+        self.scroll_target = self.layout.scroll(self.scroll_target);
+        changed
+    }
+    pub fn wheel(&mut self, notches: f32) {
+        self.scroll_target = self
+            .layout
+            .scroll(self.scroll_target - notches * self.layout.pitch());
+        self.dirty = true;
+    }
+    #[must_use]
+    pub fn hit(&self, x: f32, y: f32) -> Hit {
+        if !self.layout.row.contains(x, y) {
+            return Hit::Empty;
+        }
+        if x < self.layout.viewport.x {
+            return if x < self.layout.row.x + self.layout.unit * 1.8 {
+                Hit::Left
+            } else {
+                Hit::Right
+            };
+        }
+        for (i, t) in self.tabs.iter().enumerate() {
+            let rect = self.tab_rect(t);
+            if rect.contains(x, y) {
+                return if x >= rect.right() - self.layout.button
+                    && y >= rect.y + rect.height * 0.05
+                    && y < rect.y + rect.height * 0.95
+                    && (self.model.get(i).is_some_and(|t| t.2)
+                        || self.hover == Hit::Tab(i)
+                        || self.hover == Hit::Close(i))
+                {
+                    Hit::Close(i)
+                } else {
+                    Hit::Tab(i)
+                };
+            }
+        }
+        let right = self.tabs.last().map_or(self.layout.viewport.x, |t| {
+            t.x.value + t.width.value + self.layout.gap
+        }) - self.scroll.value;
+        if Rect::new(
+            right,
+            self.layout.row.y,
+            self.layout.button,
+            self.layout.row.height,
+        )
+        .contains(x, y)
+        {
+            Hit::New
+        } else {
+            Hit::Empty
+        }
+    }
+    pub fn pointer(&mut self, x: f32, y: f32) {
+        self.pointer = (x, y);
+        let hit = self.hit(x, y);
+        self.dirty |= self.hover != hit;
+        self.hover = hit;
+        if let Some(drag) = &mut self.drag {
+            drag.pointer = (x, y);
+            drag.started |= (x - drag.press.0).abs() > self.layout.unit
+                || (y - drag.press.1).abs() > self.layout.unit;
+            if drag.started && self.layout.row.contains(x, y) {
+                let mut spans = [(0.0, 0.0); 64];
+                let mut length = 0;
+                for (index, tab) in self.tabs.iter().enumerate() {
+                    if index != drag.source
+                        && let Some(span) = spans.get_mut(length)
+                    {
+                        *span = (tab.x.value - self.scroll.value, self.layout.width);
+                        length += 1;
+                    }
+                }
+                drag.slot = drop_slot(spans.get(..length).unwrap_or(&[]), x);
+            }
+            self.dirty = true;
+        }
+    }
+    #[must_use]
+    pub fn tab_bounds(&self, index: usize) -> Option<Rect> {
+        self.tabs.get(index).map(|tab| self.tab_rect(tab))
+    }
+    #[must_use]
+    pub fn pressed(&self) -> bool {
+        self.drag.is_some()
+    }
+    pub fn press(&mut self, index: usize, x: f32, y: f32) {
+        if let Some(tab) = self.tabs.get(index) {
+            self.drag = Some(Drag {
+                source: index,
+                press: (x, y),
+                pointer: (x, y),
+                offset: x - tab.x.value + self.scroll.value,
+                started: false,
+                slot: index,
+            });
+        }
+    }
+    /// Reordering only commits inside this host. Esc/capture loss cancels it.
+    pub fn release(&mut self) -> Option<i16> {
+        let drag = self.drag.take()?;
+        self.dirty = true;
+        (drag.started && self.layout.row.contains(drag.pointer.0, drag.pointer.1)).then_some(
+            i16::try_from(drag.slot).unwrap_or(0) - i16::try_from(drag.source).unwrap_or(0),
+        )
+    }
+    pub fn cancel(&mut self) {
+        self.drag = None;
+        self.dirty = true;
+    }
+    fn tab_rect(&self, tab: &Tab) -> Rect {
+        let row = self.layout.tab(0, 0.0);
+        Rect::new(
+            tab.x.value - self.scroll.value,
+            row.y,
+            tab.width.value,
+            row.height,
+        )
+    }
+    /// Builds only widget instances. Terminal capture is never part of this path.
+    pub fn frame(&mut self, dt: f32, animations: bool) -> bool {
+        self.instances.clear();
+        let mut moving = self.scroll.step(self.scroll_target, dt, animations);
+        let mut position = self.layout.viewport.x;
+        let drag = self.drag.filter(|d| d.started);
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            let slot = drag.map_or(i, |d| {
+                if i == d.source {
+                    d.slot
+                } else {
+                    let reduced = if i > d.source { i - 1 } else { i };
+                    reduced + usize::from(reduced >= d.slot)
+                }
+            });
+            let target = if let Some(d) = drag.filter(|d| d.source == i) {
+                d.pointer.0 + self.scroll.value - d.offset
+            } else if drag.is_some() {
+                self.layout.viewport.x + slot as f32 * self.layout.pitch()
+            } else {
+                position
+            };
+            moving |= tab
+                .x
+                .step(target, dt, animations && drag.is_none_or(|d| d.source != i));
+            moving |= tab.width.step(self.layout.width, dt, animations);
+            position += tab.width.value + self.layout.gap;
+        }
+        self.hover = self.hit(self.pointer.0, self.pointer.1);
+        self.draw();
+        self.dirty = moving;
+        moving
+    }
+}
+
+impl Widget {
+    #[allow(clippy::too_many_lines)] // Bounded atlas packing transaction.
+    fn text(&mut self, engine: &mut Engine) {
+        self.atlas.fill(0);
+        if let Some(pixel) = self.atlas.first_mut() {
+            *pixel = 255;
+        }
+        let mut run = GlyphRun::new(512);
+        let mut bitmap = Bitmap::new(256 * 256 * 4);
+        let attrs = Attrs::new().family(Family::SansSerif);
+        let size = self.layout.unit;
+        let mut cursor = (1_u32, 1_u32, 0_u32);
+        for (tab, (_, title, _)) in self.tabs.iter_mut().zip(&self.model) {
+            tab.glyphs.clear();
+            let width = (self.layout.width - self.layout.button - size).max(0.0);
+            let mut text: String = title.chars().take(256).collect();
+            engine.shape(&text, &attrs, size, &mut run);
+            if run
+                .glyphs()
+                .last()
+                .is_some_and(|g| g.x() + g.advance() > width)
+            {
+                let end = run
+                    .glyphs()
+                    .iter()
+                    .find(|g| g.x() + g.advance() > width - size)
+                    .map_or(0, |g| g.cluster().start as usize);
+                text.truncate(end.min(text.len()));
+                text.push('…');
+                engine.shape(&text, &attrs, size, &mut run);
+            }
+            for glyph in run.glyphs() {
+                engine.rasterize(glyph, size, &mut bitmap);
+                let (w, h) = (bitmap.width(), bitmap.height());
+                if cursor.0 + w + 1 >= ATLAS_SIZE {
+                    cursor.0 = 1;
+                    cursor.1 += cursor.2 + 1;
+                    cursor.2 = 0;
+                }
+                if cursor.1 + h >= ATLAS_SIZE {
+                    break;
+                }
+                for y in 0..h {
+                    for x in 0..w {
+                        let stride = if bitmap.format() == BitmapFormat::Alpha {
+                            1
+                        } else {
+                            4
+                        };
+                        let offset = if stride == 1 { 0 } else { 3 };
+                        let alpha = bitmap
+                            .data()
+                            .get(((y * w + x) * stride + offset) as usize)
+                            .copied()
+                            .unwrap_or(0);
+                        if let Some(pixel) = self
+                            .atlas
+                            .get_mut(((cursor.1 + y) * ATLAS_SIZE + cursor.0 + x) as usize)
+                        {
+                            *pixel = alpha;
+                        }
+                    }
+                }
+                let (ox, oy) = glyph.offset();
+                tab.glyphs.push(Instance {
+                    rect: [
+                        glyph.x() + ox + bitmap.left() as f32,
+                        size * 1.6 - oy - bitmap.top() as f32,
+                        w as f32,
+                        h as f32,
+                    ],
+                    uv: [
+                        cursor.0 as f32 / 2048.0,
+                        cursor.1 as f32 / 2048.0,
+                        (cursor.0 + w) as f32 / 2048.0,
+                        (cursor.1 + h) as f32 / 2048.0,
+                    ],
+                    color: [1.0; 4],
+                });
+                cursor.0 += w + 1;
+                cursor.2 = cursor.2.max(h);
+            }
+        }
+    }
+    fn draw(&mut self) {
+        let row = self.layout.row;
+        quad(&mut self.instances, row, row, self.theme.background, None);
+        let clip = self.layout.viewport;
+        if let Some(drag) = self.drag.filter(|d| d.started) {
+            let mut slot = self.layout.tab(drag.slot as u16, self.scroll.value);
+            slot.x += self.layout.gap * 0.5;
+            rounded_top(
+                &mut self.instances,
+                clip,
+                slot,
+                self.layout.unit * 0.75,
+                self.theme.hover,
+            );
+        }
+        let active = self.model.iter().position(|t| t.2);
+        for i in 0..self.tabs.len() {
+            if Some(i) != active && self.drag.is_none_or(|d| !d.started || d.source != i) {
+                self.draw_tab(i);
+            }
+        }
+        if let Some(i) = active {
+            self.draw_tab(i);
+        }
+        if let Some(d) = self.drag.filter(|d| d.started)
+            && Some(d.source) != active
+        {
+            self.draw_tab(d.source);
+        }
+        let right = self
+            .tabs
+            .last()
+            .map_or(clip.x, |t| t.x.value + t.width.value + self.layout.gap)
+            - self.scroll.value;
+        icon(
+            &mut self.instances,
+            clip,
+            Rect::new(right, row.y, self.layout.button, row.height),
+            '+',
+            self.theme.foreground,
+            self.layout.unit,
+        );
+        if self.layout.maximum_scroll > 0.0 {
+            for (n, enabled) in [
+                (0, self.scroll_target > 0.0),
+                (1, self.scroll_target < self.layout.maximum_scroll),
+            ] {
+                let rect = Rect::new(
+                    row.x + n as f32 * self.layout.unit * 1.8,
+                    row.y,
+                    self.layout.unit * 1.8,
+                    row.height,
+                );
+                let color = if enabled {
+                    self.theme.foreground
+                } else {
+                    self.theme.hover
+                };
+                icon(
+                    &mut self.instances,
+                    row,
+                    rect,
+                    if n == 0 { '‹' } else { '›' },
+                    color,
+                    self.layout.unit,
+                );
+            }
+        }
+    }
+    #[allow(clippy::too_many_lines)] // Ordered background, title and close overlays.
+    fn draw_tab(&mut self, i: usize) {
+        let Some(tab) = self.tabs.get(i) else {
+            return;
+        };
+        let rect = self.tab_rect(tab);
+        let clip = self.layout.viewport;
+        let active = self.model.get(i).is_some_and(|t| t.2);
+        let hot = self.hover == Hit::Tab(i) || self.hover == Hit::Close(i);
+        if active || hot {
+            let radius = self.layout.unit * 0.75;
+            let color = if active {
+                self.theme.active
+            } else {
+                self.theme.hover
+            };
+            rounded_top(&mut self.instances, clip, rect, radius, color);
+            if active {
+                let radius = self.layout.unit * 7.0 / 12.0;
+                let width = self.layout.unit * 5.0 / 12.0;
+                for y in 0..radius as u32 {
+                    let dy = y as f32 + 0.5;
+                    let extent =
+                        (radius - libm::sqrtf((radius * radius - dy * dy).max(0.0))).min(width);
+                    let top = rect.y + rect.height - radius + y as f32;
+                    quad(
+                        &mut self.instances,
+                        clip,
+                        Rect::new(rect.x - extent, top, extent, 1.0),
+                        color,
+                        None,
+                    );
+                    quad(
+                        &mut self.instances,
+                        clip,
+                        Rect::new(rect.right(), top, extent, 1.0),
+                        color,
+                        None,
+                    );
+                }
+            }
+        } else {
+            let adjacent = [i.checked_sub(1), i.checked_add(1)]
+                .into_iter()
+                .flatten()
+                .any(|n| {
+                    self.model.get(n).is_some_and(|t| t.2)
+                        || self.hover == Hit::Tab(n)
+                        || self.hover == Hit::Close(n)
+                });
+            if !adjacent {
+                quad(
+                    &mut self.instances,
+                    clip,
+                    Rect::new(
+                        rect.right() + self.layout.gap * 0.5,
+                        rect.y + 7.0,
+                        1.0,
+                        (rect.height - 12.0).max(0.0),
+                    ),
+                    self.theme.hover,
+                    None,
+                );
+            }
+        }
+        let foreground = if active {
+            self.theme.active_foreground
+        } else if hot {
+            self.theme.hover_foreground
+        } else {
+            self.theme.foreground
+        };
+        let text_clip = Rect::new(
+            rect.x + 6.0,
+            rect.y,
+            (rect.width - self.layout.button - 8.0).max(0.0),
+            rect.height,
+        );
+        for glyph in &tab.glyphs {
+            let r = glyph.rect;
+            quad(
+                &mut self.instances,
+                intersect(clip, text_clip),
+                Rect::new(
+                    rect.x + self.layout.unit * 0.5 + r[0],
+                    rect.y + r[1],
+                    r[2],
+                    r[3],
+                ),
+                foreground,
+                Some(glyph.uv),
+            );
+        }
+        if active || hot {
+            if self.hover == Hit::Close(i) {
+                rounded_close(
+                    &mut self.instances,
+                    clip,
+                    Rect::new(
+                        rect.right() - self.layout.button,
+                        rect.y + rect.height * 0.05,
+                        self.layout.button,
+                        rect.height * 0.9,
+                    ),
+                    self.layout.unit * 7.0 / 12.0,
+                    self.theme.hover,
+                );
+            }
+            icon(
+                &mut self.instances,
+                clip,
+                Rect::new(
+                    rect.right() - self.layout.button,
+                    rect.y,
+                    self.layout.button,
+                    rect.height,
+                ),
+                '×',
+                foreground,
+                self.layout.unit,
+            );
+        }
+    }
+}
+fn intersect(a: Rect, b: Rect) -> Rect {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    Rect::new(
+        x,
+        y,
+        (a.right().min(b.right()) - x).max(0.0),
+        (a.y + a.height).min(b.y + b.height).max(y) - y,
+    )
+}
+fn quad(out: &mut Vec<Instance>, clip: Rect, rect: Rect, color: [u8; 3], uv: Option<[f32; 4]>) {
+    let r = intersect(clip, rect);
+    if r.width <= 0.0 || r.height <= 0.0 {
+        return;
+    }
+    let uv = uv.map_or([0.5 / 2048.0; 4], |u| {
+        [
+            u[0] + (u[2] - u[0]) * (r.x - rect.x) / rect.width,
+            u[1] + (u[3] - u[1]) * (r.y - rect.y) / rect.height,
+            u[0] + (u[2] - u[0]) * (r.right() - rect.x) / rect.width,
+            u[1] + (u[3] - u[1]) * (r.y + r.height - rect.y) / rect.height,
+        ]
+    });
+    out.push(Instance {
+        rect: [r.x, r.y, r.right(), r.y + r.height],
+        uv,
+        color: [
+            f32::from(color[0]) / 255.0,
+            f32::from(color[1]) / 255.0,
+            f32::from(color[2]) / 255.0,
+            1.0,
+        ],
+    });
+}
+fn icon(out: &mut Vec<Instance>, clip: Rect, rect: Rect, symbol: char, color: [u8; 3], unit: f32) {
+    let cx = rect.x + rect.width * 0.5;
+    let cy = rect.y + rect.height * 0.5;
+    let radius = (unit / 3.0) as i32;
+    for n in -radius..=radius {
+        let n = n as f32;
+        let (x, y) = match symbol {
+            '×' => (cx + n, cy + n),
+            '‹' => (cx + n.abs() * 0.6 - 1.0, cy + n),
+            '›' => (cx - n.abs() * 0.6 + 1.0, cy + n),
+            _ => (cx + n, cy),
+        };
+        quad(out, clip, Rect::new(x, y, 1.0, 1.0), color, None);
+        if symbol == '×' {
+            quad(out, clip, Rect::new(cx + n, cy - n, 1.0, 1.0), color, None);
+        }
+        if symbol == '+' {
+            quad(out, clip, Rect::new(cx, cy + n, 1.0, 1.0), color, None);
+        }
+    }
+}
+
+fn rounded_top(out: &mut Vec<Instance>, clip: Rect, rect: Rect, radius: f32, color: [u8; 3]) {
+    for y in 0..rect.height as u32 {
+        let dy = (radius - y as f32 - 0.5).max(0.0);
+        let inset = if dy > 0.0 {
+            radius - libm::sqrtf((radius * radius - dy * dy).max(0.0))
+        } else {
+            0.0
+        };
+        quad(
+            out,
+            clip,
+            Rect::new(
+                rect.x + inset,
+                rect.y + y as f32,
+                (rect.width - 2.0 * inset).max(0.0),
+                1.0,
+            ),
+            color,
+            None,
+        );
+    }
+}
+
+fn rounded_close(out: &mut Vec<Instance>, clip: Rect, rect: Rect, radius: f32, color: [u8; 3]) {
+    for y in 0..rect.height as u32 {
+        let distance = (y as f32 + 0.5).min(rect.height - y as f32 - 0.5);
+        let dy = (radius - distance).max(0.0);
+        let inset = radius - libm::sqrtf((radius * radius - dy * dy).max(0.0));
+        quad(
+            out,
+            clip,
+            Rect::new(
+                rect.x + inset,
+                rect.y + y as f32,
+                (rect.width - 2.0 * inset).max(0.0),
+                1.0,
+            ),
+            color,
+            None,
+        );
+    }
+}

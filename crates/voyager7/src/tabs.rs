@@ -6,6 +6,7 @@ use super::{
 };
 const MAX_TABS: usize = 64;
 struct Tab {
+    id: u64,
     terminal: v7_vt::Terminal,
     input: crate::backend::SurfaceInput,
     mouse: crate::mouse::Input,
@@ -30,6 +31,7 @@ impl Tab {
         }
         let (input, mouse) = scene.surface_input(window, &mut terminal, session)?;
         Ok(Self {
+            id: next_id(),
             terminal,
             input,
             mouse,
@@ -133,9 +135,16 @@ impl Tabs {
             .items
             .iter()
             .enumerate()
-            .map(|(i, t)| (t.title.clone(), i == self.active))
+            .map(|(i, t)| (t.id, t.title.clone(), i == self.active))
             .collect();
-        let top = window.tabs(&model, scene.settings.tab_bar);
+        let top = window
+            .tabs(
+                &model,
+                scene.settings.tab_bar,
+                &scene.settings.colors,
+                scene.settings.tab_animations,
+            )
+            .map_err(|_| ())?;
         let mut changed = top != scene.top;
         scene.top = top;
         let geometry = geometry_size(
@@ -209,6 +218,7 @@ impl LiveWindow {
         let terminal = core::mem::replace(terminal, v7_vt::Terminal::new(1, 1).map_err(|_| ())?);
         let tabs = Tabs {
             items: vec![Tab {
+                id: next_id(),
                 terminal,
                 input,
                 mouse,
@@ -326,6 +336,7 @@ pub(super) fn run(
                 });
             let mut new_window = false;
             let mut reload = false;
+            let mut flush_tab_selection = false;
             if let Some(index) = windows.iter().position(|w| w.window.owns_message(&message)) {
                 let w = windows.get_mut(index).ok_or(())?;
                 if let Some(event) = w.window.dispatch_message(&message).map_err(|_| ())? {
@@ -333,6 +344,7 @@ pub(super) fn run(
                     w.dispatches += 1;
                     let binding @ (_, action) =
                         bound_action(&w.window, &w.scene.settings.bindings, &mut w.consumed);
+                    flush_tab_selection = w.window.tab_menu_pending() && action.is_some();
                     reload = action == Some(Action::Reload);
                     match action {
                         Some(Action::Quit) => return Ok(()),
@@ -426,6 +438,9 @@ pub(super) fn run(
             }
             if windows.is_empty() && quit_last {
                 return Ok(());
+            }
+            if flush_tab_selection {
+                break;
             }
         }
         for w in &mut windows {
@@ -553,4 +568,9 @@ impl Presentation {
         )
         .map_err(|_| ())
     }
+}
+
+fn next_id() -> u64 {
+    static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
 }

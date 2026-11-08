@@ -1,0 +1,159 @@
+Tabs Part 3 — shared GPU tab widget (2026-11-08)
+
+Architecture
+The platform-independent v7-tab-strip crate owns widget state, layout, hit tests,
+drag/drop and drawing. v7-core::tab_strip supplies pure geometry and exponential
+motion. The widget accepts a physical rectangle, UI unit, theme and Host capability.
+Host::Client creates a new tab on empty-space double click; Host::Caption leaves
+that gesture for the window host. No nonclient/title-bar replacement is included.
+The Windows host retains the native title bar on both OS versions.
+
+The Windows host supplies input, native menus/tooltips, system preferences and a
+separate strip child HWND/swap chain. The existing terminal child HWND/swap chain
+continues below it. Widget-only frames update only strip instances; they never
+capture a terminal, rebuild terminal instances, upload its atlas or present its
+swap chain. Stable per-session IDs retain animated geometry across insertions,
+closures and reorders, including duplicate titles. No vendor implementation was
+copied. Existing session, multi-window, IPC and Inspector ownership is retained.
+
+Values and choices
+- The fixed system UI font is Segoe UI, 9 pt: u=12*(system DPI/96) physical pixels.
+  Terminal font changes do not change this independent UI font. System-DPI behavior
+  is retained; per-monitor DPI transitions remain outside this part.
+- Row: round(2.7u), restored top inset round(u/3), top radius .75u (9 DIP),
+  active bottom ears 7 DIP with 5 DIP reach. Active fill reaches the terminal.
+- Width: equal share floor((available - plus - n*gap)/n), clamped [10u,16u].
+  Gap round(u/3)+1 physical px. Labels do not determine widths.
+- Close area: round(2.4u) wide at the trailing end of the tab; glyph approximately
+  8 DIP, visible for active/hovered tabs, with the central 90% of tab height
+  accepting close hits.
+- Plus: round(2.4u), after the final tab in the scrolled content.
+- Overflow: two leading 1.8u chevrons, dimmed at their respective ends. Buttons
+  hide when no overflow exists. Both wheel and chevrons move one tab pitch per
+  notch/activation, retaining fractional wheel input. Positive wheel moves left.
+  The minimal reveal prefers neighboring edges when there is enough room.
+- Title overflow: an ellipsis, shaped with the same text engine. Shaping is bounded
+  to 256 title characters; the native tooltip retains the full session title.
+- Tooltips: native Unicode tooltips, initial delay 750 ms, maximum width 10u.
+  A one-shot host timer requests the popup, avoiding automatic-hover cancellation
+  on Win7 after forwarded child input. The timer stops after firing or leaving.
+  Full title text (including ampersands) remains alive through native replacement.
+- Empty-space double click creates a new tab in this client host. File Pilot's
+  maximize behavior belongs to the future caption host.
+- Drag starts after either axis exceeds u. The source follows the pointer and is
+  removed from the slot scan; drop goes before the first remaining midpoint to the
+  right of the pointer. The tab-sized rounded placeholder occupies one of n slots
+  because the source floats outside layout (rather than File Pilot's n+1 layout
+  with an in-place source). Neighbors slide. Release outside cancels the reorder;
+  Esc and capture loss cancel it. External tab order/selection changes also
+  cancel capture, so a held drag never starts moving another session.
+  No tear-off or copying is implemented.
+- Closing removes the closed tab immediately; surviving positions and widths ease
+  into the gap. Opening grows width from zero, reorder/scroll positions ease.
+  x += (target-x)*(1-2^(-50*max(dt,.001))), snap at .25 physical px.
+  The first sole tab appears immediately. Only moving rectangles request timer 49;
+  settlement kills that timer. Starting motion uses a fresh frame interval,
+  so time spent sleeping never skips the opening animation. Native tooltip lifetime is managed by Windows.
+- v7-tab-animations=true is the default and reloads live. false snaps immediately.
+  SPI_GETCLIENTAREAANIMATION must also be true for motion. The setting is included
+  in defaults, validation, Settings boolean choices and CLI documentation.
+- Theme colors come from terminal background, foreground and palette; a supplied
+  Theme is the seam for later glass hosting. High-contrast mode uses GetSysColor.
+  Glyphs and geometry use Voyager7's text and D3D11 stacks, with a separate cached
+  mask atlas. Geometry is rebuilt only for damaged widget frames.
+
+Interaction remains press-to-select, trailing cross closes, middle press closes,
+right press selects and release opens the native menu below the tab: Close,
+Close Others, Close Tabs to Right, New Tab, Move Left/Right. Selection is presented
+before entering the native menu's modal loop, including a right click on an
+inactive tab. Menu commands use the existing session dispatcher.
+window-show-tab-bar=auto/always/never, OSC titles, all tab key actions, Inspector
+selection, multi-window and IPC continue through their existing owners.
+
+Accessibility gap
+The custom widget does not yet expose a UIA/MSAA tab provider. Native menus and
+Unicode tooltips retain OS accessibility, but tab names and selected state need
+an explicit provider. Read-only V7Tab* HWND properties are automation diagnostics,
+not an accessibility substitute. The terminal's existing build/frame diagnostics
+remain independent of the strip's frame counter.
+
+Validation and delivery
+See build/tabs-w49 for gate logs, candidate PNGs and the final measured results.
+No approved golden is added or changed. Screenshots are review candidates only.
+The W46/W47 probes now use read-only widget diagnostics and actual pointer input,
+retaining their session/Inspector/multi-window assertions. Functional pointer
+checks wait for the painted model and motion settlement, as well as expected
+session counts, rather than relying on a fixed 500 ms.
+
+Final artifact and strip measurements
+Baseline standalone-min: 3,954,176 B. Part 3: 3,990,016 B.
+Delta: +35,840 B (+35 KiB); 1,009,984 B below the 5,000,000 B cap.
+Artifact: /home/sal/dev/Voyager7/target/x86_64-pc-windows-gnu/release/voyager7.exe
+SHA-256: a1d07533b33864a9de99317a0da898caf2ed8773f37f16118018d8a61a2f47d5
+
+Final strip-only wheel transition (one notch, system motion on):
+                    Win7                Win10
+strip frames        3                   8
+process CPU         0 ms                15.625 ms
+terminal builds     0                   0
+terminal presents   0                   0
+settled CPU / 5 s   0 ms                0 ms
+settled frames/5 s  0                   0
+system motion off  1 strip frame       1 strip frame
+Both system motion off and v7-tab-animations=false snap. CPU accounting is
+quantized Windows process CPU, not a claim of infinitely precise zero time.
+The animation sample excludes native tooltip uncover damage: that OS popup can
+legitimately expose the terminal's cached surface, independently of animation.
+
+Candidates (absolute paths; dark theme unless named light)
+/home/sal/dev/Voyager7/build/tabs-w49/win10-1-tab.png
+/home/sal/dev/Voyager7/build/tabs-w49/win10-2-tabs.png
+/home/sal/dev/Voyager7/build/tabs-w49/win10-20-tabs.png
+/home/sal/dev/Voyager7/build/tabs-w49/win10-5-tabs.png
+/home/sal/dev/Voyager7/build/tabs-w49/win10-after-plus.png
+/home/sal/dev/Voyager7/build/tabs-w49/win10-close-hover.png
+/home/sal/dev/Voyager7/build/tabs-w49/win10-drag.png
+/home/sal/dev/Voyager7/build/tabs-w49/win10-hover.png
+/home/sal/dev/Voyager7/build/tabs-w49/win10-light.png
+/home/sal/dev/Voyager7/build/tabs-w49/win10-menu.png
+/home/sal/dev/Voyager7/build/tabs-w49/win10-tooltip.png
+/home/sal/dev/Voyager7/build/tabs-w49/win7-1-tab.png
+/home/sal/dev/Voyager7/build/tabs-w49/win7-2-tabs.png
+/home/sal/dev/Voyager7/build/tabs-w49/win7-20-tabs.png
+/home/sal/dev/Voyager7/build/tabs-w49/win7-5-tabs.png
+/home/sal/dev/Voyager7/build/tabs-w49/win7-after-plus.png
+/home/sal/dev/Voyager7/build/tabs-w49/win7-close-hover.png
+/home/sal/dev/Voyager7/build/tabs-w49/win7-drag.png
+/home/sal/dev/Voyager7/build/tabs-w49/win7-hover.png
+/home/sal/dev/Voyager7/build/tabs-w49/win7-light.png
+/home/sal/dev/Voyager7/build/tabs-w49/win7-menu.png
+/home/sal/dev/Voyager7/build/tabs-w49/win7-tooltip.png
+
+Final gate record (same build; all commands in nix develop)
+PASS cargo xtask lint
+PASS cargo test --workspace: 238 tests, including five pure layout/motion tests
+     and four shared-widget interaction/settlement tests.
+PASS cargo xtask size: 3,990,016 / 5,000,000 B.
+PASS cargo xtask check-imports: no forbidden CRT or known post-Win7 imports.
+PASS cargo xtask vm-smoke: both guests.
+PASS cargo xtask vm-cli: both guests.
+PASS desktop A, B, C, W44, W46, W47: both guests.
+PASS strip acceptance: both guests, actual pointer input with 1/5/20 tabs,
+     plus, hover/close visibility, tooltip, drag/cancel, middle close, menu,
+     wheel, dark/light themes, system/config reduced motion and damage counters.
+     Right click on an inactive tab paints selection before the native menu.
+EXCEPTION cargo xtask vm-desktop: Win7 PASS; Win10 functional checks PASS,
+     aggregate FAIL solely for compositor latency. Win7 submit 4.787 ms
+     (<17 ms). Win10 submit 14.030 ms (<17 ms), compositor bound 42.932 ms
+     (>35 ms). No timing thresholds were changed or failures suppressed.
+     Host 1-minute load: Win7 1.32 -> 1.03; Win10 1.03 -> 1.17. This is a
+     measured latency exception, not proof of its cause. Earlier runs at higher
+     host load also missed the timing gate; their logs remain available.
+
+Machine-readable final statuses: /home/sal/dev/Voyager7/build/tabs-w49/release-gates.json
+Gate logs: /home/sal/dev/Voyager7/build/tabs-w49/release-{lint,tests,size,imports,
+strip,w46,w47,smoke,cli,part-a,part-b,part-c,w44,desktop}.log
+Desktop scripts used flock build/vm.lock; xtask VM commands lock it internally.
+Approved golden files and vendor code are unchanged. No new golden is approved.
+The candidates are not a replacement for owner visual approval. The outstanding
+UIA/MSAA provider gap is recorded above. No title-bar integration is included.

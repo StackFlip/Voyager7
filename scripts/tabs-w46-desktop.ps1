@@ -2,12 +2,17 @@ $ErrorActionPreference='Stop'
 $base='C:\v7\tabs-w46'
 $report="$base\acceptance.txt"
 Set-Content $report 'Tabs Part 1'
-function Check($ok,$name) { if (!$ok) { throw "FAIL $name" }; Add-Content $report "PASS $name" }
+function Report($text) {
+ for($retry=0;$retry -lt 50;$retry++){try{Add-Content $report $text;return}catch{Start-Sleep -Milliseconds 20}}
+ throw 'report remains locked'
+}
+function Check($ok,$name) { if (!$ok) { throw "FAIL $name" }; Report "PASS $name" }
 Add-Type @'
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Native {
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h,string name);
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
 
@@ -68,20 +73,29 @@ function Shot($name) {
  $g.CopyFromScreen($r.Location,[Drawing.Point]::Empty,$r.Size);$b.Save("$base\$name.png");$g.Dispose();$b.Dispose()
 }
 function Key($vk,$mods) {
+ if((Prop 'Height') -gt 0){for($settle=0;$settle -lt 100;$settle++){if((Prop 'ReadyCount') -eq (Prop 'Count') -and (Prop 'Moving') -eq 0){break};Start-Sleep -Milliseconds 50}}
  [Native]::Focus($h)
  foreach($m in $mods) {[Native]::keybd_event($m,0,0,[UIntPtr]::Zero)}
  [Native]::keybd_event($vk,0,0,[UIntPtr]::Zero);[Native]::keybd_event($vk,0,2,[UIntPtr]::Zero)
  [array]::Reverse($mods);foreach($m in $mods) {[Native]::keybd_event($m,0,2,[UIntPtr]::Zero)}
  Start-Sleep -Milliseconds 400
 }
-function Active($id) {
- for($attempt=0;$attempt -lt 50;$attempt++) {if((Text (Button $id)).StartsWith([char]0x25cf)){return $true};Start-Sleep -Milliseconds 100};return $false
+function Prop($name) { [Native]::GetProp($h,"V7Tab$name").ToInt64() }
+function Active($id) { for($wait=0;$wait -lt 50;$wait++){if((Prop 'Active') -eq (($id-0x2000)/2+1)){return $true};Start-Sleep -Milliseconds 100};return $false }
+function Button($id) {
+ if((Prop 'Height') -eq 0) { return [IntPtr]::Zero }
+ if($id -eq 0x3000 -or (($id-0x2000)/2) -lt (Prop 'Count')) {return $h};return [IntPtr]::Zero
 }
-function Button($id) { [Native]::GetDlgItem($h,$id) }
 function Click($id) {
- $point=New-Object Native+Point;$point.X=6;$point.Y=6
- $null=[Native]::ClientToScreen((Button $id),[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
+ for($settle=0;$settle -lt 100;$settle++){if((Prop 'ReadyCount') -eq (Prop 'Count') -and (Prop 'Moving') -eq 0){break};Start-Sleep -Milliseconds 50}
+ $expected=Prop 'Count';if($id -eq 0x3000){$expected++}elseif(($id%2) -eq 1){$expected--}
+ $point=New-Object Native+Point;$point.Y=16;$pitch=Prop 'Pitch'
+ if($id -eq 0x3000){$point.X=(Prop 'Count')*$pitch+14}
+ elseif(($id%2) -eq 1){$point.X=([int](($id-0x2001)/2)+1)*$pitch-19}
+ else{$point.X=[int](($id-0x2000)/2)*$pitch+10}
+ $null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y)
  [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
+ for($wait=0;$wait -lt 50;$wait++){if((Prop 'Count') -eq $expected){break};Start-Sleep -Milliseconds 100}
 }
 function Text($w) { $b=New-Object Text.StringBuilder 1024;$null=[Native]::GetWindowText($w,$b,1024);$b.ToString() }
 function Content {
@@ -100,12 +114,12 @@ try {
  $p=Start-Process "$base\voyager7.exe" -ArgumentList '--shell "cmd.exe /k C:\v7\tabs-w46\loop.cmd" --config C:\v7\tabs-w46\config --diag-file C:\v7\tabs-w46\diag --diag-capture --diag-vt C:\v7\tabs-w46\osc.vt --warp' -PassThru
  $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3;$p.Refresh();$h=$p.MainWindowHandle
  Check ($h -ne [IntPtr]::Zero) 'window opens';Check ((Button 0x3000) -eq [IntPtr]::Zero) 'auto hides one tab'
- $p.Refresh();Add-Content $report "LOAD-MEMORY1 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
+ $p.Refresh();Report "LOAD-MEMORY1 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
  Shot '1-tab'
  Key 84 @(17,16);Check ((Button 0x3000) -ne [IntPtr]::Zero) 'ctrl shift t shows strip'
  Click 0x3000;Key 84 @(17,16);Click 0x3000
  Check ((Button 0x2008) -ne [IntPtr]::Zero) 'five tabs via keys and plus'
- Start-Sleep -Seconds 10;$p.Refresh();Add-Content $report "LOAD-MEMORY5 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
+ Start-Sleep -Seconds 10;$p.Refresh();Report "LOAD-MEMORY5 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
  Shot '5-tabs'
  Key 49 @(18);Check (Active 0x2000) 'alt 1 selects first'
  $live=[int](Get-WmiObject Win32_OperatingSystem).BuildNumber -ge 17763
@@ -154,7 +168,7 @@ try {
  Key 49 @(18);$size2=(Capture);$grid2=([IO.File]::ReadAllText("$base\diag.vt.txt") -split "`n")[1]
  Check ($grid1 -eq $grid2 -and $grid1 -ne $gridBefore) 'font reload changes all tab grids equally'
  Click 0x2009;Check ((Button 0x2008) -eq [IntPtr]::Zero) 'close button'
- $point=New-Object Native+Point;$point.X=6;$point.Y=6;$null=[Native]::ClientToScreen((Button 0x2004),[ref]$point)
+ $point=New-Object Native+Point; $point.X=2*(Prop 'Pitch')+6;$point.Y=16;$null=[Native]::ClientToScreen($h,[ref]$point)
  $null=[Native]::SetCursorPos($point.X,$point.Y);[Native]::mouse_event(32,0,0,0,[UIntPtr]::Zero);[Native]::mouse_event(64,0,0,0,[UIntPtr]::Zero);Start-Sleep -Seconds 1
  Check ((Button 0x2006) -eq [IntPtr]::Zero) 'middle close'
  Key 87 @(17,16);Key 87 @(17,16);Check ((Button 0x3000) -eq [IntPtr]::Zero) 'auto hides after close binding'
@@ -166,9 +180,9 @@ try {
  # Fresh idle shells separate base overhead from the output-loop scrollback load.
  $p=Start-Process "$base\voyager7.exe" -ArgumentList '--shell cmd.exe --config C:\v7\tabs-w46\idle-config --warp' -PassThru
  $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 4;$p.Refresh();$h=$p.MainWindowHandle
- $p.Refresh();Add-Content $report "IDLE1 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
+ $p.Refresh();Report "IDLE1 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
  for($i=0;$i -lt 4;$i++){Key 84 @(17,16)};Start-Sleep -Seconds 5
- $p.Refresh();Add-Content $report "IDLE5 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
+ $p.Refresh();Report "IDLE5 private=$($p.PrivateMemorySize64) working=$($p.WorkingSet64)"
  for($i=0;$i -lt 5;$i++){Key 87 @(17,16)};Check ($p.WaitForExit(10000)) 'idle memory session cleanup'
- Add-Content $report 'RESULT PASS'
-} catch {Add-Content $report "RESULT FAIL $_"} finally {if($p -and !$p.HasExited){$null=[Native]::PostMessage($h,0x10,[IntPtr]::Zero,[IntPtr]::Zero)}}
+ Report 'RESULT PASS'
+} catch {Report "RESULT FAIL $_"} finally {if($p -and !$p.HasExited){$null=[Native]::PostMessage($h,0x10,[IntPtr]::Zero,[IntPtr]::Zero)}}
