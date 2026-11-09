@@ -145,6 +145,8 @@ public class W68 {
  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out R r);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string c,string t);
  public static int[] Popup(){IntPtr m=FindWindow("#32768",null);R r;if(m==IntPtr.Zero||!GetWindowRect(m,out r))return new int[]{-1,-1,-1,-1};return new int[]{r.left,r.top,r.right,r.bottom};}
+ [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out R r);
+ public static int Width(IntPtr h){R r;GetClientRect(h,out r);return r.right;}
 }
 '@
 function Elevated { [bool](([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) }
@@ -180,13 +182,18 @@ function TitleChecks($tag) {
  if((Focused) -eq $b){RawKey 27}
 }
 function Win10($tag) {
+ # W70/W71 geometry: the ☰ never moves (x=0..41); the shield (and, with room,
+ # its "Administrator" label) sits at the right end of the tab row. $sx is the
+ # centre of the tab row's 36 px drag margin before the caption buttons.
  $o=New-Object Native+Point;$null=[Native]::ClientToScreen($h,[ref]$o)
- $cell=0;if($admin){$cell=28}
- $mx=$o.x+$cell+20;$my=$o.y+17;$sx=$o.x+14
+ $cell=0;$cw=[W68]::Width($h)
+ $mx=$o.x+$cell+20;$my=$o.y+17;$sx=$o.x+$cw-123-18
  Fore;Park;Whole "$tag-rest"
  TitleChecks $tag
  $hs=[W68]::Hit($h,$sx,$my);$hm=[W68]::Hit($h,$mx,$my);$ht=[W68]::Hit($h,$o.x+$cell+41+60,$my);Report "HIT $tag shield=$hs menu=$hm tab=$ht"
- if($admin){Check ($hs -eq 2) "$tag shield cell drags (HTCAPTION)"}else{Check ($hs -eq 1) "$tag ☰ at the left edge"}
+ Check ($hs -eq 2) "$tag right-end shield slot drags (HTCAPTION)"
+ Check (([W68]::Hit($h,$o.x+14,$my)) -eq 1) "$tag ☰ at the left edge"
+ Check (((Prop 'V7AdminShield') -gt 0) -eq $admin) "$tag shield drawn only when elevated"
  Check ($hm -eq 1) "$tag ☰ is client"
  $null=[Native]::SetCursorPos($sx,$my);Start-Sleep -Milliseconds 500;Whole "$tag-shield-hover"
  $null=[Native]::SetCursorPos($mx,$my);Start-Sleep -Milliseconds 500;Whole "$tag-menu-hover"
@@ -227,7 +234,8 @@ function Win7($tag) {
  Whole "$tag-strip"
  $o=New-Object Native+Point;$null=[Native]::ClientToScreen($h,[ref]$o)
  $null=[Native]::SetCursorPos($o.x+25,$o.y+17);Start-Sleep -Milliseconds 400;Whole "$tag-strip-app-hover"
- if($admin){$null=[Native]::SetCursorPos($o.x+62,$o.y+17);Start-Sleep -Milliseconds 400;Whole "$tag-strip-shield-hover";Click ($o.x+62) ($o.y+17);Check (-not (MenuOpen)) "$tag click on the strip shield opens nothing";if(MenuOpen){RawKey 27}}
+ # W70: no strip shield cell outside Aero; x=62 is the first tab.
+ Check (([W68]::Hit($h,$o.x+62,$o.y+17)) -eq 1) "$tag strip: x=62 is the first tab"
  Click ($o.x+25) ($o.y+17);Check (MenuOpen) "$tag strip ☰ opens the menu";Park;Whole "$tag-strip-pressed";RawKey 27;Start-Sleep -Milliseconds 300
  if((Focused) -eq (MenuButton)){RawKey 27}
  Away;Whole "$tag-strip-inactive";Fore

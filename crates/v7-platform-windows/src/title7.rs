@@ -158,6 +158,24 @@ struct Geometry {
     /// The repainted span: from the icon to the caption buttons.
     area: RECT,
 }
+/// Where the caption icon's artwork ends, in window x (docs/w71-2026-11-09.txt).
+/// A visual style draws it 2 px into the title bar rectangle (W66). Classic and
+/// High Contrast centre the small icon, one pixel in, in a caption-button-wide
+/// slot after the frame: measured at 96 DPI it ends at the title bar (Classic,
+/// 18 px slot) and 1 px before it (High Contrast, 20 px slot).
+fn icon_edge(window: HWND, bar: i32, border: i32) -> i32 {
+    if crate::glass::chrome(window) == v7_tab_strip::Chrome::Basic {
+        return bar + (2 * i32::from(crate::system_dpi()) + 48) / 96;
+    }
+    // SAFETY: Scalar system metrics.
+    let (slot, small) = unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSIZE, SM_CXSMICON,
+        };
+        (GetSystemMetrics(SM_CXSIZE), GetSystemMetrics(SM_CXSMICON))
+    };
+    (border + 1 + (slot - small) / 2 + small).min(bar + 2)
+}
 fn geometry(window: HWND) -> Option<Geometry> {
     // SAFETY: Sized output structures for synchronous queries on our live HWND.
     unsafe {
@@ -200,8 +218,10 @@ fn geometry(window: HWND) -> Option<Geometry> {
         } else {
             bar.bottom - 1
         };
+        let icon = icon_edge(window, bar.left, border);
         let menu = v7_core::caption::title_menu(
             [bar.left, bar.top, bar.right, bar.bottom],
+            icon,
             right,
             caption_bottom,
             crate::system_dpi(),

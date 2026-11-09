@@ -1,0 +1,363 @@
+W71: owner feedback on the W70 administrator shield (2026-11-09)
+
+Status: uncommitted, for the owner to commit. Base dc4e97a (W70).
+
+Owner feedback (verbatim)
+"you do realize I meant in Win7 that the app menu is spaced from app icon, not
+the shield spaced from app menu right?? the today 6px is good spacing between
+app menu and shield
+for win10 perhaps c / a — starts as C then collapses to A with tabs
+but in all cases win10 shield is not vertically aligned in mockup"
+
+Images (all under /home/sal/dev/Voyager7/build/w71/)
+- mockups.png (scripts/w71-mockups.py):
+  - Windows 10/11 (c) and (a) with 1, 2, 3 and 8 tabs, dark and light. They are
+    composited over the W71 build's normal-window captures with the Rust
+    geometry, so the ☰, tabs and "+" are real pixels.
+  - 3x crops of the right end, W70 placement against W71. The magenta line is
+    the caption buttons' glyph centre.
+  - Windows 7: the icon-to-☰ gap at today's 1 px and at 4, 6 and 8 px, in
+    Basic and Classic. Also a normal window, and the strip-shown caption (W70
+    10 px in Basic and 12 px in Classic, against W71's 6 px).
+- overview.png (scripts/w71-overview.py): live guest captures of the W71 build.
+  - 3x zooms, before (W70 build) and after.
+  - Windows 10 dark and light, elevated and normal: 1, 2, 3 and 8 tabs,
+    inactive, maximized, 560 and 500 px wide, and every distinct frame while
+    the 3rd tab opens and closes.
+  - Windows 7 Basic, Classic and High Contrast, elevated and normal: strip
+    hidden and shown, inactive, hover, pressed, maximized.
+- analysis.txt (scripts/w71-analyse.py): every measurement quoted here.
+- raw/: acceptance logs and captures of every probe run (layout below).
+
+1. Windows 7: the gap between the app icon and the ☰ (owner item 1)
+I had misread W70's item: the owner asked for space between the icon and the
+☰, not after the ☰.
+- Reverted: ☰ plate to shield is 6 px again (v7_core::caption::GAP).
+- New: the icon's artwork to the ☰ plate is also 6 px, in every chrome.
+  Measured on the W70 build, the plate started 1 empty column after the
+  artwork in Basic ("[>_][☰]" read as one blob), 3 in Classic and 4 in High
+  Contrast.
+- Rhythm (96 DPI, empty columns between artwork):
+  - native Windows 7 icon to title: 4 px in Basic, 2 px in Classic;
+  - shield to title: 5 px (Windows 7's own shield-before-label spacing,
+    unchanged);
+  - the ☰ to shield: 6 px (the owner: "good spacing").
+- Options drawn (mockups.png, Basic and Classic, 3x): today (1 px in Basic,
+  3 px in Classic), 4, 6, 8.
+  - 4 px (Basic's native icon-to-title) makes icon and ☰ a tighter pair than ☰
+    and shield. The eye then groups [icon ☰] [shield title], which is not a
+    real grouping: the icon is the system menu, a control like the ☰.
+  - 8 px detaches the icon from the controls and pushes the title 7 px right
+    for no gain.
+  - 6 px (chosen) gives the three pictograms one even beat: icon, 6, ☰, 6,
+    shield, then the tighter 5 px pairing the shield with its words.
+- Strip visible (no ☰ in the caption): the shield now sits 6 px after the icon
+  (W70: 10 px after the artwork in Basic, 12 px in Classic). One rule, "6 px
+  between pictograms", covers both modes. The shield then sits exactly where the ☰ plate begins when the strip hides, so
+  toggling the strip (1 <-> 2 tabs) inserts the plate and one 6 px gap in
+  front of it and nothing else moves differently.
+- Normal (non-elevated) windows: the ☰ plate, its hit rectangle and the title
+  move right with the strip hidden: 5 px in Basic, 3 px in Classic (the
+  title is still 7 px after the plate).
+  Nothing else changes for them.
+- Where the icon ends (title7::icon_edge, passed to
+  v7_core::caption::title_menu). TITLEBARINFOEX has no icon rectangle, and
+  the chromes differ:
+  - Basic (visual style): the artwork ends 2 px into the title bar rectangle,
+    as W66 measured (the old fixed anchor).
+  - Classic and High Contrast centre the small icon, one pixel in, in a
+    caption-button-wide slot (SM_CXSIZE) after the frame: frame + 1 +
+    (SM_CXSIZE - SM_CXSMICON) / 2 + SM_CXSMICON. Measured at 96 DPI this is
+    the title bar's left edge in Classic (18 px slot, artwork 18..33 with the
+    bar at 34) and 1 px before it in High Contrast (20 px slot).
+  - The first pass of this work used the Basic anchor everywhere and measured
+    Basic 6, Classic 8 and High Contrast 9 px. Kept in raw-first/.
+- Code: v7_core::caption::title_menu(bar, icon, ...). The plate is at
+  icon + GAP (was title bar + 3) and the shield at lead + GAP (was + 10).
+  SHIELD_GAP became GAP = 6.
+  The owned span (`area`) is unchanged, so the W66 paint path is untouched:
+  - one blit of the span;
+  - the native frame outside it;
+  - the last caption row covered;
+  - the WM_NCPAINT exclusion and the full paint after a size change;
+  - High Contrast colours;
+  - W70's inactive-title text colour.
+  The extra 5 px between the icon and the plate is painted by the same
+  background() pass as the rest of the span.
+- Measured on the guests (W70 probe on the W71 build, TITLEMENU and
+  STRIPCAPTION; screen x, window at 780; full table in analysis.txt §3):
+  - Empty columns between artwork, at 96 DPI:
+
+      chrome (run)              icon>☰  ☰>shield  shield>title  ☰>title
+      Basic elevated               6       6          5            -
+      Classic elevated             6       6          5            -
+      High Contrast elevated       6       6          5            -
+      Basic normal                 6       -          -            7
+      Classic normal               6       -          -            7
+      (W70 build: Basic 1 / 10 / 5, Classic 3 / 10 / 5)
+
+  - Strip shown: the shield's left edge equals the plate's left edge with the
+    strip hidden, in all three chromes (Basic 812, Classic 808, High Contrast
+    809 screen x), and the title is 5 px after it.
+  - Normal windows against the W70 build (analysis.txt §4): 30 of 46 captures
+    are identical. The other 16 differ only inside the caption span: the plate
+    and title moved, 545-698 px per capture. The "pressed" captures also have
+    the menu popup, which opens under the plate and so moved with it.
+  - Seams (W66 probe and scripts/w66-analyse.py, build/w71/w66/seams.txt):
+    against Notepad, Basic and Classic, rest, inactive, restored, restored
+    inactive, maximized and maximized inactive, normal and elevated, the
+    result is "rows with differences: none" in all of them.
+  - Activation bursts: Basic elevated shows 1 of 13 distinct frames without
+    the ☰ (the native caption between the native activation paint and our
+    blit). W66 documented 0-1 of 13 for Basic and 1-2 of 8-9 for Classic, and
+    W70 measured 2 in Classic. Unchanged behaviour.
+- Aero: untouched (glass.rs, the strip's Aero shield and app button unchanged).
+
+2. Windows 10/11: (c) shield and "Administrator", collapsing to (a)
+- Hard rule kept: the ☰, the tabs and the "+" are laid out exactly as before;
+  the status is only drawn into what they leave over. Measured: every elevated
+  capture equals the normal one pixel for pixel outside the status region
+  (analysis.txt §4).
+- Geometry (v7_core::caption::status, 96 DPI, client 784 wide):
+  - (a), as W70: the 11 x 12 shield centred in the tab row's 36 px drag margin
+    before the caption buttons. Client x 637..648.
+  - (c): the shield, 6 px, "Administrator". The pair is right-aligned on the
+    line where the shield alone ends (648), so the status ends on the same
+    line in both states and only grows to the left. Measured: shield 558..569,
+    label 575..648 (73 px of advance).
+  - The shield leads, as the owner chose in W70's (c) and as Windows sets a
+    shield before its label. Considered and rejected: label then shield, with
+    the shield never moving. It reads backwards in a left-to-right UI, and the
+    one jump happens only at the collapse, which is itself the change the user
+    caused by opening a tab.
+- Collapse rule: (c) only while at least 36 px (three units) stay empty
+  between the right end of the "+" hover plate and the shield, and never while
+  the tabs scroll. Otherwise (a).
+  - Why 36 px: it is the drag margin the row has always reserved before the
+    caption buttons. (c) therefore never shows less visibly empty caption to
+    grab than (a) does at a full row.
+  - It is also six times the gap inside the pair, so by proximity the label
+    can never read as the "+"'s caption.
+  - The label and shield also drag (HTCAPTION), so the gap is about legibility
+    and grouping, not hit area.
+- When it collapses (800 px window): 1 and 2 tabs show (c); at 3 tabs the row
+  fills to its margin and it is (a); at 8 (scrolling) it is (a). By width,
+  with one tab: (c) at 560 px, (a) at 500 px.
+- No animation, no flicker: the room is judged from whichever "+" is further
+  right, where the tabs are heading or where they are now.
+  - A tab being added hides the label in the first frame, before the "+" slides
+    under it.
+  - A tab being closed shows it once the "+" has cleared it.
+  - Positions are monotonic during the slide, so each change flips the state
+    exactly once. Measured: V7AdminLabel sampled every 10 ms reads 575 then
+    -1 when the 3rd tab opens, and -1 then 575 when it closes.
+  - The frame bursts (overview.png) show the right end changing once per
+    event, with 2 or 3 distinct frames in about 1.5 s; the extra frames are
+    the tab and "+" sliding, not the label.
+- Label styling:
+  - Font: the strip's own Segoe UI engine at the tab titles' size (one unit,
+    12 px at 96 DPI). It is rasterized once into the caption band of the atlas,
+    after the four caption-button glyphs.
+  - Colour: secondary text, three quarters of the way from the row background
+    to the tab text colour. Fluent's secondary text is its primary at 61-79 %
+    opacity; this is 75 %.
+    - Contrast against the row (WCAG): 6.28:1 dark, 4.53:1 light; the live
+      label's full-coverage pixels are exactly (208,209,210) and (98,100,106).
+    - The theme's only other secondary tone, the inactive-window dim (50 %),
+      gives 2.53:1 on the light row (3.75:1 dark), too faint for words.
+    - The shield keeps the full tab text colour: it is the glyph, and the word
+      is its quieter caption.
+    - When the window is inactive, both dim with the rest of the row.
+  - Shield to label: 6 px (half a unit). That is the tab titles' own text
+    inset, and the same 6 px beat as Windows 7.
+- High Contrast: the label is kept and drawn in the window-text system colour
+  (the theme's High Contrast foreground), not the 75 % blend.
+  - A blended tone would not be a system colour.
+  - In High Contrast an explicit word helps more than a glyph, so collapsing
+    to the shield alone would remove exactly what that user benefits from.
+  - It costs nothing in code (one branch).
+  - Not captured: the Windows 10 guest was not switched to High Contrast in
+    this pass.
+- Unchanged:
+  - the ☰'s accessible name, "Application menu, running as administrator"
+    (measured);
+  - no tooltip or hover plate on the status;
+  - a click on the label or the shield opens nothing (measured);
+  - right-click opens the system menu and double-click maximizes (HTCAPTION).
+- DPI: every length goes through the system DPI (px(), units of dpi/8, the
+  shield's size()). Core tests cover status() and status_rows() at 96-288 DPI:
+  - the pair ends where the shield alone ends;
+  - the paired shield clears the ☰;
+  - the shield's box stays within an eighth of its height of the buttons'
+    centre;
+  - the label's mid line stays within half a pixel of it.
+  Only 96 DPI was captured.
+- Probe properties (for the probes): V7AdminShield and V7AdminLabel on the
+  owner HWND, client x + 1 (0 when absent).
+
+3. Windows 10/11: vertical alignment (owner item 3)
+Measured on live captures (analysis.txt §1, client rows, continuous centres: a
+row y covers y..y+1). Dark and light are identical.
+- Caption buttons (Segoe Fluent glyphs, centred on height/2 = 16):
+  - maximize and close ink rows 11-20, centre 16.0;
+  - minimize is the single row 16.
+- Tab titles (unchanged): cap height 14-22 (centre 18.5), x-height 17-22
+  (centre 20.0). They sit on the tab, which starts 4 px down; the caption
+  buttons are centred on the whole caption.
+- The bug: W68 and W70 centred the shield on the ☰ and tab centre (y=18), not
+  on the buttons' centre. The W70 mockup script composited it at the same
+  y=18, so the mockup carried the error too.
+- Before (W70 build): shield ink rows 13-24.
+  - box centre 19.0, +3.00 px against the buttons' 16.0;
+  - ink centre 18.42, +2.42 px.
+- After (W71 build): shield ink rows 11-22.
+  - box centre 17.0, +1.00 px;
+  - ink centre 16.42, +0.42 px.
+  Label: cap height 11-19 and x-height 14-19, so the midpoint of the cap and
+  x-height centres is 16.25 (+0.25 px).
+- How:
+  - The shield's box is centred on the buttons' centre, then lowered by its
+    optical correction, v7_core::shield::optical_drop.
+  - The outline is top-heavy (full-width top edge, straight shoulders, a taper
+    to a one-stroke tip). Its coverage-weighted centre lies 0.55 px above its
+    box centre at 96 DPI (0.69 at 120, 0.89 at 144, 1.19 at 192), so a
+    box-centred shield (rows 10-21, ink centre 15.45, -0.55) reads high next
+    to the symmetric button glyphs.
+  - The drop is that distance rounded to whole rows: 1 at 96 DPI.
+  - It also puts the shield's flat top on row 11, the same row as the
+    maximize and close boxes' tops, while the tip overshoots below, as pointed
+    letters overshoot the baseline.
+  - Label baseline: buttons' centre + 0.3 em (row 20 at 96 DPI). Segoe UI's
+    cap height is 0.7 em and x-height 0.5 em, so that puts the midpoint of the
+    cap and x-height centres, where a mixed-case word reads as centred, on the
+    buttons' line. The cap tops land on row 11 too, so the shield top, the "A"
+    and the box tops share one row.
+- Mockups: scripts/w71-mockups.py composites at the corrected rows (shield top
+  11, baseline 20) and draws the buttons' centre line in its 3x crops.
+  overview.png's 3x zooms show the live before and after with the same line.
+- Windows 7 is unaffected: its shield centres on the plate, which is centred in
+  the native caption (W70 measured it against Notepad).
+
+4. Verification (W71 build, build/w71/bin/voyager7-w71.exe, sha256
+   fc28db9e2c78b7c42dd1bbad3c70d937963ef68dcbabd9185d33c739a8dfb774)
+- Gates (build/w71/*.log):
+  - nix develop -c cargo xtask lint (fmt plus both clippy passes): PASS.
+  - Tests: there is no `cargo xtask test` (xtask's commands are build-vt,
+    check-imports, lint, vm-smoke, vm-render and shaders). As W70 did, I ran
+    nix develop -c cargo test --workspace -- --test-threads=1: 290 passed,
+    0 failed (tests.log). W70 had 287; the new tests are status, status_rows
+    and optical_drop. title_menu's tests cover the Classic icon edge.
+  - nix develop -c cargo xtask package: PASS, Win7 imports OK (package.log).
+    standalone-min is 4,243,968 bytes against the 5,000,000 cap: +5,120 over
+    W70's 4,238,848, with 756,032 to spare.
+  - cargo xtask vm-smoke: 46 replay fixtures passed on win7 and on win10, plus
+    the ConPTY smoke on win10 (vm-smoke.log). No golden changed or was
+    re-approved (tests/ untouched). The "bundled unavailable (0x2)" lines are
+    in W70's log too.
+- Probes on the final binary, all RESULT PASS (batch3.log, raw/):
+
+      probe                         win10 elev  win10 normal  win7 elev        win7 normal
+      W71 (scripts/w71-probe.ps1)   PASS        PASS          (W70 covers)     (W70 covers)
+      W70 (w70-probe.ps1, updated)  PASS        PASS          PASS (+HC)       PASS
+      W68 (w68-probe.ps1, updated)  PASS        PASS          PASS             PASS
+      W66 (w66-probe.ps1)           PASS        PASS          PASS             PASS
+      W62/W69 menu and keyboard     -           PASS          -                PASS
+        (w62-menu.py, incl. AltGr)
+      W64 (☰ states, flash)         -           PASS          -                PASS
+
+  Before each normal Windows 7 run, the W70 taskbar-foreground step ran
+  (w70-tray.ps1). It found the owner's elevated "Administrator: Voyager7"
+  (pid 2352) in the foreground every time, and handed the foreground to the
+  taskbar without touching that window.
+- Probe environment note: in 3 of 4 W71-probe runs, the very first elevated
+  dark capture (taken 4.5 s after launch, after the probe resizes the window)
+  is blank white. Every other capture in those runs is painted, and every
+  check, including those on that same window, passes.
+  - It is not the build. scripts/w71-startup.ps1 launched the W71 and W70
+    builds elevated in turn, three rounds, with the probe's exact sequence
+    (3 s, SetWindowPos 800x600, foreground). Both repaint 50-83 ms after the
+    resize, and first paint after launch is 270-564 ms (W71) against
+    241-259 ms (W70), cold run first.
+  - It did not reproduce outside the W71 probe's first shot. The W70 probe's
+    first shot of the same binary is always painted.
+  - analysis.txt and overview.png use the W70 probe's 1-tab capture of the
+    same binary for that one image, and say so.
+- First pass: raw-first/ and batch1/batch2.log hold the runs of the
+  first build (fc28db9e…), before the Classic icon-edge fix of §1. Every
+  probe passed there too, apart from a W71 probe bug (it sampled the label
+  only after the first paint), which was then fixed.
+
+raw/ layout: win10-{elevated,normal}/ (W71 probe; win10-elevated-cold/ is
+the first final run), w70/, w68/, w66/{elevated,normal}/, w62/,
+startup-elevated/ (the timing probe); W64 output is in build/w64/raw/w71/.
+
+5. Probe changes
+- scripts/w70-probe.ps1:
+  - Windows 7: the shield is 6 px after the ☰.
+  - New: the icon is HTSYSMENU at plate - 10, and the gap at plate - 3 is
+    HTCAPTION.
+  - Strip shown: the shield sits at the plate's left edge.
+  - Windows 10: the status check covers the 129 px before the buttons (the
+    label can sit left of the slot) and reports V7AdminShield and V7AdminLabel.
+- scripts/w68-probe.ps1:
+  - Windows 10: W70/W71 geometry instead of W68's: ☰ at x=0, shield at the
+    right end, menu under x=0, a click on the right-end status opens nothing,
+    and the shield is drawn only when elevated.
+  - Windows 7: the strip-shield cell check is replaced by "x=62 is the first
+    tab" (the strip shield is Aero-only since W70).
+  - Its Windows 7 "shield 6 px after the ☰" check passes again unchanged.
+- New:
+  - scripts/w71-probe.ps1 and w71-run.py: the Windows 10 status states, the
+    label watch with frame bursts, narrow windows.
+  - scripts/w71-guest.py runs any existing driver with its guest directory
+    moved under C:\v7\w71 (C:\v7\wNN -> C:\v7\w71\wNN in commands, paths and
+    pushed text files) and --class=WNN -> W71WNN. That way every test build
+    of this pass launched from C:\v7\w71 with a W71 class, without forking the
+    drivers.
+  - scripts/w71-mockups.py, w71-overview.py, w71-analyse.py.
+
+6. Files
+- crates/v7-core/src/caption.rs:
+  - title_menu takes the icon's right edge: icon + GAP for the plate, lead +
+    GAP for the shield;
+  - GAP = 6 (was SHIELD_GAP = 10);
+  - status(), Status, LABEL_GAP, LABEL_ROOM, status_rows();
+  - tests.
+- crates/v7-core/src/shield.rs: optical_drop() and its test.
+- crates/v7-platform-windows/src/caption.rs:
+  - status(): layout, colours, probe properties;
+  - shield_glyph() at the given rows;
+  - Label (rasterize, atlas, draw);
+  - draw() takes the label.
+- crates/v7-platform-windows/src/tab_strip.rs: loads the label when elevated,
+  writes it into the atlas, and passes it to caption::draw.
+- crates/v7-platform-windows/src/title7.rs: icon_edge(), the caption icon's
+  right edge per chrome, passed to title_menu.
+
+7. Unverified
+- Aero (no composition in QEMU; VirtualBox not started). Its code is
+  unchanged.
+- Windows 11 (uses the Windows 10 path).
+- DPI above 96: unit-tested geometry only.
+- Windows 10 High Contrast: the label colour path is the theme's High Contrast
+  foreground; not captured.
+
+Cleanup
+- Every test build ran from C:\v7\w71 (directly or through w71-guest.py,
+  which moved each driver's directory to C:\v7\w71\wNN), with --class=W71,
+  W71T or W71WNN. The older C:\v7\w62...w70 directories kept their pre-W71
+  timestamps.
+- cargo xtask vm-smoke uses its own fixed guest directory, C:\v7\w15, and runs
+  headless as SYSTEM. I ran it unmodified as the gate.
+- Every scheduled task (Voyager7W71, W70, W68, W66, W64, the W62 menu task)
+  was deleted by its driver.
+- C:\v7\w71 was removed from both guests.
+- Final audit: no Voyager7 scheduled task and no process from C:\v7\w71 on
+  either guest, and no Notepad. The only Voyager7 processes are the owner's
+  two on the Windows 7 desktop, from C:\Program Files\Voyager7 (pids 4036
+  and 2352), untouched.
+- Windows 7: the W70 probe re-applied aero.theme after its Classic and High
+  Contrast passes, as in W70.
+- C:\Program Files\Voyager7 and the owner's desktop files were not touched.
+  VirtualBox was not started, and no VM was reset.
+- Nothing committed.

@@ -102,6 +102,33 @@ pub fn pixel(x: i32, y: i32, width: i32, height: i32, stroke: i32) -> Pixel {
     out
 }
 
+/// Whole rows to move an outline shield down from its box centre so that its
+/// ink, not its box, sits on a centre line (docs/w71-2026-11-09.txt).
+///
+/// The outline is top-heavy: a full-width top edge and straight shoulders over
+/// a taper to a one-stroke tip. Its coverage-weighted centre lies above the box
+/// centre (0.58 px for the 11 x 12 glyph at 96 DPI), so a box-centred shield
+/// reads high next to symmetric glyphs. The drop is that distance rounded to
+/// whole rows; at 96 DPI it is 1, which puts the flat top on the same row as
+/// the maximize and close boxes and lets the point overshoot below, as pointed
+/// letters overshoot the baseline.
+#[must_use]
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // Glyph rows.
+pub fn optical_drop(width: i32, height: i32, stroke: i32) -> i32 {
+    let (mut mass, mut moment) = (0.0_f32, 0.0_f32);
+    for y in 0..height {
+        for x in 0..width {
+            let ink = pixel(x, y, width, height, stroke).outline;
+            mass += ink;
+            moment += ink * (y as f32 + 0.5);
+        }
+    }
+    if mass <= 0.0 {
+        return 0;
+    }
+    libm::roundf(height as f32 * 0.5 - moment / mass) as i32
+}
+
 /// Windows 7 colours (our own values, after the system's UAC shield): blue
 /// top left and bottom right, gold top right and bottom left, each shading
 /// down the shield, a dark slate outline and a white gloss on the upper part.
@@ -204,6 +231,20 @@ mod tests {
                 assert!((one - two).abs() < 0.13, "{x},{y}: {one} {two}");
             }
         }
+    }
+    #[test]
+    fn the_outline_sits_one_row_low_for_its_top_heavy_ink() {
+        use super::optical_drop;
+        // 96 DPI: ink centre 0.58 px above the box centre, so one row down.
+        let (wide, tall, line) = size((11, 12), 96);
+        assert_eq!(optical_drop(wide, tall, line), 1);
+        for dpi in [120, 144, 168, 192, 288] {
+            let (wide, tall, line) = size((11, 12), dpi);
+            let drop = optical_drop(wide, tall, line);
+            // Always down (top-heavy), never more than a tenth of the glyph.
+            assert!(drop >= 1 && drop <= tall / 10 + 1, "{dpi}: {drop}");
+        }
+        assert_eq!(optical_drop(0, 0, 1), 0);
     }
     #[test]
     fn quarters_split_the_fill() {

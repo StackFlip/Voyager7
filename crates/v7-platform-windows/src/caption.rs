@@ -348,7 +348,7 @@ pub fn clip_strip(owner: HWND, child: HWND, width: u32, height: u32, resized: bo
 pub fn draw(
     window: HWND,
     widget: &mut v7_tab_strip::Widget,
-    glyphs: Option<&Glyphs>,
+    (glyphs, label): (Option<&Glyphs>, Option<&Label>),
     hover_menu: bool,
 ) {
     let row = layout(window);
@@ -366,11 +366,8 @@ pub fn draw(
             ],
         },
     );
-    if crate::elevation::shield()
-        && let Some(slot) =
-            v7_core::caption::shield_slot(row.width, row.button, crate::system_dpi())
-    {
-        shield_glyph(&mut widget.instances, slot, theme.foreground);
+    if crate::elevation::shield() {
+        status(window, widget, label, row);
     }
     let out = &mut widget.instances;
     let mut quad = |x: f32, y: f32, width: f32, height: f32, color: [u8; 3]| {
@@ -522,27 +519,76 @@ pub fn draw(
     }
 }
 
-/// The administrator shield's outline, centred in its slot at the right end of
-/// the tab row (`v7_core::caption::shield_slot`, the drag margin before the
-/// caption buttons) and on the ☰'s vertical centre, in the tab text colour (so
-/// it dims with the ☰ when the window is inactive, and is the window-text
-/// colour in High Contrast). A status, not a control: no plate, no tooltip,
-/// and the slot drags the window. One premultiplied quad per covered pixel.
+/// The elevated status at the right end of the tab row
+/// (docs/w71-2026-11-09.txt): the shield, and the "Administrator" label while
+/// the tabs leave room for it (`v7_core::caption::status`). A status, not a
+/// control: no plate, no tooltip, and it drags the window (HTCAPTION, being
+/// outside every tab and "+" interval).
+///
+/// The room is judged from the "+" where the tabs are heading and where they
+/// are, whichever is further right. A tab being added hides the label at once,
+/// before the "+" slides under it; a tab being closed shows it only once the
+/// "+" has cleared it. Each change flips the state once, so it never flickers.
+fn status(
+    window: HWND,
+    widget: &mut v7_tab_strip::Widget,
+    label: Option<&Label>,
+    row: v7_core::caption::Layout,
+) {
+    let dpi = crate::system_dpi();
+    let layout = widget.layout;
+    let plus = (layout.maximum_scroll <= 0.0).then(|| {
+        let heading = layout.viewport.x + f32::from(layout.count) * layout.pitch() + layout.button;
+        let slot = heading.max(widget.new_tab_bounds().right());
+        // The "+" hover plate is the slot less a third of a unit, centred.
+        libm::ceilf(slot - v7_core::tab_strip::pixels(layout.unit / 3.0) * 0.5) as i32
+    });
+    let width = label.map_or(0, |l| l.width);
+    let Some(at) = v7_core::caption::status(row.width, row.button, dpi, width, plus) else {
+        return;
+    };
+    let (top, baseline) = v7_core::caption::status_rows(row.height, dpi);
+    let theme = widget.theme;
+    shield_glyph(&mut widget.instances, (at.shield, top), theme.foreground);
+    if let (Some(x), Some(label)) = (at.label, label) {
+        // Secondary text: three quarters of the way from the row to the tab
+        // text (Fluent's secondary text is its primary at 61-79 % opacity).
+        // 6.3:1 on the dark row, 4.5:1 on the light one. High Contrast keeps
+        // the window-text system colour: no blended tones there.
+        let color = if high_contrast() {
+            theme.foreground
+        } else {
+            core::array::from_fn(|i| {
+                let (text, back) = (
+                    u16::from(*theme.foreground.get(i).unwrap_or(&0)),
+                    u16::from(*theme.background.get(i).unwrap_or(&0)),
+                );
+                ((text * 3 + back + 2) / 4) as u8
+            })
+        };
+        label.draw(&mut widget.instances, x, baseline, color);
+    }
+    // SAFETY: Scalar probe properties on this live caption owner.
+    unsafe {
+        SetPropW(window, w!("V7AdminShield"), (at.shield + 1) as usize as _);
+        SetPropW(
+            window,
+            w!("V7AdminLabel"),
+            at.label.map_or(0, |x| x + 1) as usize as _,
+        );
+    }
+}
+/// The administrator shield's outline at `(left, top)`, in the tab text
+/// colour (so it dims with the ☰ when the window is inactive, and is the
+/// window-text colour in High Contrast). One premultiplied quad per covered
+/// pixel.
 fn shield_glyph(
     out: &mut alloc::vec::Vec<v7_gpu_d3d11::Instance>,
-    (left, right): (i32, i32),
+    (x0, y0): (i32, i32),
     color: [u8; 3],
 ) {
-    // The ☰'s vertical centre (see draw): the tabs' centre.
-    let unit = f32::from(crate::system_dpi()) / 8.0;
-    let tab_top = v7_core::tab_strip::pixels(unit / 3.0);
-    let centre = v7_core::tab_strip::pixels(f32::midpoint(tab_top, height() as f32));
     let (width, tall, stroke) =
         v7_core::shield::size(v7_core::caption::SHIELD_FLAT, crate::system_dpi());
-    // The ☰ bars sit on rows centre-4, centre and centre+4. The shield box is
-    // centred half a pixel lower, which looks centred because its top is wider.
-    let x0 = left + (right - left - width) / 2;
-    let y0 = centre as i32 + 1 - (tall + 1) / 2;
     for y in 0..tall {
         for x in 0..width {
             let alpha = v7_core::shield::pixel(x, y, width, tall, stroke).outline;
@@ -706,5 +752,98 @@ impl Glyphs {
                 1.0,
             ],
         })
+    }
+}
+
+/// The "Administrator" label of the elevated Windows 10/11 tab row
+/// (docs/w71-2026-11-09.txt): the tab titles' font (the strip's Segoe UI) at
+/// their size, rasterized once into the caption band of the atlas, after the
+/// four caption-button glyphs.
+#[derive(Debug)]
+pub struct Label {
+    /// Left edge from the pen origin, top above the baseline, atlas x, mask.
+    glyphs: alloc::vec::Vec<(i32, i32, u32, v7_text::Bitmap)>,
+    /// Advance width in physical pixels.
+    width: i32,
+}
+impl Label {
+    pub fn load(engine: &mut v7_text::Engine, size: f32) -> Option<Self> {
+        let mut run = v7_text::GlyphRun::new(32);
+        engine.shape(
+            "Administrator",
+            &v7_text::Attrs::new().family(v7_text::Family::SansSerif),
+            size,
+            &mut run,
+        );
+        let mut glyphs = alloc::vec::Vec::with_capacity(run.glyphs().len());
+        let (mut width, mut atlas) = (0.0_f32, 256_u32);
+        for glyph in run.glyphs() {
+            if glyph.glyph_id() == 0 {
+                return None;
+            }
+            let mut bitmap = v7_text::Bitmap::new(64 * 64 * 4);
+            engine.rasterize(glyph, size, &mut bitmap);
+            if bitmap.width() >= 64 || bitmap.height() >= 64 || atlas + bitmap.width() >= 2048 {
+                return None;
+            }
+            let (ox, oy) = glyph.offset();
+            glyphs.push((
+                libm::roundf(glyph.x() + ox) as i32 + bitmap.left(),
+                libm::roundf(oy) as i32 + bitmap.top(),
+                atlas,
+                bitmap,
+            ));
+            atlas += glyphs.last().map_or(0, |g| g.3.width()) + 1;
+            width = width.max(glyph.x() + glyph.advance());
+        }
+        Some(Self {
+            glyphs,
+            width: libm::ceilf(width) as i32,
+        })
+    }
+    /// Copy the masks into the caption band (rows 1984..2048) of the atlas.
+    pub fn atlas(&self, atlas: &mut [u8]) {
+        for (_, _, left, bitmap) in &self.glyphs {
+            let stride = if bitmap.format() == v7_text::BitmapFormat::Alpha {
+                1
+            } else {
+                4
+            };
+            for y in 0..bitmap.height() {
+                for x in 0..bitmap.width() {
+                    let index = ((y * bitmap.width() + x) * stride + stride / 4 * 3) as usize;
+                    if let Some(pixel) = atlas.get_mut(((1984 + y) * 2048 + left + x) as usize) {
+                        *pixel = bitmap.data().get(index).copied().unwrap_or(0);
+                    }
+                }
+            }
+        }
+    }
+    fn draw(
+        &self,
+        out: &mut alloc::vec::Vec<v7_gpu_d3d11::Instance>,
+        left: i32,
+        baseline: i32,
+        color: [u8; 3],
+    ) {
+        for (x, rise, atlas, bitmap) in &self.glyphs {
+            let (w, h) = (bitmap.width() as f32, bitmap.height() as f32);
+            let (px, py) = ((left + x) as f32, (baseline - rise) as f32);
+            out.push(v7_gpu_d3d11::Instance {
+                rect: [px, py, px + w, py + h],
+                uv: [
+                    *atlas as f32 / 2048.0,
+                    1984.0 / 2048.0,
+                    (*atlas as f32 + w) / 2048.0,
+                    (1984.0 + h) / 2048.0,
+                ],
+                color: [
+                    f32::from(color[0]) / 255.0,
+                    f32::from(color[1]) / 255.0,
+                    f32::from(color[2]) / 255.0,
+                    1.0,
+                ],
+            });
+        }
     }
 }

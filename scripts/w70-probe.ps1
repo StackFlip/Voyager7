@@ -204,11 +204,13 @@ function Win10($tag) {
  $o=New-Object Native+Point;$null=[Native]::ClientToScreen($h,[ref]$o)
  $cw=[W70]::Width($h)
  # The shield slot: the tab row's 36 px end margin before the 3 caption buttons (96 DPI).
+ # W71: with one tab the shield and its "Administrator" label end there; the
+ # status region is the 129 px before the caption buttons (the "+" ends at 267).
  $sl=$o.x+$cw-123-36;$sx=$sl+18;$mx=$o.x+20;$my=$o.y+17
  Fore;Park;Whole "$tag-rest"
  TitleChecks $tag
- $lit=Lit ($sl+1) ($o.y+10) 34 18;Report "SLOT $tag client=$($cw-123-36)..$($cw-123) lit=$lit"
- Check (($lit -gt 0) -eq $admin) "$tag shield drawn in the right-end slot only when elevated"
+ $lit=Lit ($o.x+$cw-123-129) ($o.y+8) 128 20;Report "SLOT $tag client=$($cw-123-36)..$($cw-123) lit=$lit shield=$((Prop 'V7AdminShield')-1) label=$((Prop 'V7AdminLabel')-1)"
+ Check (($lit -gt 0) -eq $admin) "$tag status drawn at the right end only when elevated"
  Check ((Lit ($o.x+1) ($o.y+10) 6 18) -eq 0) "$tag nothing left of the ☰"
  $hs=[W70]::Hit($h,$sx,$my);$hm=[W70]::Hit($h,$mx,$my);$h0=[W70]::Hit($h,$o.x+2,$my);$ht=[W70]::Hit($h,$o.x+41+60,$my);$hn=[W70]::Hit($h,$o.x+$cw-123+20,$my)
  Report "HIT $tag slot=$hs menu-left=$h0 menu=$hm tab=$ht minimize=$hn"
@@ -254,16 +256,19 @@ function Notepads($tag,$text) {
  $h=$save;$n.Kill();Start-Sleep -Milliseconds 500
 }
 function Win7($tag) {
- # Strip hidden: icon, ☰ plate, 10 px, shield, 5 px, title.
+ # Strip hidden (W71): icon, 6 px, ☰ plate, 6 px, shield, 5 px, title.
  Check ((Prop 'V7TabHeight') -eq 0) "$tag one tab hides the strip"
  $m=@(((Prop 'V7TitleMenuLeft')-32768),((Prop 'V7TitleMenuTop')-32768),((Prop 'V7TitleMenuRight')-32768),((Prop 'V7TitleMenuBottom')-32768))
  $s=Shield7;$tl=(Prop 'V7TitleTextLeft')-32768;Report "TITLEMENU $tag $($m -join ' ') text=$tl shield=$($s -join ' ')"
  Check (($s.Count -eq 4) -eq $admin) "$tag caption shield only when elevated"
- if($admin){Check ($s[0] -eq $m[2]+10 -and $tl -eq $s[2]+5) "$tag shield 10 px after the ☰, title 5 px after the shield"}
+ if($admin){Check ($s[0] -eq $m[2]+6 -and $tl -eq $s[2]+5) "$tag shield 6 px after the ☰, title 5 px after the shield"}
  else{Check ($tl -eq $m[2]+7) "$tag title 7 px after the ☰ (unchanged)"}
  Fore;Park;Whole "$tag-rest"
  TitleChecks $tag
  $cx=[int](($m[0]+$m[2])/2);$cy=[int](($m[1]+$m[3])/2)
+ # W71: the icon, then 6 px of caption, then the plate.
+ $hi=[W70]::Hit($h,$m[0]-10,$cy);$hg=[W70]::Hit($h,$m[0]-3,$cy);Report "HIT $tag icon=$hi icon-gap=$hg"
+ Check ($hi -eq 3 -and $hg -eq 2) "$tag the icon is HTSYSMENU and the gap before the ☰ drags"
  $null=[Native]::SetCursorPos($cx,$cy);Start-Sleep -Milliseconds 400;Whole "$tag-hover"
  Click $cx $cy;Check (MenuOpen) "$tag click opens the menu";Park;Whole "$tag-pressed";RawKey 27;Start-Sleep -Milliseconds 300
  if($admin){$hs=[W70]::Hit($h,[int](($s[0]+$s[2])/2),[int](($s[1]+$s[3])/2));$hg=[W70]::Hit($h,$m[2]+5,$cy);Report "HIT $tag caption-shield=$hs gap=$hg";Check ($hs -eq 2 -and $hg -eq 2) "$tag caption shield and gap drag (HTCAPTION)"}
@@ -271,8 +276,9 @@ function Win7($tag) {
  Away;Whole "$tag-inactive";Fore
  Fore;$null=[Native]::ShowWindow($h,3);Start-Sleep -Milliseconds 900;Park;Max "$tag-max";Away;Max "$tag-max-inactive";Fore
  $null=[Native]::ShowWindow($h,9);Start-Sleep -Milliseconds 900
- # Strip visible: two tabs. The caption keeps the shield (icon, 10 px, shield,
- # 5 px, title); the strip has none: the tabs start right after the ☰ slot.
+ # Strip visible: two tabs. The caption keeps the shield (icon, 6 px, shield,
+ # 5 px, title: where the plate began); the strip has none: the tabs start
+ # right after the ☰ slot.
  Fore;Key 84 @(17,16);Tabs 2;Park
  Check ((Prop 'V7TabHeight') -gt 0) "$tag two tabs show the strip"
  $s=Shield7;$tl=(Prop 'V7TitleTextLeft')-32768;$ml=Prop 'V7TitleMenu'
@@ -282,7 +288,8 @@ function Win7($tag) {
  Check (($s.Count -eq 4) -eq $admin) "$tag caption shield with the strip shown only when elevated"
  if($admin){
   Check ($tl -eq $s[2]+5) "$tag strip shown: title 5 px after the shield"
-  $hs=[W70]::Hit($h,[int](($s[0]+$s[2])/2),[int](($s[1]+$s[3])/2));$hi=[W70]::Hit($h,$s[0]-14,[int](($s[1]+$s[3])/2));Report "HIT $tag strip-caption-shield=$hs icon=$hi"
+  Check ($s[0] -eq $m[0]) "$tag strip shown: the shield takes the plate's place (6 px after the icon)"
+  $hs=[W70]::Hit($h,[int](($s[0]+$s[2])/2),[int](($s[1]+$s[3])/2));$hi=[W70]::Hit($h,$s[0]-10,[int](($s[1]+$s[3])/2));Report "HIT $tag strip-caption-shield=$hs icon=$hi"
   Check ($hs -eq 2) "$tag strip shown: caption shield drags (HTCAPTION)"
   Check ($hi -eq 3) "$tag strip shown: the icon is still the system menu (HTSYSMENU)"
  }

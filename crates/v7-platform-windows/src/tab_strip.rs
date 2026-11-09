@@ -46,6 +46,7 @@ pub(crate) struct Strip {
     tooltip_tab: Option<u64>,
     frames: usize,
     caption_glyphs: Option<crate::caption::Glyphs>,
+    caption_label: Option<crate::caption::Label>,
     caption_font_tried: bool,
     glass_surface: Option<crate::glass::Surface>,
     glass_bitmap: Vec<u8>,
@@ -279,10 +280,19 @@ impl Strip {
         if caption && !self.caption_font_tried {
             self.caption_font_tried = true;
             self.caption_glyphs = crate::caption::Glyphs::load();
+            // The elevated status label (docs/w71-2026-11-09.txt).
+            if crate::elevation::shield()
+                && let Some(engine) = self.engine.as_mut()
+            {
+                self.caption_label = crate::caption::Label::load(engine, unit);
+            }
             atlas_changed = true;
         }
         if atlas_changed && let Some(glyphs) = &self.caption_glyphs {
             glyphs.atlas(&mut widget.atlas);
+        }
+        if atlas_changed && let Some(label) = &self.caption_label {
+            label.atlas(&mut widget.atlas);
         }
         if was_pressed && !widget.pressed() {
             // SAFETY: A model change cancelled this host's drag, never a terminal selection.
@@ -376,7 +386,8 @@ impl Strip {
         self.animating = moving;
         if crate::caption::enabled(owner) {
             crate::caption::regions(owner, widget);
-            crate::caption::draw(owner, widget, self.caption_glyphs.as_ref(), self.app.0);
+            let art = (self.caption_glyphs.as_ref(), self.caption_label.as_ref());
+            crate::caption::draw(owner, widget, art, self.app.0);
         }
         if crate::glass::mode(owner) != 0 {
             crate::caption::regions(owner, widget);

@@ -41,15 +41,16 @@ impl Layout {
 /// right of it, ending before the caption buttons.
 ///
 /// The ☰ is the strip's glossy application button at caption size: as tall as
-/// the native caption buttons and at least 30 px wide, 3 px clear of the icon,
-/// with the title 7 px after it.
+/// the native caption buttons and at least 30 px wide, with the title 7 px
+/// after it.
 ///
-/// When the process runs elevated the administrator shield always lives here
-/// (docs/w70-2026-11-09.txt): it leads the title, 5 px before it as Windows 7
-/// sets its shield before a label, and the pair starts `SHIELD_GAP` after the
-/// controls on its left: the ☰ plate (strip hidden), or the caption icon (strip
-/// visible; the icon's box ends 2 px into the title bar rectangle). Toggling
-/// the strip only inserts or removes the plate; the gap stays the same.
+/// The caption's pictograms (icon, ☰ plate, administrator shield) are set
+/// `GAP` apart (docs/w71-2026-11-09.txt): the plate `GAP` after `icon`, the
+/// right edge of the caption icon's artwork (the platform measures it per
+/// chrome), and when the process runs elevated the shield `GAP` after the
+/// plate (strip hidden) or the icon (strip visible). The shield leads the title, 5 px before it as Windows 7 sets its
+/// shield before a label. Toggling the strip only inserts or removes the plate
+/// and its gap.
 ///
 /// `area` is the span we own and paint: from just after the icon (its shadow
 /// can reach 2 px into the title bar rectangle) to the leftmost caption button,
@@ -70,6 +71,7 @@ pub struct TitleMenu {
 #[must_use]
 pub fn title_menu(
     bar: [i32; 4],
+    icon: i32,
     buttons: i32,
     caption_bottom: i32,
     dpi: u16,
@@ -81,14 +83,14 @@ pub fn title_menu(
     let height = bottom - top;
     let tall = (height - px(4)).max(px(12));
     let y = top + (height - tall) / 2;
-    let x = left + px(3);
+    let x = icon + px(GAP);
     let button = menu.then(|| [x, y, x + px(30).max(tall * 3 / 2), y + tall]);
-    // The right edge of the controls left of the title: the plate, or the
-    // caption icon's box (its shadow reaches 2 px into the title bar).
-    let lead = button.map_or(left + px(2), |b| b[2]);
+    // The right edge of the pictograms left of the title: the plate, or the
+    // caption icon's box.
+    let lead = button.map_or(icon, |b| b[2]);
     let shield = elevated.then(|| {
         let (width, height, _) = crate::shield::size(SHIELD_W7, dpi);
-        let left = lead + px(SHIELD_GAP);
+        let left = lead + px(GAP);
         // On the plate's vertical centre (the caption buttons' centre),
         // rounded up as the plate's bars are.
         let top = y + (tall - height + 1) / 2;
@@ -119,12 +121,14 @@ pub const SHIELD_W7: (i32, i32) = (13, 15);
 /// The Windows 10/11 outline shield at 96 DPI, matched to the ☰ (10 x 9) and
 /// the "+" (9 x 9) of the tab row: 11 x 12.
 pub const SHIELD_FLAT: (i32, i32) = (11, 12);
-/// Windows 7 title bar: the gap at 96 DPI between the controls (☰ plate or
-/// caption icon) and the administrator shield. W68 used 6 px after the plate,
-/// which read as part of the button; 10 px separates the controls from the
-/// shield-and-title pair (twice the 5 px inside the pair, three times the
-/// 3 px between icon and plate). Compared with 14 px in build/w70/mockups.png.
-pub const SHIELD_GAP: i32 = 10;
+/// Windows 7 title bar: the space at 96 DPI between the caption's pictograms,
+/// icon to ☰ plate and ☰ plate (or icon) to shield (docs/w71-2026-11-09.txt).
+/// W66 to W70 set the plate 1 empty column after the icon's artwork, so the two
+/// read as one blob. 6 px gives the row one even beat; 4 px (Basic's native
+/// icon-to-title space) left the icon and plate a tighter pair than plate and
+/// shield, and 8 px detached the icon from the controls it belongs with.
+/// Drawn side by side in build/w71/mockups.png.
+pub const GAP: i32 = 6;
 /// Windows 10/11: the administrator shield's slot, `[left, right)` in client x.
 ///
 /// The tab row always ends three units (`dpi` / 8 each, 36 px at 96 DPI) before
@@ -139,6 +143,75 @@ pub fn shield_slot(width: i32, button: i32, dpi: u16) -> Option<(i32, i32)> {
     let right = width - button * 3;
     let left = right - i32::from(dpi) * 3 / 8;
     (left >= button).then_some((left, right))
+}
+/// Windows 10/11: where the elevated tab row shows its status, in client x.
+///
+/// `shield` is the outline shield's left edge, and `label` the left edge of
+/// the "Administrator" label after it, when there is room for it
+/// (docs/w71-2026-11-09.txt). Nothing here ever moves the ☰, the tabs or the
+/// "+": the status only takes what the tabs leave over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub shield: i32,
+    pub label: Option<i32>,
+}
+/// Lay out the status: (c) the shield and the label, right-aligned where the
+/// shield alone ends; else (a) the shield alone, centred in `shield_slot`.
+///
+/// - The pair's right edge is the glyph-only shield's right edge, so the
+///   status ends on the same line in both states.
+/// - The label follows the shield by half a unit (6 px at 96 DPI): the tab
+///   titles' own text inset, so icon and word read as one item.
+/// - `plus` is the right end of the "+" button's hover plate, or None when the
+///   tabs overflow and scroll. The label shows only when at least three units
+///   (36 px) stay empty between that plate and the shield: the same drag
+///   margin the row has always kept before the caption buttons, and six times
+///   the gap inside the pair, so the label never reads as the "+"'s caption.
+///   Otherwise it collapses to the shield alone.
+///
+/// None when the window is too narrow for the slot.
+#[must_use]
+pub fn status(width: i32, button: i32, dpi: u16, label: i32, plus: Option<i32>) -> Option<Status> {
+    let px = |v: i32| (v * i32::from(dpi) + 48) / 96;
+    let (left, right) = shield_slot(width, button, dpi)?;
+    let (glyph, _, _) = crate::shield::size(SHIELD_FLAT, dpi);
+    let alone = left + (right - left - glyph) / 2;
+    let paired = alone + glyph - label - px(LABEL_GAP) - glyph;
+    let room = plus.is_some_and(|plus| plus + px(LABEL_ROOM) <= paired) && paired >= button;
+    Some(if room && label > 0 {
+        Status {
+            shield: paired,
+            label: Some(paired + glyph + px(LABEL_GAP)),
+        }
+    } else {
+        Status {
+            shield: alone,
+            label: None,
+        }
+    })
+}
+/// Windows 10/11: shield to "Administrator" label, at 96 DPI (half a unit).
+pub const LABEL_GAP: i32 = 6;
+/// Windows 10/11: the least empty caption between the "+" plate and the
+/// shield-and-label pair, at 96 DPI (three units, the row's drag margin).
+pub const LABEL_ROOM: i32 = 36;
+/// Windows 10/11: the rows of the status in a caption `height` tall.
+///
+/// Returns `(shield_top, baseline)`. The caption buttons centre their glyphs
+/// on `height / 2`; the shield's box is centred there and then dropped by its
+/// optical correction (`shield::optical_drop`), and the label's baseline sits
+/// 0.3 em below it. Segoe UI's cap height is 0.7 em and its x-height 0.5 em, so
+/// that puts the middle of the cap-height and x-height centres, where a
+/// mixed-case word reads as centred, on the same line as the buttons.
+#[must_use]
+#[allow(clippy::cast_possible_truncation)] // Caption rows.
+pub fn status_rows(height: i32, dpi: u16) -> (i32, i32) {
+    let (wide, tall, stroke) = crate::shield::size(SHIELD_FLAT, dpi);
+    let top = (height - tall) / 2 + crate::shield::optical_drop(wide, tall, stroke);
+    let size = f32::from(dpi) / 8.0;
+    #[allow(clippy::cast_precision_loss)]
+    let baseline = libm::roundf(height as f32 * 0.5 + size * 0.3) as i32;
+    (top, baseline)
 }
 /// Whether the tab row is shown. A Windows 10+ caption always is. `auto` shows
 /// it from two tabs, and also with one tab under Windows 7 Aero composition,
@@ -167,15 +240,23 @@ mod tests {
         for dpi in [96, 120, 144, 192] {
             let scale = i32::from(dpi) / 24; // 4 at 96 DPI
             let bar = [8 * scale, 2 * scale, 190 * scale, 7 * scale];
-            let menu = title_menu(bar, 160 * scale, 7 * scale + 1, dpi, true, false);
-            assert_eq!(menu.shield, None);
             let px = |v: i32| (v * i32::from(dpi) + 48) / 96;
+            let menu = title_menu(
+                bar,
+                bar[0] + px(2),
+                160 * scale,
+                7 * scale + 1,
+                dpi,
+                true,
+                false,
+            );
+            assert_eq!(menu.shield, None);
             let [left, top, right, bottom] = menu.button.expect("menu");
             assert!(left >= bar[0] && top >= bar[1] && bottom <= bar[3] && right > left);
             // The glossy plate, clear of the icon, and the title clear of it.
             assert!(right - left >= (bottom - top) * 3 / 2);
             assert!(right - left >= px(30));
-            assert_eq!(left - bar[0], px(3));
+            assert_eq!(left - bar[0], px(2) + px(6));
             assert_eq!(menu.text[0] - right, px(7));
             assert!(menu.text[2] < 160 * scale);
             // The owned span covers the ☰, the whole title and the caption's
@@ -187,49 +268,64 @@ mod tests {
         }
         // A narrow window keeps an empty, ordered title span.
         for menu in [true, false] {
-            let tiny = title_menu([30, 8, 60, 30], 40, 30, 96, menu, true);
+            let tiny = title_menu([30, 8, 60, 30], 32, 40, 30, 96, menu, true);
             assert!(tiny.text[2] >= tiny.text[0]);
             assert!(tiny.area[2] >= tiny.area[0]);
         }
     }
     #[test]
     fn elevated_title_bar_leads_the_title_with_the_shield() {
-        use super::{SHIELD_GAP, title_menu};
+        use super::{GAP, title_menu};
         // Windows 7 Basic at 96 DPI: title bar 26..47 x 12..34 (window
         // coordinates), caption buttons from 700, caption bottom 35.
         let bar = [26, 12, 760, 34];
-        let plain = title_menu(bar, 700, 35, 96, true, false);
-        let menu = title_menu(bar, 700, 35, 96, true, true);
+        let plain = title_menu(bar, bar[0] + 2, 700, 35, 96, true, false);
+        let menu = title_menu(bar, bar[0] + 2, 700, 35, 96, true, true);
         assert_eq!(menu.button, plain.button);
         assert_eq!(menu.area, plain.area);
         let plate = menu.button.expect("menu");
         let shield = menu.shield.expect("elevated");
-        // Strip hidden: icon, ☰ plate, 10 px, shield, 5 px, title.
-        assert_eq!(SHIELD_GAP, 10);
-        assert_eq!(shield[0] - plate[2], 10);
+        // Strip hidden: icon, 6 px, ☰ plate, 6 px, shield, 5 px, title.
+        assert_eq!(GAP, 6);
+        assert_eq!(plate[0] - (bar[0] + 2), 6);
+        assert_eq!(shield[0] - plate[2], 6);
         assert_eq!((shield[2] - shield[0], shield[3] - shield[1]), (13, 15));
         assert_eq!(menu.text[0] - shield[2], 5);
         // Vertically centred on the plate, inside the owned span.
         assert!(((shield[1] - plate[1]) - (plate[3] - shield[3])).abs() <= 1);
         assert!(shield[1] >= menu.area[1] && shield[3] <= menu.area[3]);
         // Strip visible: no plate; icon (its box ends 2 px into the bar), the
-        // same 10 px, shield, title. Same rows, same owned span.
-        let bare = title_menu(bar, 700, 35, 96, false, true);
+        // same 6 px, shield, title. Same rows, same owned span.
+        let bare = title_menu(bar, bar[0] + 2, 700, 35, 96, false, true);
         assert_eq!(bare.button, None);
         assert_eq!(bare.area, plain.area);
         let alone = bare.shield.expect("elevated");
-        assert_eq!(alone[0] - (bar[0] + 2), 10);
+        assert_eq!(alone[0] - (bar[0] + 2), 6);
         assert_eq!((alone[1], alone[3]), (shield[1], shield[3]));
         assert_eq!(bare.text[0] - alone[2], 5);
-        // Toggling the strip moves the shield and title together by the plate.
+        // Toggling the strip moves the shield and title together by the plate
+        // and one gap; the shield then sits where the plate began.
         assert_eq!(shield[0] - alone[0], menu.text[0] - bare.text[0]);
+        assert_eq!(alone[0], plate[0]);
+        // Classic: the icon's artwork ends at the title bar's left edge (High
+        // Contrast: 1 px before it). The gaps follow the icon, the owned span
+        // does not move.
+        let classic = title_menu(bar, bar[0], 700, 35, 96, true, true);
+        let plate = classic.button.expect("menu");
+        assert_eq!(plate[0] - bar[0], 6);
+        assert_eq!(classic.shield.expect("elevated")[0] - plate[2], 6);
+        assert_eq!(classic.area, plain.area);
         for dpi in [120, 144, 192] {
             let bar = [26, 12, 1500, 12 + 22 * i32::from(dpi) / 96];
             for with in [true, false] {
-                let m = title_menu(bar, 1400, 40, dpi, with, true);
+                let m = title_menu(bar, bar[0] + 2, 1400, 40, dpi, with, true);
                 let s = m.shield.expect("elevated");
                 let lead = m.button.map_or(bar[0], |b| b[2]);
-                assert!(s[0] - lead >= (10 * i32::from(dpi)) / 96);
+                assert!(s[0] - lead >= (6 * i32::from(dpi)) / 96);
+                assert!(
+                    m.button
+                        .is_none_or(|b| b[0] - (bar[0] + 2) >= (6 * i32::from(dpi)) / 96)
+                );
                 assert!(m.text[0] > s[2] && s[0] >= m.area[0]);
             }
         }
@@ -299,5 +395,67 @@ mod tests {
         }
         // Too narrow to clear the ☰ cell: no slot.
         assert_eq!(shield_slot(41 * 4 + 20, 41, 96), None);
+    }
+    #[test]
+    fn status_shows_the_label_until_the_tabs_need_the_room() {
+        use super::{Status, shield_slot, status};
+        // 96 DPI, client 784 wide: slot 625..661, glyph-only shield 637..648.
+        let label = 70;
+        let alone = Status {
+            shield: 637,
+            label: None,
+        };
+        // One tab: the "+" plate ends at 265; two tabs at 462. (c): the pair
+        // ends where the shield alone ends (648), label 6 px after the shield.
+        let one = status(784, 41, 96, label, Some(265)).expect("wide");
+        assert_eq!(one.label, Some(648 - label));
+        assert_eq!(one.shield, 648 - label - 6 - 11);
+        assert_eq!(status(784, 41, 96, label, Some(462)), Some(one));
+        // The label gives way below 36 px of room, and when the tabs scroll.
+        let edge = one.shield - 36;
+        assert_eq!(status(784, 41, 96, label, Some(edge)), Some(one));
+        assert_eq!(status(784, 41, 96, label, Some(edge + 1)), Some(alone));
+        assert_eq!(status(784, 41, 96, label, Some(623)), Some(alone));
+        assert_eq!(status(784, 41, 96, label, None), Some(alone));
+        // No label raster: the shield alone.
+        assert_eq!(status(784, 41, 96, 0, Some(265)), Some(alone));
+        // Too narrow for the slot: nothing.
+        assert_eq!(status(41 * 4 + 20, 41, 96, label, Some(60)), None);
+        // Every DPI: the pair never reaches the slot's right edge, the shield
+        // alone sits inside the slot, and the paired shield clears the ☰.
+        for dpi in [96_u16, 120, 144, 168, 192, 288] {
+            let button = (i32::from(dpi) * 408 + 480) / 960;
+            let width = 1000 * i32::from(dpi) / 96;
+            let text = 70 * i32::from(dpi) / 96;
+            let (left, right) = shield_slot(width, button, dpi).expect("wide");
+            let a = status(width, button, dpi, text, None).expect("slot");
+            let glyph = crate::shield::size(super::SHIELD_FLAT, dpi).0;
+            assert!(a.shield >= left && a.shield + glyph <= right, "{dpi}");
+            let c = status(width, button, dpi, text, Some(button * 2)).expect("slot");
+            let at = c.label.expect("room");
+            assert_eq!(at + text, a.shield + glyph, "{dpi}");
+            assert!(c.shield > button * 2, "{dpi}");
+        }
+    }
+    #[test]
+    #[allow(clippy::cast_precision_loss)] // Caption rows.
+    fn status_rows_sit_on_the_caption_buttons_centre() {
+        use super::status_rows;
+        // 96 DPI, 32 px caption: glyph boxes 11..21 (centre 16). The 12 px
+        // shield's box would be 10..22; one row of optical drop puts it at
+        // 11..23. Baseline 20: cap height 11..20, x-height 14..20.
+        assert_eq!(status_rows(32, 96), (11, 20));
+        for dpi in [120_u16, 144, 168, 192, 288] {
+            let height = (i32::from(dpi) * 324 + 480) / 960;
+            let (top, baseline) = status_rows(height, dpi);
+            let (_, tall, _) = crate::shield::size(super::SHIELD_FLAT, dpi);
+            let size = f32::from(dpi) / 8.0;
+            // Shield box within 1/8 of its height (plus rounding) of centre.
+            let off = (top as f32 + tall as f32 * 0.5) - height as f32 * 0.5;
+            assert!(off > 0.0 && off <= tall as f32 / 8.0 + 1.0, "{dpi}: {off}");
+            let centre = baseline as f32 - size * 0.3;
+            let miss = (centre - height as f32 * 0.5).abs();
+            assert!(miss <= 0.5, "{dpi}");
+        }
     }
 }
