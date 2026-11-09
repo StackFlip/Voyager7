@@ -46,6 +46,7 @@ fn modifiers_do_not_clear_selection_even_when_key_protocol_reports_them() {
         text: "",
         composing: false,
         unshifted: None,
+        ctrl_alt_text: false,
     };
     assert!(!event.is_typing(true));
     event.key = Key::C;

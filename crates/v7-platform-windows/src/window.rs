@@ -625,7 +625,7 @@ impl Window {
         if crate::title7::active(self.handle) {
             crate::title7::refresh(self.handle);
         }
-        crate::app_ui::menu(
+        crate::menu_ui::menu(
             self.handle,
             bindings,
             selection,
@@ -641,7 +641,7 @@ impl Window {
     }
     pub fn context_menu(&self, selection: bool) {
         let bindings = self.menu_bindings.borrow().clone();
-        crate::app_ui::menu(
+        crate::menu_ui::menu(
             self.handle,
             &bindings,
             selection,
@@ -970,7 +970,7 @@ unsafe fn window_message(
 ) -> LRESULT {
     // SAFETY: Called only by WndProc with its live HWND and owned state.
     unsafe {
-        if let Some(result) = crate::app_ui::menu_message(message, word, long) {
+        if let Some(result) = crate::menu_ui::menu_message(message, word, long) {
             return result;
         }
         if message == 0x0003 || message == WM_SIZE {

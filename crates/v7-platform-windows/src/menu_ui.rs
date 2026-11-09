@@ -1,0 +1,812 @@
+//! The ☰ application menu and the terminal context menu: a native
+//! `TrackPopupMenuEx` menu whose items are owner-drawn.
+//!
+//! The menu stays a real Win32 menu: its own modal loop, keyboard navigation,
+//! access keys (`WM_MENUCHAR`), item strings and `MSAAMENUINFO` names, so menu
+//! text queries and screen readers keep working. Only the pixels are ours:
+//! - Windows 7 Aero and Basic: a white menu with a slim blue band naming the app
+//!   and its version, 16 px colour icons and Explorer's selection gloss;
+//! - Windows 7 Classic: the same layout in system colours, the band in the
+//!   active-caption gradient;
+//! - Windows 8 and later: the terminal's colours when it is dark (the shipped
+//!   Windows 10 dark menu), Windows' light menu colours otherwise, with a quiet
+//!   name row instead of the band.
+//!
+//! High Contrast keeps the plain system menu.
+//!
+//! The band or name row is an owner-drawn separator (`MFT_SEPARATOR`): Windows
+//! measures and draws it like any owner-drawn item, but never selects it, so
+//! the arrow keys skip it and accessibility reports a separator, not an item.
+// Native HWND dimensions, pixel geometry and bounded control indices use Win32
+// scalar types.
+#![allow(
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss
+)]
+use crate::app_ui::{Ink, dark, px, scale};
+use crate::look::{self, wide};
+use alloc::{boxed::Box, string::String, vec::Vec};
+use core::{
+    ptr,
+    sync::atomic::{AtomicPtr, Ordering},
+};
+use v7_core::{
+    app_menu,
+    bindings::{Action, Bindings},
+    menu_icon::{self, Glyph},
+};
+use windows_sys::Win32::{
+    Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+    Graphics::Gdi::{
+        COLOR_3DHILIGHT, COLOR_3DSHADOW, COLOR_ACTIVECAPTION, COLOR_CAPTIONTEXT,
+        COLOR_GRADIENTACTIVECAPTION, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
+        COLOR_MENU, COLOR_MENUTEXT, ClientToScreen, CreateFontIndirectW, CreateSolidBrush,
+        DT_END_ELLIPSIS, DT_HIDEPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteObject, GetDC,
+        GetTextMetricsW, HDC, HFONT, LOGFONTW, ReleaseDC, SelectObject, TEXTMETRICW,
+    },
+    UI::{
+        Controls::{
+            DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_DISABLED, ODS_GRAYED, ODS_NOACCEL, ODS_SELECTED,
+            ODT_MENU,
+        },
+        WindowsAndMessaging::{
+            AppendMenuW, CreatePopupMenu, DI_NORMAL, DestroyIcon, DestroyMenu, DrawIconEx,
+            GetCursorPos, HICON, HMENU, InsertMenuItemW, MENUINFO, MENUITEMINFOW, MF_GRAYED,
+            MF_SEPARATOR, MF_STRING, MFS_GRAYED, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA,
+            MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIM_BACKGROUND, MNC_EXECUTE,
+            NONCLIENTMETRICSW, PostMessageW, SPI_GETGRADIENTCAPTIONS, SPI_GETNONCLIENTMETRICS,
+            SetForegroundWindow, SetMenuInfo, SetPropW, SystemParametersInfoW, TPM_RETURNCMD,
+            TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_COMMAND, WM_DRAWITEM, WM_MEASUREITEM,
+            WM_MENUCHAR, WM_NULL,
+        },
+    },
+};
+
+/// First menu command; `app_menu::ITEMS[i]` is `BASE + i`.
+pub const BASE: usize = 0x4000;
+/// The context menu's "Application Menu…" command.
+pub const CONTEXT_APP_MENU: usize = 0x4080;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Style {
+    /// Windows 8 and later.
+    Modern,
+    /// Windows 7 Aero and Basic.
+    Aero,
+    /// Windows 7 Classic (system colours, no visual style).
+    Classic,
+}
+#[derive(Clone, Copy, Debug)]
+struct Colors {
+    surface: COLORREF,
+    text: COLORREF,
+    keys: COLORREF,
+    disabled: COLORREF,
+    /// Separator line; Classic adds the etched highlight under it.
+    rule: COLORREF,
+    etch: Option<COLORREF>,
+    /// Modern: the hover pill. Classic: the highlight bar.
+    hover: COLORREF,
+    hover_text: COLORREF,
+    /// Header band, top to bottom (Classic: left to right), and its text.
+    band: [COLORREF; 2],
+    band_text: COLORREF,
+}
+impl Colors {
+    fn new(style: Style, ink: Ink) -> Self {
+        let sys = look::sys;
+        match style {
+            Style::Aero => Self {
+                surface: look::rgb([255, 255, 255]),
+                text: sys(COLOR_MENUTEXT),
+                keys: look::rgb([109, 109, 109]),
+                disabled: look::rgb([160, 160, 160]),
+                rule: look::rgb([226, 230, 236]),
+                etch: None,
+                hover: look::rgb([232, 241, 252]),
+                hover_text: sys(COLOR_MENUTEXT),
+                band: [look::rgb([120, 172, 224]), look::rgb([52, 108, 182])],
+                band_text: look::rgb([255, 255, 255]),
+            },
+            Style::Classic => {
+                // SAFETY: Reads one documented BOOL setting into a local.
+                let gradient = unsafe {
+                    let mut on = 0_i32;
+                    SystemParametersInfoW(SPI_GETGRADIENTCAPTIONS, 0, (&raw mut on).cast(), 0) != 0
+                        && on != 0
+                };
+                let caption = sys(COLOR_ACTIVECAPTION);
+                Self {
+                    surface: sys(COLOR_MENU),
+                    text: sys(COLOR_MENUTEXT),
+                    keys: sys(COLOR_MENUTEXT),
+                    disabled: sys(COLOR_GRAYTEXT),
+                    rule: sys(COLOR_3DSHADOW),
+                    etch: Some(sys(COLOR_3DHILIGHT)),
+                    hover: sys(COLOR_HIGHLIGHT),
+                    hover_text: sys(COLOR_HIGHLIGHTTEXT),
+                    band: [
+                        caption,
+                        if gradient {
+                            sys(COLOR_GRADIENTACTIVECAPTION)
+                        } else {
+                            caption
+                        },
+                    ],
+                    band_text: sys(COLOR_CAPTIONTEXT),
+                }
+            }
+            Style::Modern => {
+                // The shipped Windows 10 dark menu (terminal colours), or the
+                // native light menu's surface with the same layout.
+                let (back, fore) =
+                    dark(ink).unwrap_or((look::rgb([255, 255, 255]), look::rgb([0, 0, 0])));
+                let is_dark = dark(ink).is_some();
+                let mix = |percent| look::blend(fore, back, percent);
+                let light = |value: u8| look::rgb([value; 3]);
+                Self {
+                    surface: if is_dark { mix(13) } else { light(242) },
+                    text: fore,
+                    keys: if is_dark { mix(56) } else { light(96) },
+                    disabled: if is_dark { mix(36) } else { light(160) },
+                    rule: if is_dark { mix(24) } else { light(215) },
+                    etch: None,
+                    hover: if is_dark { mix(23) } else { light(218) },
+                    hover_text: fore,
+                    band: [fore; 2],
+                    band_text: fore,
+                }
+            }
+        }
+    }
+}
+
+#[repr(C)]
+struct Msaa {
+    signature: u32,
+    length: u32,
+    text: *const u16,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Item(Option<Glyph>),
+    Separator,
+    /// The app name and version above the items (an owner-drawn separator).
+    Header,
+}
+/// Owner-drawn menu item data. `MSAAMENUINFO` comes first, as documented, so
+/// screen readers still read the label of an owner-drawn item.
+#[repr(C)]
+struct Entry {
+    msaa: Msaa,
+    label: Vec<u16>,
+    title: String,
+    keys: String,
+    kind: Kind,
+}
+struct MenuPaint {
+    style: Style,
+    colors: Colors,
+    /// Item text, the app name (semibold) and the version.
+    fonts: [HFONT; 3],
+    line: i32,
+    menu: HMENU,
+    entries: Vec<Entry>,
+    icon: HICON,
+}
+impl Drop for MenuPaint {
+    fn drop(&mut self) {
+        // SAFETY: The menu loop that drew with these objects has ended.
+        unsafe {
+            for font in self.fonts {
+                DeleteObject(font);
+            }
+            if !self.icon.is_null() {
+                DestroyIcon(self.icon);
+            }
+        }
+    }
+}
+static MENU: AtomicPtr<MenuPaint> = AtomicPtr::new(ptr::null_mut());
+
+fn style(owner: HWND) -> Option<Style> {
+    if crate::caption::high_contrast() {
+        None
+    } else if !crate::caption::legacy() {
+        Some(Style::Modern)
+    } else if crate::glass::chrome(owner) == v7_tab_strip::Chrome::Classic {
+        Some(Style::Classic)
+    } else {
+        Some(Style::Aero)
+    }
+}
+/// Item font (Windows 7: the menu font; later: the message font the shipped
+/// Windows 10 menu uses), its semibold form and a smaller one for the version.
+fn fonts(style: Style) -> ([HFONT; 3], i32) {
+    // SAFETY: Plain-data queries and font creation; each LOGFONT is copied.
+    unsafe {
+        let mut metrics: NONCLIENTMETRICSW = core::mem::zeroed();
+        metrics.cbSize = core::mem::size_of::<NONCLIENTMETRICSW>() as u32;
+        SystemParametersInfoW(
+            SPI_GETNONCLIENTMETRICS,
+            metrics.cbSize,
+            (&raw mut metrics).cast(),
+            0,
+        );
+        let base: LOGFONTW = if style == Style::Modern {
+            metrics.lfMessageFont
+        } else {
+            metrics.lfMenuFont
+        };
+        let body = CreateFontIndirectW(&raw const base);
+        let mut bold = base;
+        let segoe = wide("Segoe UI");
+        if bold.lfFaceName.get(..segoe.len()) == Some(segoe.as_slice()) {
+            bold.lfFaceName.fill(0);
+            for (slot, unit) in bold
+                .lfFaceName
+                .iter_mut()
+                .zip("Segoe UI Semibold".encode_utf16())
+            {
+                *slot = unit;
+            }
+        } else {
+            bold.lfWeight = 700;
+        }
+        let bold = CreateFontIndirectW(&raw const bold);
+        let mut small = base;
+        small.lfHeight = base.lfHeight * 11 / 12;
+        let small = CreateFontIndirectW(&raw const small);
+        let dc = GetDC(ptr::null_mut());
+        let previous = SelectObject(dc, body);
+        let mut text: TEXTMETRICW = core::mem::zeroed();
+        GetTextMetricsW(dc, &raw mut text);
+        SelectObject(dc, previous);
+        ReleaseDC(ptr::null_mut(), dc);
+        ([body, bold, small], text.tmHeight.max(8))
+    }
+}
+
+#[allow(clippy::too_many_lines)] // Popup resource lifetime brackets the native modal loop.
+pub fn menu(
+    owner: HWND,
+    bindings: &Bindings,
+    selection: bool,
+    context: bool,
+    height: u32,
+    ink: Ink,
+) {
+    // Flags, command, label and action of each shown item, in menu order.
+    let mut shown: Vec<(u32, usize, String, Option<Action>)> = Vec::new();
+    for (index, item) in app_menu::build(bindings, selection).into_iter().enumerate() {
+        if context
+            && !item.action.is_some_and(|a| {
+                matches!(
+                    a,
+                    Action::Copy | Action::Paste | Action::Palette | Action::Inspector
+                )
+            })
+        {
+            continue;
+        }
+        let flags = if item.action.is_none() {
+            MF_SEPARATOR
+        } else if item.enabled {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
+        // Titles carry their access keys (app_menu::ITEMS).
+        shown.push((flags, BASE + index, item.label, item.action));
+    }
+    if context {
+        shown.push((
+            MF_STRING,
+            CONTEXT_APP_MENU,
+            String::from(app_menu::CONTEXT_APP_MENU),
+            Some(Action::AppMenu),
+        ));
+    }
+    let drawn = style(owner).map(|style| {
+        let mut entries = Vec::with_capacity(shown.len() + 1);
+        if !context {
+            entries.push(entry("", Kind::Header));
+        }
+        for (flags, _, text, action) in &shown {
+            entries.push(entry(
+                text,
+                if *flags == MF_SEPARATOR {
+                    Kind::Separator
+                } else {
+                    Kind::Item(action.and_then(Glyph::for_action))
+                },
+            ));
+        }
+        let (fonts, line) = fonts(style);
+        Box::new(MenuPaint {
+            style,
+            colors: Colors::new(style, ink),
+            fonts,
+            line,
+            menu: ptr::null_mut(),
+            entries,
+            icon: if context {
+                ptr::null_mut()
+            } else {
+                look::app_icon(px(16))
+            },
+        })
+    });
+    // SAFETY: The popup, its copied strings and the owner-draw data live for this
+    // synchronous native menu loop; MENU is cleared before they are freed.
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return;
+        }
+        if let Some(paint) = &drawn {
+            // Owner-drawn, but each label stays the item's string: menu text
+            // queries, automation and native mnemonics keep working.
+            let mut rows = shown.iter();
+            for (position, entry) in paint.entries.iter().enumerate() {
+                let (flags, id) = if entry.kind == Kind::Header {
+                    (MF_SEPARATOR, 0)
+                } else {
+                    rows.next().map_or((MF_SEPARATOR, 0), |s| (s.0, s.1))
+                };
+                let pointer: *const Entry = entry;
+                let info = MENUITEMINFOW {
+                    cbSize: core::mem::size_of::<MENUITEMINFOW>() as u32,
+                    fMask: MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_DATA | MIIM_STRING,
+                    fType: MFT_OWNERDRAW
+                        | if flags & MF_SEPARATOR == 0 {
+                            0
+                        } else {
+                            MFT_SEPARATOR
+                        },
+                    fState: if flags & MF_GRAYED == 0 {
+                        0
+                    } else {
+                        MFS_GRAYED
+                    },
+                    wID: id as u32,
+                    dwItemData: pointer as usize,
+                    dwTypeData: entry.label.as_ptr().cast_mut(),
+                    ..core::mem::zeroed()
+                };
+                InsertMenuItemW(menu, position as u32, 1, &raw const info);
+            }
+        } else {
+            for (flags, id, text, _) in &shown {
+                AppendMenuW(menu, *flags, *id, wide(text).as_ptr());
+            }
+        }
+        let mut brush = ptr::null_mut();
+        let drawn = drawn.map(|mut paint| {
+            paint.menu = menu;
+            brush = CreateSolidBrush(paint.colors.surface);
+            let info = MENUINFO {
+                cbSize: core::mem::size_of::<MENUINFO>() as u32,
+                fMask: MIM_BACKGROUND,
+                hbrBack: brush,
+                ..core::mem::zeroed()
+            };
+            SetMenuInfo(menu, &raw const info);
+            Box::into_raw(paint)
+        });
+        MENU.store(drawn.unwrap_or(ptr::null_mut()), Ordering::Relaxed);
+        // Below the ☰: the Windows 7 title-bar ☰, else the left of the row.
+        let mut point = crate::title7::button_client(owner)
+            .filter(|_| crate::title7::active(owner))
+            .map_or(
+                POINT {
+                    x: 0,
+                    y: height as i32,
+                },
+                |r| POINT {
+                    x: r.left,
+                    y: r.bottom,
+                },
+            );
+        ClientToScreen(owner, &raw mut point);
+        if context {
+            GetCursorPos(&raw mut point);
+        }
+        SetForegroundWindow(owner);
+        let choice = TrackPopupMenuEx(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            point.x,
+            point.y,
+            owner,
+            ptr::null(),
+        );
+        DestroyMenu(menu);
+        MENU.store(ptr::null_mut(), Ordering::Relaxed);
+        if let Some(paint) = drawn {
+            drop(Box::from_raw(paint));
+            DeleteObject(brush);
+        }
+        // Native popup dismissal consumes the second press; swallow its queued release too.
+        if windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) < 0 {
+            GetCursorPos(&raw mut point);
+            crate::title7::dismissing(owner, point);
+            windows_sys::Win32::Graphics::Gdi::ScreenToClient(owner, &raw mut point);
+            let slot = if crate::caption::legacy() {
+                crate::glass::slot()
+            } else {
+                crate::caption::button()
+            };
+            if point.x >= 0 && point.x < slot && point.y >= 0 && point.y < height as i32 {
+                SetPropW(
+                    owner,
+                    windows_sys::w!("V7AppMenuDismissLatch"),
+                    1_usize as _,
+                );
+            }
+        }
+        if choice != 0 {
+            PostMessageW(owner, WM_COMMAND, choice as usize, 0);
+        }
+        PostMessageW(owner, WM_NULL, 0, 0);
+    }
+}
+fn entry(text: &str, kind: Kind) -> Entry {
+    let label = wide(text);
+    let (title, keys) = text.split_once('\t').unwrap_or((text, ""));
+    Entry {
+        msaa: Msaa {
+            signature: 0xAA0D_F00D,
+            length: label.len() as u32 - 1,
+            text: label.as_ptr(),
+        },
+        label,
+        title: String::from(title),
+        keys: String::from(keys),
+        kind,
+    }
+}
+
+/// Owner-draw, measure and mnemonic messages for the open menu.
+pub fn menu_message(message: u32, word: WPARAM, long: LPARAM) -> Option<LRESULT> {
+    let paint = MENU.load(Ordering::Relaxed);
+    if paint.is_null() || !matches!(message, WM_MEASUREITEM | WM_DRAWITEM | WM_MENUCHAR) {
+        return None;
+    }
+    // SAFETY: MENU points at live data only during the synchronous menu loop, and
+    // the message structures are supplied by Windows for this call.
+    unsafe {
+        let paint = &*paint;
+        let entry = |data: usize| {
+            paint
+                .entries
+                .iter()
+                .position(|e| ptr::eq(e, data as *const Entry))
+        };
+        match message {
+            WM_MEASUREITEM => {
+                let measure = &mut *(long as *mut MEASUREITEMSTRUCT);
+                if measure.CtlType != ODT_MENU {
+                    return None;
+                }
+                let item = paint.entries.get(entry(measure.itemData)?)?;
+                let (width, height) = paint.measure(item);
+                measure.itemWidth = width as u32;
+                measure.itemHeight = height as u32;
+                Some(1)
+            }
+            WM_DRAWITEM => {
+                let draw = &*(long as *const DRAWITEMSTRUCT);
+                if draw.CtlType != ODT_MENU {
+                    return None;
+                }
+                let item = paint.entries.get(entry(draw.itemData)?)?;
+                paint.draw(item, draw);
+                Some(1)
+            }
+            _ => {
+                if long as HMENU != paint.menu {
+                    return None;
+                }
+                let key = char::from_u32((word & 0xffff) as u32)?.to_ascii_lowercase();
+                let index = paint.entries.iter().position(|e| {
+                    matches!(e.kind, Kind::Item(_))
+                        && e.title
+                            .split_once('&')
+                            .and_then(|(_, rest)| rest.chars().next())
+                            .is_some_and(|c| c.to_ascii_lowercase() == key)
+                })?;
+                Some(((MNC_EXECUTE as isize) << 16) | index as isize)
+            }
+        }
+    }
+}
+
+/// Item layout in logical pixels, relative to the item rectangle.
+const ICON_LEFT: i32 = 8;
+const TEXT_LEFT: i32 = 36;
+const KEYS_RIGHT: i32 = 12;
+const KEYS_GAP: i32 = 32;
+impl MenuPaint {
+    fn row(&self) -> i32 {
+        if self.style == Style::Modern {
+            // The shipped Windows 10 row: 26 px with Segoe UI 9 pt.
+            self.line + px(11)
+        } else {
+            (self.line + px(9)).max(px(24))
+        }
+    }
+    fn header(&self) -> i32 {
+        if self.style == Style::Modern {
+            px(30)
+        } else {
+            px(27)
+        }
+    }
+    fn measure(&self, item: &Entry) -> (i32, i32) {
+        match item.kind {
+            Kind::Separator => (0, px(9)),
+            Kind::Header => {
+                let name = look::Look::width(self.fonts[1], "Voyager7");
+                let version = look::Look::width(self.fonts[2], env!("CARGO_PKG_VERSION"));
+                (px(32) + name + px(24) + version + px(12), self.header())
+            }
+            Kind::Item(_) => {
+                let title = look::Look::width(self.fonts[0], &item.title.replace('&', ""));
+                let keys = if item.keys.is_empty() {
+                    0
+                } else {
+                    px(KEYS_GAP) + look::Look::width(self.fonts[0], &item.keys)
+                };
+                (
+                    px(TEXT_LEFT) + title + keys + px(KEYS_RIGHT + 4),
+                    self.row(),
+                )
+            }
+        }
+    }
+    /// The colour under item pixel `(x, y)` of a `width` x `height` item:
+    /// the surface, or the selection shape when `selected`.
+    fn backdrop(&self, selected: bool, (width, height): (i32, i32), x: f32, y: f32) -> COLORREF {
+        let colors = &self.colors;
+        if !selected {
+            return colors.surface;
+        }
+        match self.style {
+            Style::Classic => colors.hover,
+            Style::Modern => {
+                // The shipped pill: 4 px in, 1 px from the top and bottom.
+                let inset = px(4);
+                let distance = look::rounded_distance(
+                    x - inset as f32,
+                    y - 1.0,
+                    (width - 2 * inset) as f32,
+                    (height - 2) as f32,
+                    4.0 * scale(),
+                );
+                look::lerp(
+                    colors.surface,
+                    colors.hover,
+                    (0.5 - distance).clamp(0.0, 1.0),
+                )
+            }
+            Style::Aero => {
+                // Explorer's selection: a 3 px rounded gloss with a blue border,
+                // the full item width (inside the menu's own padding).
+                let (gloss_width, gloss_height) = (width as f32, (height - 2) as f32);
+                let distance =
+                    look::rounded_distance(x, y - 1.0, gloss_width, gloss_height, 3.0 * scale());
+                let outer = (0.5 - distance).clamp(0.0, 1.0);
+                let inner = (0.5 - distance - 1.0).clamp(0.0, 1.0);
+                let half = gloss_height / 2.0;
+                let down = y - 1.0;
+                let body = if down < half {
+                    look::lerp(
+                        look::rgb([247, 251, 255]),
+                        look::rgb([233, 242, 253]),
+                        down / half,
+                    )
+                } else {
+                    look::lerp(
+                        look::rgb([220, 234, 252]),
+                        look::rgb([211, 228, 250]),
+                        (down - half) / half,
+                    )
+                };
+                let shape = if outer > 0.0 {
+                    look::lerp(look::rgb([165, 196, 233]), body, inner / outer)
+                } else {
+                    body
+                };
+                look::lerp(colors.surface, shape, outer)
+            }
+        }
+    }
+    fn draw(&self, item: &Entry, draw: &DRAWITEMSTRUCT) {
+        let (dc, r) = (draw.hDC, draw.rcItem);
+        let c = &self.colors;
+        let glyph = match item.kind {
+            Kind::Header => return self.draw_header(dc, r),
+            Kind::Separator => return self.draw_separator(dc, r),
+            Kind::Item(glyph) => glyph,
+        };
+        let selected = draw.itemState & ODS_SELECTED != 0;
+        let size = (r.right - r.left, r.bottom - r.top);
+        if selected && self.style != Style::Classic {
+            look::raster(dc, &r, c.surface, &|x, y| {
+                (1.0, self.backdrop(true, size, x, y))
+            });
+        } else {
+            look::fill(dc, &r, self.backdrop(selected, size, 0.0, 0.0));
+        }
+        let off = draw.itemState & (ODS_GRAYED | ODS_DISABLED) != 0;
+        let text = if off {
+            c.disabled
+        } else if selected {
+            c.hover_text
+        } else {
+            c.text
+        };
+        let keys = if off {
+            c.disabled
+        } else if selected && self.style == Style::Classic {
+            c.hover_text
+        } else {
+            c.keys
+        };
+        if let Some(glyph) = glyph {
+            self.draw_icon(dc, r, glyph, selected, off);
+        }
+        let mut format = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS;
+        if draw.itemState & ODS_NOACCEL != 0 {
+            format |= DT_HIDEPREFIX;
+        }
+        let mut label = r;
+        label.left += px(TEXT_LEFT);
+        label.right -= px(KEYS_RIGHT);
+        look::text(dc, self.fonts[0], text, &label, &item.title, format);
+        look::text(
+            dc,
+            self.fonts[0],
+            keys,
+            &label,
+            &item.keys,
+            look::LINE | DT_RIGHT,
+        );
+    }
+    fn draw_separator(&self, dc: HDC, r: RECT) {
+        let c = &self.colors;
+        look::fill(dc, &r, c.surface);
+        let middle = i32::midpoint(r.top, r.bottom) - i32::from(c.etch.is_some());
+        let (left, right) = match self.style {
+            Style::Aero => (r.left + px(TEXT_LEFT - 4), r.right - px(8)),
+            _ => (r.left + px(8), r.right - px(8)),
+        };
+        let mut line = RECT {
+            left,
+            top: middle,
+            right,
+            bottom: middle + 1,
+        };
+        look::fill(dc, &line, c.rule);
+        if let Some(etch) = c.etch {
+            line.top += 1;
+            line.bottom += 1;
+            look::fill(dc, &line, etch);
+        }
+    }
+    /// The item's 16 px icon (scaled with the DPI), composited over the row.
+    fn draw_icon(&self, dc: HDC, r: RECT, glyph: Glyph, selected: bool, off: bool) {
+        let size = px(16);
+        let item = (r.right - r.left, r.bottom - r.top);
+        let top = r.top + (item.1 - size) / 2;
+        let icon = RECT {
+            left: r.left + px(ICON_LEFT),
+            top,
+            right: r.left + px(ICON_LEFT) + size,
+            bottom: top + size,
+        };
+        let disabled = self.colors.disabled;
+        let mono = off.then_some([
+            disabled as u8,
+            (disabled >> 8) as u8,
+            (disabled >> 16) as u8,
+        ]);
+        let (dx, dy) = ((icon.left - r.left) as f32, (icon.top - r.top) as f32);
+        look::raster(dc, &icon, self.colors.surface, &|x, y| {
+            let under = self.backdrop(selected, item, x + dx, y + dy);
+            let (alpha, color) = menu_icon::sample(glyph, size, mono, x as i32, y as i32);
+            (1.0, look::lerp(under, look::rgb(color), alpha))
+        });
+    }
+    /// Windows 7: the slim band (blue gloss, or the Classic caption gradient)
+    /// with the app icon, name and version. Windows 8+: a quiet name row on the
+    /// menu surface over a hairline.
+    fn draw_header(&self, dc: HDC, r: RECT) {
+        let c = &self.colors;
+        look::fill(dc, &r, c.surface);
+        let modern = self.style == Style::Modern;
+        let band = RECT {
+            bottom: r.top + if modern { px(26) } else { px(24) },
+            ..r
+        };
+        self.draw_band(dc, band);
+        let size = px(16);
+        let left = r.left + if modern { px(10) } else { px(8) };
+        if !self.icon.is_null() {
+            // SAFETY: Our own icon handle, drawn into the menu's paint DC.
+            unsafe {
+                DrawIconEx(
+                    dc,
+                    left,
+                    band.top + (band.bottom - band.top - size) / 2,
+                    self.icon,
+                    size,
+                    size,
+                    0,
+                    ptr::null_mut(),
+                    DI_NORMAL,
+                );
+            }
+        }
+        let (name, version) = if modern {
+            (c.text, c.keys)
+        } else {
+            (c.band_text, c.band_text)
+        };
+        let mut text = band;
+        text.left = left + size + px(6);
+        text.right -= if modern { px(12) } else { px(10) };
+        look::text(dc, self.fonts[1], name, &text, "Voyager7", look::LINE);
+        look::text(
+            dc,
+            self.fonts[2],
+            version,
+            &text,
+            env!("CARGO_PKG_VERSION"),
+            look::LINE | DT_RIGHT,
+        );
+    }
+    /// The header's background: Aero's vertical gloss, Classic's caption
+    /// gradient, or on Windows 8+ only a hairline under the name row.
+    fn draw_band(&self, dc: HDC, band: RECT) {
+        let c = &self.colors;
+        match self.style {
+            Style::Aero => {
+                let rows = (band.bottom - band.top).max(1);
+                for y in 0..rows {
+                    let line = RECT {
+                        top: band.top + y,
+                        bottom: band.top + y + 1,
+                        ..band
+                    };
+                    let t = y as f32 / (rows - 1).max(1) as f32;
+                    look::fill(dc, &line, look::lerp(c.band[0], c.band[1], t));
+                }
+            }
+            Style::Classic => {
+                let columns = (band.right - band.left).max(1);
+                for x in 0..columns {
+                    let line = RECT {
+                        left: band.left + x,
+                        right: band.left + x + 1,
+                        ..band
+                    };
+                    let t = x as f32 / columns as f32;
+                    look::fill(dc, &line, look::lerp(c.band[0], c.band[1], t));
+                }
+            }
+            Style::Modern => {
+                let rule = RECT {
+                    left: band.left + px(8),
+                    top: band.bottom + px(1),
+                    right: band.right - px(8),
+                    bottom: band.bottom + px(1) + 1,
+                };
+                look::fill(dc, &rule, c.rule);
+            }
+        }
+    }
+}

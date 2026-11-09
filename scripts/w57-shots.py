@@ -9,7 +9,7 @@ import time
 spec = importlib.util.spec_from_file_location('vm', 'scripts/win7vm.py')
 vm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vm)
-base = pathlib.Path('build/w57/raw')
+base = pathlib.Path(__import__('os').environ.get('W57_OUT', 'build/w57/raw'))
 base.mkdir(parents=True, exist_ok=True)
 domains = [a for a in sys.argv[1:] if not a.startswith('--')] or ['win7', 'win10']
 xml = r'''<?xml version="1.0" encoding="UTF-16"?>

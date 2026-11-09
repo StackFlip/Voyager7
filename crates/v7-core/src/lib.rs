@@ -464,3 +464,5 @@ pub mod caption;
 pub mod app_menu;
 
 pub mod card;
+
+pub mod menu_icon;

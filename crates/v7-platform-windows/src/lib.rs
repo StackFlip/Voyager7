@@ -149,6 +149,9 @@ pub mod ipc;
 mod app_ui;
 
 #[cfg(windows)]
+mod menu_ui;
+
+#[cfg(windows)]
 mod card;
 
 #[cfg(windows)]

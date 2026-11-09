@@ -10,6 +10,7 @@
     clippy::cast_precision_loss
 )]
 use crate::look::{self, Look, wide};
+use crate::menu_ui::{BASE, CONTEXT_APP_MENU};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{
     ptr,
@@ -31,38 +32,33 @@ use windows_sys::Win32::{
     UI::{
         Controls::{
             DRAWITEMSTRUCT, EM_SETLIMITTEXT, MEASUREITEMSTRUCT, NM_CLICK, NM_RETURN, NMLINK,
-            ODS_DISABLED, ODS_GRAYED, ODS_NOACCEL, ODS_SELECTED, ODT_LISTBOX, ODT_MENU,
+            ODS_SELECTED, ODT_LISTBOX,
         },
         Input::KeyboardAndMouse::SetFocus,
         Shell::ShellExecuteW,
         WindowsAndMessaging::{
-            AdjustWindowRectEx, AppendMenuW, BS_DEFPUSHBUTTON, CREATESTRUCTW, CS_DROPSHADOW,
-            CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-            EN_CHANGE, ES_AUTOHSCROLL, GW_OWNER, GWLP_USERDATA, GetClientRect, GetCursorPos,
-            GetDlgItem, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, HICON, HMENU,
-            IDC_ARROW, InsertMenuItemW, IsChild, IsDialogMessageW, IsWindow, LB_DELETESTRING,
-            LB_GETCURSEL, LB_GETTOPINDEX, LB_INSERTSTRING, LB_ITEMFROMPOINT, LB_SETCURSEL,
-            LB_SETTOPINDEX, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
-            LBS_OWNERDRAWFIXED, LoadCursorW, MENUINFO, MENUITEMINFOW, MF_GRAYED, MF_SEPARATOR,
-            MF_STRING, MFS_GRAYED, MFT_OWNERDRAW, MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
-            MIIM_STRING, MIM_BACKGROUND, MNC_EXECUTE, MSG, PostMessageW, SW_HIDE, SW_SHOW,
-            SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW,
-            SetForegroundWindow, SetMenuInfo, SetPropW, SetWindowLongPtrW, SetWindowPos,
-            ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WA_INACTIVE, WINDOWPOS,
-            WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
-            WM_DRAWITEM, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-            WM_MEASUREITEM, WM_MENUCHAR, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY,
-            WM_NULL, WM_PAINT, WM_PRINTCLIENT, WM_SETFONT, WM_SETREDRAW, WM_WINDOWPOSCHANGED,
-            WM_WINDOWPOSCHANGING, WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_COMPOSITED,
-            WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU, WS_TABSTOP,
+            AdjustWindowRectEx, BS_DEFPUSHBUTTON, CREATESTRUCTW, CS_DROPSHADOW, CreateWindowExW,
+            DefWindowProcW, DestroyWindow, EN_CHANGE, ES_AUTOHSCROLL, GW_OWNER, GWLP_USERDATA,
+            GetClientRect, GetDlgItem, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
+            HICON, IDC_ARROW, IsChild, IsDialogMessageW, IsWindow, LB_DELETESTRING, LB_GETCURSEL,
+            LB_GETTOPINDEX, LB_INSERTSTRING, LB_ITEMFROMPOINT, LB_SETCURSEL, LB_SETTOPINDEX,
+            LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED,
+            LoadCursorW, MSG, PostMessageW, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetPropW,
+            SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOWPOS, WM_ACTIVATE,
+            WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DRAWITEM,
+            WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+            WM_MEASUREITEM, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_PAINT,
+            WM_PRINTCLIENT, WM_SETFONT, WM_SETREDRAW, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
+            WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_COMPOSITED, WS_EX_DLGMODALFRAME,
+            WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU, WS_TABSTOP,
         },
     },
 };
 /// Terminal background and foreground, used where a surface floats over it.
 pub type Ink = Option<([u8; 3], [u8; 3])>;
-const BASE: usize = 0x4000;
 pub fn action(id: u32) -> Option<Action> {
-    if id == 0x4080 {
+    if id as usize == CONTEXT_APP_MENU {
         return Some(Action::AppMenu);
     }
     if (0x4040..0x4080).contains(&id) {
@@ -76,329 +72,22 @@ fn dpi() -> i32 {
     i32::from(crate::system_dpi())
 }
 #[inline(never)]
-fn px(value: i32) -> i32 {
+pub(crate) fn px(value: i32) -> i32 {
     (value * dpi() + 48) / 96
 }
 #[inline(never)]
-fn scale() -> f32 {
+pub(crate) fn scale() -> f32 {
     dpi() as f32 / 96.0
 }
 /// Dark terminal colors, when a Windows 10+ surface should follow them.
 #[inline(never)]
-fn dark(ink: Ink) -> Option<(COLORREF, COLORREF)> {
+pub(crate) fn dark(ink: Ink) -> Option<(COLORREF, COLORREF)> {
     let (back, fore) = ink?;
     let [r, g, b] = back.map(u32::from);
     (!crate::caption::legacy()
         && !crate::caption::high_contrast()
         && (r * 299 + g * 587 + b * 114) / 1000 < 128)
         .then(|| (look::rgb(back), look::rgb(fore)))
-}
-
-#[repr(C)]
-struct Msaa {
-    signature: u32,
-    length: u32,
-    text: *const u16,
-}
-/// Owner-drawn menu item data. `MSAAMENUINFO` comes first, as documented, so
-/// screen readers still read the label of an owner-drawn item.
-#[repr(C)]
-struct Entry {
-    msaa: Msaa,
-    label: Vec<u16>,
-    title: String,
-    keys: String,
-    separator: bool,
-}
-struct MenuPaint {
-    look: Look,
-    menu: HMENU,
-    entries: Vec<Entry>,
-    /// Surface, hover, text, shortcut, disabled, separator.
-    colors: [COLORREF; 6],
-}
-static MENU: AtomicPtr<MenuPaint> = AtomicPtr::new(ptr::null_mut());
-
-#[allow(clippy::too_many_lines)] // Popup resource lifetime brackets the native modal loop.
-pub fn menu(
-    owner: HWND,
-    bindings: &Bindings,
-    selection: bool,
-    context: bool,
-    height: u32,
-    ink: Ink,
-) {
-    // Flags, command and label of each shown item, in menu order.
-    let mut shown: Vec<(u32, usize, String)> = Vec::new();
-    for (index, item) in app_menu::build(bindings, selection).into_iter().enumerate() {
-        if context
-            && !item.action.is_some_and(|a| {
-                matches!(
-                    a,
-                    Action::Copy | Action::Paste | Action::Palette | Action::Inspector
-                )
-            })
-        {
-            continue;
-        }
-        let flags = if item.action.is_none() {
-            MF_SEPARATOR
-        } else if item.enabled {
-            MF_STRING
-        } else {
-            MF_STRING | MF_GRAYED
-        };
-        // Titles carry their access keys (app_menu::ITEMS).
-        shown.push((flags, BASE + index, item.label));
-    }
-    if context {
-        shown.push((MF_STRING, 0x4080, String::from(app_menu::CONTEXT_APP_MENU)));
-    }
-    // Windows 10+ with a dark terminal: owner-drawn items in the terminal's
-    // colors. The native menu stays everywhere else, so Windows 7 Aero, Basic,
-    // Classic and High Contrast keep their own system rendering.
-    let drawn = dark(ink).map(|(back, fore)| {
-        let mix = |percent| look::blend(fore, back, percent);
-        let entries = shown
-            .iter()
-            .map(|(flags, _, text)| {
-                let label = wide(text);
-                let (title, keys) = text.split_once('\t').unwrap_or((text, ""));
-                Entry {
-                    msaa: Msaa {
-                        signature: 0xAA0D_F00D,
-                        length: label.len() as u32 - 1,
-                        text: label.as_ptr(),
-                    },
-                    label,
-                    title: String::from(title),
-                    keys: String::from(keys),
-                    separator: *flags == MF_SEPARATOR,
-                }
-            })
-            .collect();
-        Box::new(MenuPaint {
-            look: Look::new(),
-            menu: ptr::null_mut(),
-            entries,
-            colors: [mix(13), mix(23), fore, mix(56), mix(36), mix(24)],
-        })
-    });
-    // SAFETY: The popup, its copied strings and the owner-draw data live for this
-    // synchronous native menu loop; MENU is cleared before they are freed.
-    unsafe {
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return;
-        }
-        for (position, (flags, id, text)) in shown.iter().enumerate() {
-            if let Some(paint) = &drawn {
-                // Owner-drawn, but the label stays the item's string: menu text
-                // queries, automation and native mnemonics keep working.
-                let Some(entry) = paint.entries.get(position) else {
-                    continue;
-                };
-                let entry: *const Entry = entry;
-                let info = MENUITEMINFOW {
-                    cbSize: core::mem::size_of::<MENUITEMINFOW>() as u32,
-                    fMask: MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_DATA | MIIM_STRING,
-                    fType: MFT_OWNERDRAW | (*flags & MF_SEPARATOR),
-                    fState: if *flags & MF_GRAYED == 0 {
-                        0
-                    } else {
-                        MFS_GRAYED
-                    },
-                    wID: *id as u32,
-                    dwItemData: entry as usize,
-                    dwTypeData: (*entry).label.as_ptr().cast_mut(),
-                    ..core::mem::zeroed()
-                };
-                InsertMenuItemW(menu, position as u32, 1, &raw const info);
-            } else {
-                AppendMenuW(menu, *flags, *id, wide(text).as_ptr());
-            }
-        }
-        let mut brush = ptr::null_mut();
-        let drawn = drawn.map(|mut paint| {
-            paint.menu = menu;
-            brush = CreateSolidBrush(paint.colors[0]);
-            let info = MENUINFO {
-                cbSize: core::mem::size_of::<MENUINFO>() as u32,
-                fMask: MIM_BACKGROUND,
-                hbrBack: brush,
-                ..core::mem::zeroed()
-            };
-            SetMenuInfo(menu, &raw const info);
-            Box::into_raw(paint)
-        });
-        MENU.store(drawn.unwrap_or(ptr::null_mut()), Ordering::Relaxed);
-        // Below the ☰: the Windows 7 title-bar ☰, else the left of the row.
-        let mut point = crate::title7::button_client(owner)
-            .filter(|_| crate::title7::active(owner))
-            .map_or(
-                POINT {
-                    x: 0,
-                    y: height as i32,
-                },
-                |r| POINT {
-                    x: r.left,
-                    y: r.bottom,
-                },
-            );
-        ClientToScreen(owner, &raw mut point);
-        if context {
-            GetCursorPos(&raw mut point);
-        }
-        SetForegroundWindow(owner);
-        let choice = TrackPopupMenuEx(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            owner,
-            ptr::null(),
-        );
-        DestroyMenu(menu);
-        MENU.store(ptr::null_mut(), Ordering::Relaxed);
-        if let Some(paint) = drawn {
-            drop(Box::from_raw(paint));
-            DeleteObject(brush);
-        }
-        // Native popup dismissal consumes the second press; swallow its queued release too.
-        if windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) < 0 {
-            GetCursorPos(&raw mut point);
-            crate::title7::dismissing(owner, point);
-            windows_sys::Win32::Graphics::Gdi::ScreenToClient(owner, &raw mut point);
-            let slot = if crate::caption::legacy() {
-                crate::glass::slot()
-            } else {
-                crate::caption::button()
-            };
-            if point.x >= 0 && point.x < slot && point.y >= 0 && point.y < height as i32 {
-                SetPropW(
-                    owner,
-                    windows_sys::w!("V7AppMenuDismissLatch"),
-                    1_usize as _,
-                );
-            }
-        }
-        if choice != 0 {
-            PostMessageW(owner, WM_COMMAND, choice as usize, 0);
-        }
-        PostMessageW(owner, WM_NULL, 0, 0);
-    }
-}
-
-/// Owner-draw, measure and mnemonic messages for the active dark menu.
-pub fn menu_message(message: u32, word: WPARAM, long: LPARAM) -> Option<LRESULT> {
-    let paint = MENU.load(Ordering::Relaxed);
-    if paint.is_null() || !matches!(message, WM_MEASUREITEM | WM_DRAWITEM | WM_MENUCHAR) {
-        return None;
-    }
-    // SAFETY: MENU points at live data only during the synchronous menu loop, and
-    // the message structures are supplied by Windows for this call.
-    unsafe {
-        let paint = &*paint;
-        let entry = |data: usize| {
-            paint
-                .entries
-                .iter()
-                .position(|e| ptr::eq(e, data as *const Entry))
-        };
-        match message {
-            WM_MEASUREITEM => {
-                let measure = &mut *(long as *mut MEASUREITEMSTRUCT);
-                let item = paint.entries.get(entry(measure.itemData)?)?;
-                if measure.CtlType != ODT_MENU {
-                    return None;
-                }
-                if item.separator {
-                    measure.itemHeight = px(9) as u32;
-                    measure.itemWidth = 0;
-                } else {
-                    let title = Look::width(paint.look.body, &item.title.replace('&', ""));
-                    let keys = Look::width(paint.look.body, &item.keys);
-                    measure.itemHeight = (paint.look.unit.1 + px(11)) as u32;
-                    measure.itemWidth =
-                        (title + keys + px(if item.keys.is_empty() { 36 } else { 76 })) as u32;
-                }
-                Some(1)
-            }
-            WM_DRAWITEM => {
-                let draw = &*(long as *const DRAWITEMSTRUCT);
-                let item = paint.entries.get(entry(draw.itemData)?)?;
-                if draw.CtlType != ODT_MENU {
-                    return None;
-                }
-                draw_menu_item(paint, item, draw);
-                Some(1)
-            }
-            _ => {
-                if long as HMENU != paint.menu {
-                    return None;
-                }
-                let key = char::from_u32((word & 0xffff) as u32)?.to_ascii_lowercase();
-                let index = paint.entries.iter().position(|e| {
-                    e.title
-                        .split_once('&')
-                        .and_then(|(_, rest)| rest.chars().next())
-                        .is_some_and(|c| c.to_ascii_lowercase() == key)
-                })?;
-                Some(((MNC_EXECUTE as isize) << 16) | index as isize)
-            }
-        }
-    }
-}
-#[inline(never)]
-fn draw_menu_item(paint: &MenuPaint, item: &Entry, draw: &DRAWITEMSTRUCT) {
-    let [surface, hover, text, keys, disabled, rule] = paint.colors;
-    let (dc, r) = (draw.hDC, draw.rcItem);
-    look::fill(dc, &r, surface);
-    if item.separator {
-        let middle = i32::midpoint(r.top, r.bottom);
-        let line = RECT {
-            left: r.left + px(12),
-            top: middle,
-            right: r.right - px(12),
-            bottom: middle + 1,
-        };
-        look::fill(dc, &line, rule);
-        return;
-    }
-    if draw.itemState & ODS_SELECTED != 0 {
-        let pill = RECT {
-            left: r.left + px(4),
-            top: r.top + 1,
-            right: r.right - px(4),
-            bottom: r.bottom - 1,
-        };
-        look::rounded(dc, &pill, 4.0 * scale(), surface, [hover; 2], hover, 0.0);
-    }
-    let off = draw.itemState & (ODS_GRAYED | ODS_DISABLED) != 0;
-    let mut format =
-        DT_SINGLELINE | DT_VCENTER | windows_sys::Win32::Graphics::Gdi::DT_END_ELLIPSIS;
-    if draw.itemState & ODS_NOACCEL != 0 {
-        format |= windows_sys::Win32::Graphics::Gdi::DT_HIDEPREFIX;
-    }
-    let mut label = r;
-    label.left += px(16);
-    label.right -= px(16);
-    look::text(
-        dc,
-        paint.look.body,
-        if off { disabled } else { text },
-        &label,
-        &item.title,
-        format,
-    );
-    look::text(
-        dc,
-        paint.look.body,
-        if off { disabled } else { keys },
-        &label,
-        &item.keys,
-        look::LINE | DT_RIGHT,
-    );
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

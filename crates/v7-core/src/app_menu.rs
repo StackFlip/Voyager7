@@ -11,6 +11,7 @@ pub const ITEMS: &[Option<(Action, &str)>] = &[
     None,
     Some((Action::NewWindow, "&New Window")),
     Some((Action::CloseWindow, "Close &Window")),
+    None,
     Some((Action::NewTab, "New &Tab")),
     Some((Action::CloseTab, "Close Ta&b")),
     None,
@@ -65,16 +66,35 @@ mod tests {
     fn exact_menu_and_live_shortcuts() {
         let mut b = Bindings::default();
         let menu = build(&b, false);
-        assert_eq!(menu.len(), 20);
+        assert_eq!(menu.len(), 21);
+        // Seven groups: windows and tabs are separate.
+        let groups: Vec<Vec<Action>> = menu
+            .split(|i| i.action.is_none())
+            .map(|g| g.iter().filter_map(|i| i.action).collect())
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                &[Action::Copy, Action::Paste][..],
+                &[Action::NewWindow, Action::CloseWindow],
+                &[Action::NewTab, Action::CloseTab],
+                &[Action::ClearScreen, Action::Reset],
+                &[Action::Palette, Action::Inspector],
+                &[Action::Settings, Action::Open, Action::Reload],
+                &[Action::About, Action::Quit],
+            ]
+        );
         assert_eq!(menu[0].action, Some(Action::Copy));
         assert!(!menu[0].enabled);
         assert!(menu[1].enabled);
-        assert_eq!(menu[14].label, "&Settings…\tCtrl+,");
+        assert_eq!(menu[15].label, "&Settings…\tCtrl+,");
         b.set("ctrl+comma=unbind");
-        assert_eq!(build(&b, true)[14].label, "&Settings…");
+        assert_eq!(build(&b, true)[15].label, "&Settings…");
         b.set("alt+s=v7_open_settings");
-        assert_eq!(build(&b, true)[14].label, "&Settings…\tAlt+S");
+        assert_eq!(build(&b, true)[15].label, "&Settings…\tAlt+S");
         assert!(build(&b, true)[0].enabled);
+        assert_eq!(menu[16].label, "&Open Configuration\tCtrl+Alt+,");
+        assert_eq!(menu[17].label, "Reloa&d Configuration\tCtrl+Shift+,");
         assert_eq!(menu.last().unwrap().action, Some(Action::Quit));
     }
     #[test]
@@ -206,6 +226,10 @@ mod filter_tests {
             Some(Action::ClearScreen)
         );
         assert!(filter(&b, false, "copy").is_empty());
+        assert_eq!(
+            filter(&b, false, "open configuration")[0].label,
+            "Open Configuration\tCtrl+Alt+,"
+        );
         assert_eq!(filter(&b, true, "copy").len(), 1);
         assert!(filter(&b, true, "no such command").is_empty());
         assert!(filter(&b, true, "").len() > 16);

@@ -282,6 +282,11 @@ pub struct Event<'a> {
     pub text: &'a str,
     pub composing: bool,
     pub unshifted: Option<char>,
+    /// Ctrl and Alt (either side) were down and the layout turned the key into
+    /// committed, non-control text: `AltGr` (Windows adds a left Ctrl to right
+    /// Alt) or its Ctrl+Alt alias. Typed text wins over keybinds; see
+    /// `Bindings::action`. Terminal encoding ignores this flag.
+    pub ctrl_alt_text: bool,
 }
 /// Maximum bytes of resolved text in one key/composition event. The platform
 /// splits larger IME results at scalar boundaries before submitting them.
@@ -311,6 +316,9 @@ pub fn translate(input: WindowsKey<'_>) -> Event<'_> {
         text,
         composing: input.text == Text::Preedit,
         unshifted: input.unshifted,
+        ctrl_alt_text: input.modifiers.ctrl.active()
+            && input.modifiers.alt.active()
+            && !text.is_empty(),
     }
 }
 fn modifier_bits(m: Modifiers) -> u16 {

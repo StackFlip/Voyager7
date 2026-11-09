@@ -68,6 +68,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("paste", "paste_from_clipboard"),
     ("ctrl+comma", "v7_open_settings"),
     ("ctrl+shift+comma", "reload_config"),
+    ("ctrl+alt+comma", "open_config"),
     ("ctrl+shift+i", "inspector:toggle"),
     ("ctrl+shift+c", "copy_to_clipboard"),
     ("ctrl+insert", "copy_to_clipboard"),
@@ -122,7 +123,11 @@ impl Bindings {
     }
     #[must_use]
     pub fn action(&self, event: Event<'_>) -> Option<Action> {
-        if event.composing {
+        // Typed text wins: a dead key or IME composition, or a character the
+        // layout makes from Ctrl+Alt (AltGr on either Alt side), goes to the
+        // terminal. A Ctrl+Alt chord that types nothing (German AltGr+comma)
+        // stays available to Ctrl+Alt keybinds.
+        if event.composing || event.ctrl_alt_text {
             return None;
         }
         let lookup = |trigger, mods| {

@@ -64,7 +64,8 @@ The older form voyager7 --list-fonts <file> writes a detailed font report to
 List Voyager7's keybindings in config file syntax.
 
 Voyager7 loads effective keybindings from configuration. Ctrl+, opens the native
-Settings window; Ctrl+Shift+, reloads configuration. Settings provides staged
+Settings window; Ctrl+Alt+, opens the configuration file in your text editor;
+Ctrl+Shift+, reloads configuration. Settings provides staged
 key/value editing, Reload configuration and Open configuration file commands.
 
 Options:

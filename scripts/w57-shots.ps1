@@ -97,7 +97,7 @@ function TitleMenu {
 function Click($x,$y) { $null=[Native]::SetCursorPos($x,$y);Start-Sleep -Milliseconds 150;[Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 60;[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500 }
 function MenuLabels {
  $popup=[Native]::FindWindow('#32768',$null);$menu=[Native]::SendMessage($popup,0x1e1,[IntPtr]::Zero,[IntPtr]::Zero)
- $all=@();foreach($i in 0,1,4,5,15,19){$t=New-Object Text.StringBuilder 256;$null=[Native]::GetMenuString($menu,(0x4000+$i),$t,256,0);$all+=$t.ToString().Replace("`t",' | ')}
+ $all=@();foreach($i in 0,1,4,6,16,20){$t=New-Object Text.StringBuilder 256;$null=[Native]::GetMenuString($menu,(0x4000+$i),$t,256,0);$all+=$t.ToString().Replace("`t",' | ')}
  Report ("LABELS "+($all -join ' ; '))
  return $all
 }
@@ -147,6 +147,7 @@ function Double($tag) {
  Check ($labels[0] -eq '&Copy | Ctrl+Shift+C') "$tag Copy label"
  Check ($labels[1] -eq '&Paste | Ctrl+Shift+V') "$tag Paste label"
  Check ($labels[2] -eq 'Close &Window | Alt+F4') "$tag Close Window label"
+ Check ($labels[4] -eq '&Open Configuration | Ctrl+Alt+,') "$tag Open Configuration label (W62)"
  Key 87 @(17,16);for($i=0;$i -lt 50 -and (Prop 'V7TabCount') -gt 1;$i++){Start-Sleep -Milliseconds 100};Start-Sleep -Milliseconds 600
  Check ((Prop 'V7TabHeight') -eq 0) "$tag closing to one tab hides the strip again"
 }
@@ -176,11 +177,12 @@ try {
   RawKey 13;Check (MenuOpen) 'win10 Enter opens the menu';Shot 'win10-alt-menu';$labels=MenuLabels;RawKey 27;Start-Sleep -Milliseconds 300
   Check ($labels[0] -eq '&Copy | Ctrl+Shift+C') 'win10 Copy label'
   Check ($labels[2] -eq 'Close &Window | Alt+F4') 'win10 Close Window label'
+  Check ($labels[4] -eq '&Open Configuration | Ctrl+Alt+,') 'win10 Open Configuration label (W62)'
   Check ((Focused) -eq $h) 'win10 focus returns after the menu'
   Fore;RawKey 121;Check ((Focused) -eq $h -and !(MenuOpen)) 'win10 F10 stays in terminal';RawKey 27;Check ((Focused) -eq $h) 'win10 Esc returns'
   Palette 'win10'
   Key 66 @(18);Check ((Focused) -eq $h) 'win10 Alt+B chord stays with the terminal'
-  [IO.File]::WriteAllText("$base\config", "background = #fafafa`nforeground = #383a42`n");$null=[Native]::PostMessage($h,0x111,[IntPtr](0x4000+16),[IntPtr]::Zero);Start-Sleep -Seconds 1
+  [IO.File]::WriteAllText("$base\config", "background = #fafafa`nforeground = #383a42`n");$null=[Native]::PostMessage($h,0x111,[IntPtr](0x4000+17),[IntPtr]::Zero);Start-Sleep -Seconds 1
   Fore;RawKey 18;RawKey 13;Shot 'win10-light-alt-menu';RawKey 27
   # Alt+Space with the menu button focused still opens the system menu.
   Fore;RawKey 18;[Native]::InjectKey(18,$false);Start-Sleep -Milliseconds 50;RawKey 32;[Native]::InjectKey(18,$true);Start-Sleep -Milliseconds 300;Check (MenuOpen) 'win10 Alt+Space from focus opens the system menu';Shot 'win10-system-menu';RawKey 27;Start-Sleep -Milliseconds 300

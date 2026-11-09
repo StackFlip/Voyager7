@@ -1,0 +1,255 @@
+W62: owner-drawn native app menu (C1 body, Win7 band, Win10 name row), seven
+groups, and Ctrl+Alt+, for open_config (2026-11-08/09)
+
+Status: uncommitted, for the coordinator. Base 77bdff4.
+Images
+- build/w62/overview.png: mockup vs shipped per chrome, keyboard captures, High
+  Contrast, the Ctrl+Alt+, and AltGr captures.
+- build/w62/menu-<chrome>-{menu,copy,hover}.png: crops.
+- build/w62/raw/: full-screen QEMU captures and per-guest acceptance logs.
+- build/w62/w55-probe/, build/w62/w57-probe/: the two older probes.
+- build/w62/logs/: gate and probe logs.
+
+1. App menu
+
+Behaviour
+- The ☰ menu and the terminal context menu are still one native
+  TrackPopupMenuEx menu: real items with their strings, its own modal loop,
+  arrow keys, Enter, Esc, access keys (WM_MENUCHAR), and MSAAMENUINFO names.
+  All items are now owner-drawn, on every chrome except High Contrast.
+- Windows 7 Aero/Basic: option C1 as mocked up.
+  - A slim blue band (24 px) with the app icon, "Voyager7" (semibold) and the
+    version, right-aligned.
+  - One line per item: 16 px colour icon, label with its access key, shortcut
+    right-aligned in grey.
+  - Explorer's selection gloss; separators start at the text column.
+  - Font: the system menu font (lfMenuFont). Rows: max(line + 9, 24) px.
+- Windows 7 Classic: the same layout in system colours.
+  - COLOR_MENU surface, COLOR_HIGHLIGHT bar, etched separators.
+  - The band is the active-caption gradient, solid when gradient captions are off.
+- Windows 8 and later: the same C1 body with C2's quiet header.
+  - A name row (app icon, "Voyager7", muted version) over a hairline.
+  - The shipped Win10 rhythm is kept: message font, 26 px rows, 9 px
+    separators, a rounded hover pill 4 px in.
+  - Dark terminal: the shipped dark menu colours (terminal blend 13/23/56/36/24 %).
+  - Light terminal: owner-drawn too now, on the native light menu's surface
+    (242) with the mockup's 218 pill, 96 shortcut grey and 215 rules. Before
+    W62 the light menu was the plain native menu.
+- High Contrast (any Windows): the plain system menu in system colours, no
+  header and no icons, as the Win10 dark menu already did.
+- The context menu uses the same drawing, without the header. Its
+  "Application Menu…" item has a ☰ glyph.
+- Disabled items (Copy without a selection) use a grey label and shortcut and a
+  monochrome icon: paper fills and white details become holes, only the outlines
+  remain.
+
+The header is not selectable
+- The header is an owner-drawn separator: MFT_OWNERDRAW | MFT_SEPARATOR.
+- W60 suspected separators do not get WM_MEASUREITEM/WM_DRAWITEM. They do, on
+  Windows 7 Basic and Classic and on Windows 10; the shipped Win10 dark menu
+  already relied on it for its separators.
+- Measured on both guests:
+  - GetMenuItemInfo type 0x900 at position 0.
+  - Shift+F10, then Down selects Copy (position 1), not the header.
+  - Up from Copy wraps to Quit; Down from Quit wraps to Copy, past the header.
+  - Four more Downs reach New Tab across two separators.
+  - Mouse hover and clicks ignore it, as they ignore any separator.
+- MSAA (oleacc proxy, read from the probe):
+  - The header is a separator (role 21) with no name.
+  - Items are menu items (role 12) named "Copy\tCtrl+Shift+C" and so on, with
+    their access key as the keyboard shortcut. Copy reports unavailable.
+  - The plain High Contrast native menu reports exactly the same names, so screen
+    readers get what they get from a native menu.
+
+Groups (app_menu::ITEMS): Copy, Paste | New Window, Close Window | New Tab,
+Close Tab | Clear, Reset | Command Palette, Terminal Inspector | Settings…, Open
+Configuration, Reload Configuration | About Voyager7, Quit. The command ids are
+positions in ITEMS, so New Tab and every later item moved up by one (the probes
+were updated). The access keys are unchanged and unique (test).
+
+Icons (v7_core::menu_icon, our own code)
+- 16 glyphs: the 15 menu commands plus ☰. Each is a few shapes on a 16-unit grid:
+  rectangles with whole-unit edges, one-unit frames, discs, rings, arcs,
+  round-capped lines, polygons and the gear.
+- The colours and motifs follow W57's colour set (the C1 mockup).
+- sample() snaps straight edges and one-unit strokes to whole physical pixels.
+  The 16 px icon at 96 DPI therefore has no half-covered rows or columns, and
+  200 % doubles them exactly. Curves are anti-aliased from their exact distance.
+- The platform composites each icon over the row's own background, the surface
+  or the selection gloss/pill, with look::raster. No bitmaps or resources.
+- Tests check that:
+  - every glyph is drawn inside its square at 16, 20, 24, 32 and 48 px;
+  - edges are crisp at 96 and 192 DPI;
+  - the colours are right and the disabled form is correct;
+  - badges and holes are right;
+  - every app-menu command has its own glyph.
+
+Code
+- crates/v7-platform-windows/src/menu_ui.rs (new). The menu moved out of
+  app_ui.rs and now has Style (Modern, Aero, Classic), Colors, the measure/draw
+  of items, separators and the header, and the icon compositing.
+- app_ui.rs keeps action(), px(), scale() and dark().
+
+2. Ctrl+Alt+, opens the configuration
+
+- New default keybind: ctrl+alt+comma = open_config.
+  - The menu and palette show it from the live table:
+    "&Open Configuration\tCtrl+Alt+,".
+  - Ctrl+, (Settings) and Ctrl+Shift+, (Reload) are unchanged.
+  - The CLI help (+list-keybinds section) mentions it; action-docs.z was
+    regenerated (scripts/gen-ghostty-cli.py; no other generated file kept).
+- AltGr, per docs/research-altgr-2026-11-09.md: typed text wins.
+  - translate() marks an event ctrl_alt_text when Ctrl and Alt (either side)
+    are down and the layout produced committed, non-control text.
+  - Bindings::action then returns None, as it already did for dead keys and IME
+    composition. This covers physical, unshifted and character triggers alike.
+  - A Ctrl+Alt chord that produces no text stays available to Ctrl+Alt keybinds.
+    German AltGr+, therefore opens the configuration, as the research recommends.
+  - A C0 control result is not text, so genuine Ctrl+Alt control chords still
+    bind.
+  - Terminal encoding is unchanged. There is no layout probing and no right-Alt
+    blacklist. W57's native Alt-tap (SC_KEYMENU) is untouched.
+- Test (v7-core tests/bindings.rs, ctrl_alt_comma_opens_config_and_typed_text_wins).
+  - Bound (opens the configuration):
+    - Ctrl+Alt+, with either Alt;
+    - German AltGr+, (no text);
+    - a right Ctrl held with AltGr.
+  - Not bound (text or composition goes to the terminal):
+    - Czech AltGr+, ('<');
+    - German AltGr+Q and Ctrl+left Alt+Q ('@'), even with bindings on
+      ctrl+alt+q, q and @;
+    - a French AltGr dead key;
+    - AltGr+Space giving '_', ' ' or U+00A0.
+  - A C0 result (Ctrl+Alt+C) still binds.
+  - A plain 'q' with a 'q' binding still binds.
+
+3. VM verification (QEMU win7 Basic/Classic/High Contrast, win10 dark/light)
+
+W62 probe: scripts/w62-menu.{py,ps1}
+- Launched with --class=W62 and the window on the right half.
+- APPDATA points at C:\v7\w62\appdata, so Open Configuration edits a test file
+  in Notepad.
+- Real PS/2 AltGr chords come from the host: the guest prints WAITKEYS, the
+  driver runs `virsh send-key` and acknowledges.
+- Final runs: win7 RESULT PASS (55 checks), win10 RESULT PASS (61 checks).
+  Logs: build/w62/raw/*-acceptance.txt, build/w62/logs/probe-*.log.
+
+Results
+- Per chrome (Basic, Classic, dark, light):
+  - Shift+F10 opens the menu with 22 items (header + 21).
+  - The header is an owner-drawn separator; there are 6 separators (7 groups).
+  - Labels: Copy; Open Configuration with Ctrl+Alt+,; Settings with Ctrl+,;
+    Reload with Ctrl+Shift+,.
+  - Copy is disabled without a selection.
+  - MSAA as in section 1.
+  - Down, Up and Down again select Copy, Quit and Copy (header skipped). Four
+    Downs reach New Tab.
+  - Esc closes the menu.
+  - Access key T runs New Tab.
+  - Alt tap then Enter opens the menu from the focused ☰.
+- High Contrast (Win7 hcwhite): the plain native menu, 21 items, not owner-drawn.
+- Ctrl+Alt+, opens the configuration in Notepad on both guests. Ctrl+, still
+  opens Settings and no editor.
+- German layout (loaded for the run and unloaded after):
+  - Win10: AltGr+Q types @, injected and as real PS/2 keys from the host.
+    Ctrl+left Alt+Q also types @. The prompt read "echo @@@" (screen dump and
+    capture).
+  - Real AltGr+, from the host types nothing and opens the configuration.
+  - Real Ctrl+Alt+, opens the configuration and types nothing.
+- Czech layout:
+  - Win10: AltGr+, types '<' (injected and PS/2) and opens nothing.
+  - Ctrl+left Alt+, (the AltGr alias) also types '<' and opens nothing.
+- Windows 7 has no ConPTY backend, so there is no shell to type into. On Win7
+  only the binding outcomes were checked: config opened or not, the same results
+  as above. The typed characters were checked on Win10.
+
+Older probes on the final build
+- W55 menu probe (scripts/menu-w55-desktop.{py,ps1}).
+  - Expectations updated: command positions after the new separator, and an
+    Open Configuration label check.
+  - win10 PASS. The first win7 run passed every step but failed its final
+    "mouse app menu opens" check. The capture shows why:
+    - the scheduled task's own console window covered the test window's title
+      bar, so the click hit the console;
+    - W55 never hid its console (W57 does);
+    - and it placed its window over the owner's.
+  - Harness fixes: hide the console, place the window on the right half.
+    win7 then passed, including the mouse click on the title-bar ☰.
+- W57 shots probe (scripts/w57-shots.{py,ps1}): label positions updated, plus
+  an Open Configuration label check. W57_OUT redirects its output; the run used
+  build/w62/w57-probe. win7 (Basic and Classic) and win10 both PASS.
+
+Gates
+- nix develop -c cargo xtask package: PASS (build/w62/logs/package.log).
+  standalone-min 4,194,304 bytes against the 5,000,000 cap (805,696 to spare).
+  HEAD's W60 report gave 4,176,384; W62 adds about 18 KB.
+- cargo xtask lint (fmt plus both clippy passes): PASS (build/w62/logs/lint.log).
+- cargo test --workspace: 273 passed, 0 failed (build/w62/logs/tests.log).
+- cargo xtask vm-smoke: 46 replay fixtures pixel-identical on each guest, plus
+  the ConPTY smoke on win10 (build/w62/logs/vm-smoke.log). No golden changed.
+- W57 probe: win7 PASS (Basic and Classic), win10 PASS
+  (build/w62/w57-probe/*-acceptance.txt).
+- W55 probe: win10 PASS, win7 PASS after the harness fixes above.
+- W62 probe: win7 PASS (55 checks), win10 PASS (61 checks).
+
+Files changed
+- crates/v7-core/src/app_menu.rs: the separator between windows and tabs; tests.
+- crates/v7-core/src/bindings.rs: the ctrl+alt+comma default; text wins over
+  bindings.
+- crates/v7-core/src/input.rs: Event::ctrl_alt_text.
+- crates/v7-core/src/menu_icon.rs (new) and lib.rs: the icons.
+- crates/v7-core/tests/bindings.rs: the AltGr/Ctrl+Alt test.
+- crates/v7-core/tests/interaction.rs: the new Event field.
+- crates/v7-platform-windows/src/menu_ui.rs (new): the menu.
+- crates/v7-platform-windows/src/app_ui.rs: the menu code removed; helpers made
+  pub(crate).
+- crates/v7-platform-windows/src/window.rs and lib.rs: calls and module.
+- scripts/voyager7-cli-help.txt and crates/voyager7/src/cli/data/action-docs.z:
+  the help text.
+- scripts/w62-menu.{py,ps1} and w62-overview.py (new).
+- scripts/menu-w55-desktop.{py,ps1} and w57-shots.{py,ps1}: updated
+  expectations, output-directory overrides, and the W55 harness fixes.
+- docs/research-altgr-2026-11-09.md was added by the coordinator, not W62.
+
+Differences from the mockups, and notes
+- The Win7 band stops at Windows' own menu padding: 2 px of white on Basic, 1 px
+  of face on Classic. The mockup ran it to the frame.
+  - The item DC is clipped to the item, so the padding cannot be painted from
+    WM_DRAWITEM. A try that painted the client rectangle changed nothing and
+    was removed.
+  - Everything else (band height, gradient, icon, name and version, rows,
+    icons, gloss, separators) matches C1.
+- The version shows as "0.0.0" right-aligned, as in both mockups, not "v0.0.0".
+- Pre-existing, not changed: open_config (menu, palette, Ctrl+Alt+,) opens
+  %APPDATA%\Voyager7\config, even when the window was started with --config.
+  The probe redirects APPDATA for that reason.
+
+Unverified
+- Live Aero (DWM composition): no composition in QEMU. The Aero and Basic menus
+  use the same code path and colours. A composited popup menu is still a
+  standard menu window.
+- Windows 11 (not installed): the Modern path is the Win10 one. Whether
+  Windows 11's rounded menu corners clip the hover pill was not seen.
+- DPI above 96: not captured.
+  - Icon geometry is tested at 16-48 px.
+  - Rows, band and gutters are in px(), so they scale with the system DPI.
+- Screen readers: no NVDA/Narrator session. MSAA was read through oleacc from
+  the probe (role, name, state, shortcut), the same proxy screen readers use.
+- Win7 typing of AltGr characters: no shell there (no ConPTY backend).
+- Other layouts the research lists (Polish programmer, French/bépo dead keys
+  and spaces, Nordic, US-International, RDP, touch keyboard): covered by the
+  unit test's policy, not on a VM.
+
+Cleanup
+- Every probe process under C:\v7\w62, C:\v7\menu-w55 and C:\v7\w57 was ended.
+  The scheduled tasks Voyager7W62, Voyager7MenuW55 and Voyager7W57 were deleted.
+- Keyboard layouts:
+  - Each run unloads German and Czech unless the user's Preload list has them.
+  - An aborted Win10 run had left German loaded; the next run unloaded it.
+  - Both guests end with en-US (0409) only, and the Preload lists are unchanged
+    (checked).
+- Win7: aero.theme was re-applied after each Classic/High Contrast pass.
+- The owner's Voyager7 window is untouched: one tab, normal state, no menu open,
+  checked with a host screenshot after the W55 run.
+- C:\Program Files\Voyager7 and the desktop files were not touched. The
+  VirtualBox VM was not started.

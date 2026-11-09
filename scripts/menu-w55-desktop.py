@@ -6,7 +6,7 @@ import time
 spec = importlib.util.spec_from_file_location('vm', 'scripts/win7vm.py')
 vm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vm)
-base = pathlib.Path('build/menu-w55')
+base = pathlib.Path(__import__('os').environ.get('W55_OUT', 'build/menu-w55'))
 base.mkdir(parents=True, exist_ok=True)
 xml = r'''<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal id="Author"><UserId>Sal</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><ExecutionTimeLimit>PT5M</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>cmd.exe</Command><Arguments>/d /c powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\v7\menu-w55\desktop.ps1 &gt; C:\v7\menu-w55\stdout.txt 2&gt;&amp;1 &amp; echo DONE &gt; C:\v7\menu-w55\done.txt</Arguments></Exec></Actions></Task>

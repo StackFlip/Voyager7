@@ -83,6 +83,8 @@ public class Native {
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 }
 '@
+# W62: hide the scheduled task's console; it can cover the test window's title bar.
+$null=[Native]::ShowWindow([Native]::GetConsoleWindow(),0)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
@@ -153,7 +155,8 @@ try {
  $p=Start-Process "$base\voyager7.exe" -ArgumentList "--shell cmd.exe --class=MenuW55 --config $base\config --warp" -PassThru
  $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3
  $h=([Native]::Windows($p.Id))[0]
- $null=[Native]::SetWindowPos($h,[IntPtr]::Zero,60,60,800,600,0);[Native]::Focus($h)
+ # W62: the right half of the screen, away from the owner's own windows.
+ $null=[Native]::SetWindowPos($h,[IntPtr]::Zero,780,40,800,600,0);[Native]::Focus($h)
  Check (((Prop 'Height') -gt 0) -or ([Native]::GetProp($h,'V7TitleMenu').ToInt64() -eq 1)) 'one tab: app button in the strip or (W57) the Win7 title bar'
  for($settle=0;$settle -lt 100;$settle++){if((Prop 'ReadyCount') -eq (Prop 'Count') -and (Prop 'Count') -gt 0 -and (Prop 'Moving') -eq 0 -and [Native]::GetForegroundWindow() -eq $h){break};[Native]::Focus($h);Start-Sleep -Milliseconds 50}
  Start-Sleep -Milliseconds 300
@@ -163,13 +166,15 @@ try {
  $null=[Native]::SetCursorPos($point.X,$point.Y)
  [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Seconds 1
  $mouseMenu=((([Native]::Gui($h)).flags -band 4) -ne 0);Report "MOUSE menu=$mouseMenu flags=$(([Native]::Gui($h)).flags)";Shot 'mouse-probe';if(!$mouseMenu){OpenMenu}
- Check ((MenuLabel 14) -eq "&Settings…`tCtrl+,") 'live Settings shortcut column'
+ Check ((MenuLabel 15) -eq "&Settings…`tCtrl+,") 'live Settings shortcut column'
+ # W62: a separator between windows and tabs; Ctrl+Alt+, opens the configuration file.
+ Check ((MenuLabel 16) -eq "&Open Configuration`tCtrl+Alt+,") 'Open Configuration shortcut column'
  Shot 'menu'
  [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[Native]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
  Check ((([Native]::Gui($h)).flags -band 4) -eq 0) 'second app click closes menu'
 
  OpenMenu;RawKey 84
- Check ((Prop 'Count') -eq 2) 'native menu keyboard New Tab runs';Command 6
+ Check ((Prop 'Count') -eq 2) 'native menu keyboard New Tab runs';Command 7
  # Palette: actual key chord, native accessible edit/list, filtering and Enter.
  Key 80 @(17,16);$tool=Tool;Check ($tool -ne [IntPtr]::Zero) 'palette keybind opens'
  $edit=[Native]::GetDlgItem($tool,10);$list=[Native]::GetDlgItem($tool,11)
@@ -180,14 +185,14 @@ try {
  Shot 'palette';RawKey 13;Check ((Prop 'Count') -eq 2) 'palette Enter creates tab'
  Key 80 @(17,16);RawKey 27;Check ((Tool) -eq [IntPtr]::Zero) 'palette Esc closes'
  Key 80 @(17,16);[Native]::Focus($h);Start-Sleep -Milliseconds 400;Check ((Tool) -eq [IntPtr]::Zero) 'palette closes on focus loss' 
- Command 6;Check ((Prop 'Count') -eq 1) 'Close Tab'
- Command 8;Command 9;Report 'PASS Clear and Reset dispatch'
- Command 12;Check (([Native]::Tools($p.Id,'Voyager7Inspector')).Length -eq 1) 'Inspector opens';Command 12
- Command 14;Check (([Native]::Tools($p.Id,'Voyager7Settings')).Length -eq 1) 'Settings opens'
+ Command 7;Check ((Prop 'Count') -eq 1) 'Close Tab'
+ Command 9;Command 10;Report 'PASS Clear and Reset dispatch'
+ Command 13;Check (([Native]::Tools($p.Id,'Voyager7Inspector')).Length -eq 1) 'Inspector opens';Command 13
+ Command 15;Check (([Native]::Tools($p.Id,'Voyager7Settings')).Length -eq 1) 'Settings opens'
  foreach($w in [Native]::Tools($p.Id,'Voyager7Settings')){$null=[Native]::PostMessage($w,0x10,[IntPtr]::Zero,[IntPtr]::Zero)}
- Command 16;Report 'PASS Reload dispatch'
- Command 18;$about=Tool;Check ($about -ne [IntPtr]::Zero) 'About opens';Shot 'about'
- Command 18;Check (([Native]::Tools($p.Id,'Voyager7AppTool')).Length -eq 1) 'About single instance'
+ Command 17;Report 'PASS Reload dispatch'
+ Command 19;$about=Tool;Check ($about -ne [IntPtr]::Zero) 'About opens';Shot 'about'
+ Command 19;Check (([Native]::Tools($p.Id,'Voyager7AppTool')).Length -eq 1) 'About single instance'
  $beforeBrowsers=@(Get-Process | Where-Object {$_.ProcessName -match '^(iexplore|msedge|chrome|firefox)$'} | ForEach-Object {$_.Id})
  # W56: one native SysLink per row, Website (23) and Report an Issue (25).
  foreach($linkId in @(23,25)) {
@@ -205,7 +210,7 @@ try {
  $windows=[Native]::Windows($p.Id);$other=$windows | Where-Object {$_ -ne $h};$null=[Native]::PostMessage($other,0x111,[IntPtr]0x4004,[IntPtr]::Zero);Start-Sleep -Seconds 1
  Check (([Native]::Windows($p.Id)).Length -eq 1) 'Close Window retains first'
  [IO.File]::AppendAllText("$base\config","keybind=ctrl+comma=unbind`nkeybind=alt+s=v7_open_settings`n")
- Command 16;OpenMenu;Check ((MenuLabel 14) -eq "&Settings…`tAlt+S") 'menu shortcut changes after reload';Shot 'menu-keyboard';RawKey 27
+ Command 17;OpenMenu;Check ((MenuLabel 15) -eq "&Settings…`tAlt+S") 'menu shortcut changes after reload';Shot 'menu-keyboard';RawKey 27
  if([Environment]::OSVersion.Version.Build -lt 7602) {
   foreach($theme in @('basic','classic')) {
    Start-Process "C:\Windows\Resources\Ease of Access Themes\$theme.theme";Start-Sleep -Seconds 8
@@ -214,14 +219,14 @@ try {
   Start-Process 'C:\Windows\Resources\Themes\aero.theme';Start-Sleep -Seconds 8
   $panel=[Native]::FindWindow('CabinetWClass','Personalization');if($panel -ne [IntPtr]::Zero){$null=[Native]::PostMessage($panel,0x10,[IntPtr]::Zero,[IntPtr]::Zero)}
  }
- [IO.File]::AppendAllText("$base\config","window-show-tab-bar=never`n");Command 16
+ [IO.File]::AppendAllText("$base\config","window-show-tab-bar=never`n");Command 17
  $point=New-Object Native+Point;$point.X=100;$point.Y=100;$null=[Native]::ClientToScreen($h,[ref]$point);$null=[Native]::SetCursorPos($point.X,$point.Y);Start-Sleep -Milliseconds 100
  [Native]::mouse_event(8,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[Native]::mouse_event(16,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
  $popup=[Native]::FindWindow('#32768',$null);$menu=[Native]::SendMessage($popup,0x1e1,[IntPtr]::Zero,[IntPtr]::Zero);$label=New-Object Text.StringBuilder 100;$null=[Native]::GetMenuString($menu,0x4080,$label,100,0)
  Check ($label.ToString().StartsWith('Application M&enu')) 'default terminal context menu reaches app menu with never';RawKey 27
  OpenMenu;RawKey 27
  Key 32 @(18);Check ((([Native]::Gui($h)).flags -band 4) -ne 0) 'Alt Space system menu preserved';RawKey 27;$null=[Native]::PostMessage($h,0x1f,[IntPtr]::Zero,[IntPtr]::Zero);Start-Sleep -Milliseconds 500;Report "SYSTEM after Escape flags=$(([Native]::Gui($h)).flags)"
- Command 3;for($wait=0;$wait -lt 100;$wait++){if(([Native]::Windows($p.Id)).Length -eq 2){break};Start-Sleep -Milliseconds 50};Report "QUIT windows=$(([Native]::Windows($p.Id)).Length) flags=$(([Native]::Gui($h)).flags)";Check (([Native]::Windows($p.Id)).Length -eq 2) 'two windows before Quit';Command 19;$null=$p.WaitForExit(10000);$p.Refresh();Check ($p.HasExited) 'Quit closes two windows'
+ Command 3;for($wait=0;$wait -lt 100;$wait++){if(([Native]::Windows($p.Id)).Length -eq 2){break};Start-Sleep -Milliseconds 50};Report "QUIT windows=$(([Native]::Windows($p.Id)).Length) flags=$(([Native]::Gui($h)).flags)";Check (([Native]::Windows($p.Id)).Length -eq 2) 'two windows before Quit';Command 20;$null=$p.WaitForExit(10000);$p.Refresh();Check ($p.HasExited) 'Quit closes two windows'
  Check $mouseMenu 'mouse app menu opens'
  Report 'RESULT PASS'
 } catch {Report "RESULT FAIL $_";throw} finally {if($p -and !$p.HasExited){Stop-Process -Id $p.Id}}
