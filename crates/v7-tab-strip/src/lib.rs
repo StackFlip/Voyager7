@@ -15,7 +15,7 @@ use v7_gpu_d3d11::{ATLAS_SIZE, Instance};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, GlyphRun};
 
 mod legacy;
-pub use legacy::{App, Chrome, Palette};
+pub use legacy::{App, Chrome, Palette, Shield};
 pub type Model = (u64, String, bool);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Theme {
@@ -86,6 +86,8 @@ pub struct Widget {
     pub down: bool,
     /// Host-owned application button drawn in the Windows 7 chromes.
     pub app: Option<App>,
+    /// The administrator shield beside it (Windows 7 chromes, elevated).
+    pub shield: Option<Shield>,
     pub theme: Theme,
     pub model: Vec<Model>,
     pub atlas: Vec<u8>,
@@ -113,6 +115,7 @@ impl Widget {
             focused: true,
             down: false,
             app: None,
+            shield: None,
             theme,
             model: Vec::new(),
             atlas,

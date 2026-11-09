@@ -66,6 +66,17 @@ pub struct App {
     pub focused: bool,
 }
 
+/// The administrator shield right of the application button (elevated only).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shield {
+    /// The glyph box, whole pixels (`v7_core::shield::size`).
+    pub rect: Rect,
+    /// Outline width in pixels, from the same `size` call.
+    pub stroke: i32,
+    /// High Contrast: one system colour instead of the blue and gold quarters.
+    pub contrast: bool,
+}
+
 type Rgba = [f32; 4];
 const WHITE: [u8; 3] = [255; 3];
 const SOLID: [f32; 4] = [0.5 / 2048.0; 4];
@@ -909,6 +920,31 @@ pub(crate) fn draw(w: &mut Widget) {
     }
     if let Some(app) = w.app {
         app_button(look, out, app);
+    }
+    if let Some(shield) = w.shield {
+        shield_glyph(out, shield, look.palette.text);
+    }
+}
+
+/// The Windows 7 shield (`v7_core::shield`), one premultiplied pixel quad per
+/// covered pixel. It keeps its colours when the window is inactive, as the
+/// application button and the caption icon do.
+#[inline(never)]
+fn shield_glyph(out: &mut Vec<Instance>, shield: Shield, text: [u8; 3]) {
+    let r = shield.rect;
+    let (width, height) = (r.width as i32, r.height as i32);
+    let stroke = shield.stroke.max(1);
+    for y in 0..height {
+        for x in 0..width {
+            let p = v7_core::shield::pixel(x, y, width, height, stroke);
+            let color = if shield.contrast {
+                v7_core::shield::contrast(p, text)
+            } else {
+                v7_core::shield::colour(p, y, height)
+            };
+            let (px, py) = (r.x + x as f32, r.y + y as f32);
+            push(out, [px, py, px + 1.0, py + 1.0], SOLID, color);
+        }
     }
 }
 

@@ -2,7 +2,9 @@
 //! it when Alt is tapped alone or the focus action is bound.
 //!
 //! Focus moves to a real BUTTON child with an empty window region. Windows' own
-//! accessibility proxy then gives it a name ("Application menu"), the push-button
+//! accessibility proxy then gives it a name ("Application menu", or
+//! "Application menu, running as administrator" beside the administrator
+//! shield, which is a glyph and not focusable itself), the push-button
 //! role, a default action and the focus event that screen readers announce; no
 //! COM server of our own is needed. The child paints nothing. The visible ☰ (the
 //! Windows 7 strip, the Windows 10 caption or the Windows 7 title bar) draws the
@@ -47,11 +49,14 @@ fn target(owner: HWND) -> Option<RECT> {
             bottom: (r.y + r.height) as i32,
         });
     }
-    crate::caption::enabled(owner).then(|| RECT {
-        left: 0,
-        top: 0,
-        right: crate::caption::button(),
-        bottom: crate::caption::height(),
+    crate::caption::enabled(owner).then(|| {
+        let (left, right) = crate::caption::app_span();
+        RECT {
+            left,
+            top: 0,
+            right,
+            bottom: crate::caption::height(),
+        }
     })
 }
 fn button(owner: HWND) -> HWND {
@@ -64,7 +69,11 @@ fn button(owner: HWND) -> HWND {
         let child = CreateWindowExW(
             0,
             w!("BUTTON"),
-            w!("Application menu"),
+            if crate::elevation::shield() {
+                w!("Application menu, running as administrator")
+            } else {
+                w!("Application menu")
+            },
             WS_CHILD | WS_VISIBLE,
             0,
             0,

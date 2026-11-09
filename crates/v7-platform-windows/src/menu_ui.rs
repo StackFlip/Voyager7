@@ -417,12 +417,17 @@ pub fn menu(
             Box::into_raw(paint)
         });
         MENU.store(drawn.unwrap_or(ptr::null_mut()), Ordering::Relaxed);
-        // Below the ☰: the Windows 7 title-bar ☰, else the left of the row.
+        // Below the ☰: the Windows 7 title-bar ☰, else the ☰'s cell in the
+        // row (after the Windows 10 administrator shield).
         let mut point = crate::title7::button_client(owner)
             .filter(|_| crate::title7::active(owner))
             .map_or(
                 POINT {
-                    x: 0,
+                    x: if crate::caption::enabled(owner) {
+                        crate::caption::shield()
+                    } else {
+                        0
+                    },
                     y: height as i32,
                 },
                 |r| POINT {
@@ -491,12 +496,8 @@ pub fn menu(
             GetCursorPos(&raw mut point);
             crate::title7::dismissing(owner, point);
             windows_sys::Win32::Graphics::Gdi::ScreenToClient(owner, &raw mut point);
-            let slot = if crate::caption::legacy() {
-                crate::glass::slot()
-            } else {
-                crate::caption::button()
-            };
-            if point.x >= 0 && point.x < slot && point.y >= 0 && point.y < height as i32 {
+            let (left, right) = crate::caption::app_span();
+            if point.x >= left && point.x < right && point.y >= 0 && point.y < height as i32 {
                 SetPropW(
                     owner,
                     windows_sys::w!("V7AppMenuDismissLatch"),

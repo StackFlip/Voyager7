@@ -229,10 +229,15 @@ impl Strip {
             pressed: self.app.0 && self.app.1,
             focused: app_focus(owner),
         });
+        let shield = (chrome != v7_tab_strip::Chrome::Flat)
+            .then(|| crate::glass::shield_rect(self.height, unit))
+            .flatten();
         widget.dirty |= widget.chrome != chrome
             || widget.palette != palette
             || widget.focused != focused
-            || widget.app != app;
+            || widget.app != app
+            || widget.shield != shield;
+        widget.shield = shield;
         widget.chrome = chrome;
         widget.palette = palette;
         widget.focused = focused;
@@ -250,8 +255,9 @@ impl Strip {
         let mut row = Rect::new(0.0, 0.0, width as f32, self.height as f32);
         if caption {
             let button = crate::caption::button() as f32;
-            row.x = button;
-            row.width = (row.width - button * 4.0 - unit * 3.0).max(0.0);
+            let shield = crate::caption::shield() as f32;
+            row.x = shield + button;
+            row.width = (row.width - shield - button * 4.0 - unit * 3.0).max(0.0);
             // Cancel the widget's restored inset when maximized: tabs touch y=0.
             if crate::caption::layout(owner).maximized {
                 row.y = -v7_core::tab_strip::pixels(unit / 3.0);
@@ -544,14 +550,8 @@ impl Strip {
         widget.dirty |= widget.down != down && widget.hover == Hit::New;
         if (crate::caption::legacy() || crate::caption::enabled(owner)) && !widget.pressed() {
             // Application slot input is shared by the caption and legacy hosts.
-            let inside = x >= 0.0
-                && x < (if crate::caption::legacy() {
-                    crate::glass::slot()
-                } else {
-                    crate::caption::button()
-                }) as f32
-                && y >= 0.0
-                && y < self.height as f32;
+            let (left, right) = crate::caption::app_span();
+            let inside = x >= left as f32 && x < right as f32 && y >= 0.0 && y < self.height as f32;
             let app = (inside, inside && widget.down);
             if app != self.app {
                 self.app = app;

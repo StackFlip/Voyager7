@@ -1,0 +1,254 @@
+W68: the administrator shield (2026-11-09)
+
+Status: uncommitted, for the coordinator. Base c82bbe9. The untracked nix/
+directory is not part of this pass.
+
+Owner request: Windows Terminal shows a shield at the left of its tab row when it
+runs as administrator; the owner wants it in Voyager7. Windows Terminal was a look
+reference only. The shield is our own shape and drawing code (v7_core::shield).
+
+Images (all under /home/sal/dev/Voyager7/build/w68/)
+- mockups.png: the options drawn before implementation, over real W52/W64/W66
+  captures (scripts/w68-mockups.py, the same raster as the Rust code).
+- overview.png: the implementation on the guests, elevated: Windows 10 dark and
+  light (rest, shield hover, ☰ hover, menu open, Alt focus, two tabs, inactive,
+  maximized), normal and baseline rows; Windows 7 Basic, Classic and High
+  Contrast (caption: rest, hover, menu open, focus, inactive, maximized active
+  and inactive, normal; strip: rest, shield hover, menu open, inactive).
+- zoom.png: 8x crops at 96 DPI of every shield.
+- raw/<run>/: full captures and acceptance logs of scripts/w68-probe.ps1.
+- w66/{elevated,normal}/: the W66 probe with and without the shield;
+  w66/seams.txt: the seam measurements.
+- ipc/: the instance-join check (section 5).
+- w64/, w62/, w57/: the earlier probes on this build (section 8).
+
+1. Detection
+- elevation.rs reads TokenElevationType from our own process token once (the
+  first call is the IPC endpoint at startup, before the window exists) and
+  caches it in an atomic. TokenElevationType is Vista and later.
+  OpenProcessToken and GetTokenInformation are advapi32 exports since NT and
+  were already imported statically (ipc.rs), so the import table gains nothing.
+  The Win7 import check passes.
+- The shield shows only for TokenElevationTypeFull, the elevated half of a split
+  UAC token (v7_core::shield::shows).
+- UAC off, or the built-in Administrator account, or a service: the token is not
+  split (TokenElevationTypeDefault), even though it has full rights. We show no
+  shield and no prefix. The shield means "this window has rights your other
+  windows don't". With no split token every program the user starts runs with
+  the same rights, so the shield would be permanently on and say nothing.
+  Windows Terminal draws the same line. To show it there instead, change shows()
+  to also accept Default with TokenIsElevated. That is one function and one more
+  token query. Not verified live: the guests run with UAC on (unit-tested only).
+
+2. Windows 10/11: shield left of the ☰ (option A)
+- A 28 px cell (96 DPI, scaled) left of the ☰ cell. The ☰, its plate and the
+  tabs move right by 28 px. The menu opens under the ☰ cell.
+- Glyph: an outline shield, 11 x 12 at 96 DPI with a 1 px stroke, matched to the
+  ☰ bars (10 x 9) and the "+" (9 x 9). The top is a shallow arch, the sides are
+  straight to half height, then a cosine taper to a one-pixel tip. The width
+  stays odd at a 1 px stroke (even at 2 px), so the tip never splits across two
+  columns. The sides and top land on whole pixels; only the arch and the taper
+  are anti-aliased (4 x 4 supersampling, premultiplied quads).
+- Colour: the tab text colour (theme.foreground). It dims with the ☰ when the
+  window is inactive. In High Contrast it is COLOR_WINDOWTEXT, through the
+  existing system_theme.
+- Alignment: centred in its cell (x 9..19). Vertically it sits on the tabs'
+  centre (y = 18, the ☰ and "+" centre), half a pixel low, because the wide top
+  carries the visual weight: rows 13..24 against bars on 14, 18 and 22.
+- A glyph, not a button: no hover plate, no tooltip. The cell is HTCAPTION, so it
+  drags the window, double-click maximizes and right-click opens the system
+  menu, as the empty strip does. Measured: WM_NCHITTEST 2 at the shield, 1 on the
+  ☰, and a click on the shield opens nothing. Option C (a button with a tooltip)
+  was mocked. It would add a tooltip window and a focus stop that does nothing.
+  The accessible state goes on the ☰ instead (section 6).
+
+3. Windows 7, strip visible (Aero, Basic, Classic): shield after the ☰ button (A)
+- The slot left of the tabs grows by 21 px: the button keeps its 54 px slot
+  (glass::app_slot, which is still the menu's input), then the shield 7 px after
+  the button, then the tabs 6 px after the shield. The shield's cell is not part
+  of the button: a click there opens nothing, and it drags (glass::hit).
+- Look: the Windows 7 UAC colours, drawn by us (v7_core::shield::colour). Blue top
+  left and bottom right, gold top right and bottom left, each shading downward,
+  a slate (40,52,84) outline and a white gloss over the top 45 %. 13 x 15 at
+  96 DPI, the size of the caption icon's artwork, on the button's vertical
+  centre. Like the ☰ button and the caption icon it keeps its colours when the
+  window is inactive. On Aero it is premultiplied over glass like the rest of the
+  strip.
+- Why after, not before (B): the glossy button stands in the strip's corner as
+  WordPad's does, and in both Windows 7 modes the shield stays between the ☰ and
+  the titles. When the strip appears or hides (1 <-> 2 tabs) the shield keeps its
+  place relative to the ☰ instead of jumping sides.
+
+4. Windows 7, strip hidden (☰ in the native caption): shield before the title (A)
+- title_menu: the shield 6 px after the ☰ plate, the title 5 px after the shield
+  (Windows 7 places its shield the same way before a label). It is vertically
+  centred on the plate: Basic 843..856 x 51..66 for a plate 807..837 x 50..67.
+  The owned span and every W66 seam rule are unchanged. The shield is drawn into
+  the same memory overlay after the plate and before the title, so it lands in
+  the one blit after each native paint.
+- Classic uses the same colours (Windows itself draws its shield in colour under
+  Classic). High Contrast uses COLOR_CAPTIONTEXT, or COLOR_INACTIVECAPTIONTEXT
+  when inactive: the outline plus the top-left and bottom-right quarters, the
+  other quarters open. The strip in High Contrast uses COLOR_BTNTEXT the same way.
+- The caption shield is HTCAPTION too (measured 2): only the ☰ plate is ours.
+- Seam (W66 probe, run elevated, scripts/w68-analyse.py, w66/seams.txt): against
+  Notepad at the same rectangle, Basic and Classic, active, inactive, restored,
+  restored inactive, maximized, maximized inactive: 0 differing pixels in every
+  frame and caption row outside the ☰-to-title band, with and without the shield.
+  Inside the band (Basic, 4 states): the 6 px gap after the plate equals the
+  normal window's pixel for pixel, and every shield pixel equals the model
+  composited over the caption background (worst channel error 0). The Rust raster
+  and the mockup raster are the same.
+- Flash bursts (W66 probe, elevated): BURST lines in w66/elevated/
+  win7-acceptance.txt; the sheets are in w66/elevated.
+
+5. Found on the way: elevated and normal instances joined each other
+- At startup a launch sends "+new-window" to an existing instance over a pipe
+  named from the logon SID and the class. Both halves of a split token share the
+  logon SID. Reproduced on win10 with the c82bbe9 build (ipc/):
+  - normal running, then "Run as administrator": the elevated process exited,
+    and its window opened in the normal process (two windows in one normal pid).
+    The user asked for an administrator terminal and got a normal one.
+  - elevated running, then a normal launch: the normal launch's window opened in
+    the elevated process. That is an unasked-for elevated window.
+- Fix (ipc.rs): an elevated process (the same predicate as the shield) adds
+  "-admin" to its endpoint name. After: both orders keep two processes, each
+  window titled by its own token ("Administrator: C:\Windows\system32" in the
+  elevated one). Two normal launches still join one process, and so do two
+  elevated launches.
+
+6. Window title and accessibility
+- Window text: "Administrator: " + the active tab's title, as Windows' own
+  console windows show it, unless the title already starts with
+  "Administrator:" (Windows PowerShell sets "Administrator: Windows PowerShell"
+  itself), so the prefix never doubles. The window text is the title bar
+  (Windows 7 hidden strip), the taskbar, Alt+Tab and the window's accessible
+  name. None of those show the shield, which is why the prefix is worth having.
+  The initial window text is "Administrator: Voyager7" too, so it never flashes
+  without the prefix.
+- Tab titles are unchanged. W65's policy (Voyager7, then OSC title verbatim, then
+  OSC 7 directory) and W67's cmd trim (cmd_running_command drops cmd's own
+  "Administrator:") still decide each tab. The prefix is added in one place
+  (surface_title::window_title, Window::title), never per tab, because the shield
+  says it in the tab row. A shell title that says Administrator itself (Windows
+  PowerShell) is still shown verbatim in its tab, as W65 requires.
+- The ☰'s accessible name, when elevated: "Application menu, running as
+  administrator". It is the window text of the hidden BUTTON that Windows' proxy
+  announces on focus (measured with GetWindowText on both guests). The shield is
+  not focusable. Why the name and not the description: a standard BUTTON's
+  proxy has no description, and Dynamic Annotation would bring COM into the UI
+  thread for one string.
+- High Contrast: Windows 10 uses COLOR_WINDOWTEXT (via theme). Windows 7 uses
+  caption or button text. Only system colours.
+
+7. Files
+- crates/v7-core/src/shield.rs (new): shape, coverage, sizes, Windows 7 and
+  High Contrast colours, shows(); tests.
+- crates/v7-core/src/caption.rs: Layout.menu (the ☰ cell's left), hit test,
+  title_menu(.., elevated) with the shield box, SHIELD_W7/SHIELD_FLAT,
+  shield_cell; tests.
+- crates/v7-core/src/surface_title.rs: window_title; tests.
+- crates/v7-core/src/lib.rs: module.
+- crates/v7-platform-windows/src/elevation.rs (new): the token query, cached.
+- crates/v7-platform-windows/src/caption.rs: shield cell, app_span, the outline
+  glyph, the ☰ moved right.
+- crates/v7-platform-windows/src/glass.rs: app_slot (the button) and slot (button
+  plus shield cell), shield_rect, hit on app_slot.
+- crates/v7-platform-windows/src/tab_strip.rs: row offset, ☰ input from app_span,
+  the widget's shield.
+- crates/v7-platform-windows/src/title7.rs: shield in the overlay, probe
+  properties V7TitleShield{Left,Top,Right,Bottom}.
+- crates/v7-platform-windows/src/menu_ui.rs: menu anchor and dismiss latch use the
+  ☰'s span.
+- crates/v7-platform-windows/src/app_focus.rs: focus target and accessible name.
+- crates/v7-platform-windows/src/window.rs: window text with the prefix.
+- crates/v7-platform-windows/src/ipc.rs: separate endpoint when elevated.
+- crates/v7-platform-windows/src/lib.rs: module.
+- crates/v7-tab-strip/src/{lib,legacy}.rs: Widget.shield and its drawing.
+- scripts (new): w68-mockups.py, w68-probe.ps1, w68-run.py (adds --elevated
+  and --keep), w68-analyse.py, w68-overview.py.
+- scripts (changed): w66-run.py takes W66_RUNLEVEL; w66-probe.ps1 moves its
+  Windows 10 ☰ clicks by the shield cell when elevated. Without those, both
+  behave exactly as before.
+- To switch an option: Windows 10 order or C, caption.rs draw/shield_glyph and
+  caption::app_span. Windows 7 strip B, glass.rs slot/shield_rect/app_rect.
+  Caption B or C, v7_core::caption::title_menu. Title prefix,
+  surface_title::window_title. UAC-off policy, v7_core::shield::shows.
+
+8. Gates and runs (logs in build/w68)
+- nix develop -c cargo xtask lint (fmt plus both clippy passes): PASS (lint.log).
+- cargo test --workspace -- --test-threads=1: 286 passed, 0 failed (tests.log).
+  New: shield (5), caption (2), surface_title (1).
+- nix develop -c cargo xtask package: PASS, Win7 imports OK (package.log).
+  standalone-min 4,237,824 bytes against the 5,000,000 cap (762,176 to spare).
+  c82bbe9 built the same way is 4,225,536, so W68 costs +12,288 bytes. Most of it
+  is the three per-pixel drawers and libm's cosf (about 0.8 KB). The shield
+  helpers are #[inline(never)] (about 1 KB saved). Final SHA-256 f708f0c6… =
+  bin/voyager7-final.exe.
+- cargo xtask vm-smoke: 46 replay fixtures passed on win7 and on win10, plus the
+  ConPTY smoke on win10 (vm-smoke.log). No golden changed. The "bundled
+  unavailable (0x2)" lines are also in W64's and W66's logs.
+- W68 probe (scripts/w68-probe.ps1 via scripts/w68-run.py), final binary:
+  win10 elevated PASS, win10 normal PASS, win7 elevated (Basic, Classic, High
+  Contrast) PASS (raw/*final*). Checked there: the window text, the ☰'s name,
+  hit codes, the menu anchor, a click on the shield opening nothing (caption and
+  strip), the shield geometry from the probe properties, and strip show and
+  hide.
+- Pixel comparisons (pixel-compare.txt):
+  - Windows 10 normal, final vs c82bbe9: 16 of 16 captures identical.
+  - Windows 7 normal, Basic and Classic, strip hidden and visible, vs c82bbe9:
+    24 of 24 identical.
+  - Final vs the earlier W68 build that the long runs used (only inlining and
+    draw order changed): Windows 10 elevated 16 of 16, Windows 7 elevated 39 of
+    39 identical.
+  So without elevation nothing changed, and the W66/W64/W62/W57 runs below
+  (made with the earlier build, 25341e63…) carry over to the final binary.
+- W66 probe (scripts/w66-run.py), elevated and normal, both guests: RESULT PASS
+  four times. Windows 10: the 11 top-edge routes unchanged, with and without
+  the shield. Windows 7: the seam result in section 4.
+- W64 probe (scripts/w64-probe.py, non-elevated): win7 PASS, win10 PASS (w64/).
+- W57 shots (non-elevated): win7 PASS, win10 PASS (w57/).
+- W62 menu probe (non-elevated): win7 PASS. win10 fails 3 checks, all Czech
+  AltGr+, ("echo", "echo <", "echo <<": the '<' arrives one step late). The
+  c82bbe9 binary fails the same 3 checks with the same lines (w62-before/).
+  This was already broken before W68 and W68 touches no keyboard code. Not
+  investigated here.
+- IPC (ipc/): c82bbe9 joins elevated and normal instances in both orders. The
+  final binary keeps them apart in both orders on win10, and normal-first on
+  win7. Same-level launches still join (win10 both orders, win7 normal).
+
+9. Unverified
+- Aero (live composition): not available in QEMU, and VirtualBox was not
+  started. The strip draws the shield with the same premultiplied path as its
+  other glass elements, but there is no capture.
+- Windows 11: not installed. It uses the Windows 10 code path.
+- DPI above 96: sizes and offsets go through px()/system DPI. Unit tests cover
+  96-288 DPI for the shield box (odd/even width rule) and the title_menu shield.
+  No captures above 96 DPI.
+- UAC off and the built-in Administrator account: decided (section 1) and
+  unit-tested, not run.
+- Windows 10 High Contrast: not captured (it is the existing theme path).
+  Windows 7 High Contrast (hcblack) was captured.
+- Startup: in one of four elevated Windows 10 launches with captures, the first
+  capture (about 4 s after launch) showed the window white, unpainted. The next
+  capture in the same run was correct, and the rerun was clean. The baseline
+  elevated run didn't show it. W66 noted similar intermittent first-frame states.
+  Not reproduced and not explained.
+
+Cleanup
+- Every probe ran as the scheduled task Voyager7W68 (or Voyager7W66,
+  Voyager7W64, the W62/W57 tasks) from C:\v7\w68 (w66, w64, w62, w57). Each task
+  was deleted after its run. The probes end their own windows. The IPC steps
+  kept their instances for the next step only.
+- Found during the final audit: on win7 the runner's PowerShell cleanup returns
+  without running when started through the guest agent. Two IPC-check instances
+  (pids 3772, 4028) were left running and were ended with taskkill.
+  w68-run.py now cleans up with a batch file (wmic, every process started from
+  C:\v7\w68), verified on win7. w66-run.py has the same PowerShell cleanup;
+  its probe kills its own window in a finally block, so nothing was left from it.
+  The final audit found no voyager7, notepad, OpenConsole or powershell
+  processes and no Voyager7* tasks on either guest.
+- Windows 7: aero.theme was re-applied after each Classic and High Contrast pass.
+- C:\Program Files\Voyager7 and the desktop files were not touched. VirtualBox
+  was not started. Test windows used --class=W68, W68IPC (and W66/W64/W62/W57 for
+  those probes).

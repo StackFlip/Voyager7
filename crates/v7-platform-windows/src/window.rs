@@ -145,7 +145,10 @@ impl Window {
         self.surface
     }
 
+    /// The window text for the active tab's title: "Administrator: " first
+    /// when elevated (`v7_core::surface_title::window_title`).
     pub fn title(&self, title: &str) {
+        let title = v7_core::surface_title::window_title(title, crate::elevation::shield());
         let title: alloc::vec::Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
         // SAFETY: The window is live and SetWindowText copies the terminated text.
         unsafe {
@@ -315,7 +318,11 @@ impl Window {
             let window = CreateWindowExW(
                 0,
                 class.lpszClassName,
-                w!("Voyager7"),
+                if crate::elevation::shield() {
+                    w!("Administrator: Voyager7")
+                } else {
+                    w!("Voyager7")
+                },
                 WS_OVERLAPPEDWINDOW,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,

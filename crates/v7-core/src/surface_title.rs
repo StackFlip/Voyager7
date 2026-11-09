@@ -19,6 +19,23 @@ pub fn cmd_running_command(title: &str) -> Option<&str> {
     let name = shell.trim_end().rsplit(['\\', '/', ' ']).next()?;
     (name.eq_ignore_ascii_case("cmd.exe") && !command.is_empty()).then_some(command)
 }
+/// The window text (title bar, taskbar, Alt+Tab, the window's accessible
+/// name) for the active tab's title. An elevated window starts with
+/// "Administrator: ", as Windows' own console windows do; a title that already
+/// says so (Windows `PowerShell` sets "Administrator: Windows `PowerShell`") is
+/// kept as it is. Tab titles never get the prefix: the shield in the tab row
+/// says it there, and `cmd_running_command` already drops cmd's own.
+#[must_use]
+pub fn window_title(title: &str, elevated: bool) -> alloc::borrow::Cow<'_, str> {
+    const PREFIX: &str = "Administrator:";
+    let has = title
+        .get(..PREFIX.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(PREFIX));
+    if !elevated || has {
+        return title.into();
+    }
+    alloc::format!("{PREFIX} {title}").into()
+}
 fn directory_title(directory: &str, hostname: &str) -> Option<String> {
     let rest = directory
         .strip_prefix("file://")
@@ -73,6 +90,25 @@ mod tests {
         assert_eq!(trim("foo - ping"), None);
         assert_eq!(trim("C:\\Windows\\system32\\cmd.exe"), None);
         assert_eq!(trim("C:\\Windows\\system32\\cmd.exe - "), None);
+    }
+    #[test]
+    fn elevated_window_text_says_administrator_once() {
+        use super::window_title;
+        assert_eq!(window_title("Voyager7", false), "Voyager7");
+        assert_eq!(window_title("Voyager7", true), "Administrator: Voyager7");
+        assert_eq!(
+            window_title("ping -n 5 ::1", true),
+            "Administrator: ping -n 5 ::1"
+        );
+        assert_eq!(
+            window_title("Administrator: Windows PowerShell", true),
+            "Administrator: Windows PowerShell"
+        );
+        assert_eq!(window_title("administrator:  x", true), "administrator:  x");
+        assert_eq!(window_title("", true), "Administrator: ");
+        assert_eq!(window_title("Admin", true), "Administrator: Admin");
+        // A multi-byte title shorter than the prefix in bytes is not split.
+        assert_eq!(window_title("Ä", true), "Administrator: Ä");
     }
     #[test]
     fn local_directory_is_only_a_fallback() {

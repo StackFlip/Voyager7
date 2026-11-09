@@ -83,6 +83,24 @@ pub fn height() -> i32 {
 pub fn button() -> i32 {
     (i32::from(crate::system_dpi()) * 408 + 480) / 960
 }
+/// The strip's ☰ input span in client x: the Windows 7 application button's
+/// slot, or the Windows 10+ ☰ cell after the shield's cell.
+pub fn app_span() -> (i32, i32) {
+    if legacy() {
+        (0, crate::glass::app_slot())
+    } else {
+        (shield(), shield() + button())
+    }
+}
+/// Width of the administrator shield's cell left of the ☰ (0 when not
+/// elevated). The shield is a glyph, not a button: the cell drags the window.
+pub fn shield() -> i32 {
+    if crate::elevation::shield() {
+        v7_core::caption::shield_cell(crate::system_dpi())
+    } else {
+        0
+    }
+}
 pub fn layout(window: HWND) -> v7_core::caption::Layout {
     // SAFETY: Read-only client and system metrics.
     unsafe {
@@ -95,6 +113,7 @@ pub fn layout(window: HWND) -> v7_core::caption::Layout {
             top: (i32::from(crate::system_dpi()) * 36 + 480) / 960,
             corner: GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER),
             maximized: IsZoomed(window) != 0,
+            menu: shield(),
         }
     }
 }
@@ -357,6 +376,9 @@ pub fn draw(
             ],
         },
     );
+    if row.menu > 0 {
+        shield_glyph(&mut widget.instances, row.menu, theme.foreground);
+    }
     let out = &mut widget.instances;
     let mut quad = |x: f32, y: f32, width: f32, height: f32, color: [u8; 3]| {
         out.push(v7_gpu_d3d11::Instance {
@@ -445,8 +467,10 @@ pub fn draw(
     let centre = v7_core::tab_strip::pixels(f32::midpoint(tab_top, row.height as f32));
     let plate_height = v7_core::tab_strip::pixels(24.0 * scale);
     let inset = v7_core::tab_strip::pixels(5.0 * scale);
+    // The ☰ cell starts after the administrator shield's cell, if any.
+    let left = row.menu as f32;
     let plate = v7_core::tab_strip::Rect::new(
-        inset,
+        left + inset,
         centre - plate_height / 2.0,
         row.button as f32 - inset * 2.0,
         plate_height,
@@ -476,7 +500,7 @@ pub fn draw(
         }
     }
     // Three bars in the tab text colour and the "+" button's stroke.
-    let cx = row.button as f32 / 2.0;
+    let cx = left + row.button as f32 / 2.0;
     for d in [-4.0, 0.0, 4.0] {
         quad(
             v7_core::tab_strip::pixels(cx - 5.0 * scale),
@@ -507,6 +531,41 @@ pub fn draw(
     }
 }
 
+/// The administrator shield's outline, centred in its cell left of the ☰ and
+/// on the ☰'s vertical centre, in the tab text colour (so it dims with the ☰
+/// when the window is inactive, and is the window-text colour in High
+/// Contrast). One premultiplied quad per covered pixel.
+fn shield_glyph(out: &mut alloc::vec::Vec<v7_gpu_d3d11::Instance>, cell: i32, color: [u8; 3]) {
+    // The ☰'s vertical centre (see draw): the tabs' centre.
+    let unit = f32::from(crate::system_dpi()) / 8.0;
+    let tab_top = v7_core::tab_strip::pixels(unit / 3.0);
+    let centre = v7_core::tab_strip::pixels(f32::midpoint(tab_top, height() as f32));
+    let (width, tall, stroke) =
+        v7_core::shield::size(v7_core::caption::SHIELD_FLAT, crate::system_dpi());
+    // The ☰ bars sit on rows centre-4, centre and centre+4. The shield box is
+    // centred half a pixel lower, which looks centred because its top is wider.
+    let x0 = (cell - width + 1) / 2;
+    let y0 = centre as i32 + 1 - (tall + 1) / 2;
+    for y in 0..tall {
+        for x in 0..width {
+            let alpha = v7_core::shield::pixel(x, y, width, tall, stroke).outline;
+            if alpha <= 0.0 {
+                continue;
+            }
+            let (px, py) = ((x0 + x) as f32, (y0 + y) as f32);
+            out.push(v7_gpu_d3d11::Instance {
+                rect: [px, py, px + 1.0, py + 1.0],
+                uv: [0.5 / 2048.0; 4],
+                color: [
+                    f32::from(color[0]) / 255.0 * alpha,
+                    f32::from(color[1]) / 255.0 * alpha,
+                    f32::from(color[2]) / 255.0 * alpha,
+                    alpha,
+                ],
+            });
+        }
+    }
+}
 /// A rounded rectangle as one quad per row, the way the tab strip draws its
 /// rounded tabs and close-button plate.
 fn pill(

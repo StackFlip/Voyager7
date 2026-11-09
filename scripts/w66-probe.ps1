@@ -216,6 +216,9 @@ function Caption7($tag) {
  $h=$save;$n.Kill();Start-Sleep -Milliseconds 500
 }
 function Max($name) { Start-Sleep -Milliseconds 500;[Pix]::Save("$base\$name.png",0,0,1000,60);Report "SHOT $name 0 0 1000 60" }
+# W68: elevated, the ☰ cell starts after the administrator shield's 28 px cell.
+$menuShift=0
+if(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){$menuShift=28}
 function Plus10($tag) {
  # The tab strip "+" (V7CaptionRegions interval 1 with one tab, client x).
  $o=New-Object Native+Point;$null=[Native]::ClientToScreen($h,[ref]$o)
@@ -231,7 +234,7 @@ function Plus10($tag) {
  Key 87 @(17,16);for($i=0;$i -lt 50 -and (Prop 'V7TabCount') -gt 1;$i++){Start-Sleep -Milliseconds 100};Start-Sleep -Milliseconds 500
  Fore;Park;Whole "$tag-plus-rest"
  # The ☰ states for the record.
- $mx=$o.x+20;$my=$o.y+17
+ $mx=$o.x+20+$menuShift;$my=$o.y+17
  $null=[Native]::SetCursorPos($mx,$my);Start-Sleep -Milliseconds 500;Whole "$tag-menu-hover"
  Click $mx $my;Park;Whole "$tag-menu-pressed";RawKey 27;Start-Sleep -Milliseconds 300
  if((Focused) -eq (MenuButton)){RawKey 27};Fore;RawKey 18;Park;Whole "$tag-menu-focus";RawKey 27;Park
@@ -242,7 +245,7 @@ function TopRow { $wr=New-Object Native+Rect;$null=[Native]::GetWindowRect($h,[r
 function Edge($tag,$what,$ref) { $now=TopRow;$d=[Pix]::Diff($ref,$now);Report "EDGE $tag $what $d";Check ($d -like '0 changed*') "$tag top edge unchanged: $what" }
 function Top10($tag) {
  $o=New-Object Native+Point;$null=[Native]::ClientToScreen($h,[ref]$o)
- $mx=$o.x+20;$my=$o.y+17
+ $mx=$o.x+20+$menuShift;$my=$o.y+17
  Fore;Park;Start-Sleep -Milliseconds 400;$ref=TopRow;Whole "$tag-top-rest"
  Fore;RawKey 18;Edge $tag 'Alt (☰ focused)' $ref;Whole "$tag-top-alt"
  $b=MenuButton;$br=New-Object Native+Rect;$null=[Native]::GetWindowRect($b,[ref]$br);Report "BUTTON rect $($br.left) $($br.top) $($br.right) $($br.bottom) region=$([Diag]::Region($b)) style=$('{0:x}' -f [Diag]::Style($b)) parentstyle=$('{0:x}' -f [Diag]::Style($h))"

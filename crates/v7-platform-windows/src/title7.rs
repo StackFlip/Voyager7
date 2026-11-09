@@ -5,7 +5,8 @@
 //! icon (system menu on click), caption buttons, drag, double-click, snap and
 //! resize edges. After each native caption paint we redraw only the span from
 //! the icon to the caption buttons: the native caption background (which hides
-//! the native title there), the ☰, and the title text right of the ☰.
+//! the native title there), the ☰, the administrator shield when elevated
+//! (docs/w68-2026-11-09.txt), and the title text right of them.
 //! - Basic: the background is the visual style's own `WP_CAPTION` part
 //!   (`DrawThemeBackground`, clipped to the span), the ☰ the strip's glossy
 //!   application button and the text `DrawThemeText` in the theme's caption font.
@@ -135,6 +136,8 @@ struct Geometry {
     buttons: i32,
     button: RECT,
     text: RECT,
+    /// The administrator shield, when elevated: after the ☰, before the title.
+    shield: Option<RECT>,
     /// The repainted span: from the ☰ to the caption buttons.
     area: RECT,
 }
@@ -185,6 +188,7 @@ fn geometry(window: HWND) -> Option<Geometry> {
             right,
             caption_bottom,
             crate::system_dpi(),
+            crate::elevation::shield(),
         );
         let rect = |[left, top, right, bottom]: [i32; 4]| RECT {
             left,
@@ -203,6 +207,7 @@ fn geometry(window: HWND) -> Option<Geometry> {
             buttons,
             button: rect(menu.button),
             text: rect(menu.text),
+            shield: menu.shield.map(rect),
             area: rect(menu.area),
         })
     }
@@ -541,6 +546,9 @@ impl Overlay {
             // GDI fills first, then direct pixel blends.
             GdiFlush();
             button(&memory, local(g.button), themed, state(window));
+            if let Some(r) = g.shield {
+                shield(&memory, local(r), focused);
+            }
             title(window, memory.dc, local(g.text), themed, focused);
             GdiFlush();
             Some(Self {
@@ -713,6 +721,16 @@ fn publish(window: HWND, g: &Geometry) {
         ] {
             SetPropW(window, name, (value + 32768) as usize as _);
         }
+        if let Some(r) = g.shield {
+            for (name, value) in [
+                (w!("V7TitleShieldLeft"), r.left + frame.left),
+                (w!("V7TitleShieldTop"), r.top + frame.top),
+                (w!("V7TitleShieldRight"), r.right + frame.left),
+                (w!("V7TitleShieldBottom"), r.bottom + frame.top),
+            ] {
+                SetPropW(window, name, (value + 32768) as usize as _);
+            }
+        }
     }
 }
 
@@ -857,6 +875,33 @@ fn button(memory: &Memory, r: RECT, themed: bool, (hot, pressed, focused): (bool
         // SAFETY: Native dotted focus rectangle in our memory DC.
         unsafe {
             DrawFocusRect(memory.dc, &raw const ring);
+        }
+    }
+}
+/// The administrator shield (`v7_core::shield`): blue and gold quarters, or in
+/// High Contrast the caption text colour. Like the ☰ plate and the caption
+/// icon it keeps its colours when the window is inactive.
+fn shield(memory: &Memory, r: RECT, focused: bool) {
+    let (width, height) = (r.right - r.left, r.bottom - r.top);
+    let stroke = v7_core::shield::size(v7_core::caption::SHIELD_W7, crate::system_dpi()).2;
+    let text = crate::caption::high_contrast().then(|| {
+        let c = sys(if focused { 9 } else { 19 }); // COLOR_(INACTIVE)CAPTIONTEXT
+        [c as u8, (c >> 8) as u8, (c >> 16) as u8]
+    });
+    for y in 0..height {
+        for x in 0..width {
+            let p = v7_core::shield::pixel(x, y, width, height, stroke);
+            let [red, green, blue, alpha] = match text {
+                Some(color) => v7_core::shield::contrast(p, color),
+                None => v7_core::shield::colour(p, y, height),
+            };
+            if alpha <= 0.0 {
+                continue;
+            }
+            // Unpremultiply for the coverage blend.
+            let channel = |v: f32| (v / alpha * 255.0 + 0.5).clamp(0.0, 255.0) as u32;
+            let color = channel(red) << 16 | channel(green) << 8 | channel(blue);
+            memory.blend(r.left + x, r.top + y, color, alpha);
         }
     }
 }

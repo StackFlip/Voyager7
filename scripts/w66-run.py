@@ -5,8 +5,10 @@ Run under `flock build/vm.lock` in the dev shell:
 The script runs as the interactive scheduled task Voyager7W66 from C:\\v7\\w66 and writes
 C:\\v7\\w66\\acceptance.txt; every line `SHOT name ...` is pulled as name.png into OUTDIR.
 EXE (optional) is pushed as C:\\v7\\w66\\voyager7.exe with the ConPTY sidecar.
+W66_RUNLEVEL=HighestAvailable runs it elevated (W68: the administrator shield present).
 """
 import importlib.util
+import os
 import pathlib
 import sys
 import time
@@ -23,8 +25,8 @@ exe = argv[3] if len(argv) > 3 else None
 out.mkdir(parents=True, exist_ok=True)
 vm.DOM = domain
 xml = r'''<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal id="Author"><UserId>Sal</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><ExecutionTimeLimit>PT20M</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>cmd.exe</Command><Arguments>/d /c powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\v7\w66\probe.ps1 EXTRA &gt; C:\v7\w66\stdout.txt 2&gt;&amp;1 &amp; echo DONE &gt; C:\v7\w66\done.txt</Arguments></Exec></Actions></Task>
-'''.replace('EXTRA', extra.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal id="Author"><UserId>Sal</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LEVEL</RunLevel></Principal></Principals><Settings><ExecutionTimeLimit>PT20M</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>cmd.exe</Command><Arguments>/d /c powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\v7\w66\probe.ps1 EXTRA &gt; C:\v7\w66\stdout.txt 2&gt;&amp;1 &amp; echo DONE &gt; C:\v7\w66\done.txt</Arguments></Exec></Actions></Task>
+'''.replace('LEVEL', os.environ.get('W66_RUNLEVEL', 'LeastPrivilege')).replace('EXTRA', extra.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
 (out / 'task.xml').write_text(xml, encoding='utf-16')
 cleanup = r"Get-Process | Where-Object { $_.Path -like 'C:\v7\w66\*' } | Stop-Process -Force"
 (out / 'cleanup.ps1').write_text(cleanup)

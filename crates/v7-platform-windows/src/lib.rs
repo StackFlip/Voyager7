@@ -161,4 +161,7 @@ mod app_focus;
 mod title7;
 
 #[cfg(windows)]
+pub mod elevation;
+
+#[cfg(windows)]
 pub mod app_id;

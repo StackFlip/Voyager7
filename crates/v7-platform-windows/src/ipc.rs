@@ -80,6 +80,13 @@ fn endpoint(class: &str) -> Result<(String, String), u32> {
     for byte in class.bytes() {
         let _ = write!(name, "{byte:02x}");
     }
+    // Elevated and normal instances never join each other: a "Run as
+    // administrator" launch must not open its window in a normal process (or
+    // the reverse), whose shield would then be wrong. Both token halves share
+    // the logon SID, so the endpoint names the elevation (docs/w68).
+    if crate::elevation::shield() {
+        name.push_str("-admin");
+    }
     Ok((name, sid))
 }
 #[derive(Debug)]

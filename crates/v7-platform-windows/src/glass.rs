@@ -111,9 +111,38 @@ pub fn palette(focused: bool) -> v7_tab_strip::Palette {
         gradient: rgb(if focused { 27 } else { 28 }),
     }
 }
-/// Width of the application-button slot left of the tabs (54 px at 96 DPI).
-pub fn slot() -> i32 {
+/// Width of the application-button slot (54 px at 96 DPI): the ☰'s input.
+pub fn app_slot() -> i32 {
     (i32::from(crate::system_dpi()) * 9 + 8) / 16
+}
+/// Everything left of the tabs: the application button, and when elevated the
+/// administrator shield's cell after it (21 px at 96 DPI), which drags the
+/// window like the empty strip.
+pub fn slot() -> i32 {
+    app_slot()
+        + if crate::elevation::shield() {
+            (i32::from(crate::system_dpi()) * 21 + 48) / 96
+        } else {
+            0
+        }
+}
+/// The administrator shield right of the application button: 7 px after it
+/// (2 px into the shield's cell), on the button's vertical centre.
+#[allow(clippy::cast_precision_loss)]
+pub fn shield_rect(height: u32, unit: f32) -> Option<v7_tab_strip::Shield> {
+    if !crate::elevation::shield() {
+        return None;
+    }
+    let dpi = crate::system_dpi();
+    let (width, tall, stroke) = v7_core::shield::size(v7_core::caption::SHIELD_W7, dpi);
+    let app = app_rect(height, unit);
+    let left = app.x + app.width + ((7 * i32::from(dpi) + 48) / 96) as f32;
+    let top = app.y + libm::floorf((app.height + 1.0 - tall as f32) * 0.5);
+    Some(v7_tab_strip::Shield {
+        rect: v7_core::tab_strip::Rect::new(left, top, width as f32, tall as f32),
+        stroke,
+        contrast: crate::caption::high_contrast(),
+    })
 }
 /// Application button inside the slot, standing on the strip's bottom edge.
 #[allow(clippy::cast_precision_loss)]
@@ -125,7 +154,7 @@ pub fn app_rect(height: u32, unit: f32) -> v7_core::tab_strip::Rect {
     v7_core::tab_strip::Rect::new(
         left,
         top,
-        slot() as f32 - left - pixels(5.0 * s),
+        app_slot() as f32 - left - pixels(5.0 * s),
         height as f32 - pixels(s).max(1.0) - top,
     )
 }
@@ -251,7 +280,7 @@ pub fn hit(window: HWND, long: isize) -> isize {
         let height = GetPropW(window, w!("V7TabHeight")) as usize as i32;
         if point.y >= 0
             && point.y < height
-            && point.x >= slot()
+            && point.x >= app_slot()
             && !crate::caption::interactive(window, point.x)
         {
             2

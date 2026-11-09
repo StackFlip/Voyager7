@@ -467,6 +467,8 @@ pub mod card;
 
 pub mod menu_icon;
 
+pub mod shield;
+
 pub mod surface_title;
 
 pub mod shell_integration;
