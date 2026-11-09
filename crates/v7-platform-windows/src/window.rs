@@ -913,6 +913,17 @@ unsafe extern "system" fn window_proc(
             );
             crate::caption::frame(window);
         }
+        // Windows 10+ caption: the hidden "Application menu" button (app_focus)
+        // asks its parent to erase into its own off-screen buffer whenever it
+        // takes focus (Alt, or the menu closing back to the ☰). The class brush
+        // is white, and that buffer reaches client row 0, the exposed DWM frame
+        // line the strip leaves to the parent. Only the parent's own DC erases.
+        if message == 0x0014
+            && crate::caption::enabled(window)
+            && windows_sys::Win32::Graphics::Gdi::WindowFromDC(word as _) != window
+        {
+            return 1;
+        }
         if crate::caption::legacy() {
             // The strip DIB and terminal child paint the complete client. Avoid
             // the class brush's intermediate white erase during native resize;

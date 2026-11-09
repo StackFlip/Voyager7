@@ -7,19 +7,31 @@
 //! the icon to the caption buttons: the native caption background (which hides
 //! the native title there), the ☰, and the title text right of the ☰.
 //! - Basic: the background is the visual style's own `WP_CAPTION` part
-//!   (`DrawThemeBackground`, clipped to the span) and the text `DrawThemeText`
-//!   in the theme's caption font.
+//!   (`DrawThemeBackground`, clipped to the span), the ☰ the strip's glossy
+//!   application button and the text `DrawThemeText` in the theme's caption font.
 //! - Classic and High Contrast: the system caption colours, as the gradient
-//!   Windows draws when gradient captions are on, and the caption font.
+//!   Windows draws when gradient captions are on, a push-button ☰ and the
+//!   caption font.
 //!
 //! Two documented shortcuts were measured on Windows 7 Basic and rejected:
 //! `SetWindowThemeAttribute(WTNCA_NODRAWCAPTION)` and `DrawCaption` on the
 //! window both make the visual style stop drawing the frame (it falls back to
 //! the unthemed frame and loses its rounded window region).
 //!
-//! State changes (hover, press, keyboard focus) invalidate only the frame, so
-//! every overlay is drawn over a fresh native paint. Aero is not handled here: a
-//! composited frame ignores nonclient GDI (see docs/w57-2026-11-08.txt).
+//! Painting (measured pixel for pixel against Notepad, docs/w66-2026-11-09.txt):
+//! - `WM_NCPAINT` gets the update region without our span, so the native title
+//!   never reaches the screen there; the span runs from just after the icon to
+//!   the first caption button and down to the caption's last row, and is drawn
+//!   from memory. The first paint after a size change keeps the native region
+//!   (the visual style skips its minimize button otherwise).
+//! - `WM_NCACTIVATE` runs natively (hiding it loses the caption-button and frame
+//!   state), with the overlay prepared beforehand so one blit follows it.
+//! - `WM_SETTEXT` and `WM_SETICON` run with drawing locked out, then the frame
+//!   repaints.
+//!
+//! State changes (hover, press, keyboard focus) repaint the frame through
+//! `WM_NCPAINT`. Aero is not handled here: a composited frame ignores nonclient
+//! GDI (see docs/w57-2026-11-08.txt).
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -30,18 +42,18 @@ use core::{ptr, sync::atomic::AtomicUsize, sync::atomic::Ordering};
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::{
-        BDR_RAISEDINNER, BDR_SUNKENOUTER, BF_RECT, BITMAPINFO, BITMAPINFOHEADER, BitBlt,
-        CreateCompatibleDC, CreateDIBSection, CreateFontIndirectW, DIB_RGB_COLORS, DT_END_ELLIPSIS,
-        DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawEdge,
-        DrawFocusRect, DrawTextW, GRADIENT_FILL_RECT_H, GRADIENT_RECT, GdiFlush, GdiGradientFill,
-        GetSysColor, GetWindowDC, HDC, HGDIOBJ, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW,
-        RedrawWindow, ReleaseDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
-        TRIVERTEX,
+        BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
+        CreateFontIndirectW, DFC_BUTTON, DFCS_BUTTONPUSH, DFCS_PUSHED, DIB_RGB_COLORS,
+        DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
+        DrawFocusRect, DrawFrameControl, DrawTextW, GRADIENT_FILL_RECT_H, GRADIENT_RECT, GdiFlush,
+        GdiGradientFill, GetSysColor, GetWindowDC, HDC, HGDIOBJ, RDW_FRAME, RDW_INVALIDATE,
+        RDW_UPDATENOW, RedrawWindow, ReleaseDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor,
+        TRANSPARENT, TRIVERTEX,
     },
     UI::WindowsAndMessaging::{
-        DefWindowProcW, GWL_STYLE, GetPropW, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
-        IsZoomed, NONCLIENTMETRICSW, RemovePropW, SPI_GETNONCLIENTMETRICS, SendMessageW, SetPropW,
-        SetWindowLongPtrW, SystemParametersInfoW, TITLEBARINFOEX, WM_GETTITLEBARINFOEX, WS_VISIBLE,
+        DefWindowProcW, GetPropW, GetWindowRect, GetWindowTextW, IsZoomed, NONCLIENTMETRICSW,
+        RemovePropW, SPI_GETNONCLIENTMETRICS, SendMessageW, SetPropW, SystemParametersInfoW,
+        TITLEBARINFOEX, WM_GETTITLEBARINFOEX,
     },
 };
 use windows_sys::w;
@@ -89,6 +101,9 @@ pub fn set(window: HWND, on: bool) {
     unsafe {
         if on {
             SetPropW(window, w!("V7TitleMenu"), 1_usize as _);
+            // The first frame paint is a full native one, so the caption
+            // buttons and the caption are painted in one state.
+            SetPropW(window, w!("V7TitleFull"), 1_usize as _);
         } else {
             RemovePropW(window, w!("V7TitleMenu"));
             RemovePropW(window, w!("V7TitleHover"));
@@ -112,7 +127,12 @@ pub fn refresh(window: HWND) {
 /// Caption parts in window coordinates.
 #[derive(Clone, Copy)]
 struct Geometry {
+    /// The caption background rows across the frame, inside the side borders.
     caption: RECT,
+    /// The title bar rectangle (after the icon, to the right border).
+    bar: RECT,
+    /// Visible caption buttons.
+    buttons: i32,
     button: RECT,
     text: RECT,
     /// The repainted span: from the ☰ to the caption buttons.
@@ -139,18 +159,31 @@ fn geometry(window: HWND) -> Option<Geometry> {
         let bar = shift(bar);
         // Leftmost visible caption button (minimize, maximize, help, close).
         let mut right = bar.right;
+        let mut buttons = 0;
         for (state, rect) in info.rgstate.iter().zip(info.rgrect.iter()).skip(2) {
             if state & 0x8000 == 0 && rect.right > rect.left {
                 right = right.min(rect.left - frame.left);
+                buttons += 1;
             }
         }
-        // The client's left offset is the frame width in every chrome.
+        // The client's left offset is the frame width in every chrome, and its
+        // top is the caption's bottom edge.
         let mut origin = POINT::default();
         windows_sys::Win32::Graphics::Gdi::ClientToScreen(window, &raw mut origin);
         let border = (origin.x - frame.left).max(0);
+        let client_top = origin.y - frame.top;
+        // The last caption background row: a visual style's caption part runs
+        // to the client top, one row below the title bar rectangle; Classic
+        // draws the caption one row short of it, over a 3D-face separator.
+        let caption_bottom = if crate::glass::chrome(window) == v7_tab_strip::Chrome::Basic {
+            client_top.max(bar.bottom)
+        } else {
+            bar.bottom - 1
+        };
         let menu = v7_core::caption::title_menu(
             [bar.left, bar.top, bar.right, bar.bottom],
             right,
+            caption_bottom,
             crate::system_dpi(),
         );
         let rect = |[left, top, right, bottom]: [i32; 4]| RECT {
@@ -164,8 +197,10 @@ fn geometry(window: HWND) -> Option<Geometry> {
                 left: border,
                 top: bar.top,
                 right: frame.right - frame.left - border,
-                bottom: bar.bottom,
+                bottom: caption_bottom,
             },
+            bar,
+            buttons,
             button: rect(menu.button),
             text: rect(menu.text),
             area: rect(menu.area),
@@ -232,11 +267,18 @@ pub fn message(window: HWND, message: u32, word: usize, long: isize) -> Option<i
             // memory. The native title never reaches the screen there, so no
             // frame shows it between the native paint and the overlay.
             0x0085 => Some(nonclient_paint(window, word, long)),
-            // WM_NCACTIVATE, WM_SETTEXT, WM_SETICON: DefWindowProc repaints the
-            // whole caption itself (a visual style ignores WM_NCACTIVATE's -1).
-            // Let it update its state as if hidden, then repaint the frame
-            // through WM_NCPAINT above.
-            0x0086 | 0x000c | 0x0080 => Some(unpainted(window, message, word, long)),
+            // WM_NCACTIVATE: native, then the overlay (see activate).
+            0x0086 => Some(activate(window, word, long)),
+            // WM_SETTEXT, WM_SETICON: DefWindowProc repaints the whole caption
+            // itself; let it change the text or icon with drawing locked out,
+            // then repaint the frame through WM_NCPAINT above.
+            0x000c | 0x0080 => Some(unpainted(window, message, word, long)),
+            // WM_SIZE: the next frame paint is a full native one (see
+            // nonclient_paint).
+            0x0005 => {
+                SetPropW(window, w!("V7TitleFull"), 1_usize as _);
+                None
+            }
             0x0084 => {
                 let native = DefWindowProcW(window, message, word, long);
                 Some(if native == 2 && over(window, long) {
@@ -277,8 +319,19 @@ pub fn message(window: HWND, message: u32, word: usize, long: isize) -> Option<i
     }
 }
 /// `WM_NCPAINT` with our span excluded from the native paint, then the overlay.
+///
+/// The first paint after a size change keeps the native region: a visual style
+/// that is given a region without our span right after a maximize or restore
+/// leaves its minimize button unpainted (measured on Windows 7 Basic, see
+/// docs/w66-2026-11-09.txt). The overlay follows at once, as for every paint.
 fn nonclient_paint(window: HWND, word: usize, long: isize) -> isize {
-    let outside = outside(window, word);
+    // SAFETY: Scalar property on our live HWND.
+    let full = unsafe { !RemovePropW(window, w!("V7TitleFull")).is_null() };
+    let outside = if full {
+        ptr::null_mut()
+    } else {
+        outside(window, word)
+    };
     // SAFETY: Default processing with our own region, deleted afterwards.
     let result = unsafe {
         let result = DefWindowProcW(
@@ -296,31 +349,59 @@ fn nonclient_paint(window: HWND, word: usize, long: isize) -> isize {
         }
         result
     };
+    // Drawn after the native paint: right after a size change the title bar
+    // geometry is only current once the frame has painted.
     paint(window, None);
     result
 }
-/// Default processing that would paint the caption, run as if the window were
-/// hidden (its state still changes), followed by one frame repaint.
-fn unpainted(window: HWND, message: u32, word: usize, long: isize) -> isize {
-    // SAFETY: Our own style bits are restored before return; scalar property.
+/// `WM_NCACTIVATE`: native processing (it paints the whole caption in the new
+/// state), with the overlay prepared beforehand so only one blit follows.
+///
+/// W64 ran it with `WS_VISIBLE` cleared to hide the native title. Measured on
+/// Windows 7 (docs/w66-2026-11-09.txt), with activation taken by another
+/// process: the visual style then never updates its caption buttons and frame
+/// edge to the inactive look, and Classic keeps the active caption colours.
+/// Hiding the paint with `LockWindowUpdate` loses the same button state, and
+/// Classic's lParam -1 (no repaint) leaves its icon area in the old colour.
+/// Native windows paint here, so do we.
+fn activate(window: HWND, word: usize, long: isize) -> isize {
+    // SAFETY: Default processing and a scalar property on our live HWND.
     unsafe {
-        if message == 0x0086 {
-            SetPropW(
-                window,
-                w!("V7TitleActive"),
-                (usize::from(word != 0) + 1) as _,
-            );
+        SetPropW(
+            window,
+            w!("V7TitleActive"),
+            (usize::from(word != 0) + 1) as _,
+        );
+        let overlay = Overlay::render(window, Some(word != 0));
+        let result = DefWindowProcW(window, 0x0086, word, long);
+        if let Some(overlay) = overlay {
+            overlay.present(window);
         }
-        let style = GetWindowLongPtrW(window, GWL_STYLE);
-        let visible = style & WS_VISIBLE as isize != 0;
-        if visible {
-            SetWindowLongPtrW(window, GWL_STYLE, style & !(WS_VISIBLE as isize));
+        result
+    }
+}
+/// `WM_SETTEXT` and `WM_SETICON`: default processing with drawing locked out of
+/// the window (`LockWindowUpdate`), so the text or icon changes, the taskbar
+/// and accessibility notifications fire and the native title never reaches the
+/// screen; then one frame repaint through `WM_NCPAINT`.
+///
+/// W64 cleared `WS_VISIBLE` for the call instead. Measured on Windows 7 Basic:
+/// a title change while the window is active then leaves the visual style's
+/// caption in the inactive look outside our span. One lock exists system-wide;
+/// when another window holds it, the native paint runs and the overlay follows
+/// at once.
+fn unpainted(window: HWND, message: u32, word: usize, long: isize) -> isize {
+    use windows_sys::Win32::Graphics::Gdi::LockWindowUpdate;
+    // SAFETY: Our own lock, released before return.
+    unsafe {
+        if LockWindowUpdate(window) == 0 {
+            let result = DefWindowProcW(window, message, word, long);
+            paint(window, None);
+            return result;
         }
         let result = DefWindowProcW(window, message, word, long);
-        if visible {
-            SetWindowLongPtrW(window, GWL_STYLE, style);
-            refresh(window);
-        }
+        LockWindowUpdate(ptr::null_mut());
+        refresh(window);
         result
     }
 }
@@ -396,36 +477,59 @@ fn hover(window: HWND, on: bool) {
 
 /// Draw the ☰ and the moved title over the native caption.
 fn paint(window: HWND, activation: Option<bool>) {
-    // Before the first glass refresh the chrome is unknown; the strip host
-    // refreshes the frame once it is.
-    if crate::glass::mode(window) == 0 {
-        return;
+    if let Some(overlay) = Overlay::render(window, activation) {
+        overlay.present(window);
     }
-    let Some(g) = geometry(window) else {
-        return;
-    };
-    // SAFETY: Window DC and an owned memory DIB, both released before return.
-    unsafe {
-        // The last WM_NCACTIVATE state, which the native frame also paints.
-        let focused =
-            activation.unwrap_or_else(|| match GetPropW(window, w!("V7TitleActive")) as usize {
-                0 => windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == window,
-                state => state == 2,
-            });
-        let dc = GetWindowDC(window);
-        if dc.is_null() {
-            return;
+}
+/// The owned span, drawn in memory and copied to the window in one blit.
+struct Overlay {
+    memory: Memory,
+    geometry: Geometry,
+}
+impl Overlay {
+    /// Everything in the span is drawn here (the background is opaque), so it
+    /// can be prepared before the native caption paints.
+    fn render(window: HWND, activation: Option<bool>) -> Option<Self> {
+        // Before the first glass refresh the chrome is unknown; the strip host
+        // refreshes the frame once it is.
+        if crate::glass::mode(window) == 0 {
+            return None;
         }
-        let area = g.area;
-        // The whole caption row in memory, so both backgrounds are drawn over
-        // the native caption rectangle; only `area` is copied back.
-        let row = RECT {
-            left: 0,
-            top: area.top,
-            right: g.caption.right + g.caption.left,
-            bottom: area.bottom,
-        };
-        if let Some(memory) = Memory::new(dc, &row) {
+        let g = geometry(window)?;
+        // SAFETY: Window DC released before return; the DIB is owned by Memory.
+        unsafe {
+            // The frame's own active state (the last WM_NCACTIVATE), which the
+            // native caption also paints.
+            let focused = activation.unwrap_or_else(|| {
+                match GetPropW(window, w!("V7TitleActive")) as usize {
+                    0 => {
+                        let mut info: windows_sys::Win32::UI::WindowsAndMessaging::WINDOWINFO =
+                            core::mem::zeroed();
+                        info.cbSize = core::mem::size_of_val(&info) as u32;
+                        windows_sys::Win32::UI::WindowsAndMessaging::GetWindowInfo(
+                            window,
+                            &raw mut info,
+                        ) != 0
+                            && info.dwWindowStatus & 1 != 0 // WS_ACTIVECAPTION
+                    }
+                    state => state == 2,
+                }
+            });
+            let dc = GetWindowDC(window);
+            if dc.is_null() {
+                return None;
+            }
+            // The whole caption row in memory, so both backgrounds are drawn
+            // over the native caption rectangle; only `area` is copied back.
+            let row = RECT {
+                left: 0,
+                top: g.area.top,
+                right: g.caption.right + g.caption.left,
+                bottom: g.area.bottom,
+            };
+            let memory = Memory::new(dc, &row);
+            ReleaseDC(window, dc);
+            let memory = memory?;
             let local = |r: RECT| RECT {
                 left: r.left,
                 top: r.top - row.top,
@@ -433,41 +537,53 @@ fn paint(window: HWND, activation: Option<bool>) {
                 bottom: r.bottom - row.top,
             };
             let themed = crate::glass::chrome(window) == v7_tab_strip::Chrome::Basic;
-            background(
-                &memory,
-                window,
-                (local(g.caption), local(area), row.top),
-                themed,
-                focused,
-            );
-            button(&memory, local(g.button), (themed, focused), state(window));
+            background(&memory, window, &g, row.top, themed, focused);
+            // GDI fills first, then direct pixel blends.
+            GdiFlush();
+            button(&memory, local(g.button), themed, state(window));
             title(window, memory.dc, local(g.text), themed, focused);
             GdiFlush();
+            Some(Self {
+                memory,
+                geometry: g,
+            })
+        }
+    }
+    fn present(&self, window: HWND) {
+        let area = self.geometry.area;
+        // SAFETY: Window DC released before return; our memory DC is live.
+        unsafe {
+            let dc = GetWindowDC(window);
+            if dc.is_null() {
+                return;
+            }
             BitBlt(
                 dc,
                 area.left,
                 area.top,
                 area.right - area.left,
                 area.bottom - area.top,
-                memory.dc,
+                self.memory.dc,
                 area.left,
                 0,
                 SRCCOPY,
             );
+            ReleaseDC(window, dc);
         }
-        ReleaseDC(window, dc);
-        publish(window, &g);
+        publish(window, &self.geometry);
     }
 }
-/// Erase the native title under `area` with the native caption background.
+/// The native caption background under `area`, measured pixel for pixel
+/// against the native frame on Windows 7 Basic and Classic (docs/w66).
 /// `DrawCaption` is never used: on a themed window it drops the visual style.
-fn background(
-    memory: &Memory,
-    window: HWND,
-    (caption, area, top): (RECT, RECT, i32),
-    themed: bool,
-    focused: bool,
-) {
+fn background(memory: &Memory, window: HWND, g: &Geometry, top: i32, themed: bool, focused: bool) {
+    let local = |r: RECT| RECT {
+        left: r.left,
+        top: r.top - top,
+        right: r.right,
+        bottom: r.bottom - top,
+    };
+    let (caption, area) = (local(g.caption), local(g.area));
     // SAFETY: Drawing into our memory DC; the theme handle is closed before return.
     unsafe {
         let api = theme();
@@ -476,18 +592,17 @@ fn background(
         {
             let handle = open(ptr::null_mut(), w!("WINDOW"));
             if !handle.is_null() {
-                // WP_CAPTION spans the frame's top edge and the caption row.
                 let zoomed = IsZoomed(window) != 0;
+                // WP_CAPTION spans the frame's top edge and every caption row,
+                // down to the client top; WP_MAXCAPTION only the caption rows.
                 let part = if zoomed {
                     caption
                 } else {
-                    // Measured against the native frame: the part ends one
-                    // row below the title bar rectangle.
                     RECT {
                         left: 0,
                         top: -top,
                         right: caption.right + caption.left,
-                        bottom: caption.bottom + 1,
+                        bottom: caption.bottom,
                     }
                 };
                 fill(
@@ -502,8 +617,16 @@ fn background(
                 return;
             }
         }
-        // Classic and High Contrast: the caption colours, as a horizontal
-        // gradient when the system draws gradient captions.
+    }
+    gradient(memory, g, caption, area, focused);
+}
+/// Classic and High Contrast: the caption colour, and when gradient captions
+/// are on, Windows' horizontal gradient. It runs from the title bar's left
+/// (after the icon) to the caption's right less one caption button width per
+/// button; the start colour fills left of it and the end colour right of it.
+fn gradient(memory: &Memory, g: &Geometry, caption: RECT, area: RECT, focused: bool) {
+    // SAFETY: Drawing into our memory DC with system colours and metrics.
+    unsafe {
         let mut gradient = 0_i32;
         SystemParametersInfoW(0x1008, 0, (&raw mut gradient).cast(), 0);
         let from = sys(if focused { 2 } else { 3 });
@@ -512,6 +635,32 @@ fn background(
         } else {
             from
         };
+        let size = windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+            windows_sys::Win32::UI::WindowsAndMessaging::SM_CXSIZE,
+        );
+        let start = g.bar.left;
+        let end = (caption.right - size * g.buttons).max(start);
+        let rows = |left: i32, right: i32| RECT {
+            left: left.max(area.left),
+            top: caption.top,
+            right: right.min(area.right),
+            bottom: caption.bottom,
+        };
+        for (r, color) in [
+            (rows(caption.left, start), from),
+            (rows(end, caption.right), to),
+        ] {
+            if r.right > r.left {
+                for y in r.top..r.bottom {
+                    for x in r.left..r.right {
+                        memory.blend(x, y, bgr(color), 1.0);
+                    }
+                }
+            }
+        }
+        if end <= start {
+            return;
+        }
         let vertex = |x: i32, y: i32, c: u32| TRIVERTEX {
             x,
             y,
@@ -521,8 +670,8 @@ fn background(
             Alpha: 0,
         };
         let vertices = [
-            vertex(caption.left, caption.top, from),
-            vertex(caption.right, caption.bottom, to),
+            vertex(start, caption.top, from),
+            vertex(end, caption.bottom, to),
         ];
         let mesh = GRADIENT_RECT {
             UpperLeft: 0,
@@ -567,7 +716,7 @@ fn publish(window: HWND, g: &Geometry) {
     }
 }
 
-/// A top-down 32-bit DIB with the current screen pixels of `area`.
+/// A top-down 32-bit DIB, starting with the current screen pixels of `area`.
 struct Memory {
     dc: HDC,
     bitmap: HGDIOBJ,
@@ -659,70 +808,51 @@ impl Drop for Memory {
     }
 }
 
-/// The ☰ as a Quick Access Toolbar command beside the caption icon, as `WordPad`
-/// draws its caption commands: the glyph alone at rest, and a plate only on
-/// hover, while pressed (menu open) and with keyboard focus.
-/// - Basic: the menu's own blue ☰ icon (`v7_core::menu_icon`, the same glyph as
-///   the menu's Application Menu item) on a pale glass plate; deeper while
-///   pressed. Inactive, the icon fades as the native caption glyphs do.
-/// - Classic and High Contrast: the glyph in the caption text colour; a flat
-///   toolbar button's raised edge on hover and sunken edge while pressed, in
-///   system colours only.
-fn button(
-    memory: &Memory,
-    r: RECT,
-    (themed, active): (bool, bool),
-    (hot, pressed, focused): (bool, bool, bool),
-) {
-    let dpi = crate::system_dpi();
-    let size = (16 * i32::from(dpi) + 48) / 96;
-    let lit = hot || pressed || focused;
+/// The ☰ button: Basic uses the strip's blue `WordPad` gloss at caption size;
+/// Classic and High Contrast use a native push button, like the caption buttons.
+fn button(memory: &Memory, r: RECT, themed: bool, (hot, pressed, focused): (bool, bool, bool)) {
+    let dpi = f32::from(crate::system_dpi()) / 96.0;
     let mut shift = 0;
-    let mono;
+    let ink;
     if themed {
-        if lit {
-            plate(memory, r, pressed, f32::from(dpi) / 96.0);
-        }
-        mono = None;
+        gloss(memory, r, hot || focused, pressed, dpi);
+        ink = 0x00ff_ffff;
     } else {
-        if lit {
-            let mut edge = r;
-            // SAFETY: System-drawn flat-button edge into our memory DC.
-            unsafe {
-                DrawEdge(
-                    memory.dc,
-                    &raw mut edge,
-                    if pressed {
-                        BDR_SUNKENOUTER
-                    } else {
-                        BDR_RAISEDINNER
-                    },
-                    BF_RECT,
-                );
-            }
+        let mut face = r;
+        // SAFETY: System-drawn push button face into our memory DC.
+        unsafe {
+            DrawFrameControl(
+                memory.dc,
+                &raw mut face,
+                DFC_BUTTON,
+                DFCS_BUTTONPUSH | if pressed { DFCS_PUSHED } else { 0 },
+            );
         }
         shift = i32::from(pressed);
-        let text = sys(if active { 9 } else { 19 }); // COLOR_(INACTIVE)CAPTIONTEXT
-        mono = Some([text as u8, (text >> 8) as u8, (text >> 16) as u8]);
+        ink = bgr(sys(18)); // COLOR_BTNTEXT
     }
-    let fade = if themed && !active && !lit { 0.6 } else { 1.0 };
-    let left = r.left + (r.right - r.left - size) / 2 + shift;
-    let top = r.top + (r.bottom - r.top - size) / 2 + shift;
-    for y in 0..size {
-        for x in 0..size {
-            let (alpha, [red, green, blue]) =
-                v7_core::menu_icon::sample(v7_core::menu_icon::Glyph::Menu, size, mono, x, y);
-            let color = u32::from(red) << 16 | u32::from(green) << 8 | u32::from(blue);
-            memory.blend(left + x, top + y, color, alpha * fade);
+    // Three bars, 10 x 2 at 96 DPI with a 4 px step.
+    let bar = libm::roundf(10.0 * dpi) as i32;
+    let thick = libm::roundf(2.0 * dpi).max(1.0) as i32;
+    let step = thick * 2;
+    let left = r.left + (r.right - r.left - bar) / 2 + shift;
+    let top = r.top + (r.bottom - r.top - (step * 2 + thick)) / 2 + shift;
+    for n in 0..3 {
+        for y in 0..thick {
+            for x in 0..bar {
+                if themed {
+                    memory.blend(left + x, top + n * step + y + 1, 0x0000_1030, 0.38);
+                }
+                memory.blend(left + x, top + n * step + y, ink, 1.0);
+            }
         }
     }
     if focused {
-        let inset = (2 * i32::from(dpi) + 48) / 96;
         let ring = RECT {
-            left: r.left + inset,
-            top: r.top + inset,
-            right: r.right - inset,
-            bottom: r.bottom - inset,
+            left: r.left + 3,
+            top: r.top + 3,
+            right: r.right - 3,
+            bottom: r.bottom - 3,
         };
         // SAFETY: Native dotted focus rectangle in our memory DC.
         unsafe {
@@ -730,24 +860,36 @@ fn button(
         }
     }
 }
-/// Basic's hover plate: pale glass with a soft blue-grey outline and a white
-/// inner rim; pressed, a deeper blue and no rim. Corners are anti-aliased.
-fn plate(memory: &Memory, rect: RECT, pressed: bool, dpi: f32) {
-    // (colour, coverage) at the top and bottom of each ring.
-    type Stop = ([u8; 3], f32, f32);
-    let (outline, rim, body): (Stop, Stop, Stop) = if pressed {
-        (
-            ([62, 92, 136], 0.70, 0.62),
-            ([70, 104, 150], 0.30, 0.10),
-            ([104, 146, 198], 0.42, 0.24),
-        )
-    } else {
-        (
-            ([92, 124, 166], 0.55, 0.48),
-            ([255, 255, 255], 0.85, 0.55),
-            ([255, 255, 255], 0.62, 0.28),
-        )
+/// The strip's four-stop blue gloss, anti-aliased at the rounded corners.
+fn gloss(memory: &Memory, rect: RECT, hot: bool, pressed: bool, dpi: f32) {
+    let adjust = |c: [u8; 3]| {
+        c.map(|v| {
+            let v = f32::from(v);
+            (if pressed {
+                v * 0.78
+            } else if hot {
+                v * 1.22 + 14.0
+            } else {
+                v
+            })
+            .min(255.0) as u8
+        })
     };
+    let border = [[52, 94, 172], [30, 66, 134], [26, 60, 126], [52, 100, 182]].map(adjust);
+    let inner = [
+        [158, 198, 236],
+        [86, 146, 204],
+        [34, 76, 148],
+        [96, 178, 226],
+    ]
+    .map(adjust);
+    let body = [
+        [108, 166, 220],
+        [56, 116, 188],
+        [22, 60, 130],
+        [68, 158, 212],
+    ]
+    .map(adjust);
     let (width, height) = (
         (rect.right - rect.left) as f32,
         (rect.bottom - rect.top) as f32,
@@ -764,27 +906,43 @@ fn plate(memory: &Memory, rect: RECT, pressed: bool, dpi: f32) {
                 radius,
             );
             let coverage = (0.5 - distance).clamp(0.0, 1.0);
-            let (color, top, bottom) = if distance > -1.0 {
-                outline
+            let stops = if distance > -1.0 {
+                border
             } else if distance > -2.0 {
-                rim
+                inner
             } else {
                 body
             };
-            let [red, green, blue] = color;
+            let [red, green, blue] = four_stop(along, stops);
             let color = u32::from(red) << 16 | u32::from(green) << 8 | u32::from(blue);
-            memory.blend(
-                rect.left + x,
-                rect.top + y,
-                color,
-                coverage * (top + (bottom - top) * along),
-            );
+            memory.blend(rect.left + x, rect.top + y, color, coverage);
         }
+    }
+}
+fn four_stop(along: f32, stops: [[u8; 3]; 4]) -> [u8; 3] {
+    let mix = |a: [u8; 3], b: [u8; 3], t: f32| {
+        let mut out = [0_u8; 3];
+        for ((o, a), b) in out.iter_mut().zip(a).zip(b) {
+            let (a, b) = (f32::from(a), f32::from(b));
+            *o = libm::roundf(a + (b - a) * t).clamp(0.0, 255.0) as u8;
+        }
+        out
+    };
+    let [top, split, low, bottom] = stops;
+    if along < 0.5 {
+        mix(top, split, along * 2.0)
+    } else {
+        let lower = (along - 0.5) * 2.0;
+        mix(low, bottom, lower * lower)
     }
 }
 fn sys(index: i32) -> u32 {
     // SAFETY: Read-only system colour.
     unsafe { GetSysColor(index) }
+}
+/// COLORREF (0x00BBGGRR) to a DIB pixel (0x00RRGGBB).
+fn bgr(color: u32) -> u32 {
+    (color & 0xff) << 16 | (color & 0xff00) | (color >> 16) & 0xff
 }
 /// The window title, in the caption font and colour of the active chrome.
 fn title(window: HWND, dc: HDC, mut r: RECT, themed: bool, focused: bool) {

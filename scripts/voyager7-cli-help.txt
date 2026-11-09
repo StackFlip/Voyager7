@@ -36,6 +36,13 @@ Bare startup accepts --command=<Windows command line>; bare -e is pending.
 In cmd and PowerShell, voyager7 runs voyager7.com, which waits for an action
 to finish and shows its output in the console. voyager7.exe works too, but an
 interactive cmd prompt does not wait for it.
+
+Windows shell integration defaults to detect for cmd, powershell and pwsh.
+Use shell-integration=none to disable injection. shell-integration-features
+accepts title/no-title and Ghostty feature names; cwd reporting is independent.
+Both tab-inherit-working-directory and window-inherit-working-directory default
+to true. Command/script/non-interactive launches are passed through unchanged.
+
 [list-fonts] List the fonts Voyager7 can find
 List the font faces Voyager7 discovers: installed Windows fonts and the fonts
 bundled with Voyager7. Each face prints as its family name, followed by an

@@ -223,6 +223,16 @@ unsafe extern "system" fn subclass(window: HWND, message: u32, word: usize, long
             }
             // F10 is ours (see the window procedure); keep it from menu mode.
             0x0104 | 0x0105 if word == 0x79 => return 0,
+            // The child paints nothing (the visible ☰ draws the focus state):
+            // no erase, no face, no parent background requests.
+            0x0014 => return 1,
+            0x000f => {
+                let mut paint: windows_sys::Win32::Graphics::Gdi::PAINTSTRUCT = core::mem::zeroed();
+                windows_sys::Win32::Graphics::Gdi::BeginPaint(window, &raw mut paint);
+                windows_sys::Win32::Graphics::Gdi::EndPaint(window, &raw const paint);
+                return 0;
+            }
+            0x0318 => return 0, // WM_PRINTCLIENT
             _ => {}
         }
         let previous = GetPropW(window, w!("V7Previous")) as usize;

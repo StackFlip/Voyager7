@@ -1,0 +1,141 @@
+W67 — Windows shell integration (2026-11-09)
+Base a7fd849. No branch, commit or push. W66 owns caption/tab-strip drawing.
+Original implementation; Ghostty scripts were not copied.
+
+Parity and decisions
+- Studied W65 and pinned vendor/ghostty/src/config/Config.zig 2914-2984.
+  shell-integration defaults to detect. none disables automatic injection.
+  Explicit cmd, powershell, pwsh are Windows additions; upstream shell choices
+  remain accepted but are not injected on Windows. Unknown programs pass through.
+- Ghostty has no cwd feature flag: cwd reporting is independent of title.
+  shell-integration-features accepts upstream names and no- prefixes, true/false;
+  only title has an implemented Windows effect. Other upstream features are
+  accepted without adding unsupported SSH wrappers or Unix cursor behavior.
+- Both *-inherit-working-directory keys default true, matching Ghostty.
+- Idle titles use the full Windows path. This is a shell-supplied title rather
+  than renderer basename shortening, consistent with W65. Tilde shortening is
+  unnecessary to establish cwd inheritance and would hide part of the path.
+- Static per-surface/config title still wins. Explicit shell titles remain
+  authoritative; a PowerShell explicit title disables subsequent automatic
+  titles for that shell, while cwd reporting continues.
+
+cmd
+- Spawn transaction temporarily prefixes PROMPT with $E]9;9;$P$E\ and retains
+  the original PROMPT verbatim; absent/empty uses cmd's normal $P$G prompt.
+  PROMPT is restored in the parent immediately after synchronous creation,
+  including failed creation. No global persistent environment changes.
+- Only /d and /q switches are eligible. /c, /k payloads and arbitrary arguments
+  pass through unchanged. AutoRun may intentionally replace PROMPT afterward.
+- Bounded streaming observer accepts raw OSC 9;9 only on an injected cmd
+  terminal. Validates absolute drive/UNC paths and rejects devices, controls,
+  wildcard syntax, extra colons and oversized reports. Nonintegrated sessions
+  cannot promote these raw reports to titles or spawn directories.
+  This is session opt-in, not cryptographic provenance: any program running
+  inside an integrated session can emit terminal sequences, as with OSC 7/2.
+- The native bare cmd.exe console title is treated as the folder fallback. Subsequent
+  explicit titles win. Running command titles depend on conhost/ConPTY's native
+  title reporting, with no command-line interception in cmd.
+
+PowerShell 5.1 / 7
+- Inline UTF-16LE -EncodedCommand plus -NoExit installs hooks after normal profile
+  startup. No script file, execution-policy change, or profile edit is needed.
+  Command/script/noninteractive or unfamiliar switches are left unchanged.
+  Eligible switches: -NoLogo, -NoProfile, -NoExit only. This conservative subset
+  avoids consuming or reinterpreting the user's command arguments.
+- Saves the existing prompt ScriptBlock and invokes it on every prompt, retaining
+  its output. Reports FileSystem provider cwd using a percent-encoded file URI
+  with local COMPUTERNAME authority. Other providers do not report a fake cwd.
+- Uses RawUI.WindowTitle for prompt/command titles. PSReadLine's Enter handler
+  is wrapped only when the bound action is standard AcceptLine; custom handlers
+  are preserved. Control characters are removed from automatic titles.
+- Detects explicit WindowTitle changes by comparing with the previous automatic
+  title. Once changed, automatic titles stop for that shell. An assignment to
+  the exact current automatic title cannot be distinguished from no change.
+- The original prompt is invoked before hook bookkeeping to preserve its input
+  status as closely as possible. LASTEXITCODE is not assigned.
+
+Inheritance
+- Active tab's validated local OSC 7 URI is decoded to a Windows drive/UNC path.
+  Raw cmd cwd is already validated. New tab/new window creation passes that path
+  through the existing synchronous spawn directory transaction. No known cwd
+  or inheritance false retains the previous launch-directory behavior.
+- WSL/ssh/unknown programs receive no startup injection. Existing OSC 7 validation
+  still rejects remote hosts. Win7 remains backendless.
+
+Evidence/gates
+Results and limitations are appended after final verification. build/w67 contains
+package/lint/test output, probe drivers' reports and captures. Failed exploratory
+runs are retained and must not be mistaken for final acceptance.
+
+Verified results
+- package-complete.log PASS: nix develop -c cargo xtask package.
+  standalone-min 4,222,464 B, 777,536 B under 5,000,000 B.
+- tests-verified.log PASS: 277 workspace tests, serial test threads.
+- lint-core.log PASS (core + VT, all targets); lint-app.log PASS (application,
+  Windows target, --no-deps). Full lint-complete.log currently fails only on
+  W66-owned crates/v7-tab-strip/src/lib.rs draw (86 lines, limit 70). No lint
+  suppression or edits to W66 drawing were made to hide this shared-tree issue.
+- final/win10-acceptance.txt RESULT PASS: cmd, Windows PowerShell 5.1,
+  portable C:\v7\w61\pwsh\pwsh.exe all pass idle cwd after cd, running ping
+  title, explicit title/WindowTitle surviving prompts, and new tab/new window
+  cwd inheritance. none disables automatic cwd titles for all three shells.
+- User PROMPT KEPT$G is retained after our report prefix (acceptance text and
+  cmd-idle capture). Custom PowerShell prompt ScriptBlock returns exactly
+  USER-PROMPT-KEPT> after wrapping (hook-test.ps1). The latter test captures
+  the actual hook's emitted OSC 7 bytes in final/emitted.txt, escaped for text.
+- first/ captures are the exploratory run: it found the missing URI slash
+  and native cmd title ordering issue; both fixed in final/. Do not use first/
+  as final acceptance. Native cmd running title is the full console string,
+  including cmd.exe - ping; we preserve it verbatim, consistent with W65.
+- Explicit console titles exactly matching the native bare cmd.exe title are
+  indistinguishable from that automatic title and use the cwd fallback.
+- verified.exe was pulled back from C:\v7\w67\voyager7.exe after acceptance;
+  verified.sha256 records that exact guest binary. provenance.log records the
+  pull. binaries.json records the final packaged standalone size/hash. The
+  final package additionally includes the reviewed explicit IPC cwd precedence
+  and regenerated help; concurrent W66 edits can change later package hashes.
+
+Unverified/limits
+- No Win11 or additional shells. Win7 has no backend; smoke checks the existing
+  backendless behavior. No claim about Unix shell auto-injection or WSL hooks.
+- Real user profiles were not edited. The custom-prompt preservation probe is
+  isolated; profiles still execute normally unless the user supplies -NoProfile.
+- Custom PSReadLine Enter handlers are deliberately not replaced; running-title
+  reporting is unavailable in that case or when PSReadLine is absent.
+- Inheritance false switches are parsed and wired but were not separately
+  exercised in the live acceptance script. Explicit caller cwd/IPC behavior
+  outside the keyboard new-tab/new-window path was not added to acceptance.
+- Same-session terminal output is not authenticated. Raw cmd reports are only
+  accepted for injected sessions and validated; this is not a security boundary
+  against applications already able to emit OSC title/cwd sequences.
+
+W67 files
+crates/v7-core/src/{lib.rs,shell_integration.rs,shell_integration.ps1,
+  surface_title.rs,settings_editor.rs}; tests/settings_editor.rs
+crates/v7-platform-windows/src/ipc.rs; crates/v7-vt/src/lib.rs
+crates/voyager7/src/{render.rs,tabs.rs,settings_values.rs,cli/config.rs,
+  cli/data/action-docs.z}; scripts/voyager7-cli-help.txt
+scripts/w67-{probe.py,probe.ps1,hook-test.ps1}; this document.
+The CLI generator was rerun and generated Rust was rustfmt-normalized.
+
+Final smoke and cleanup
+- vm-smoke.log PASS: 46 approved replay fixtures on Win7 and 46 on Win10,
+  unchanged pixels; no golden edits. Win10 ConPTY output/exit/input, burst
+  allocations=0, and failed-child cleanup pass. Win7 reports no ConPTY.
+- Final none checks PASS for cmd, PowerShell 5.1 and portable PowerShell 7.
+  Driver finally block deletes Voyager7W67 task and cleans its C:\v7\w67
+  applications. No Program Files or owner desktop files were touched.
+- Final review added explicit IPC new-tab cwd precedence over inheritance.
+  Keyboard/menu new tabs still inherit unless the config switch is false.
+- Full-tree lint remains blocked by the separate W66 tab-strip draw function
+  line-count violation; the W67 application and core lint checks pass.
+
+Final tree gate results (supersede intermediate logs)
+PASS package-final-tree.log: nix develop -c cargo xtask package; standalone-min
+  4,222,464 B < 5,000,000 B, margin 777,536 B. Final hash in binaries.json.
+PASS tests-last.log: 277 workspace tests, --test-threads=1.
+PASS vm-smoke-last.log: 46 fixtures win7 + 46 win10; approved pixels unchanged;
+  win10 system ConPTY output/exit/input, zero-allocation burst, failed spawn.
+PASS lint-app.log and lint-core.log: W67 application and core/VT checks.
+FAIL lint-last.log: only W66-owned tab-strip draw length (86/70), line 431.
+PASS git diff --check. No commits, branch changes or pushes.

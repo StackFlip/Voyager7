@@ -386,3 +386,40 @@ pub fn executable_path() -> Result<String, u32> {
     }
     Ok(String::from_utf16_lossy(buffer.get(..n).ok_or(87u32)?))
 }
+
+/// Temporarily override one spawn environment variable on the UI thread.
+/// # Errors
+/// Returns Windows environment update errors.
+pub fn with_prompt<T>(prompt: Option<&str>, create: impl FnOnce() -> T) -> Result<T, u32> {
+    use windows_sys::Win32::System::Environment::{
+        GetEnvironmentVariableW, SetEnvironmentVariableW,
+    };
+    let Some(prompt) = prompt else {
+        return Ok(create());
+    };
+    let key = wide("PROMPT");
+    // SAFETY: Only synchronous UI-thread spawn transactions use this override.
+    unsafe {
+        let count = GetEnvironmentVariableW(key.as_ptr(), ptr::null_mut(), 0);
+        let mut old = vec![0u16; count as usize];
+        if count > 0 {
+            GetEnvironmentVariableW(key.as_ptr(), old.as_mut_ptr(), count);
+        }
+        if SetEnvironmentVariableW(key.as_ptr(), wide(prompt).as_ptr()) == 0 {
+            return Err(GetLastError());
+        }
+        let result = create();
+        if SetEnvironmentVariableW(
+            key.as_ptr(),
+            if old.is_empty() {
+                ptr::null()
+            } else {
+                old.as_ptr()
+            },
+        ) == 0
+        {
+            return Err(GetLastError());
+        }
+        Ok(result)
+    }
+}

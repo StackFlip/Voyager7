@@ -383,17 +383,27 @@ impl Presentation {
             let limits = v7_vt::Options::parse("scrollback-max-bytes 10000000").map_err(|_| ())?;
             terminal.configure(&limits).map_err(|_| ())?;
         }
-        let mut input = platform::ipc::in_directory(session.cwd, || {
-            crate::backend::SurfaceInput::new(
-                window,
-                terminal,
-                self.screen.cols,
-                self.screen.rows,
-                session.shell,
-                (session.conpty, self.settings.legacy_default_colors),
-            )
-        })
-        .map_err(|_| ())??;
+        let plan = session.shell.map(|shell| {
+            self.settings
+                .integration
+                .plan(shell, &platform::fonts::environment("PROMPT"))
+        });
+        terminal.cmd_directory.enabled = plan.as_ref().is_some_and(|p| p.1.is_some());
+        let mut input =
+            platform::ipc::with_prompt(plan.as_ref().and_then(|p| p.1.as_deref()), || {
+                platform::ipc::in_directory(session.cwd, || {
+                    crate::backend::SurfaceInput::new(
+                        window,
+                        terminal,
+                        self.screen.cols,
+                        self.screen.rows,
+                        plan.as_ref().map(|p| p.0.as_str()),
+                        (session.conpty, self.settings.legacy_default_colors),
+                    )
+                })
+            })
+            .map_err(|_| ())?
+            .map_err(|_| ())??;
         install_clipboard(
             terminal,
             window,

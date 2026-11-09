@@ -69,6 +69,18 @@ pub struct Editor {
 #[must_use]
 pub fn choices(key: &str) -> &'static [&'static str] {
     match key {
+        "shell-integration" => &[
+            "detect",
+            "none",
+            "cmd",
+            "powershell",
+            "pwsh",
+            "bash",
+            "elvish",
+            "fish",
+            "nushell",
+            "zsh",
+        ],
         "v7-bidi" => &["implicit", "off"],
         "v7-bidi-base" => &["auto", "ltr", "rtl"],
         "window-show-tab-bar" => &["auto", "always", "never"],
@@ -77,7 +89,9 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "copy-on-select" => &["none", "clipboard", "primary", "both", "true", "false"],
         "clipboard-read" | "clipboard-write" => &["allow", "deny", "ask"],
         "right-click-action" => &["copy-or-paste", "copy", "paste", "ignore", "context-menu"],
-        "quit-after-last-window-closed"
+        "tab-inherit-working-directory"
+        | "window-inherit-working-directory"
+        | "quit-after-last-window-closed"
         | "v7-tab-animations"
         | "v7-legacy-default-colors"
         | "selection-clear-on-typing"
@@ -160,7 +174,9 @@ pub fn valid(key: &str, text: &str) -> bool {
         if value.contains(['\r', '\n']) {
             return false;
         }
-        if crate::colors::KEYS.contains(&key) {
+        if key.starts_with("shell-integration") {
+            crate::shell_integration::Integration::default().set(key, value)
+        } else if crate::colors::KEYS.contains(&key) {
             colors.set(key, value)
         } else if crate::font_config::KEYS.contains(&key) {
             font.set(key, value)
@@ -346,6 +362,10 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         .collect();
     entries.extend(crate::colors::Colors::default().entries());
     for (k, v) in [
+        ("shell-integration", "detect"),
+        ("shell-integration-features", "title"),
+        ("tab-inherit-working-directory", "true"),
+        ("window-inherit-working-directory", "true"),
         ("class", "Voyager7"),
         ("quit-after-last-window-closed", "true"),
         ("window-show-tab-bar", "auto"),

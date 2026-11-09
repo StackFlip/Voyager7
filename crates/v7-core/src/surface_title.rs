@@ -1,4 +1,4 @@
-//! Display-only OSC 7 fallback. Never use this value to access the filesystem.
+//! Local OSC 7 display fallback and separately validated Windows spawn directories.
 extern crate alloc;
 use alloc::{string::String, vec::Vec};
 
@@ -9,6 +9,15 @@ pub fn resolve(title: &str, directory: &str, hostname: &str) -> String {
         return title.into();
     }
     directory_title(directory, hostname).unwrap_or_else(|| "Voyager7".into())
+}
+/// cmd's console title while a command runs is "<path>\\cmd.exe - <command>"
+/// (optionally "Administrator: " first); the tab shows only the command.
+#[must_use]
+pub fn cmd_running_command(title: &str) -> Option<&str> {
+    let (shell, command) = title.split_once(" - ")?;
+    let command = command.trim();
+    let name = shell.trim_end().rsplit(['\\', '/', ' ']).next()?;
+    (name.eq_ignore_ascii_case("cmd.exe") && !command.is_empty()).then_some(command)
 }
 fn directory_title(directory: &str, hostname: &str) -> Option<String> {
     let rest = directory
@@ -36,9 +45,35 @@ fn directory_title(directory: &str, hostname: &str) -> Option<String> {
     }
     Some(path)
 }
+/// Convert a validated local URI to an absolute Windows directory for spawn.
+#[must_use]
+pub fn working_directory(directory: &str, hostname: &str) -> Option<String> {
+    let decoded = directory_title(directory, hostname)?;
+    let path = decoded
+        .strip_prefix('/')
+        .unwrap_or(&decoded)
+        .replace('/', "\\");
+    crate::shell_integration::valid_windows_path(&path).then_some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::resolve;
+    #[test]
+    fn cmd_running_title_is_trimmed() {
+        let trim = super::cmd_running_command;
+        assert_eq!(
+            trim("C:\\Windows\\system32\\cmd.exe - ping  -n 5 127.0.0.1"),
+            Some("ping  -n 5 127.0.0.1")
+        );
+        assert_eq!(
+            trim("Administrator:  C:\\Windows\\system32\\CMD.EXE - dir"),
+            Some("dir")
+        );
+        assert_eq!(trim("foo - ping"), None);
+        assert_eq!(trim("C:\\Windows\\system32\\cmd.exe"), None);
+        assert_eq!(trim("C:\\Windows\\system32\\cmd.exe - "), None);
+    }
     #[test]
     fn local_directory_is_only_a_fallback() {
         assert_eq!(resolve("", "file://PC/home/a%20b", "pc"), "/home/a b");

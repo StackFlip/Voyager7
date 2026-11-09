@@ -29,6 +29,7 @@ fn check(code: i32) -> Result<(), Error> {
 pub struct Terminal {
     pub colors: v7_core::colors::Colors,
     raw: *mut c_void,
+    pub cmd_directory: v7_core::shell_integration::CmdDirectory,
     win32_mode: win32_mode::Mode,
     selection_pins: [*mut c_void; 2],
     _allocator: alloc::boxed::Box<ffi::Allocator>,
@@ -82,6 +83,7 @@ impl Terminal {
         let mut terminal = Self {
             colors: v7_core::colors::Colors::default(),
             raw,
+            cmd_directory: v7_core::shell_integration::CmdDirectory::default(),
             win32_mode: win32_mode::Mode::default(),
             selection_pins: [ptr::null_mut(); 2],
             _allocator: allocator,
@@ -201,6 +203,7 @@ impl Terminal {
         Ok(screen)
     }
     pub fn write(&mut self, bytes: &[u8]) {
+        self.cmd_directory.write(bytes);
         self.win32_mode.write(bytes);
         // SAFETY: The terminal is uniquely borrowed and the input lives through the call.
         unsafe {

@@ -1,0 +1,215 @@
+W66: the Windows 7 title-bar ☰ look restored, the Windows 7 caption seam
+("cut off"), the Windows 10 white top line after Alt, and the Windows 10 "+"
+(2026-11-09)
+
+Status: uncommitted, for the coordinator. Base a7fd849. W67 (shell integration,
+settings editor, tab titles from the cwd) edited the same checkout at the same
+time. Its files are not part of this pass and were not touched: v7-core lib.rs,
+settings_editor.rs, surface_title.rs, shell_integration.*, ipc.rs, render.rs,
+tabs.rs, settings_values.rs, cli/*, v7-vt. The probe binaries and the package
+were built from the shared tree, so W67's work in progress is in them; the
+"C:\Windows\system32" tab titles in the Windows 10 after captures are W67's.
+
+Images (all under /home/sal/dev/Voyager7/build/w66/)
+- overview.png: everything below on one sheet.
+- focus.png: 8x zooms of the owner's spots: the Windows 7 caption bottom across
+  the old end of our span (before, after, Notepad), the Windows 10 top edge
+  before and after the Alt route, and the "+" at rest, on hover and pressing.
+- win7-basic-states.png, win7-classic-states.png: the ☰ before (W64) and
+  after: rest, hover, pressed (menu open), keyboard focus, inactive, inactive
+  hover.
+- win7-basic-seam.png, win7-classic-seam.png: before, after and Notepad at the
+  same rectangle: active, inactive, restored, restored inactive, maximized,
+  maximized inactive.
+- win10.png: dark and light, before and after: rest, Alt, Alt then menu and
+  Esc, menu by mouse, Shift+F10, "+" rest/hover/two tabs, ☰ hover/pressed/focus.
+- win7-{basic,classic}-{flash-fresh,flash-after-tabs,activation-frames}-
+  {before,after}.png: rapid frame captures.
+- seams.txt: every measurement quoted below.
+- raw/before, raw/after, raw/after2: full captures and acceptance logs.
+  exp/: the experiment harness runs (r1..r6) and diagnostics.
+
+1. Windows 7 title-bar ☰: the 56ccb72 look is back
+- Basic: the strip's saturated four-stop blue gloss with white bars, 30 x 17 at
+  96 DPI; hover brighter, pressed (menu open) darker, keyboard focus the hover
+  look plus the native dotted focus rectangle; inactive unchanged, as in
+  56ccb72. Classic and High Contrast: the DrawFrameControl push button, pushed
+  while the menu is open, bars in COLOR_BTNTEXT, dotted focus rectangle. The
+  56ccb72 button, gloss, four_stop and bgr code is restored as it was.
+- Geometry: the plate is 56ccb72's (max(30 px, 1.5 x height) wide, as tall as
+  the caption buttons) and the title follows it by 7 px, as in 56ccb72. I kept
+  W64's 3 px gap from the icon: it moves the plate 1 px right of 56ccb72 and
+  does not change the plate itself (the icon ends 3 px before it instead of 2).
+- Kept from W64: the hidden-strip paint guard, WM_NCPAINT excluding our span,
+  the hidden WM_SETTEXT/WM_SETICON paint (now done differently, section 2) and
+  the Alt-chord focus fix. WM_NCACTIVATE is no longer hidden; section 2 says
+  why.
+
+2. Windows 7 caption "cut off": root causes and fix
+Measured pixel row by pixel row against Notepad at the same rectangle, same
+desktop, both chromes (scripts/w66-analyse.py, seams.txt). Before = a7fd849.
+
+The owner's band. Basic's caption background (WP_CAPTION) runs one row below
+the title bar rectangle, down to the client top (row 29 of the window at 96
+DPI). W64's span ended at the title bar bottom (row 28), and W64 excluded the
+span from WM_NCPAINT. Given a region without the span, the visual style does not
+repaint the last caption row under it at all. That row kept whatever was on
+screen before: the app menu's top edge after it closed (white, with its grey
+corner pixel at x≈305, where the menu ends), or wallpaper at startup. That is
+the "lighter band and inner frame edge that stops where our span ends". Before:
+row 29 differs from Notepad in 695 px (active) and 775 px (inactive).
+
+More defects in the same code, found with the same measurement:
+- W64's hidden WM_NCACTIVATE (WS_VISIBLE cleared) breaks the inactive frame.
+  The visual style never moves its caption buttons and frame edge to the
+  inactive look: the top 8 frame rows and the buttons stay active (771-775 px
+  per row differ), the close button stays red, and the minimize button can go
+  unpainted (stale wallpaper). Classic keeps the whole active caption colour.
+- After a maximize or restore, a WM_NCPAINT with our span excluded leaves the
+  visual style's minimize button unpainted (35 px per row, rows 8-28).
+- Maximized Basic: the WP_MAXCAPTION rectangle ended at the title bar bottom
+  instead of the client top, so the gradient was stretched one row short
+  (600 of 600 px differ on rows 11-21).
+- Classic: Windows draws the caption gradient from the title bar's left (after
+  the icon) to the caption's right less one SM_CXSIZE per caption button, start
+  colour left of it, end colour right of it. W57 drew it from border to border,
+  so every caption row was off (356 px per row). Classic's caption is also one
+  row short of the title bar rectangle, over a 3D-face separator, and our span
+  painted gradient over that separator (714 px).
+
+Fix (title7.rs, v7-core caption::title_menu)
+- The span we own now covers every native title pixel and the caption's last
+  row. It runs from 2 px after the title bar's left (an icon shadow can reach
+  2 px in) to the leftmost caption button, and down to the client top (Basic)
+  or the title bar bottom less the separator row (Classic).
+- Background: WP_CAPTION from the window top to the client top; WP_MAXCAPTION
+  over the caption rows down to the client top; Classic gradient as above.
+- WM_NCPAINT: still the native region without our span. After a size change
+  (WM_SIZE) and when the ☰ turns on, one paint keeps the native region, so the
+  caption buttons are always painted.
+- WM_NCACTIVATE: native processing, with our overlay prepared beforehand and
+  blitted right after. Native windows paint here. Every way of hiding it was
+  measured and loses state when another process takes activation: WS_VISIBLE
+  cleared (W64), LockWindowUpdate (button state), Classic's lParam -1 (icon
+  area keeps the active colour). A repaint from inside the message also draws
+  the old state.
+- WM_SETTEXT, WM_SETICON: run with LockWindowUpdate (the window stays visible,
+  so the text changes and the taskbar and name-change notifications fire), then
+  the frame repaints. W64 cleared WS_VISIBLE instead. Measured: a title change
+  while the window is active then left the native caption in the inactive look.
+  If another application holds the system's one window lock, the native paint
+  runs and the overlay follows at once.
+- The overlay's own active state when no WM_NCACTIVATE was seen yet is the
+  frame's (GetWindowInfo WS_ACTIVECAPTION), not the foreground window.
+
+After: both after runs (raw/after, raw/after2), Basic and Classic, against
+Notepad: active, inactive, restored, restored inactive, maximized and maximized
+inactive: 0 differing pixels in every frame and caption row, our span included
+(the ☰ plate and the two titles excluded). focus.png shows the zooms.
+
+How it was found: a C# test window driven from PowerShell
+(scripts/w66-caption-exp.ps1) reproduced each paint strategy on its own: region
+exclusion, the hidden activation, lock, lParam -1, deferred repaint, the theme
+part rectangles and the Classic gradient. It compared each against the same
+window painted natively, in every state, before the Rust change (exp/r1..r6).
+
+Flashes (rapid frame capture, scripts/w66-probe.ps1 Burst, about 4 ms):
+- Hover, press, menu open and Esc, on a fresh window and after showing two tabs
+  (W64's sequences): the ☰ is in every frame, the native title never shows, and
+  the hidden strip never shows (0 frames, both chromes, two runs).
+- Deactivate and reactivate three times: Basic 0 of 13 and 1 of 13 distinct
+  frames without the ☰, Classic 1-2 of 8-9. That is the native caption between
+  the native activation paint and our blit, a few milliseconds per activation
+  change. W64 had no flash there, but its inactive frame was wrong.
+
+3. Windows 10: white line along the top after Alt
+Reproduced on the a7fd849 build (raw/before): after a bare Alt, client row 0
+over x = 0..40 (exactly the 41 px ☰ cell) turns 255,255,255 and stays. Routes
+that leave it (dark, all FAIL before): Alt; Alt then Enter; the menu closed by
+Esc; Alt, Alt; Alt then Down; a mouse click on the ☰; Shift+F10; deactivate
+and back.
+
+Cause: the hidden "Application menu" BUTTON (app_focus.rs) sits over the ☰
+with an empty window region. Each time it takes focus (Alt, or the menu closing
+back to the ☰), comctl32 paints its parent's background into its own off-screen
+buffer, sending the parent WM_ERASEBKGND with a DC that is not the parent's (an
+instrumented build counted one per focus, WindowFromDC = 0). DefWindowProc
+filled it with the class brush, COLOR_WINDOW, white. The white landed on client
+row 0, the exposed DWM frame line that the strip's region leaves to the parent
+(W54). A repaint of the parent removed it (verified), until the next focus.
+
+Fix:
+- The parent ignores WM_ERASEBKGND for any DC but its own on the Windows 10
+  caption host (window.rs).
+- The button child skips WM_ERASEBKGND, WM_PAINT and WM_PRINTCLIENT, as its
+  docs already said ("the child paints nothing", app_focus.rs).
+
+After: the top row is unchanged in all 11 routes, dark and light (22 of 22),
+including the mouse and Shift+F10 menus and deactivate/reactivate.
+
+4. Windows 10 tab strip "+"
+- Hover: the ☰'s rounded plate (radius 7 at 96 DPI, theme.hover), 25 x 24,
+  centred on the "+". Pressed: theme.active while the button is held.
+- The "+" moved down 2 px to the tabs' vertical centre (y = 18), like the ☰.
+  Its plate is the ☰ plate's height on the same centre.
+- The pressed plate cannot really be seen: a new tab opens on button-down and
+  the "+" moves right in the next frame (burst: hover plate, then the new tab).
+- Windows 7's green "+" (legacy.rs) is unchanged.
+
+5. Files changed (W66 only)
+- crates/v7-core/src/caption.rs: title_menu takes the caption bottom; the plate
+  is 56ccb72's at W64's gap; the owned span; tests.
+- crates/v7-platform-windows/src/title7.rs: 56ccb72's ☰; span geometry;
+  backgrounds; WM_NCPAINT/NCACTIVATE/SETTEXT/SETICON/SIZE handling; Overlay
+  (render/present).
+- crates/v7-platform-windows/src/window.rs: foreign-DC erase ignored (Windows
+  10 caption).
+- crates/v7-platform-windows/src/app_focus.rs: the button paints nothing.
+- crates/v7-tab-strip/src/lib.rs: "+" position and plate (new_tab).
+- crates/v7-platform-windows/src/tab_strip.rs: repaint when the button goes
+  down or up over "+".
+- scripts (new): w66-run.py (generic guest runner), w66-probe.ps1 (Win7 states,
+  maximized, Notepad reference, flash and activation bursts; Win10 top-edge
+  routes, "+" and ☰ states; -what startup diagnostics), w66-caption-exp.ps1
+  (the test-window harness), w66-analyse.py (measurements and sheets).
+  Run under flock build/vm.lock:
+  scripts/w66-run.py win7|win10 scripts/w66-probe.ps1 OUTDIR EXE -- -tag after
+
+6. Gates (logs in build/w66)
+- nix develop -c cargo xtask lint: PASS (lint.log).
+- cargo test --workspace: 278 passed, 0 failed (tests.log; shared tree).
+- nix develop -c cargo xtask package: PASS, Win7 imports OK. standalone-min
+  4,225,536 bytes against the 5,000,000 cap (774,464 to spare), shared tree with
+  W67. a7fd849 was 4,193,792. Its SHA-256 (201f4b27…) is the binary probed on
+  both guests (bin/voyager7-after.exe).
+- cargo xtask vm-smoke: 46 replay fixtures passed on win7 and on win10, plus the
+  ConPTY smoke on win10 (vm-smoke.log). No golden changed. The "bundled
+  unavailable (0x2); falling back to system" lines are also in W64's log.
+- W66 probe: win7 RESULT PASS (twice), win10 RESULT PASS (raw/after*). The
+  baseline win10 run fails 11 top-edge checks (raw/before).
+
+7. Unverified and known limits
+- Aero (live composition): not available in QEMU; VirtualBox not started. Under
+  Aero the strip keeps the ☰ and title7 does not run.
+- Windows 11: not installed. The Windows 10 fixes are on the same code path.
+- DPI above 96: everything is in px() or theme and system metrics (title_menu
+  tested at 96-192 DPI), but no captures above 96 DPI.
+- High Contrast on Windows 7: Classic's code path, not captured.
+- Startup: in 2 of about 8 earlier runs the window launched without the
+  foreground (the probe starts it from a background task) and its caption middle
+  stayed in the inactive look until the next frame paint. The last two changes
+  in section 2 (the frame's own active state; a full first paint) target that.
+  It did not recur in the 2 final runs, but it was intermittent, so the fix is
+  not proven.
+- The LockWindowUpdate fallback (another application holding the lock) was not
+  exercised.
+- Activation changes show the native caption for a few milliseconds
+  (section 2).
+
+Cleanup
+- Every probe process under C:\v7\w66 and every Notepad the probe started was
+  ended; the scheduled task Voyager7W66 was deleted after each run (audited:
+  no voyager7, notepad, powershell or OpenConsole processes on either guest).
+- On Win7, aero.theme was re-applied after each Classic pass.
+- C:\Program Files\Voyager7 and the desktop files were not touched. VirtualBox
+  was not started. Test windows used --class=W66.

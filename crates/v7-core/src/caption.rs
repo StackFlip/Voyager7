@@ -39,10 +39,16 @@ impl Layout {
 /// the system-menu icon; the ☰ takes the title's old place and the title moves
 /// right of it, ending before the caption buttons.
 ///
-/// The ☰ is a Quick Access Toolbar cell, as `WordPad` puts beside its icon: a
-/// 16 px glyph in a 22 px cell, as tall as the native caption buttons. The
-/// glyph starts as far from the caption icon as the native title would, and
-/// the title keeps the same distance from the cell.
+/// The ☰ is the strip's glossy application button at caption size: as tall as
+/// the native caption buttons and at least 30 px wide, 3 px clear of the icon,
+/// with the title 7 px after it.
+///
+/// `area` is the span we own and paint: from just after the icon (its shadow
+/// can reach 2 px into the title bar rectangle) to the leftmost caption button,
+/// and down to `caption_bottom`, the last row of the caption background. That
+/// is the client top under a visual style (its caption part runs one row below
+/// the title bar rectangle) and the title bar bottom less the separator row in
+/// Classic. Every native title pixel falls inside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TitleMenu {
     pub button: [i32; 4],
@@ -51,15 +57,15 @@ pub struct TitleMenu {
     pub area: [i32; 4],
 }
 #[must_use]
-pub fn title_menu(bar: [i32; 4], buttons: i32, dpi: u16) -> TitleMenu {
+pub fn title_menu(bar: [i32; 4], buttons: i32, caption_bottom: i32, dpi: u16) -> TitleMenu {
     let px = |v: i32| (v * i32::from(dpi) + 48) / 96;
     let [left, top, right, bottom] = bar;
     let height = bottom - top;
     let tall = (height - px(4)).max(px(12));
     let y = top + (height - tall) / 2;
     let x = left + px(3);
-    let button = [x, y, x + px(22), y + tall];
-    let text_left = button[2] + px(4);
+    let button = [x, y, x + px(30).max(tall * 3 / 2), y + tall];
+    let text_left = button[2] + px(7);
     let text = [
         text_left,
         top,
@@ -69,7 +75,12 @@ pub fn title_menu(bar: [i32; 4], buttons: i32, dpi: u16) -> TitleMenu {
     TitleMenu {
         button,
         text,
-        area: [left, top, text[2].max(button[2]), bottom],
+        area: [
+            (left + px(2)).min(x),
+            top,
+            buttons.min(right).max(button[2]),
+            caption_bottom.max(top),
+        ],
     }
 }
 /// Whether the tab row is shown. A Windows 10+ caption always is. `auto` shows
@@ -99,21 +110,25 @@ mod tests {
         for dpi in [96, 120, 144, 192] {
             let scale = i32::from(dpi) / 24; // 4 at 96 DPI
             let bar = [8 * scale, 2 * scale, 190 * scale, 7 * scale];
-            let menu = title_menu(bar, 160 * scale, dpi);
+            let menu = title_menu(bar, 160 * scale, 7 * scale + 1, dpi);
             let px = |v: i32| (v * i32::from(dpi) + 48) / 96;
             let [left, top, right, bottom] = menu.button;
             assert!(left >= bar[0] && top >= bar[1] && bottom <= bar[3] && right > left);
-            // A cell for a 16 px glyph with 3 px each side, clear of the icon,
-            // and the title clear of the cell.
-            assert_eq!(right - left, px(22));
-            assert!(left - bar[0] >= px(3));
-            assert!(menu.text[0] - right >= px(4));
+            // The glossy plate, clear of the icon, and the title clear of it.
+            assert!(right - left >= (bottom - top) * 3 / 2);
+            assert!(right - left >= px(30));
+            assert_eq!(left - bar[0], px(3));
+            assert_eq!(menu.text[0] - right, px(7));
             assert!(menu.text[2] < 160 * scale);
-            assert_eq!(menu.area[0], bar[0]);
-            assert_eq!(menu.area[2], menu.text[2]);
+            // The owned span covers the ☰, the whole title and the caption's
+            // last row, up to the first caption button.
+            assert_eq!(menu.area[0], bar[0] + px(2));
+            assert_eq!(menu.area[2], 160 * scale);
+            assert_eq!(menu.area[3], 7 * scale + 1);
+            assert!(menu.area[0] <= left && menu.text[2] <= menu.area[2]);
         }
         // A narrow window keeps an empty, ordered title span.
-        let tiny = title_menu([30, 8, 60, 30], 40, 96);
+        let tiny = title_menu([30, 8, 60, 30], 40, 30, 96);
         assert!(tiny.text[2] >= tiny.text[0]);
     }
     #[test]

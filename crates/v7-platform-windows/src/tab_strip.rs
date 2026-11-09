@@ -534,11 +534,14 @@ impl Strip {
         if captured && !widget.pressed() {
             return None;
         }
+        let down = widget.down;
         if matches!(message.message, 0x0201 | 0x0203) {
             widget.down = true;
         } else if message.message == 0x0202 || message.wParam & 1 == 0 {
             widget.down = false;
         }
+        // The new-tab "+" shows its pressed plate while the button is held.
+        widget.dirty |= widget.down != down && widget.hover == Hit::New;
         if (crate::caption::legacy() || crate::caption::enabled(owner)) && !widget.pressed() {
             // Application slot input is shared by the caption and legacy hosts.
             let inside = x >= 0.0

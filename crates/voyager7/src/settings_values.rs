@@ -4,6 +4,9 @@ use v7_text::bidi::BaseSetting;
 #[allow(clippy::struct_excessive_bools)] // Independent user configuration switches.
 #[derive(Debug, Clone)]
 pub struct Settings {
+    pub integration: v7_core::shell_integration::Integration,
+    pub tab_inherit: bool,
+    pub window_inherit: bool,
     pub class: String,
     pub title: Option<String>,
     pub quit_last: bool,
@@ -26,6 +29,10 @@ impl Settings {
         implemented.extend_from_slice(v7_core::colors::KEYS);
         implemented.extend_from_slice(v7_core::font_config::KEYS);
         implemented.extend_from_slice(&[
+            "shell-integration",
+            "shell-integration-features",
+            "tab-inherit-working-directory",
+            "window-inherit-working-directory",
             "keybind",
             "window-show-tab-bar",
             "class",
@@ -70,6 +77,9 @@ impl Settings {
     }
     pub fn defaults() -> Self {
         Self {
+            integration: v7_core::shell_integration::Integration::default(),
+            tab_inherit: true,
+            window_inherit: true,
             class: String::from("Voyager7"),
             title: None,
             quit_last: true,
@@ -86,7 +96,31 @@ impl Settings {
             legacy_default_colors: true,
         }
     }
+    fn inherit(&mut self, key: &str, value: &str) -> Result<(), ()> {
+        let enabled = match value {
+            "" | "true" => true,
+            "false" => false,
+            _ => return Err(()),
+        };
+        if key.starts_with("tab-") {
+            self.tab_inherit = enabled;
+        } else {
+            self.window_inherit = enabled;
+        }
+        Ok(())
+    }
     fn set(&mut self, key: &str, value: &str) -> Result<(), ()> {
+        if key.starts_with("shell-integration") {
+            return self.integration.set(key, value).then_some(()).ok_or(());
+        }
+        if [
+            "tab-inherit-working-directory",
+            "window-inherit-working-directory",
+        ]
+        .contains(&key)
+        {
+            return self.inherit(key, value);
+        }
         if key == "keybind" {
             return self.bindings.set(value).then_some(()).ok_or(());
         }

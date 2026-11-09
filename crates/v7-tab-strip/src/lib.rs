@@ -462,14 +462,7 @@ impl Widget {
             .last()
             .map_or(clip.x, |t| t.x.value + t.width.value + self.layout.gap)
             - self.scroll.value;
-        icon(
-            &mut self.instances,
-            clip,
-            Rect::new(right, row.y, self.layout.button, row.height),
-            '+',
-            self.theme.foreground,
-            self.layout.unit,
-        );
+        self.new_tab(right);
         if self.layout.maximum_scroll > 0.0 {
             for (n, enabled) in [
                 (0, self.scroll_target > 0.0),
@@ -496,6 +489,40 @@ impl Widget {
                 );
             }
         }
+    }
+    /// The new-tab "+" right of the last tab.
+    fn new_tab(&mut self, right: f32) {
+        let clip = self.layout.viewport;
+        // "+" sits on the tabs' vertical centre, as the caption ☰ does, with
+        // the ☰'s rounded plate on hover (tab hover colour) and while pressed
+        // (the active tab's colour), narrowed to the "+" slot.
+        let tab = self.layout.tab(0, 0.0);
+        let slot = Rect::new(right, tab.y, self.layout.button, tab.height);
+        if self.hover == Hit::New {
+            let unit = self.layout.unit;
+            let height = v7_core::tab_strip::pixels(unit * 2.0);
+            let width = self.layout.button - v7_core::tab_strip::pixels(unit / 3.0);
+            let plate = Rect::new(
+                slot.x + (slot.width - width) * 0.5,
+                libm::floorf(slot.y + slot.height * 0.5) - height * 0.5,
+                width,
+                height,
+            );
+            let color = if self.down {
+                self.theme.active
+            } else {
+                self.theme.hover
+            };
+            rounded_close(&mut self.instances, clip, plate, unit * 7.0 / 12.0, color);
+        }
+        icon(
+            &mut self.instances,
+            clip,
+            slot,
+            '+',
+            self.theme.foreground,
+            self.layout.unit,
+        );
     }
     #[allow(clippy::too_many_lines)] // Ordered background, title and close overlays.
     fn draw_tab(&mut self, i: usize) {

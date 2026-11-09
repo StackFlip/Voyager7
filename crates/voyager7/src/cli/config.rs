@@ -143,6 +143,10 @@ fn validate(config: &mut Config) {
     keys.extend_from_slice(v7_core::config::EXTENSION_KEYS);
     keys.extend_from_slice(v7_core::colors::KEYS);
     keys.extend_from_slice(&[
+        "shell-integration",
+        "shell-integration-features",
+        "tab-inherit-working-directory",
+        "window-inherit-working-directory",
         "keybind",
         "class",
         "quit-after-last-window-closed",
@@ -154,8 +158,13 @@ fn validate(config: &mut Config) {
     let mut font = v7_core::font_config::FontConfig::default();
     let mut interaction = v7_core::interaction::Interaction::default();
     let mut colors = v7_core::colors::Colors::default();
+    let mut integration = v7_core::shell_integration::Integration::default();
     for (key, val) in config.entries.clone() {
         let valid = match key.as_str() {
+            "shell-integration" | "shell-integration-features" => integration.set(&key, &val),
+            "tab-inherit-working-directory" | "window-inherit-working-directory" => {
+                ["", "true", "false"].contains(&val.as_str())
+            }
             "keybind" => bindings.set(&val),
             "class" => val.len() <= 96 && !val.contains('\0'),
             "quit-after-last-window-closed" => ["", "true", "false"].contains(&val.as_str()),

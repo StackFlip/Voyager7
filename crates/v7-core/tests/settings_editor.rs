@@ -113,6 +113,10 @@ fn defaults_cover_exactly_the_implemented_inventory() {
     keys.extend_from_slice(&[
         "keybind",
         "class",
+        "shell-integration",
+        "shell-integration-features",
+        "tab-inherit-working-directory",
+        "window-inherit-working-directory",
         "quit-after-last-window-closed",
         "window-show-tab-bar",
     ]);

@@ -45,7 +45,7 @@ impl Tab {
             grid: (scene.screen.cols, scene.screen.rows),
         })
     }
-    fn title(&mut self, configured: Option<&str>) {
+    fn title(&mut self, configured: Option<&str>, integrated_title: bool) {
         let serial = self.terminal.title_serial();
         if let Some(title) = self.fixed_title.as_deref().or(configured) {
             self.title = title.into();
@@ -65,6 +65,30 @@ impl Tab {
             &report.directory,
             &platform::fonts::environment("COMPUTERNAME"),
         );
+        if integrated_title
+            && let Some(command) = v7_core::surface_title::cmd_running_command(&report.title)
+        {
+            self.title = command.into();
+            return;
+        }
+        if integrated_title && let Some(directory) = &self.terminal.cmd_directory.directory {
+            let automatic = report
+                .title
+                .rsplit(['\\', '/'])
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"));
+            if report.title.is_empty() || automatic {
+                self.title.clone_from(directory);
+            }
+        }
+    }
+    fn cwd(&self) -> Option<String> {
+        self.terminal.cmd_directory.directory.clone().or_else(|| {
+            v7_core::surface_title::working_directory(
+                &self.terminal.inspector_screen().directory,
+                &platform::fonts::environment("COMPUTERNAME"),
+            )
+        })
     }
 }
 struct Tabs {
@@ -79,13 +103,24 @@ impl Tabs {
         window: &platform::Window,
         scene: &Presentation,
         session: Session<'_>,
+        inherit: bool,
     ) -> Result<bool, ()> {
         use v7_core::bindings::Action;
         let count = self.items.len();
         match action {
             Action::NewTab => {
                 if count < MAX_TABS {
-                    let tab = Tab::new(window, scene, session)?;
+                    let inherited = (scene.settings.tab_inherit && inherit)
+                        .then(|| self.items.get(self.active).and_then(Tab::cwd))
+                        .flatten();
+                    let tab = Tab::new(
+                        window,
+                        scene,
+                        Session {
+                            cwd: inherited.as_deref().or(session.cwd),
+                            ..session
+                        },
+                    )?;
                     self.active += 1;
                     self.items.insert(self.active, tab);
                 }
@@ -117,6 +152,14 @@ impl Tabs {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+    fn titles(&mut self, scene: &Presentation) {
+        for tab in &mut self.items {
+            tab.title(
+                scene.settings.title.as_deref(),
+                scene.settings.integration.title,
+            );
+        }
     }
     fn close(&mut self, index: usize) {
         if index >= self.items.len() {
@@ -266,9 +309,7 @@ impl LiveWindow {
             capture_diagnostic(&mut tab.input, &arguments);
             *changed = true;
         }
-        for tab in &mut tabs.items {
-            tab.title(scene.settings.title.as_deref());
-        }
+        tabs.titles(scene);
         let layout = tabs.layout(window, scene)?;
         let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
         window.title(&tab.title);
@@ -347,6 +388,7 @@ pub(super) fn run(
                         .map(|options| (args, options))
                 });
             let mut new_window = false;
+            let mut inherited_window = None;
             let mut reload = false;
             let mut flush_tab_selection = false;
             if let Some(index) = windows.iter().position(|w| w.window.owns_message(&message)) {
@@ -364,6 +406,10 @@ pub(super) fn run(
                             windows.remove(index);
                         }
                         Some(Action::NewWindow) => {
+                            if w.scene.settings.window_inherit {
+                                inherited_window =
+                                    w.tabs.items.get(w.tabs.active).and_then(Tab::cwd);
+                            }
                             w.changed |= dispatch(
                                 &mut w.tabs,
                                 &mut w.window,
@@ -430,7 +476,13 @@ pub(super) fn run(
                     .unwrap_or(windows.len() - 1);
                 let w = windows.get_mut(index).ok_or(())?;
                 if w.tabs
-                    .action(Action::NewTab, &w.window, &w.scene, create_session)
+                    .action(
+                        Action::NewTab,
+                        &w.window,
+                        &w.scene,
+                        create_session,
+                        options.is_none_or(|o| o.cwd.is_none()),
+                    )
                     .is_ok()
                 {
                     w.tabs.capture = true;
@@ -443,7 +495,13 @@ pub(super) fn run(
             }
             if new_window {
                 let shared = windows.first().map(|w| w.scene.settings.clone());
-                match open_window(create_session, shared) {
+                match open_window(
+                    Session {
+                        cwd: inherited_window.as_deref().or(create_session.cwd),
+                        ..create_session
+                    },
+                    shared,
+                ) {
                     Ok(window) => windows.push(window),
                     Err(()) => platform::debug("Voyager7: new window could not be created\n"),
                 }
@@ -499,7 +557,7 @@ fn dispatch(
     let (skip, action) = binding;
     let mut changed = false;
     if let Some(action) = action {
-        changed = tabs.action(action, window, scene, session)?;
+        changed = tabs.action(action, window, scene, session, true)?;
         if tabs.items.is_empty() {
             return Ok(true);
         }
