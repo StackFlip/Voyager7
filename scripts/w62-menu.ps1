@@ -98,7 +98,7 @@ function Shot($name) {
  Report "SHOT $name $($wr.left) $($wr.top) $($wr.right) $($wr.bottom)"
 }
 function Prop($name) { [Native]::GetProp($h,$name).ToInt64() }
-function Fore { [Native]::Focus($h);for($i=0;$i -lt 50;$i++){if([Native]::GetForegroundWindow() -eq $h){break};Start-Sleep -Milliseconds 20};Start-Sleep -Milliseconds 100 }
+function Fore { [Native]::Focus($h);for($i=0;$i -lt 50;$i++){if([Native]::GetForegroundWindow() -eq $h){break};Start-Sleep -Milliseconds 20};if([Native]::GetForegroundWindow() -ne $h){throw 'test terminal did not become foreground; refusing to send keys'};Start-Sleep -Milliseconds 100 }
 function Key($vk,$mods) {
  Fore
  foreach($m in $mods) {[Native]::InjectKey($m,$false)}
@@ -129,6 +129,16 @@ function Screen {
  $null=[Native]::PostMessage($h,0x8002,[IntPtr]::Zero,[IntPtr]::Zero)
  for($i=0;$i -lt 40;$i++){Start-Sleep -Milliseconds 100;if(Test-Path "$base\diag.screen.txt"){Start-Sleep -Milliseconds 200;return [IO.File]::ReadAllText("$base\diag.screen.txt",[Text.Encoding]::UTF8)}}
  return ''
+}
+# Read the backend boundary before sending another chord: a screen-only check
+# cannot distinguish a lost first character from a character delivered late.
+function TraceCheckpoint($tag) {
+ $path="$base\input.bin"
+ if(!(Test-Path $path)){return}
+ $f=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+ $reader=New-Object IO.BinaryReader $f
+ try{$bytes=$reader.ReadBytes([int]$f.Length)}finally{$reader.Dispose()}
+ Report "TRACE $tag input $([BitConverter]::ToString($bytes))"
 }
 function PromptLine { $lines=@((Screen) -split "`n" | Where-Object {$_ -match '^C:\\.*>'});if($lines.Length -gt 0){return ([string]$lines[$lines.Length-1]).TrimEnd()};return '' }
 # Real PS/2 keys from the host (virsh send-key), for AltGr through the normal input path.
@@ -237,18 +247,18 @@ function AltGrChecks {
  TypeText 'echo ';$before=Editors;AltGr 188;Start-Sleep -Milliseconds 1500
  $new=@(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object {$before -notcontains $_.Id})
  Check ($new.Length -eq 0) 'czech AltGr+, opens nothing (injected)'
- if($shell){$line=PromptLine;Report "LINE czech injected '$line'";Check ($line.EndsWith('echo <')) 'czech AltGr+, types < (injected)'}
+ if($shell){TraceCheckpoint 'czech';$line=PromptLine;Report "LINE czech injected '$line'";Check ($line.EndsWith('echo <')) 'czech AltGr+, types < (injected)'}
  $null=HostKeys 'cz-comma' 'KEY_RIGHTALT KEY_COMMA';Start-Sleep -Milliseconds 1500
  $new=@(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object {$before -notcontains $_.Id})
  Check ($new.Length -eq 0) 'czech AltGr+, opens nothing (PS/2 from the host)'
- if($shell){$line=PromptLine;Report "LINE czech host '$line'";Check ($line.EndsWith('echo <<')) 'czech AltGr+, types < (PS/2 from the host)'}
+ if($shell){TraceCheckpoint 'czech';$line=PromptLine;Report "LINE czech host '$line'";Check ($line.EndsWith('echo <<')) 'czech AltGr+, types < (PS/2 from the host)'}
  Shot 'czech-altgr-comma'
  foreach($e in $new){Stop-Process -Id $e.Id -Force}
  # Czech real Ctrl+left Alt+, is the AltGr alias and also types '<': text wins.
  $before=Editors;Key 188 @(17,18);Start-Sleep -Milliseconds 1500
  $new=@(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object {$before -notcontains $_.Id})
  Check ($new.Length -eq 0) 'czech Ctrl+left Alt+, (types <) opens nothing'
- if($shell){$line=PromptLine;Report "LINE czech alias '$line'";Check ($line.EndsWith('echo <<<')) 'czech Ctrl+left Alt+, types <'}
+ if($shell){TraceCheckpoint 'czech';$line=PromptLine;Report "LINE czech alias '$line'";Check ($line.EndsWith('echo <<<')) 'czech Ctrl+left Alt+, types <'}
  foreach($e in $new){Stop-Process -Id $e.Id -Force}
  ClearLine
  Unlayout $cz 'czech'
@@ -270,12 +280,17 @@ try {
  [IO.File]::WriteAllText("$base\appdata\Voyager7\config", "# W62 test configuration`r`n")
  [Environment]::SetEnvironmentVariable('APPDATA',"$base\appdata",'Process')
  [Environment]::SetEnvironmentVariable('EDITOR',$null,'Process')
- $p=Start-Process "$base\voyager7.exe" -ArgumentList "--shell cmd.exe --class=W62 --config $base\config --diag-file $base\diag --diag-capture --warp" -PassThru
+ # The byte trace belongs to one surface; the full menu probe creates tabs.
+ Remove-Item "$base\input.bin" -ErrorAction SilentlyContinue
+ $traceArgs=''
+ if($mode -eq 'altgr'){$traceArgs="--diag-input $base\input.bin"}
+ $p=Start-Process "$base\voyager7.exe" -ArgumentList "--shell cmd.exe --class=W62 --config $base\config --diag-file $base\diag --diag-capture $traceArgs --warp" -PassThru
  $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3
  $h=([Native]::Tools($p.Id,'Voyager7Window'))[0]
  $null=[Native]::SetWindowPos($h,[IntPtr]::Zero,$X,$Y,800,600,0)
  Fore;Start-Sleep -Seconds 1
- if($win7) {
+ if($mode -eq 'altgr'){AltGrChecks}
+ elseif($win7) {
   MenuChecks 'basic' $false
   if($mode -eq 'all'){Shortcut 'basic';AltGrChecks}
   Theme "C:\Windows\Resources\Ease of Access Themes\classic.theme"

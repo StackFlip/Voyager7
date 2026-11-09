@@ -76,7 +76,7 @@ function Shot($name) {
  Report "SHOT $name $($wr.left) $($wr.top) $($wr.right) $($wr.bottom)"
 }
 function Prop($name) { [Native]::GetProp($h,$name).ToInt64() }
-function Fore { [Native]::Focus($h);for($i=0;$i -lt 50;$i++){if([Native]::GetForegroundWindow() -eq $h){break};Start-Sleep -Milliseconds 20};Start-Sleep -Milliseconds 100 }
+function Fore { [Native]::Focus($h);for($i=0;$i -lt 50;$i++){if([Native]::GetForegroundWindow() -eq $h){break};Start-Sleep -Milliseconds 20};if([Native]::GetForegroundWindow() -ne $h){throw 'test terminal did not become foreground; refusing to send keys'};Start-Sleep -Milliseconds 100 }
 function Key($vk,$mods) {
  Fore
  foreach($m in $mods) {[Native]::InjectKey($m,$false)}
@@ -164,7 +164,8 @@ try {
  $p=Start-Process "$base\$exe" -ArgumentList "--shell cmd.exe --class=W57 --config $base\config --warp" -PassThru
  $null=$p.WaitForInputIdle(30000);Start-Sleep -Seconds 3
  $h=([Native]::Tools($p.Id,'Voyager7Window'))[0]
- $null=[Native]::SetWindowPos($h,[IntPtr]::Zero,$X,$Y,800,600,0)
+ # Keep our test surface above any existing topmost owner window for mouse probes.
+ $null=[Native]::SetWindowPos($h,[IntPtr](-1),$X,$Y,800,600,0)
  Fore;Start-Sleep -Seconds 1
  if([Environment]::OSVersion.Version.Build -lt 7602) {
   Single 'basic';Double 'basic';Palette 'basic'

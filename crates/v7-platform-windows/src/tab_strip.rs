@@ -137,7 +137,11 @@ impl Strip {
         }
         // After the glass refresh, so the caption overlay knows its chrome.
         if legacy {
-            crate::title7::set(owner, self.height == 0 && !aero);
+            crate::title7::set(
+                owner,
+                self.height == 0 && !aero,
+                crate::elevation::shield() && !aero,
+            );
         }
         // SAFETY: Visibility only affects our strip child.
         if !self.handle.is_null() && (previous_height == 0) != (self.height == 0) {
@@ -229,7 +233,9 @@ impl Strip {
             pressed: self.app.0 && self.app.1,
             focused: app_focus(owner),
         });
-        let shield = (chrome != v7_tab_strip::Chrome::Flat)
+        // Aero only: Basic and Classic show the shield in the native caption
+        // (title7); Aero's composited caption cannot be painted.
+        let shield = (chrome == v7_tab_strip::Chrome::Aero)
             .then(|| crate::glass::shield_rect(self.height, unit))
             .flatten();
         widget.dirty |= widget.chrome != chrome
@@ -255,9 +261,10 @@ impl Strip {
         let mut row = Rect::new(0.0, 0.0, width as f32, self.height as f32);
         if caption {
             let button = crate::caption::button() as f32;
-            let shield = crate::caption::shield() as f32;
-            row.x = shield + button;
-            row.width = (row.width - shield - button * 4.0 - unit * 3.0).max(0.0);
+            row.x = button;
+            // The three-unit end margin stays empty: it drags the window and
+            // holds the administrator shield (v7_core::caption::shield_slot).
+            row.width = (row.width - button * 4.0 - unit * 3.0).max(0.0);
             // Cancel the widget's restored inset when maximized: tabs touch y=0.
             if crate::caption::layout(owner).maximized {
                 row.y = -v7_core::tab_strip::pixels(unit / 3.0);
@@ -265,7 +272,7 @@ impl Strip {
             }
         }
         if legacy {
-            row.x = crate::glass::slot() as f32;
+            row.x = crate::glass::slot(chrome) as f32;
             row.width = (row.width - row.x).max(0.0);
         }
         let mut atlas_changed = widget.update(tabs, row, unit, self.engine.as_mut().ok_or(8_u32)?);

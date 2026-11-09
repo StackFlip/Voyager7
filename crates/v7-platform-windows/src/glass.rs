@@ -115,19 +115,22 @@ pub fn palette(focused: bool) -> v7_tab_strip::Palette {
 pub fn app_slot() -> i32 {
     (i32::from(crate::system_dpi()) * 9 + 8) / 16
 }
-/// Everything left of the tabs: the application button, and when elevated the
-/// administrator shield's cell after it (21 px at 96 DPI), which drags the
-/// window like the empty strip.
-pub fn slot() -> i32 {
+/// Everything left of the tabs: the application button, and under Aero when
+/// elevated the administrator shield's cell after it (21 px at 96 DPI), which
+/// drags the window like the empty strip. Basic and Classic show the shield in
+/// the native caption instead (title7, docs/w70-2026-11-09.txt); Aero's
+/// composited caption ignores nonclient GDI, so the strip keeps it there.
+pub fn slot(chrome: v7_tab_strip::Chrome) -> i32 {
     app_slot()
-        + if crate::elevation::shield() {
+        + if chrome == v7_tab_strip::Chrome::Aero && crate::elevation::shield() {
             (i32::from(crate::system_dpi()) * 21 + 48) / 96
         } else {
             0
         }
 }
-/// The administrator shield right of the application button: 7 px after it
-/// (2 px into the shield's cell), on the button's vertical centre.
+/// The administrator shield right of the application button (Aero only, see
+/// `slot`): 7 px after it (2 px into the shield's cell), on the button's
+/// vertical centre.
 #[allow(clippy::cast_precision_loss)]
 pub fn shield_rect(height: u32, unit: f32) -> Option<v7_tab_strip::Shield> {
     if !crate::elevation::shield() {

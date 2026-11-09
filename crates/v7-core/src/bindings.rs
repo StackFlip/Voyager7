@@ -764,6 +764,11 @@ impl Presses {
             *pressed = false;
             return (consumed, None);
         }
+        // A shortcut can move focus before its key-up reaches this window.
+        // A fresh press starts a new sequence; only repeats inherit consumption.
+        if event.action == crate::input::Action::Press {
+            *pressed = false;
+        }
         let action = bindings.action(event);
         if action.is_some() {
             *pressed = true;

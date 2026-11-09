@@ -216,9 +216,9 @@ function Caption7($tag) {
  $h=$save;$n.Kill();Start-Sleep -Milliseconds 500
 }
 function Max($name) { Start-Sleep -Milliseconds 500;[Pix]::Save("$base\$name.png",0,0,1000,60);Report "SHOT $name 0 0 1000 60" }
-# W68: elevated, the ☰ cell starts after the administrator shield's 28 px cell.
+# W68 moved the ☰ 28 px right when elevated; W70 keeps it at x=0 (the shield
+# sits at the right end of the tab row), so the shift is 0 either way.
 $menuShift=0
-if(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){$menuShift=28}
 function Plus10($tag) {
  # The tab strip "+" (V7CaptionRegions interval 1 with one tab, client x).
  $o=New-Object Native+Point;$null=[Native]::ClientToScreen($h,[ref]$o)

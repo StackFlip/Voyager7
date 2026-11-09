@@ -206,3 +206,25 @@ fn ctrl_alt_comma_opens_config_and_typed_text_wins() {
     assert!(!control.ctrl_alt_text);
     assert_eq!(b.action(control), Some(Action::Copy));
 }
+
+#[test]
+fn fresh_altgr_press_recovers_after_shortcut_loses_focus_before_keyup() {
+    let bindings = Bindings::default();
+    let mut presses = v7_core::bindings::Presses::default();
+    // German Ctrl+Alt+, opens an editor; its key-up goes to that editor.
+    assert_eq!(
+        presses.dispatch(&bindings, event(Key::COMMA, 6)),
+        (true, Some(Action::Open))
+    );
+    let mut text = event(Key::COMMA, 6);
+    text.text = "<";
+    text.ctrl_alt_text = true;
+    // A repeat still belongs to the consumed press, even if the layout changes.
+    text.action = KeyAction::Repeat;
+    assert_eq!(presses.dispatch(&bindings, text), (true, None));
+    // After returning to the terminal a new physical press starts a new sequence.
+    text.action = KeyAction::Press;
+    assert_eq!(presses.dispatch(&bindings, text), (false, None));
+    text.action = KeyAction::Release;
+    assert_eq!(presses.dispatch(&bindings, text), (false, None));
+}

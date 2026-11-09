@@ -417,17 +417,12 @@ pub fn menu(
             Box::into_raw(paint)
         });
         MENU.store(drawn.unwrap_or(ptr::null_mut()), Ordering::Relaxed);
-        // Below the ☰: the Windows 7 title-bar ☰, else the ☰'s cell in the
-        // row (after the Windows 10 administrator shield).
+        // Below the ☰: the Windows 7 title-bar ☰, else the left of the row.
         let mut point = crate::title7::button_client(owner)
             .filter(|_| crate::title7::active(owner))
             .map_or(
                 POINT {
-                    x: if crate::caption::enabled(owner) {
-                        crate::caption::shield()
-                    } else {
-                        0
-                    },
+                    x: 0,
                     y: height as i32,
                 },
                 |r| POINT {

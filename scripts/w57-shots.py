@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """W57 title-bar menu, Alt/F10 focus, access keys and label screenshots on the QEMU desktops.
 Run under `flock build/vm.lock` in the dev shell: scripts/w57-shots.py [win7|win10 ...]
+W57_EXE overrides the executable. W57_RUNLEVEL defaults to LeastPrivilege; HighestAvailable permits focus attachment
+when the guest has an elevated foreground window.
 """
 import importlib.util
 import pathlib
@@ -15,6 +17,7 @@ domains = [a for a in sys.argv[1:] if not a.startswith('--')] or ['win7', 'win10
 xml = r'''<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal id="Author"><UserId>Sal</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><ExecutionTimeLimit>PT10M</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>cmd.exe</Command><Arguments>/d /c powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\v7\w57\shots.ps1 &gt; C:\v7\w57\stdout.txt 2&gt;&amp;1 &amp; echo DONE &gt; C:\v7\w57\done.txt</Arguments></Exec></Actions></Task>
 '''
+xml = xml.replace('LeastPrivilege', __import__('os').environ.get('W57_RUNLEVEL', 'LeastPrivilege'))
 (base / 'task.xml').write_text(xml, encoding='utf-16')
 cleanup = r"Get-Process | Where-Object { $_.Path -like 'C:\v7\w57\*' } | Stop-Process -Force"
 (base / 'cleanup.ps1').write_text(cleanup)
@@ -27,7 +30,7 @@ for domain in domains:
     vm.push(__import__('os').environ.get('W57_PS','scripts/w57-shots.ps1'), r'C:\v7\w57\shots.ps1')
     vm.push(str(base / 'task.xml'), r'C:\v7\w57\task.xml')
     vm.push(str(base / 'cleanup.ps1'), r'C:\v7\w57\cleanup.ps1')
-    vm.push('target/x86_64-pc-windows-gnu/release/voyager7.exe', r'C:\v7\w57\voyager7.exe')
+    vm.push(__import__('os').environ.get('W57_EXE', 'target/x86_64-pc-windows-gnu/release/voyager7.exe'), r'C:\v7\w57\voyager7.exe')
     vm.push('target/x86_64-pc-windows-gnu/release/voyager7-console.exe', r'C:\v7\w57\voyager7.com')
     for name in ['conpty.dll', 'OpenConsole.exe']:
         vm.push('build/sidecar/conpty/' + name, 'C:\\v7\\w57\\' + name)

@@ -1,12 +1,15 @@
 //! Windows 7 Basic and Classic: the ☰ in the native title bar while the strip is
-//! hidden, next to the caption icon, as `WordPad` places its Quick Access Toolbar.
+//! hidden, next to the caption icon, as `WordPad` places its Quick Access Toolbar,
+//! and the administrator shield before the title whenever the process runs
+//! elevated, strip hidden or shown (docs/w70-2026-11-09.txt).
 //!
 //! The frame stays native. `DefWindowProc` paints, sizes and hit-tests it: the
 //! icon (system menu on click), caption buttons, drag, double-click, snap and
 //! resize edges. After each native caption paint we redraw only the span from
 //! the icon to the caption buttons: the native caption background (which hides
-//! the native title there), the ☰, the administrator shield when elevated
-//! (docs/w68-2026-11-09.txt), and the title text right of them.
+//! the native title there), the ☰ (strip hidden), the administrator shield
+//! (elevated), and the title text right of them. A window with neither keeps
+//! the native caption untouched.
 //! - Basic: the background is the visual style's own `WP_CAPTION` part
 //!   (`DrawThemeBackground`, clipped to the span), the ☰ the strip's glossy
 //!   application button and the text `DrawThemeText` in the theme's caption font.
@@ -92,19 +95,31 @@ pub fn active(window: HWND) -> bool {
     // SAFETY: Read-only scalar property on a live HWND.
     unsafe { !GetPropW(window, w!("V7TitleMenu")).is_null() }
 }
-/// Turn the caption ☰ on or off; called by the strip host when its visibility
-/// changes. Aero composition is never passed `on`.
-pub fn set(window: HWND, on: bool) {
-    if active(window) == on {
+/// Whether we paint the title span at all: the ☰ is in it, or the shield.
+fn owned(window: HWND) -> bool {
+    // SAFETY: Read-only scalar property on a live HWND.
+    unsafe { !GetPropW(window, w!("V7TitleSpan")).is_null() }
+}
+/// Set what the title bar holds; called by the strip host when its visibility
+/// or the chrome changes. `menu`: the ☰ (strip hidden). `shield`: the
+/// administrator shield (elevated). Aero composition is passed neither.
+pub fn set(window: HWND, menu: bool, shield: bool) {
+    let own = menu || shield;
+    if active(window) == menu && owned(window) == own {
         return;
     }
-    // SAFETY: Scalar property on the live owner; documented uxtheme attribute.
+    // SAFETY: Scalar properties on the live owner.
     unsafe {
-        if on {
-            SetPropW(window, w!("V7TitleMenu"), 1_usize as _);
+        if own && !owned(window) {
+            SetPropW(window, w!("V7TitleSpan"), 1_usize as _);
             // The first frame paint is a full native one, so the caption
             // buttons and the caption are painted in one state.
             SetPropW(window, w!("V7TitleFull"), 1_usize as _);
+        } else if !own {
+            RemovePropW(window, w!("V7TitleSpan"));
+        }
+        if menu {
+            SetPropW(window, w!("V7TitleMenu"), 1_usize as _);
         } else {
             RemovePropW(window, w!("V7TitleMenu"));
             RemovePropW(window, w!("V7TitleHover"));
@@ -134,11 +149,13 @@ struct Geometry {
     bar: RECT,
     /// Visible caption buttons.
     buttons: i32,
-    button: RECT,
+    /// The ☰, while the strip is hidden.
+    button: Option<RECT>,
     text: RECT,
-    /// The administrator shield, when elevated: after the ☰, before the title.
+    /// The administrator shield, when elevated: after the ☰ or the icon,
+    /// before the title.
     shield: Option<RECT>,
-    /// The repainted span: from the ☰ to the caption buttons.
+    /// The repainted span: from the icon to the caption buttons.
     area: RECT,
 }
 fn geometry(window: HWND) -> Option<Geometry> {
@@ -188,6 +205,7 @@ fn geometry(window: HWND) -> Option<Geometry> {
             right,
             caption_bottom,
             crate::system_dpi(),
+            active(window),
             crate::elevation::shield(),
         );
         let rect = |[left, top, right, bottom]: [i32; 4]| RECT {
@@ -205,7 +223,7 @@ fn geometry(window: HWND) -> Option<Geometry> {
             },
             bar,
             buttons,
-            button: rect(menu.button),
+            button: menu.button.map(rect),
             text: rect(menu.text),
             shield: menu.shield.map(rect),
             area: rect(menu.area),
@@ -214,7 +232,7 @@ fn geometry(window: HWND) -> Option<Geometry> {
 }
 /// The ☰ in client coordinates, for the accessible button and menu anchor.
 pub fn button_client(window: HWND) -> Option<RECT> {
-    let g = geometry(window)?;
+    let button = geometry(window)?.button?;
     let mut origin = POINT::default();
     let mut frame = RECT::default();
     // SAFETY: Read-only coordinate queries on our live HWND.
@@ -224,10 +242,10 @@ pub fn button_client(window: HWND) -> Option<RECT> {
     }
     let (dx, dy) = (frame.left - origin.x, frame.top - origin.y);
     Some(RECT {
-        left: g.button.left + dx,
-        top: g.button.top + dy,
-        right: g.button.right + dx,
-        bottom: g.button.bottom + dy,
+        left: button.left + dx,
+        top: button.top + dy,
+        right: button.right + dx,
+        bottom: button.bottom + dy,
     })
 }
 /// Called when the app menu closes with the left button down at `point`
@@ -250,6 +268,9 @@ fn over(window: HWND, long: isize) -> bool {
     let Some(g) = geometry(window) else {
         return false;
     };
+    let Some(button) = g.button else {
+        return false;
+    };
     let mut frame = RECT::default();
     // SAFETY: Read-only window rectangle of our live HWND.
     unsafe {
@@ -257,12 +278,13 @@ fn over(window: HWND, long: isize) -> bool {
     }
     let x = i32::from(long as i16) - frame.left;
     let y = i32::from((long >> 16) as i16) - frame.top;
-    x >= g.button.left && x < g.button.right && y >= g.area.top && y < g.area.bottom
+    x >= button.left && x < button.right && y >= g.area.top && y < g.area.bottom
 }
 
-/// Nonclient messages while the caption ☰ is shown; None keeps native handling.
+/// Nonclient messages while we own the title span (the ☰ or the shield is
+/// shown); None keeps native handling. Without the ☰ nothing is ours to hit.
 pub fn message(window: HWND, message: u32, word: usize, long: isize) -> Option<isize> {
-    if !active(window) {
+    if !owned(window) {
         return None;
     }
     // SAFETY: Called from the window procedure with its live HWND and arguments.
@@ -545,7 +567,9 @@ impl Overlay {
             background(&memory, window, &g, row.top, themed, focused);
             // GDI fills first, then direct pixel blends.
             GdiFlush();
-            button(&memory, local(g.button), themed, state(window));
+            if let Some(r) = g.button {
+                button(&memory, local(r), themed, state(window));
+            }
             if let Some(r) = g.shield {
                 shield(&memory, local(r), focused);
             }
@@ -706,20 +730,40 @@ fn state(window: HWND) -> (bool, bool, bool) {
         )
     }
 }
-/// Screen rectangle of the ☰ for acceptance probes (offset by 32768).
+/// Screen rectangles of the ☰, the title and the shield for acceptance probes
+/// (offset by 32768).
 fn publish(window: HWND, g: &Geometry) {
     let mut frame = RECT::default();
     // SAFETY: Scalar properties on our live HWND.
     unsafe {
         GetWindowRect(window, &raw mut frame);
-        for (name, value) in [
-            (w!("V7TitleMenuLeft"), g.button.left + frame.left),
-            (w!("V7TitleMenuTop"), g.button.top + frame.top),
-            (w!("V7TitleMenuRight"), g.button.right + frame.left),
-            (w!("V7TitleMenuBottom"), g.button.bottom + frame.top),
-            (w!("V7TitleTextLeft"), g.text.left + frame.left),
-        ] {
-            SetPropW(window, name, (value + 32768) as usize as _);
+        SetPropW(
+            window,
+            w!("V7TitleTextLeft"),
+            (g.text.left + frame.left + 32768) as usize as _,
+        );
+        let menu = [
+            w!("V7TitleMenuLeft"),
+            w!("V7TitleMenuTop"),
+            w!("V7TitleMenuRight"),
+            w!("V7TitleMenuBottom"),
+        ];
+        match g.button {
+            Some(r) => {
+                for (name, value) in menu.into_iter().zip([
+                    r.left + frame.left,
+                    r.top + frame.top,
+                    r.right + frame.left,
+                    r.bottom + frame.top,
+                ]) {
+                    SetPropW(window, name, (value + 32768) as usize as _);
+                }
+            }
+            None => {
+                for name in menu {
+                    RemovePropW(window, name);
+                }
+            }
         }
         if let Some(r) = g.shield {
             for (name, value) in [
@@ -1000,7 +1044,7 @@ fn title(window: HWND, dc: HDC, mut r: RECT, themed: bool, focused: bool) {
         }
         let flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX;
         let api = theme();
-        if themed && let (Some(open), Some(close), Some(draw)) = (api.open, api.close, api.draw) {
+        if themed && let (Some(open), Some(close)) = (api.open, api.close) {
             // No window: a theme opened for our HWND would replace (and on close,
             // release) the handle the visual style uses for this frame.
             let handle = open(ptr::null_mut(), w!("WINDOW"));
@@ -1016,17 +1060,43 @@ fn title(window: HWND, dc: HDC, mut r: RECT, themed: bool, focused: bool) {
                 SetBkMode(dc, TRANSPARENT as i32);
                 // WP_CAPTION / WP_MAXCAPTION; active or inactive state.
                 let part = if IsZoomed(window) != 0 { 5 } else { 1 };
-                draw(
-                    handle,
-                    dc,
-                    part,
-                    if focused { 1 } else { 2 },
-                    text.as_ptr(),
-                    length,
-                    flags,
-                    0,
-                    &raw const r,
-                );
+                let state = if focused { 1 } else { 2 };
+                // The native caption draws its title in the caption text system
+                // colour of the state; DrawThemeText alone keeps the active one,
+                // so an inactive title came out black over the inactive caption
+                // (measured against Notepad on Windows 7 Basic, docs/w70). The
+                // state's colour goes in through DTT_TEXTCOLOR.
+                let options = TextOptions {
+                    size: core::mem::size_of::<TextOptions>() as u32,
+                    flags: 1, // DTT_TEXTCOLOR
+                    text: sys(if focused { 9 } else { 19 }),
+                    ..TextOptions::default()
+                };
+                if let Some(draw) = api.draw_ex {
+                    draw(
+                        handle,
+                        dc,
+                        part,
+                        state,
+                        text.as_ptr(),
+                        length,
+                        flags,
+                        &raw mut r,
+                        &raw const options,
+                    );
+                } else if let Some(draw) = api.draw {
+                    draw(
+                        handle,
+                        dc,
+                        part,
+                        state,
+                        text.as_ptr(),
+                        length,
+                        flags,
+                        0,
+                        &raw const r,
+                    );
+                }
                 SelectObject(dc, previous);
                 DeleteObject(font);
                 close(handle);
@@ -1069,6 +1139,41 @@ type Draw = unsafe extern "system" fn(
     u32,
     *const RECT,
 ) -> i32;
+type DrawEx = unsafe extern "system" fn(
+    *mut core::ffi::c_void,
+    HDC,
+    i32,
+    i32,
+    *const u16,
+    i32,
+    u32,
+    *mut RECT,
+    *const TextOptions,
+) -> i32;
+/// `DTTOPTS` (uxtheme, Vista and later).
+#[repr(C)]
+#[derive(Default)]
+struct TextOptions {
+    size: u32,
+    flags: u32,
+    text: u32,
+    border: u32,
+    shadow: u32,
+    shadow_type: i32,
+    shadow_offset: POINT,
+    border_size: i32,
+    font_property: i32,
+    color_property: i32,
+    state: i32,
+    apply_overlay: i32,
+    glow_size: i32,
+    callback: usize,
+    parameter: isize,
+}
+// DTTOPTS is 72 bytes on x64: 56 bytes of 32-bit fields, then the callback
+// pointer and LPARAM.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<TextOptions>() == 72);
 type Font = unsafe extern "system" fn(
     *mut core::ffi::c_void,
     i32,
@@ -1088,12 +1193,13 @@ struct Theme {
     open: Option<Open>,
     close: Option<Close>,
     draw: Option<Draw>,
+    draw_ex: Option<DrawEx>,
     font: Option<Font>,
     background: Option<Background>,
 }
 fn theme() -> Theme {
-    static ADDRESSES: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
-    let [loaded, open, close, draw, font, attribute] = &ADDRESSES;
+    static ADDRESSES: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
+    let [loaded, open, close, draw, draw_ex, font, attribute] = &ADDRESSES;
     if loaded.load(Ordering::Relaxed) == 0 {
         // SAFETY: Documented exports of the system uxtheme.dll (Vista and later).
         unsafe {
@@ -1103,6 +1209,7 @@ fn theme() -> Theme {
                 (open, c"OpenThemeData"),
                 (close, c"CloseThemeData"),
                 (draw, c"DrawThemeText"),
+                (draw_ex, c"DrawThemeTextEx"),
                 (font, c"GetThemeSysFont"),
                 (attribute, c"DrawThemeBackground"),
             ] {
@@ -1127,6 +1234,7 @@ fn theme() -> Theme {
             open: get(open).map(|f| core::mem::transmute::<_, Open>(f)),
             close: get(close).map(|f| core::mem::transmute::<_, Close>(f)),
             draw: get(draw).map(|f| core::mem::transmute::<_, Draw>(f)),
+            draw_ex: get(draw_ex).map(|f| core::mem::transmute::<_, DrawEx>(f)),
             font: get(font).map(|f| core::mem::transmute::<_, Font>(f)),
             background: get(attribute).map(|f| core::mem::transmute::<_, Background>(f)),
         }
