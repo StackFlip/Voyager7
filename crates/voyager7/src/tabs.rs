@@ -13,6 +13,8 @@ struct Tab {
     hold: RenderHold,
     title: String,
     fixed_title: Option<String>,
+    title_serial: u64,
+    title_frozen: bool,
     grid: (u16, u16),
 }
 impl Tab {
@@ -38,30 +40,31 @@ impl Tab {
             hold: RenderHold::default(),
             title: String::new(),
             fixed_title: session.title.map(String::from),
+            title_serial: 0,
+            title_frozen: false,
             grid: (scene.screen.cols, scene.screen.rows),
         })
     }
-    fn title(&mut self, shell: Option<&str>) {
-        if let Some(title) = &self.fixed_title {
-            self.title.clone_from(title);
+    fn title(&mut self, configured: Option<&str>) {
+        let serial = self.terminal.title_serial();
+        if let Some(title) = self.fixed_title.as_deref().or(configured) {
+            self.title = title.into();
+            self.title_serial = serial;
+            self.title_frozen = true;
             return;
         }
+        // Removing a static title waits for the next OSC title, including a
+        // repeated value or an empty reset, rather than reviving ignored OSCs.
+        if self.title_frozen && serial == self.title_serial {
+            return;
+        }
+        self.title_frozen = false;
         let report = self.terminal.inspector_screen();
-        self.title = if report.title.is_empty() {
-            let shell = shell.unwrap_or("Voyager7").trim();
-            let command = if let Some(quoted) = shell.strip_prefix('"') {
-                quoted.split('"').next().unwrap_or("Voyager7")
-            } else {
-                shell.split_whitespace().next().unwrap_or("Voyager7")
-            };
-            command
-                .rsplit(['\\', '/'])
-                .next()
-                .unwrap_or("Voyager7")
-                .into()
-        } else {
-            report.title
-        };
+        self.title = v7_core::surface_title::resolve(
+            &report.title,
+            &report.directory,
+            &platform::fonts::environment("COMPUTERNAME"),
+        );
     }
 }
 struct Tabs {
@@ -225,6 +228,8 @@ impl LiveWindow {
                 hold: RenderHold::default(),
                 title: String::new(),
                 fixed_title: session.title.map(String::from),
+                title_serial: 0,
+                title_frozen: false,
                 grid: (scene.screen.cols, scene.screen.rows),
             }],
             active: 0,
@@ -262,7 +267,7 @@ impl LiveWindow {
             *changed = true;
         }
         for tab in &mut tabs.items {
-            tab.title(session.shell);
+            tab.title(scene.settings.title.as_deref());
         }
         let layout = tabs.layout(window, scene)?;
         let tab = tabs.items.get_mut(tabs.active).ok_or(())?;

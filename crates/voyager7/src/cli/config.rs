@@ -27,6 +27,21 @@ pub fn default_path() -> Result<String, String> {
     }
     Ok(format!("{root}\\Voyager7\\config"))
 }
+/// The file this process loaded: `--config <file>` when given, else the default.
+pub fn active_path() -> Result<String, String> {
+    let args = crate::platform::arguments();
+    match args.iter().position(|a| a == "--config") {
+        Some(i) => {
+            let path = args.get(i + 1).ok_or("missing config argument")?;
+            Ok(if path.contains(['\\', '/']) {
+                path.clone()
+            } else {
+                format!(".\\{path}")
+            })
+        }
+        None => default_path(),
+    }
+}
 pub fn edit() -> Result<(), String> {
     edit_path(&default_path()?)
 }
@@ -34,13 +49,16 @@ pub fn edit_path(path: &str) -> Result<(), String> {
     edit_path_with(path, true)
 }
 pub fn edit_detached() -> Result<(), String> {
-    edit_path_with(&default_path()?, false)
+    edit_path_with(&active_path()?, false)
 }
 pub fn edit_path_detached(path: &str) -> Result<(), String> {
     edit_path_with(path, false)
 }
 fn edit_path_with(path: &str, wait: bool) -> Result<(), String> {
-    let directory = path.rsplit_once('\\').ok_or("invalid config path")?.0;
+    let directory = path
+        .rsplit_once(['\\', '/'])
+        .ok_or("invalid config path")?
+        .0;
     platform::fonts::create_directory(directory);
     match platform::read_file(path) {
         Ok(_) => {}

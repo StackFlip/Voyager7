@@ -1,0 +1,226 @@
+W65 — menu hover cost and surface/window titles (2026-11-09)
+Base: 56ccb72. No commits, branches or pushes. W64 works in the same checkout;
+its caption/tab drawing and CLI documentation edits are not W65 changes.
+
+Menu diagnosis
+- WM_DRAWITEM is timed with QPC around the actual draw; aggregate count, total
+  microseconds and maximum are published as V7MenuDraw{Count,Us,MaxUs} HWND
+  properties when the popup closes. Warm-cache draws have separate counters.
+  No file I/O occurs in WM_DRAWITEM. Baseline executable is saved under
+  build/w65/before/instrumented.exe; original.exe is the pre-instrumentation exe.
+- Before Win7: 84 callbacks, 5,098,580 us total, 286,146 us maximum.
+- Before Win10 (retry with terminal click to establish focus): 76 callbacks,
+  23,486,408 us total, 1,151,122 us maximum.
+- The dominant issue: MenuPaint::backdrop called app_ui::{px,scale} inside
+  look::raster's pixel loop. Those helpers call system_dpi, which does
+  GetDC(NULL), GetDeviceCaps, ReleaseDC. Modern rows called these thousands of
+  times per selected-row draw. Aero also queried DPI per pixel for its radius.
+  Icon compositing called backdrop for all 256 icon pixels too.
+- Icon vectors were sampled again for every draw; there were no bitmap caches.
+  look::raster allocates a pixel Vec each time. Rounded selection backgrounds
+  were also sampled afresh. Background, icon and text reached the screen in
+  separate operations; intermediate blank rows/icon-less states could flash.
+- Fonts were already cached: fonts(style) runs once per popup, not per item.
+  The menu background brush also already had popup lifetime. look::fill creates
+  temporary brushes, but those now execute only during image preparation.
+- No application full-menu invalidation was found. TrackPopupMenuEx controls
+  selection and requests old/new item redraws. Keep that native behavior:
+  adding InvalidateRect/menu-window subclassing would introduce redundant work.
+
+Fix
+- Snapshot DPI scale and hover inset once per popup, outside raster callbacks.
+- Cache complete row images, including icon, backdrop, fonts/text, selected and
+  unselected states and access-key visibility variants. Prepare four images on
+  first item paint. Disabled state is fixed for this popup. The cache belongs
+  to that popup/DPI/style/colors/label set; reopening naturally refreshes it.
+- Memory DC + compatible bitmap per image; one BitBlt presents an entire item.
+  Ordinary hover does no icon sampling, font/brush creation or heap allocation.
+  Native item invalidation, keyboard navigation, MSAA, and High Contrast remain.
+- Restore selected GDI objects before deletion. Release every DC/bitmap on popup
+  destruction. Rebuild on an item-size change; allocation failure falls back to
+  the previous drawing path. Bounds are 4096 px per dimension, four states per
+  fixed app-menu entry.
+
+Ghostty study (vendored source, commit c7f68a7f48c6a5b357689eb8c2328bc2dab5d8ed)
+These are behavioral references, not copied implementation code.
+- src/terminal/stream.zig:2994 onward dispatches OSC 0 and 2 to window_title;
+  OSC 1 is ignored (icon title). src/termio/stream_handler.zig:995-1032 handles
+  titles, including empty title as a reset. src/Surface.zig:1021-1036 ignores
+  incoming title changes when config.title is set, otherwise sends set_title.
+- src/Surface.zig:782-823 initializes from configured title; explicit direct
+  commands use argv[0]; shell-expanded commands are left for the shell to title.
+- src/apprt/gtk/class/tab.zig:163 and 478-506: tab title follows active surface;
+  title override/terminal/config fallback; final default "Ghostty".
+  src/apprt/gtk/class/window.zig:357 binds tab title to window title;
+  :1397-1405 falls back to "Ghostty". This is why focused tab changes affect
+  task switchers as well as the visible caption.
+- src/termio/stream_handler.zig:1516-1613: OSC 7 validates file or
+  kitty-shell-cwd URI, checks the hostname is local, decodes the path, and uses
+  cwd as the title only before a nonempty title is seen (or after empty reset).
+- src/shell-integration/bash/ghostty.bash:169-172 adds OSC 2 with prompt \w;
+  :192-204 separately reports cwd via OSC 7; :213-216 sends running command via
+  OSC 2 after removing controls. zsh/ghostty-integration:259 onward installs
+  title hooks. A Linux title such as /home/sal/Desktop is shell/pwd reporting,
+  not an OS process-directory polling feature in the tab renderer.
+- src/config/Config.zig:1527-1541: title is a static override; empty resets
+  configuration, quoted spaces intentionally blank the title. Runtime setting
+  updates windows; unsetting waits for a subsequent title escape in Ghostty.
+  :2504-2513: title-report is permission for CSI 21 t title queries, false by
+  default. It does not control whether OSC title changes are displayed.
+- libghostty-vt is deliberately lower level: terminal/stream_terminal.zig:
+  1900-1932 stores OSC title and raw unparsed cwd payload. Embedders must apply
+  display policy and validate/decode cwd themselves.
+
+Voyager7 title policy
+- No title/cwd yet: "Voyager7", including backendless Win7 tabs/windows.
+- Nonempty terminal OSC title is preserved as supplied; no basename shortening.
+  Active tab already feeds Window::title; unchanged window text is not reset.
+- Config-file title now works, including reload to set it and quoted spaces.
+  Existing per-surface --title remains the higher-priority explicit override.
+- Empty OSC title uses a local OSC 7 directory when valid, else "Voyager7".
+  The display-only parser accepts file/kitty-shell-cwd with the exact local
+  COMPUTERNAME (case insensitive), decodes percent escapes and rejects invalid
+  UTF-8, malformed escapes, remote/empty hosts and control characters.
+  This conservative subset does not establish a filesystem path or change cwd.
+- OSC 9;9 raw Windows paths are not promoted to titles: Ghostty's app policy
+  accepts URI cwd reports. A separate Windows shell-integration feature could
+  add explicit OSC 2 plus OSC 7 reporting later.
+
+cmd / PowerShell
+- Old Tab::title used the launch shell when terminal title was empty: split
+  command, then rsplit on slash/backslash. --shell cmd.exe therefore produced
+  "cmd.exe" even on Win7 with no backend. The baseline probe confirms this.
+- The console also has its own title: cmd/ConPTY can report an executable path
+  or command-derived title through OSC. Those are now kept verbatim when sent.
+  Do not assume every observed cmd.exe label came from ConPTY: our old fallback
+  alone explains this owner's label and the backendless reproduction.
+- Recommend Voyager7 until a shell reports a title, then that title (e.g. a
+  user's `title foo`). Do not rename every cmd tab to a guessed current folder.
+- Windows PowerShell -NoLogo -NoProfile in this guest initially reported
+  "foo - powershell.exe  -NoLogo -NoProfile" when launched from the foo cmd tab;
+  $Host.UI.RawUI.WindowTitle then changed it to PS-title. It did not report cwd.
+  Thus "Windows PowerShell" or cwd is not a portable default to hard-code.
+- pwsh.exe is not installed in the Win10 guest; no claim about its default.
+  Options: an opt-in PowerShell prompt hook emitting sanitized OSC 2/7, or user
+  profile WindowTitle assignment. Process cwd inspection/polling is unnecessary
+  and cannot reliably identify the interactive shell's working directory.
+
+Evidence and gates (final values appended after runs)
+- scripts/w65-probe.{py,ps1}: QGA, interactive scheduled task, unique --class=W65,
+  C:\v7\w65 only. Mouse sweep with 16 ms requested dwell and per-step screen
+  captures, three passes; screenshot overhead means this is not a fixed 60fps
+  recording. Before/after sequences under build/w65/{before,after}.
+- Initial Win10 run failed to open popup/input; excluded (POPUP 0 0 0 0).
+  Retry clicked inside the test terminal before opening menu, then captured
+  actual popup and passed cmd title foo/bar, tab switching and PowerShell title.
+  Baseline config-title checks fail as expected; old code did not implement it.
+- First workspace test run hit the existing process-global allocator-count test
+  with four extra counted allocations (454 vs 450). Serial workspace rerun passed;
+  no key encoder/allocator test code was changed.
+
+W65 files
+crates/v7-platform-windows/src/menu_ui.rs, menu_buffer.rs
+crates/voyager7/src/settings_values.rs, tabs.rs
+crates/v7-core/src/lib.rs, surface_title.rs
+crates/v7-vt/src/lib.rs, tests/title_serial.rs
+scripts/w65-probe.py, scripts/w65-probe.ps1, scripts/w65-check-menu.py
+this document; build/w65 evidence is generated/ignored.
+
+Limitations to keep explicit
+- No live Aero composition in these QEMU guests; no Win11 or high-DPI capture.
+- Actual pwsh unavailable; Windows PowerShell was exercised instead.
+- title-report configuration is still unsupported (libghostty-vt's default
+  remains disabled). Its query permission is distinct from OSC display policy.
+- Explicit direct-command argv[0] initial title special case is not introduced:
+  the requested startup default is Voyager7. Shell titles take over via OSC.
+
+Final measurements so far
+- After Win7: 112 draws (22 image preparations, 90 warm), total 120,939 us,
+  maximum 10,802 us. Warm total 46,404 us, mean 515.6 us, maximum 6,724 us.
+- After Win10: 112 draws (22 preparations, 90 warm), total 139,162 us,
+  maximum 50,522 us. Warm total 13,891 us, mean 154.3 us, maximum 6,305 us.
+  Initial preparation cost is included in totals/maxima, not hidden in warm
+  measurements. QEMU scheduling can inflate maxima; these are not hardware
+  latency guarantees. Old/new callback counts differ because native mouse
+  movement/selection coalesces while rendering stalls.
+- Win10 final probe RESULT PASS: popup, cmd foo/bar, previous-tab restores foo,
+  Windows PowerShell WindowTitle, config override and ignored OSC.
+- Win7 first after probe: popup and initial fallback passed, then the harness
+  called StringBuilder.Clear(), absent in Win7's .NET. Replaced it with Remove;
+  application binaries did not change for the retry.
+- package-verified.log: PASS; standalone-min 4,193,792 B, 806,208 B below cap.
+- tests-final.log: 274 tests PASS with --test-threads=1, including OSC7 fallback
+  validation and key allocation test. A final combined-tree rerun is recorded
+  separately as tests-verified.log.
+- lint-final.log passed W65 changes before W64's later caption edits.
+  lint-verified.log currently reports W64-owned failures: caption.rs midpoint,
+  tab_strip.rs paint length, title7.rs message length and doc backticks.
+  Formatting-only rustfmt changes were applied; no W64 drawing was changed to
+  bypass its lint failures. Final status will be appended after remaining runs.
+- Binary provenance: build/w65/binaries.sha256. after/verified.exe is the exact
+  W65 behavioral-test executable; later W64 edits can change packaged hashes.
+- Sweep GIFs are convenient replays of the captured PNGs, with 70 ms playback
+  per captured frame; they do not represent measured recording frame rate.
+- Pixel comparison of the captured popup images found 24 Win7 and 21 Win10
+  after frames exactly equal to a before frame (entire popup PNG pixels).
+  Hover timing differs, so matching by frame index alone is inappropriate.
+- tests-verified.log: PASS, 274 tests, on the combined tree after formatting.
+
+Final title reload parity
+- A libghostty-vt title_changed callback increments a generation in the existing
+  stable, boxed terminal callback data (no callback allocation). A static title
+  records that generation. Removing the override leaves its displayed value
+  until a subsequent OSC title event, even if the shell repeats the same text.
+- tests/title_serial.rs checks plain output/cwd do not create title events,
+  repeated OSC 2 does, and empty OSC 0 resets do. The final VM title probe checks
+  config removal retains Fixed W65 and repeated `title ignored` then releases it.
+- Win7 retry RESULT PASS: popup, initial Voyager7, second backendless tab,
+  config title Fixed W65. after/win7-title.png captures the custom caption text.
+- lint-current.log: PASS after W64 completed its fixes; prior failures above
+  describe intermediate shared-checkout states and are no longer blockers.
+
+Performance regression check
+python3 scripts/w65-check-menu.py build/w65/before/*-acceptance.txt
+  FAIL: Win7 60,697 us mean, Win10 309,032 us mean.
+python3 scripts/w65-check-menu.py build/w65/after/*-acceptance.txt
+  PASS: Win7 1,945 us mean, Win10 1,243 us mean (includes preparation).
+The check's budget is 16,667 us mean per draw. It reads the actual QPC capture,
+not a modeled function. Warm hover is faster than this all-draw mean; the final
+Win7 repeat measured 90 warm draws, 37,219 us total, 3,452 us maximum.
+- Final title callback build: package-final-title.log PASS; standalone-min
+  remains 4,193,792 B (806,208 B under 5,000,000 B).
+- lint-final-title.log PASS (both clippy targets and formatting).
+- tests-last.log PASS: 275 tests; title-serial.log independently confirms
+  repeated and empty OSC title notifications. key-alloc-retry.log PASS.
+  Two intervening reruns, including --nocapture, hit the same intermittent
+  global allocator test (2 or 4 extra counts); no encoder/test changes were made.
+- The older vm-smoke-final run passed Win7 and was cancelled while waiting for
+  W64's whole-probe lock before Win10, to rerun the entire suite on the final
+  title callback build. Use vm-smoke-complete.log for the final suite result.
+- title-final-probe.log and title-final/*-acceptance.txt: RESULT PASS on both
+  guests using title-final/verified.exe. Win10 additionally passes config
+  removal retention and a repeated identical OSC after removal. Win7 passes
+  initial/second-tab Voyager7 and reloaded Fixed W65 window/caption text.
+- build/w65/menu-cost.html plots the measured mean callback costs on one scale.
+  It includes preparation; warm hover and VM scheduling caveats are on the plot.
+
+FINAL GATE STATUS
+PASS nix develop -c cargo xtask package (package-final-title.log)
+PASS cargo xtask lint (lint-final-title.log)
+PASS cargo test --workspace -- --test-threads=1 (tests-last.log): 275 tests
+PASS cargo xtask vm-smoke (vm-smoke-complete.log): 46 replay fixtures on win7,
+  46 on win10, approved fixture pixels unchanged; no golden file edited.
+  Win10 system ConPTY smoke also passes output/exit/input, zero-allocation
+  burst and failed-child cleanup. The suite's w15 directory has no bundled
+  provider (0x2 fallback); the dedicated title probe includes shipped sidecars.
+PASS standalone-min: 4,193,792 B < 5,000,000 B (806,208 B margin)
+PASS final title acceptance: win7 and win10, including override removal/repeat.
+PASS saved-timing hover regression: baseline fails, after passes, both guests.
+PASS git diff --check.
+
+Cleanup
+The W65 driver kills its launched app in the guest finally block, deletes the
+Voyager7W65 scheduled task and runs its C:\v7\w65-only process cleanup after each
+guest. The final title probe and all W65 commands have exited. No install into
+Program Files, owner's desktop changes, VirtualBox, branch, commit or push.
+The shared checkout still contains W64's separate work; it was not reverted.

@@ -132,12 +132,27 @@ pub fn release(owner: HWND) {
 }
 /// Alt alone (`SC_KEYMENU` without a character) toggles the ☰ focus. False
 /// leaves the native behaviour, when no ☰ is shown.
+///
+/// Windows also sends it when Alt is tapped while Shift, Ctrl or Win stays
+/// held, as the Alt+Shift input-language hotkey often does. That is a chord,
+/// not an Alt tap: it is consumed (no native menu mode) and the ☰ keeps no
+/// focus ring.
 pub fn toggle(owner: HWND) -> bool {
     if focused(owner) {
         release(owner);
         return true;
     }
+    if chord() {
+        return target(owner).is_some();
+    }
     focus(owner)
+}
+/// Shift, Ctrl or either Win key is down.
+fn chord() -> bool {
+    // SAFETY: Read-only key state of this thread's input queue.
+    [0x10, 0x11, 0x5b, 0x5c]
+        .into_iter()
+        .any(|key| unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(key) } < 0)
 }
 /// Keyboard routing while the ☰ has focus. Returns:
 /// - `Some(true)` when the key opens the menu (not dispatched),

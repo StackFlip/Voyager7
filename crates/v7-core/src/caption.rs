@@ -38,6 +38,11 @@ impl Layout {
 /// bottom]` in window coordinates. The native title bar rectangle starts after
 /// the system-menu icon; the ☰ takes the title's old place and the title moves
 /// right of it, ending before the caption buttons.
+///
+/// The ☰ is a Quick Access Toolbar cell, as `WordPad` puts beside its icon: a
+/// 16 px glyph in a 22 px cell, as tall as the native caption buttons. The
+/// glyph starts as far from the caption icon as the native title would, and
+/// the title keeps the same distance from the cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TitleMenu {
     pub button: [i32; 4],
@@ -52,9 +57,9 @@ pub fn title_menu(bar: [i32; 4], buttons: i32, dpi: u16) -> TitleMenu {
     let height = bottom - top;
     let tall = (height - px(4)).max(px(12));
     let y = top + (height - tall) / 2;
-    let x = left + px(2);
-    let button = [x, y, x + px(30).max(tall * 3 / 2), y + tall];
-    let text_left = button[2] + px(7);
+    let x = left + px(3);
+    let button = [x, y, x + px(22), y + tall];
+    let text_left = button[2] + px(4);
     let text = [
         text_left,
         top,
@@ -95,10 +100,14 @@ mod tests {
             let scale = i32::from(dpi) / 24; // 4 at 96 DPI
             let bar = [8 * scale, 2 * scale, 190 * scale, 7 * scale];
             let menu = title_menu(bar, 160 * scale, dpi);
+            let px = |v: i32| (v * i32::from(dpi) + 48) / 96;
             let [left, top, right, bottom] = menu.button;
             assert!(left >= bar[0] && top >= bar[1] && bottom <= bar[3] && right > left);
-            assert!(right - left >= (bottom - top) * 3 / 2);
-            assert!(menu.text[0] > right);
+            // A cell for a 16 px glyph with 3 px each side, clear of the icon,
+            // and the title clear of the cell.
+            assert_eq!(right - left, px(22));
+            assert!(left - bar[0] >= px(3));
+            assert!(menu.text[0] - right >= px(4));
             assert!(menu.text[2] < 160 * scale);
             assert_eq!(menu.area[0], bar[0]);
             assert_eq!(menu.area[2], menu.text[2]);

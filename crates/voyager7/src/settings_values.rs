@@ -5,6 +5,7 @@ use v7_text::bidi::BaseSetting;
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub class: String,
+    pub title: Option<String>,
     pub quit_last: bool,
     pub tab_animations: bool,
     pub tab_bar: &'static str,
@@ -28,6 +29,7 @@ impl Settings {
             "keybind",
             "window-show-tab-bar",
             "class",
+            "title",
             "quit-after-last-window-closed",
         ]);
         config.classify(&implemented);
@@ -69,6 +71,7 @@ impl Settings {
     pub fn defaults() -> Self {
         Self {
             class: String::from("Voyager7"),
+            title: None,
             quit_last: true,
             tab_animations: true,
             tab_bar: "auto",
@@ -101,6 +104,7 @@ impl Settings {
             };
         }
         match (key, value) {
+            ("title", value) => self.title = (!value.is_empty()).then(|| value.into()),
             ("v7-tab-animations", "true" | "") => self.tab_animations = true,
             ("v7-tab-animations", "false") => self.tab_animations = false,
             ("class", value) if value.len() <= 96 && !value.contains('\0') => {

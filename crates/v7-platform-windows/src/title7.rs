@@ -30,18 +30,18 @@ use core::{ptr, sync::atomic::AtomicUsize, sync::atomic::Ordering};
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::{
-        BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
-        CreateFontIndirectW, DFC_BUTTON, DFCS_BUTTONPUSH, DFCS_PUSHED, DIB_RGB_COLORS,
-        DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
-        DrawFocusRect, DrawFrameControl, DrawTextW, GRADIENT_FILL_RECT_H, GRADIENT_RECT, GdiFlush,
-        GdiGradientFill, GetSysColor, GetWindowDC, HDC, HGDIOBJ, RDW_FRAME, RDW_INVALIDATE,
-        RDW_UPDATENOW, RedrawWindow, ReleaseDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor,
-        TRANSPARENT, TRIVERTEX,
+        BDR_RAISEDINNER, BDR_SUNKENOUTER, BF_RECT, BITMAPINFO, BITMAPINFOHEADER, BitBlt,
+        CreateCompatibleDC, CreateDIBSection, CreateFontIndirectW, DIB_RGB_COLORS, DT_END_ELLIPSIS,
+        DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawEdge,
+        DrawFocusRect, DrawTextW, GRADIENT_FILL_RECT_H, GRADIENT_RECT, GdiFlush, GdiGradientFill,
+        GetSysColor, GetWindowDC, HDC, HGDIOBJ, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW,
+        RedrawWindow, ReleaseDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+        TRIVERTEX,
     },
     UI::WindowsAndMessaging::{
-        DefWindowProcW, GetPropW, GetWindowRect, GetWindowTextW, IsZoomed, NONCLIENTMETRICSW,
-        RemovePropW, SPI_GETNONCLIENTMETRICS, SendMessageW, SetPropW, SystemParametersInfoW,
-        TITLEBARINFOEX, WM_GETTITLEBARINFOEX,
+        DefWindowProcW, GWL_STYLE, GetPropW, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
+        IsZoomed, NONCLIENTMETRICSW, RemovePropW, SPI_GETNONCLIENTMETRICS, SendMessageW, SetPropW,
+        SetWindowLongPtrW, SystemParametersInfoW, TITLEBARINFOEX, WM_GETTITLEBARINFOEX, WS_VISIBLE,
     },
 };
 use windows_sys::w;
@@ -228,17 +228,15 @@ pub fn message(window: HWND, message: u32, word: usize, long: isize) -> Option<i
     // SAFETY: Called from the window procedure with its live HWND and arguments.
     unsafe {
         match message {
-            // WM_NCPAINT, WM_SETTEXT, WM_SETICON: native paint, then the overlay.
-            0x0085 | 0x000c | 0x0080 => {
-                let result = DefWindowProcW(window, message, word, long);
-                paint(window, None);
-                Some(result)
-            }
-            0x0086 => {
-                let result = DefWindowProcW(window, message, word, long);
-                paint(window, Some(word != 0));
-                Some(result)
-            }
+            // WM_NCPAINT: the native frame outside our span, then the span from
+            // memory. The native title never reaches the screen there, so no
+            // frame shows it between the native paint and the overlay.
+            0x0085 => Some(nonclient_paint(window, word, long)),
+            // WM_NCACTIVATE, WM_SETTEXT, WM_SETICON: DefWindowProc repaints the
+            // whole caption itself (a visual style ignores WM_NCACTIVATE's -1).
+            // Let it update its state as if hidden, then repaint the frame
+            // through WM_NCPAINT above.
+            0x0086 | 0x000c | 0x0080 => Some(unpainted(window, message, word, long)),
             0x0084 => {
                 let native = DefWindowProcW(window, message, word, long);
                 Some(if native == 2 && over(window, long) {
@@ -278,6 +276,100 @@ pub fn message(window: HWND, message: u32, word: usize, long: isize) -> Option<i
         }
     }
 }
+/// `WM_NCPAINT` with our span excluded from the native paint, then the overlay.
+fn nonclient_paint(window: HWND, word: usize, long: isize) -> isize {
+    let outside = outside(window, word);
+    // SAFETY: Default processing with our own region, deleted afterwards.
+    let result = unsafe {
+        let result = DefWindowProcW(
+            window,
+            0x0085,
+            if outside.is_null() {
+                word
+            } else {
+                outside as usize
+            },
+            long,
+        );
+        if !outside.is_null() {
+            DeleteObject(outside);
+        }
+        result
+    };
+    paint(window, None);
+    result
+}
+/// Default processing that would paint the caption, run as if the window were
+/// hidden (its state still changes), followed by one frame repaint.
+fn unpainted(window: HWND, message: u32, word: usize, long: isize) -> isize {
+    // SAFETY: Our own style bits are restored before return; scalar property.
+    unsafe {
+        if message == 0x0086 {
+            SetPropW(
+                window,
+                w!("V7TitleActive"),
+                (usize::from(word != 0) + 1) as _,
+            );
+        }
+        let style = GetWindowLongPtrW(window, GWL_STYLE);
+        let visible = style & WS_VISIBLE as isize != 0;
+        if visible {
+            SetWindowLongPtrW(window, GWL_STYLE, style & !(WS_VISIBLE as isize));
+        }
+        let result = DefWindowProcW(window, message, word, long);
+        if visible {
+            SetWindowLongPtrW(window, GWL_STYLE, style);
+            refresh(window);
+        }
+        result
+    }
+}
+/// The `WM_NCPAINT` update region without the span `paint` redraws, in screen
+/// coordinates; null keeps the native region (no overlay will be drawn).
+fn outside(window: HWND, word: usize) -> windows_sys::Win32::Graphics::Gdi::HRGN {
+    use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, RGN_DIFF, RGN_ERROR};
+    if crate::glass::mode(window) == 0 {
+        return ptr::null_mut();
+    }
+    let Some(g) = geometry(window) else {
+        return ptr::null_mut();
+    };
+    let mut frame = RECT::default();
+    // SAFETY: Regions we create are ours; the caller's region is only read.
+    unsafe {
+        GetWindowRect(window, &raw mut frame);
+        let region = if word == 1 {
+            CreateRectRgn(frame.left, frame.top, frame.right, frame.bottom)
+        } else {
+            let copy = CreateRectRgn(0, 0, 0, 0);
+            if !copy.is_null() && CombineRgn(copy, word as _, ptr::null_mut(), 5) == RGN_ERROR {
+                DeleteObject(copy);
+                return ptr::null_mut();
+            }
+            copy
+        };
+        let span = CreateRectRgn(
+            frame.left + g.area.left,
+            frame.top + g.area.top,
+            frame.left + g.area.right,
+            frame.top + g.area.bottom,
+        );
+        if region.is_null()
+            || span.is_null()
+            || CombineRgn(region, region, span, RGN_DIFF) == RGN_ERROR
+        {
+            if !region.is_null() {
+                DeleteObject(region);
+            }
+            if !span.is_null() {
+                DeleteObject(span);
+            }
+            return ptr::null_mut();
+        }
+        DeleteObject(span);
+        region
+    }
+}
 fn hover(window: HWND, on: bool) {
     // SAFETY: Scalar property and leave tracking on our live HWND.
     unsafe {
@@ -314,9 +406,12 @@ fn paint(window: HWND, activation: Option<bool>) {
     };
     // SAFETY: Window DC and an owned memory DIB, both released before return.
     unsafe {
-        let focused = activation.unwrap_or_else(|| {
-            windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == window
-        });
+        // The last WM_NCACTIVATE state, which the native frame also paints.
+        let focused =
+            activation.unwrap_or_else(|| match GetPropW(window, w!("V7TitleActive")) as usize {
+                0 => windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == window,
+                state => state == 2,
+            });
         let dc = GetWindowDC(window);
         if dc.is_null() {
             return;
@@ -345,7 +440,7 @@ fn paint(window: HWND, activation: Option<bool>) {
                 themed,
                 focused,
             );
-            button(&memory, local(g.button), themed, state(window));
+            button(&memory, local(g.button), (themed, focused), state(window));
             title(window, memory.dc, local(g.text), themed, focused);
             GdiFlush();
             BitBlt(
@@ -564,51 +659,70 @@ impl Drop for Memory {
     }
 }
 
-/// The ☰ button: Basic uses the strip's blue `WordPad` gloss at caption size;
-/// Classic and High Contrast use a native push button, like the caption buttons.
-fn button(memory: &Memory, r: RECT, themed: bool, (hot, pressed, focused): (bool, bool, bool)) {
-    let dpi = f32::from(crate::system_dpi()) / 96.0;
+/// The ☰ as a Quick Access Toolbar command beside the caption icon, as `WordPad`
+/// draws its caption commands: the glyph alone at rest, and a plate only on
+/// hover, while pressed (menu open) and with keyboard focus.
+/// - Basic: the menu's own blue ☰ icon (`v7_core::menu_icon`, the same glyph as
+///   the menu's Application Menu item) on a pale glass plate; deeper while
+///   pressed. Inactive, the icon fades as the native caption glyphs do.
+/// - Classic and High Contrast: the glyph in the caption text colour; a flat
+///   toolbar button's raised edge on hover and sunken edge while pressed, in
+///   system colours only.
+fn button(
+    memory: &Memory,
+    r: RECT,
+    (themed, active): (bool, bool),
+    (hot, pressed, focused): (bool, bool, bool),
+) {
+    let dpi = crate::system_dpi();
+    let size = (16 * i32::from(dpi) + 48) / 96;
+    let lit = hot || pressed || focused;
     let mut shift = 0;
-    let ink;
+    let mono;
     if themed {
-        gloss(memory, r, hot || focused, pressed, dpi);
-        ink = 0x00ff_ffff;
+        if lit {
+            plate(memory, r, pressed, f32::from(dpi) / 96.0);
+        }
+        mono = None;
     } else {
-        let mut face = r;
-        // SAFETY: System-drawn push button face into our memory DC.
-        unsafe {
-            DrawFrameControl(
-                memory.dc,
-                &raw mut face,
-                DFC_BUTTON,
-                DFCS_BUTTONPUSH | if pressed { DFCS_PUSHED } else { 0 },
-            );
+        if lit {
+            let mut edge = r;
+            // SAFETY: System-drawn flat-button edge into our memory DC.
+            unsafe {
+                DrawEdge(
+                    memory.dc,
+                    &raw mut edge,
+                    if pressed {
+                        BDR_SUNKENOUTER
+                    } else {
+                        BDR_RAISEDINNER
+                    },
+                    BF_RECT,
+                );
+            }
         }
         shift = i32::from(pressed);
-        ink = bgr(sys(18)); // COLOR_BTNTEXT
+        let text = sys(if active { 9 } else { 19 }); // COLOR_(INACTIVE)CAPTIONTEXT
+        mono = Some([text as u8, (text >> 8) as u8, (text >> 16) as u8]);
     }
-    // Three bars, 10 x 2 at 96 DPI with a 4 px step.
-    let bar = libm::roundf(10.0 * dpi) as i32;
-    let thick = libm::roundf(2.0 * dpi).max(1.0) as i32;
-    let step = thick * 2;
-    let left = r.left + (r.right - r.left - bar) / 2 + shift;
-    let top = r.top + (r.bottom - r.top - (step * 2 + thick)) / 2 + shift;
-    for n in 0..3 {
-        for y in 0..thick {
-            for x in 0..bar {
-                if themed {
-                    memory.blend(left + x, top + n * step + y + 1, 0x0000_1030, 0.38);
-                }
-                memory.blend(left + x, top + n * step + y, ink, 1.0);
-            }
+    let fade = if themed && !active && !lit { 0.6 } else { 1.0 };
+    let left = r.left + (r.right - r.left - size) / 2 + shift;
+    let top = r.top + (r.bottom - r.top - size) / 2 + shift;
+    for y in 0..size {
+        for x in 0..size {
+            let (alpha, [red, green, blue]) =
+                v7_core::menu_icon::sample(v7_core::menu_icon::Glyph::Menu, size, mono, x, y);
+            let color = u32::from(red) << 16 | u32::from(green) << 8 | u32::from(blue);
+            memory.blend(left + x, top + y, color, alpha * fade);
         }
     }
     if focused {
+        let inset = (2 * i32::from(dpi) + 48) / 96;
         let ring = RECT {
-            left: r.left + 3,
-            top: r.top + 3,
-            right: r.right - 3,
-            bottom: r.bottom - 3,
+            left: r.left + inset,
+            top: r.top + inset,
+            right: r.right - inset,
+            bottom: r.bottom - inset,
         };
         // SAFETY: Native dotted focus rectangle in our memory DC.
         unsafe {
@@ -616,36 +730,24 @@ fn button(memory: &Memory, r: RECT, themed: bool, (hot, pressed, focused): (bool
         }
     }
 }
-/// The strip's four-stop blue gloss, anti-aliased at the rounded corners.
-fn gloss(memory: &Memory, rect: RECT, hot: bool, pressed: bool, dpi: f32) {
-    let adjust = |c: [u8; 3]| {
-        c.map(|v| {
-            let v = f32::from(v);
-            (if pressed {
-                v * 0.78
-            } else if hot {
-                v * 1.22 + 14.0
-            } else {
-                v
-            })
-            .min(255.0) as u8
-        })
+/// Basic's hover plate: pale glass with a soft blue-grey outline and a white
+/// inner rim; pressed, a deeper blue and no rim. Corners are anti-aliased.
+fn plate(memory: &Memory, rect: RECT, pressed: bool, dpi: f32) {
+    // (colour, coverage) at the top and bottom of each ring.
+    type Stop = ([u8; 3], f32, f32);
+    let (outline, rim, body): (Stop, Stop, Stop) = if pressed {
+        (
+            ([62, 92, 136], 0.70, 0.62),
+            ([70, 104, 150], 0.30, 0.10),
+            ([104, 146, 198], 0.42, 0.24),
+        )
+    } else {
+        (
+            ([92, 124, 166], 0.55, 0.48),
+            ([255, 255, 255], 0.85, 0.55),
+            ([255, 255, 255], 0.62, 0.28),
+        )
     };
-    let border = [[52, 94, 172], [30, 66, 134], [26, 60, 126], [52, 100, 182]].map(adjust);
-    let inner = [
-        [158, 198, 236],
-        [86, 146, 204],
-        [34, 76, 148],
-        [96, 178, 226],
-    ]
-    .map(adjust);
-    let body = [
-        [108, 166, 220],
-        [56, 116, 188],
-        [22, 60, 130],
-        [68, 158, 212],
-    ]
-    .map(adjust);
     let (width, height) = (
         (rect.right - rect.left) as f32,
         (rect.bottom - rect.top) as f32,
@@ -662,45 +764,28 @@ fn gloss(memory: &Memory, rect: RECT, hot: bool, pressed: bool, dpi: f32) {
                 radius,
             );
             let coverage = (0.5 - distance).clamp(0.0, 1.0);
-            let stops = if distance > -1.0 {
-                border
+            let (color, top, bottom) = if distance > -1.0 {
+                outline
             } else if distance > -2.0 {
-                inner
+                rim
             } else {
                 body
             };
-            let [red, green, blue] = four_stop(along, stops);
+            let [red, green, blue] = color;
             let color = u32::from(red) << 16 | u32::from(green) << 8 | u32::from(blue);
-            memory.blend(rect.left + x, rect.top + y, color, coverage);
+            memory.blend(
+                rect.left + x,
+                rect.top + y,
+                color,
+                coverage * (top + (bottom - top) * along),
+            );
         }
-    }
-}
-fn four_stop(along: f32, stops: [[u8; 3]; 4]) -> [u8; 3] {
-    let mix = |a: [u8; 3], b: [u8; 3], t: f32| {
-        let mut out = [0_u8; 3];
-        for ((o, a), b) in out.iter_mut().zip(a).zip(b) {
-            let (a, b) = (f32::from(a), f32::from(b));
-            *o = libm::roundf(a + (b - a) * t).clamp(0.0, 255.0) as u8;
-        }
-        out
-    };
-    let [top, split, low, bottom] = stops;
-    if along < 0.5 {
-        mix(top, split, along * 2.0)
-    } else {
-        let lower = (along - 0.5) * 2.0;
-        mix(low, bottom, lower * lower)
     }
 }
 fn sys(index: i32) -> u32 {
     // SAFETY: Read-only system colour.
     unsafe { GetSysColor(index) }
 }
-/// COLORREF (0x00BBGGRR) to a DIB pixel (0x00RRGGBB).
-fn bgr(color: u32) -> u32 {
-    (color & 0xff) << 16 | (color & 0xff00) | (color >> 16) & 0xff
-}
-
 /// The window title, in the caption font and colour of the active chrome.
 fn title(window: HWND, dc: HDC, mut r: RECT, themed: bool, focused: bool) {
     let mut text = [0_u16; 512];

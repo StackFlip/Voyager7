@@ -25,10 +25,13 @@
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss
 )]
+#[path = "menu_buffer.rs"]
+mod buffer;
 use crate::app_ui::{Ink, dark, px, scale};
 use crate::look::{self, wide};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{
+    cell::{Cell, RefCell},
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
@@ -185,6 +188,7 @@ struct Entry {
     title: String,
     keys: String,
     kind: Kind,
+    images: RefCell<Vec<buffer::Image>>,
 }
 struct MenuPaint {
     style: Style,
@@ -192,9 +196,17 @@ struct MenuPaint {
     /// Item text, the app name (semibold) and the version.
     fonts: [HFONT; 3],
     line: i32,
+    dpi_scale: f32,
+    hover_inset: i32,
     menu: HMENU,
     entries: Vec<Entry>,
     icon: HICON,
+    draws: Cell<usize>,
+    ticks: Cell<i64>,
+    worst: Cell<i64>,
+    warm_count: Cell<usize>,
+    warm_ticks: Cell<i64>,
+    warm_worst: Cell<i64>,
 }
 impl Drop for MenuPaint {
     fn drop(&mut self) {
@@ -327,9 +339,17 @@ pub fn menu(
         let (fonts, line) = fonts(style);
         Box::new(MenuPaint {
             style,
+            draws: Cell::new(0),
+            ticks: Cell::new(0),
+            worst: Cell::new(0),
+            warm_count: Cell::new(0),
+            warm_ticks: Cell::new(0),
+            warm_worst: Cell::new(0),
             colors: Colors::new(style, ink),
             fonts,
             line,
+            dpi_scale: scale(),
+            hover_inset: px(4),
             menu: ptr::null_mut(),
             entries,
             icon: if context {
@@ -426,7 +446,44 @@ pub fn menu(
         DestroyMenu(menu);
         MENU.store(ptr::null_mut(), Ordering::Relaxed);
         if let Some(paint) = drawn {
-            drop(Box::from_raw(paint));
+            let metrics = Box::from_raw(paint);
+            let mut frequency = 0;
+            windows_sys::Win32::System::Performance::QueryPerformanceFrequency(&raw mut frequency);
+            if frequency > 0 {
+                SetPropW(
+                    owner,
+                    windows_sys::w!("V7MenuDrawCount"),
+                    metrics.draws.get() as _,
+                );
+                SetPropW(
+                    owner,
+                    windows_sys::w!("V7MenuDrawUs"),
+                    (metrics.ticks.get() * 1_000_000 / frequency) as usize as _,
+                );
+                SetPropW(
+                    owner,
+                    windows_sys::w!("V7MenuDrawMaxUs"),
+                    (metrics.worst.get() * 1_000_000 / frequency) as usize as _,
+                );
+            }
+            if frequency > 0 {
+                SetPropW(
+                    owner,
+                    windows_sys::w!("V7MenuWarmCount"),
+                    metrics.warm_count.get() as _,
+                );
+                SetPropW(
+                    owner,
+                    windows_sys::w!("V7MenuWarmUs"),
+                    (metrics.warm_ticks.get() * 1_000_000 / frequency) as usize as _,
+                );
+                SetPropW(
+                    owner,
+                    windows_sys::w!("V7MenuWarmMaxUs"),
+                    (metrics.warm_worst.get() * 1_000_000 / frequency) as usize as _,
+                );
+            }
+            drop(metrics);
             DeleteObject(brush);
         }
         // Native popup dismissal consumes the second press; swallow its queued release too.
@@ -466,6 +523,7 @@ fn entry(text: &str, kind: Kind) -> Entry {
         title: String::from(title),
         keys: String::from(keys),
         kind,
+        images: RefCell::new(Vec::with_capacity(4)),
     }
 }
 
@@ -503,7 +561,18 @@ pub fn menu_message(message: u32, word: WPARAM, long: LPARAM) -> Option<LRESULT>
                     return None;
                 }
                 let item = paint.entries.get(entry(draw.itemData)?)?;
-                paint.draw(item, draw);
+                let warm = !item.images.borrow().is_empty();
+                let start = counter();
+                paint.buffered(item, draw);
+                let elapsed = counter() - start;
+                paint.draws.set(paint.draws.get() + 1);
+                paint.ticks.set(paint.ticks.get() + elapsed);
+                paint.worst.set(paint.worst.get().max(elapsed));
+                if warm {
+                    paint.warm_count.set(paint.warm_count.get() + 1);
+                    paint.warm_ticks.set(paint.warm_ticks.get() + elapsed);
+                    paint.warm_worst.set(paint.warm_worst.get().max(elapsed));
+                }
                 Some(1)
             }
             _ => {
@@ -578,13 +647,13 @@ impl MenuPaint {
             Style::Classic => colors.hover,
             Style::Modern => {
                 // The shipped pill: 4 px in, 1 px from the top and bottom.
-                let inset = px(4);
+                let inset = self.hover_inset;
                 let distance = look::rounded_distance(
                     x - inset as f32,
                     y - 1.0,
                     (width - 2 * inset) as f32,
                     (height - 2) as f32,
-                    4.0 * scale(),
+                    4.0 * self.dpi_scale,
                 );
                 look::lerp(
                     colors.surface,
@@ -596,8 +665,13 @@ impl MenuPaint {
                 // Explorer's selection: a 3 px rounded gloss with a blue border,
                 // the full item width (inside the menu's own padding).
                 let (gloss_width, gloss_height) = (width as f32, (height - 2) as f32);
-                let distance =
-                    look::rounded_distance(x, y - 1.0, gloss_width, gloss_height, 3.0 * scale());
+                let distance = look::rounded_distance(
+                    x,
+                    y - 1.0,
+                    gloss_width,
+                    gloss_height,
+                    3.0 * self.dpi_scale,
+                );
                 let outer = (0.5 - distance).clamp(0.0, 1.0);
                 let inner = (0.5 - distance - 1.0).clamp(0.0, 1.0);
                 let half = gloss_height / 2.0;
@@ -622,6 +696,34 @@ impl MenuPaint {
                 };
                 look::lerp(colors.surface, shape, outer)
             }
+        }
+    }
+    fn buffered(&self, item: &Entry, draw: &DRAWITEMSTRUCT) {
+        let mut images = item.images.borrow_mut();
+        let width = draw.rcItem.right - draw.rcItem.left;
+        let height = draw.rcItem.bottom - draw.rcItem.top;
+        if images
+            .first()
+            .is_some_and(|i| i.width != width || i.height != height)
+        {
+            images.clear();
+        }
+        let state = draw.itemState & (ODS_SELECTED | ODS_NOACCEL | ODS_DISABLED | ODS_GRAYED);
+        if images.is_empty() {
+            // Prepare hover and access-key variants during the initial menu
+            // paint. Mouse movement then does no rasterization or allocation.
+            let base = state & !(ODS_SELECTED | ODS_NOACCEL);
+            for flags in [0, ODS_SELECTED, ODS_NOACCEL, ODS_SELECTED | ODS_NOACCEL] {
+                if let Some(image) = buffer::Image::new(draw, base | flags) {
+                    self.draw(item, &image.drawing(draw));
+                    images.push(image);
+                }
+            }
+        }
+        if let Some(image) = images.iter().find(|i| i.state == state) {
+            image.show(draw);
+        } else {
+            self.draw(item, draw);
         }
     }
     fn draw(&self, item: &Entry, draw: &DRAWITEMSTRUCT) {
@@ -809,4 +911,13 @@ impl MenuPaint {
             }
         }
     }
+}
+
+fn counter() -> i64 {
+    let mut value = 0;
+    // SAFETY: QPC writes one counter into our local.
+    unsafe {
+        windows_sys::Win32::System::Performance::QueryPerformanceCounter(&raw mut value);
+    }
+    value
 }

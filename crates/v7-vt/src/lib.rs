@@ -92,6 +92,7 @@ impl Terminal {
                 clipboard_response: false,
                 clipboard: None,
                 hold_serial: 0,
+                title_serial: 0,
             }),
         };
         let userdata = ptr::from_mut(terminal.replies.as_mut()).cast();
@@ -99,6 +100,11 @@ impl Terminal {
         unsafe {
             check(ffi::ghostty_terminal_set(raw, 0, userdata))?;
             check(ffi::ghostty_terminal_set(raw, 1, reply as *const c_void))?;
+            check(ffi::ghostty_terminal_set(
+                raw,
+                5,
+                title_changed as *const c_void,
+            ))?;
         }
         // SAFETY: Option 41 is the public render-hold callback, using boxed Replies.
         unsafe {
@@ -155,6 +161,11 @@ impl Terminal {
         let mut value = ffi::Mode { mode, value: false };
         // SAFETY: Data tag 37 takes GhosttyTerminalModeConfig.
         unsafe { self.get(37, &mut value).is_ok() && value.value }
+    }
+    /// Generation of OSC title events, including repeats and empty resets.
+    #[must_use]
+    pub fn title_serial(&self) -> u64 {
+        self.replies.title_serial
     }
     /// Monotonic generation of render holds, including holds in a single write.
     #[must_use]
@@ -244,6 +255,7 @@ struct Replies {
     overflow: bool,
     clipboard_response: bool,
     hold_serial: u64,
+    title_serial: u64,
     clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
 }
 unsafe extern "C" fn reply(
@@ -371,3 +383,9 @@ impl Terminal {
 }
 pub mod inspector;
 pub use inspector::{CellReport, ColorSource, ScreenReport};
+
+unsafe extern "C" fn title_changed(_terminal: *mut c_void, userdata: *mut c_void) {
+    // SAFETY: The terminal owns boxed Replies; this callback is synchronous.
+    let replies = unsafe { &mut *userdata.cast::<Replies>() };
+    replies.title_serial = replies.title_serial.wrapping_add(1);
+}

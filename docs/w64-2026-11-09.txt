@@ -1,0 +1,233 @@
+W64: the title-bar ☰ on Windows 7 (Basic, Classic) and Windows 10, the hidden
+strip flashing on a caption ☰ click, and the stuck Windows 10 focus ring
+(2026-11-09)
+
+Status: uncommitted, for the coordinator. Base 56ccb72. W65 (menu hover
+performance, tab and window title logic) edited the same checkout at the same
+time. Its files and hunks (menu_ui.rs, menu_buffer.rs, tabs.rs, settings_values.rs,
+cli/config.rs, v7-core surface_title and lib.rs) are not part of this pass and
+were not touched. The "Voyager7" tab and window titles in the after captures are
+W65's title work, not W64's.
+
+Images (all under /home/sal/dev/Voyager7/build/w64/)
+- overview.png: before/after of every state on every chrome, the strip-flash
+  burst frames, and the owner's two screenshots.
+- win10-button-options.png: the Windows 10 options (current, A, B, C) over real
+  captures, dark and light, in rest, hover, pressed and focus.
+- win7-basic-before.png, win7-basic-after.png, win7-classic-before.png,
+  win7-classic-after.png, win10-dark-before.png, win10-dark-after.png,
+  win10-light-before.png, win10-light-after.png: one row of state crops each.
+  The Windows 7 columns are rest, hover, pressed, focus and inactive; the
+  Windows 10 columns are rest, hover, pressed and focus.
+- basic-flash-after-tabs-frames.png, classic-flash-fresh-frames.png (before),
+  basic-after-flash-frames.png, classic-after-flash-frames.png (after): burst
+  frames.
+- raw/before/, raw/after/: full-screen QEMU captures, burst sheets and
+  per-guest acceptance logs. owner/: the owner's screenshots and zooms.
+
+1. Windows 7 Basic title-bar ☰: what was off
+
+Measured at 96 DPI on the QEMU Basic desktop and in the owner's screenshot:
+- It was glued to the caption icon. The icon ends at x=803. The 56ccb72 plate
+  started 2 px later (806), so the icon and the plate read as one blob.
+- It was a fourth caption button on the wrong side. Its 30 x 17 plate had the
+  height and width of the native minimize button, but it was opaque and saturated:
+  the strip's app-button gloss with a navy lower half and white bars. Native
+  caption buttons at rest are pale glass. WordPad's Quick Access Toolbar commands
+  beside the icon have no plate at rest at all. At caption size the gloss was
+  the heaviest thing in the title bar.
+- The rhythm didn't match. The native title starts 8 px after the icon. The
+  56ccb72 ☰ started 2 px after it, and the title came 7 px after a 30 px plate.
+- Vertical: the plate was centred in the caption (y 50..66), but the white bars
+  sat on a dark band, so their optical centre was off from the icon's (50..65)
+  and from the title's x-height (57..62).
+- Classic had the same problem: a DrawFrameControl push button that is
+  permanently raised, beside the icon.
+
+Now (title7.rs, v7-core caption::title_menu)
+- The ☰ is a Quick Access Toolbar cell: 22 px wide (a 16 px glyph with 3 px each
+  side), as tall as the native caption buttons, 3 px clear of the icon.
+- The glyph starts at x=812, exactly where the native title starts (8 px after
+  the icon). The title follows the glyph by 9 px. The glyph is on the icon's
+  vertical centre.
+- Basic:
+  - The glyph is the menu's own blue ☰ icon (v7_core::menu_icon Glyph::Menu, the
+    icon of the menu's "Application Menu" item). It sits on the caption like
+    WordPad's colour QAT icons.
+  - Hover: a pale glass plate, radius 3, with a soft blue-grey outline and a
+    white inner rim.
+  - Pressed (menu open): a deeper blue plate, no rim.
+  - Keyboard focus: the hover plate with the native dotted focus rectangle.
+  - Inactive: the icon fades to 60 %, as the native caption glyphs fade.
+- Classic and High Contrast: the glyph in COLOR_(INACTIVE)CAPTIONTEXT. Hover is
+  a flat toolbar button's raised edge (DrawEdge BDR_RAISEDINNER), pressed the
+  sunken edge with a 1 px glyph offset, focus the dotted rectangle. System
+  colours only.
+- The title text, caption background and hit testing are unchanged.
+
+2. BUG: a click on the title-bar ☰ flashed the hidden strip
+
+Cause
+- Window::app_menu calls Strip::app_pressed(true) before the menu opens and
+  app_pressed(false) after it closes. app_pressed calls Strip::paint.
+- paint had no check for a hidden strip. Once the window has shown the strip
+  (two tabs, then back to one), the widget, its renderer and the Windows 7 glass
+  surface are still alive with the old tab row. paint rebuilt that row and
+  BitBlt it to the client at (0,0), over the terminal, on both the press and the
+  close. The terminal's next frame covered it.
+- With a window that never had two tabs, the widget doesn't exist and nothing
+  flashed. That is why the bug looked intermittent.
+- It was not a layout toggle, WM_NCCALCSIZE, a frame change or focus. The strip
+  height stayed 0 throughout (V7TabHeight 0, checked by the probe).
+
+Fix: Strip::paint returns early while the strip is hidden (height 0).
+tab_strip.rs only.
+
+A second, smaller flicker caught by the same burst
+- On Basic, one frame showed the native title back at its own place without the
+  ☰. DefWindowProc paints the whole caption, including the native title, before
+  title7 paints its overlay.
+- Fix (title7.rs):
+  - WM_NCPAINT calls DefWindowProc with its update region minus our span, so the
+    native title never reaches the screen there. The span is drawn from memory as
+    before.
+  - WM_NCACTIVATE, WM_SETTEXT and WM_SETICON run DefWindowProc with WS_VISIBLE
+    cleared for the call, so the state changes but nothing is painted. A visual
+    style ignores WM_NCACTIVATE's lParam -1, so that flag can't be used here.
+    WS_VISIBLE is restored and one frame repaint follows through WM_NCPAINT.
+    The last WM_NCACTIVATE state is kept in V7TitleActive for the overlay.
+
+Verification: rapid frame capture (scripts/w64-probe.ps1, Burst)
+- A capture thread BitBlts the window's top 420 x 96 px about every 4.5 ms and
+  keeps distinct frames. It runs through hover, press on the ☰, the open menu and
+  Esc. Each sequence runs twice: on a fresh one-tab window, and after opening and
+  closing a second tab.
+- Strip pixels are counted against the pre-press frame in a column the menu
+  never covers.
+
+  Distinct frames that showed the strip:
+                          fresh        after tabs
+  Basic   before          0 of 21      4 of 19 (press 2, close 2)
+  Basic   after           0 of 18      0 of 19
+  Classic before          3 of 18 *    5 of 19
+  Classic after           0 of 19      0 of 18
+  * The before Classic "fresh" window already had shown two tabs during the
+    Basic pass, so it flashed too.
+
+- Caption band right of the ☰ (rows 4..26): Basic after shows 0 changed pixels in
+  every frame. The before run had the native-title frame twice. Classic changes
+  only where the menu's fade-in overlaps row 22 and below. The frames were
+  checked by eye (basic-after-flash-frames.png, classic-after-flash-frames.png).
+
+3. Windows 10: the "blocky" ☰ and its outline
+
+The outline was the W57 keyboard focus ring
+- Measured from the owner's screenshot: a 1 px ring inset exactly 3 px in the
+  41 x 32 ☰ cell, over the (51,58,68) fill. That is the W57 focus state
+  (V7AppFocus), pixel for pixel. The plain hover state had no fill at all.
+
+How it got stuck on (reproduced on the baseline build, win10 guest)
+- Clean (no ring) on the baseline: startup; mouse click then Esc; click then
+  outside click; deactivate and reactivate; click while inactive; Alt closing the
+  menu; Alt+Shift (Alt first); Alt+Tab round trip; palette and Esc; Alt then a
+  click on a tab, the terminal or the ☰.
+- Stuck: Alt tapped while Shift is held. Windows' DefWindowProc still sends
+  SC_KEYMENU with no character, and W57 treated that as a plain Alt tap. This is
+  the order the Alt+Shift input-language hotkey often produces (Shift down first).
+  The ring then stayed until the next key or click. The owner most likely hit
+  this while switching layouts.
+- Fix (app_focus::toggle): an SC_KEYMENU with Shift, Ctrl or either Win key held
+  is a chord, not an Alt tap. It is consumed, so no native menu mode starts, and
+  the ☰ takes no focus.
+- After the fix, on the win10 guest: Shift held then Alt, Ctrl held then Alt, and
+  Shift down / Alt down / Shift up / Alt up leave no ring. The next key reaches
+  the terminal, with no menu mode. A deliberate Alt tap still focuses the ☰, and
+  every clean route above stays clean.
+
+Restyle: options in win10-button-options.png, real captures, dark and light
+- Current: no hover; a full 41 x 32 cell fill while pressed; a square ring.
+- A (recommended, implemented): a rounded plate, 31 x 24, radius 7 (the tab
+  close button's hover radius).
+  - It is centred on the tabs' vertical centre (y=18, the tab rect 4..32), not on
+    the caption (16).
+  - Nothing at rest. Hover is the tab hover colour (theme.hover). Pressed (menu
+    open) is the active tab's colour (theme.active, the terminal background), one
+    step deeper as the menu opens from it.
+  - Keyboard focus is a 1 px ring on the plate's own rounded outline, in the tab
+    text colour.
+  - Bars: 10 x 1 px in the tab text colour, the same stroke as "+" and the close
+    "×".
+- B: a small tab (rounded top, full tab height, radius 9); pressed is the active
+  tab. The closest to the tabs, but it reads as a tab you could drag or close.
+- C: a flat full-height cell like minimize/maximize, without the ring. Honest to
+  the caption buttons, but the square block next to soft tabs is what the owner
+  disliked.
+- To switch to B or C: caption.rs, in draw(), the plate block after
+  "The ☰ belongs to the tab row". The mockup code in scripts/w64-mockups.py has
+  all three shapes.
+- Both themes come from the terminal colours, as the tabs do. Dark and light were
+  captured: overview.png, win10-dark-after.png, win10-light-after.png.
+- Hover now exists on Windows 10. The strip already tracked the pointer over the
+  ☰ cell (Strip.app); caption::draw now receives it.
+- Note, not changed: the tab strip's own "+" glyph is centred on the caption row
+  (y=16), 2 px above the tab centre. The ☰ now follows the tabs. Moving "+" is a
+  one-line change in v7-tab-strip if the owner wants it.
+
+4. Files changed (W64 only)
+- crates/v7-core/src/caption.rs: title_menu geometry (22 px QAT cell, 3 px from
+  the icon, title 4 px after the cell) and its test.
+- crates/v7-platform-windows/src/title7.rs:
+  - the QAT-style ☰ (Basic glass plate, Classic DrawEdge, menu_icon glyph);
+  - WM_NCPAINT with our span excluded;
+  - WM_NCACTIVATE, WM_SETTEXT and WM_SETICON processed as hidden, then one frame
+    repaint;
+  - the V7TitleActive state.
+  The unused gloss and four_stop helpers were removed.
+- crates/v7-platform-windows/src/tab_strip.rs: paint returns while the strip is
+  hidden; the ☰ hover is passed to caption::draw.
+- crates/v7-platform-windows/src/caption.rs: the Windows 10 ☰ (option A), and a
+  pill helper drawn with one quad per row, like the strip's rounded shapes.
+- crates/v7-platform-windows/src/app_focus.rs: Alt with Shift, Ctrl or Win held
+  is a chord.
+- scripts/w64-probe.{py,ps1} (new): state shots, Burst frame capture, the focus
+  ring routes. Run under flock build/vm.lock:
+  scripts/w64-probe.py TAG EXE [win7|win10].
+- scripts/w64-mockups.py, scripts/w64-overview.py (new).
+
+5. Gates (logs in build/w64)
+Shared tree, W65's work in progress included.
+- nix develop -c cargo xtask lint (fmt plus both clippy passes): PASS
+  (lint.log).
+- cargo test --workspace: 274 passed, 0 failed (tests.log).
+- nix develop -c cargo xtask package: PASS (package.log). Win7 imports OK.
+  standalone-min 4,193,792 bytes against the 5,000,000 cap (806,208 to spare).
+  The 56ccb72 package was 4,194,304.
+- cargo xtask vm-smoke: 46 replay fixtures pixel-identical on win7 and on win10,
+  plus the ConPTY smoke on win10 (vm-smoke.log). No golden changed.
+- W64 probe, after build (raw/after/*-acceptance.txt): win7 RESULT PASS (Basic
+  and Classic), win10 RESULT PASS (dark and light, with the focus-ring routes).
+  Baseline probe: raw/before/. The baseline ring-route run fails exactly the
+  Shift-held Alt check (raw/ring-before/).
+- The probe binaries were built into a separate target directory
+  (build/w64/target), so W65's target/ binaries weren't overwritten during
+  probing. package and vm-smoke then rebuilt target/ as usual.
+
+6. Unverified
+- Aero (live composition): not available in QEMU, and the VirtualBox VM was not
+  started. Under Aero, auto keeps the strip with the ☰, as in W57, and title7
+  does not run. The strip fix applies to every chrome.
+- Windows 11: not installed. The Windows 10 caption path is the same code.
+- DPI above 96: geometry is in px() (title_menu tested at 96-192 DPI) and the
+  Windows 10 plate scales with the system DPI, but there are no captures above
+  96 DPI.
+- High Contrast on Windows 7: same code path as Classic (system colours, DrawEdge),
+  not captured in this pass.
+- The owner's exact keystrokes behind the screenshot are inferred, not observed:
+  Shift held then Alt is the only route found that leaves the ring on.
+
+Cleanup
+- Every probe process under C:\v7\w64 was ended. The scheduled task Voyager7W64
+  was deleted after each run.
+- On Win7, aero.theme was re-applied after each Classic pass.
+- C:\Program Files\Voyager7 and the desktop files were not touched. The
+  VirtualBox VM was not started. All test windows used --class=W64.

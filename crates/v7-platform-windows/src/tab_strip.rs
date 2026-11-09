@@ -342,13 +342,17 @@ impl Strip {
         }
     }
     fn paint(&mut self, owner: HWND) -> Result<(), u32> {
+        // A hidden strip never presents. Its widget, renderer and glass surface
+        // outlive the last layout that showed it; presenting them (as opening
+        // the menu from the Windows 7 title-bar ☰ did, through app_pressed)
+        // blits that old row over the terminal for a frame.
         let dt = if self.animating {
             crate::fonts::elapsed_us(self.clock) as f32 / 1_000_000.0
         } else {
             1.0 / 60.0
         };
         self.clock = crate::fonts::ticks();
-        let Some(widget) = &mut self.widget else {
+        let Some(widget) = self.widget.as_mut().filter(|_| self.height > 0) else {
             return Ok(());
         };
         sync_app_focus(widget, owner);
@@ -359,7 +363,7 @@ impl Strip {
         self.animating = moving;
         if crate::caption::enabled(owner) {
             crate::caption::regions(owner, widget);
-            crate::caption::draw(owner, widget, self.caption_glyphs.as_ref());
+            crate::caption::draw(owner, widget, self.caption_glyphs.as_ref(), self.app.0);
         }
         if crate::glass::mode(owner) != 0 {
             crate::caption::regions(owner, widget);

@@ -336,7 +336,12 @@ pub fn clip_strip(owner: HWND, child: HWND, width: u32, height: u32, resized: bo
 
 /// Caption geometry uses the strip's white mask pixel, with no extra atlas/font.
 #[allow(clippy::too_many_lines)] // Four small vector glyphs share one bounded draw pass.
-pub fn draw(window: HWND, widget: &mut v7_tab_strip::Widget, glyphs: Option<&Glyphs>) {
+pub fn draw(
+    window: HWND,
+    widget: &mut v7_tab_strip::Widget,
+    glyphs: Option<&Glyphs>,
+    hover_menu: bool,
+) {
     let row = layout(window);
     let theme = widget.theme;
     widget.instances.insert(
@@ -432,28 +437,51 @@ pub fn draw(window: HWND, widget: &mut v7_tab_strip::Widget, glyphs: Option<&Gly
             !GetPropW(window, w!("V7AppFocus")).is_null(),
         )
     };
-    if menu_pressed || menu_focus {
-        quad(0.0, 0.0, row.button as f32, row.height as f32, theme.hover);
+    // The ☰ belongs to the tab row, not to the caption buttons: nothing at rest,
+    // and a rounded plate centred on the tabs on hover, press (menu open) and
+    // keyboard focus, in the tabs' hover colour and the close button's radius.
+    let unit = f32::from(crate::system_dpi()) / 8.0;
+    let tab_top = v7_core::tab_strip::pixels(unit / 3.0);
+    let centre = v7_core::tab_strip::pixels(f32::midpoint(tab_top, row.height as f32));
+    let plate_height = v7_core::tab_strip::pixels(24.0 * scale);
+    let inset = v7_core::tab_strip::pixels(5.0 * scale);
+    let plate = v7_core::tab_strip::Rect::new(
+        inset,
+        centre - plate_height / 2.0,
+        row.button as f32 - inset * 2.0,
+        plate_height,
+    );
+    let radius = unit * 7.0 / 12.0;
+    if menu_pressed || menu_focus || hover_menu {
+        // Pressed goes one step past the tab hover, to the active tab's colour
+        // (the terminal background), as the menu opens from it.
+        let fill = if menu_pressed {
+            theme.active
+        } else {
+            theme.hover
+        };
+        if menu_focus {
+            // Keyboard focus only (Alt, or a bound v7_focus_app_menu): a 1 px
+            // ring on the plate's own outline.
+            pill(&mut quad, plate, radius, theme.foreground);
+            let ring = v7_core::tab_strip::Rect::new(
+                plate.x + stroke,
+                plate.y + stroke,
+                plate.width - stroke * 2.0,
+                plate.height - stroke * 2.0,
+            );
+            pill(&mut quad, ring, (radius - stroke).max(0.0), fill);
+        } else {
+            pill(&mut quad, plate, radius, fill);
+        }
     }
-    if menu_focus {
-        // Keyboard focus (Alt or F10): a ring inside the ☰ cell, as Windows
-        // draws the focus visual of a focused caption control.
-        let inset = v7_core::tab_strip::pixels(3.0 * scale);
-        let (w, h) = (
-            row.button as f32 - inset * 2.0,
-            row.height as f32 - inset * 2.0,
-        );
-        quad(inset, inset, w, stroke, theme.foreground);
-        quad(inset, inset + h - stroke, w, stroke, theme.foreground);
-        quad(inset, inset, stroke, h, theme.foreground);
-        quad(inset + w - stroke, inset, stroke, h, theme.foreground);
-    }
+    // Three bars in the tab text colour and the "+" button's stroke.
     let cx = row.button as f32 / 2.0;
     for d in [-4.0, 0.0, 4.0] {
         quad(
-            cx - 5.0 * scale,
-            row.height as f32 / 2.0 + d * scale,
-            10.0 * scale,
+            v7_core::tab_strip::pixels(cx - 5.0 * scale),
+            centre + v7_core::tab_strip::pixels(d * scale),
+            v7_core::tab_strip::pixels(10.0 * scale),
             stroke,
             theme.foreground,
         );
@@ -479,6 +507,28 @@ pub fn draw(window: HWND, widget: &mut v7_tab_strip::Widget, glyphs: Option<&Gly
     }
 }
 
+/// A rounded rectangle as one quad per row, the way the tab strip draws its
+/// rounded tabs and close-button plate.
+fn pill(
+    quad: &mut impl FnMut(f32, f32, f32, f32, [u8; 3]),
+    r: v7_core::tab_strip::Rect,
+    radius: f32,
+    color: [u8; 3],
+) {
+    let radius = radius.min(r.height / 2.0).min(r.width / 2.0);
+    for y in 0..r.height as u32 {
+        let distance = (y as f32 + 0.5).min(r.height - y as f32 - 0.5);
+        let dy = (radius - distance).max(0.0);
+        let inset = radius - libm::sqrtf((radius * radius - dy * dy).max(0.0));
+        quad(
+            r.x + libm::roundf(inset),
+            r.y + y as f32,
+            (r.width - 2.0 * libm::roundf(inset)).max(0.0),
+            1.0,
+            color,
+        );
+    }
+}
 pub fn pressed(window: HWND) -> bool {
     // SAFETY: Read-only scalar property, owned by the window callback.
     unsafe { !GetPropW(window, w!("V7CaptionPressed")).is_null() }
