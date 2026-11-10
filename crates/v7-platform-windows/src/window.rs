@@ -91,13 +91,19 @@ pub struct Window {
 impl Window {
     /// Reserve the legacy strip before sizing the first terminal frame.
     pub fn reserve_tab_bar(&mut self, mode: &str) -> u32 {
-        // A window starts with one tab: `auto` hides the row except under Aero.
-        if crate::caption::legacy()
-            && v7_core::caption::strip_visible(mode, 1, false, crate::title7::aero())
-        {
+        // A window starts with one tab: `auto` hides the row except under Aero
+        // without the custom frame (aero7).
+        let aero = crate::title7::aero() && !crate::aero7::on(self.handle);
+        if crate::caption::legacy() && v7_core::caption::strip_visible(mode, 1, false, aero) {
             self.strip.height = crate::tab_strip::row_height();
         }
-        self.strip.height
+        self.strip.band = crate::aero7::band(self.handle);
+        self.top()
+    }
+    /// The client rows above the terminal: the Aero custom frame's caption
+    /// band (aero7) and the strip.
+    fn top(&self) -> u32 {
+        self.strip.top()
     }
     /// Update the independently rendered client-area widget.
     /// # Errors
@@ -110,6 +116,7 @@ impl Window {
         animations: bool,
     ) -> Result<u32, u32> {
         let previous_height = self.strip.height;
+        let previous_top = self.top();
         let width = self.client_size().map_or(800, |s| s.0);
         self.strip
             .update(self.handle, tabs, mode, width, colors, animations)?;
@@ -119,26 +126,28 @@ impl Window {
             use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOZORDER, SetWindowPos};
             let mut rect = windows_sys::Win32::Foundation::RECT::default();
             windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(self.surface, &raw mut rect);
-            if previous_height == self.strip.height
+            if previous_top == self.top()
                 && u32::try_from(rect.right).ok() == Some(size.0)
                 && u32::try_from(rect.bottom).ok() == Some(size.1)
             {
-                return Ok(self.strip.height);
+                return Ok(self.top());
             }
             SetWindowPos(
                 self.surface,
                 ptr::null_mut(),
                 0,
-                i32::try_from(self.strip.height).unwrap_or(0),
+                i32::try_from(self.top()).unwrap_or(0),
                 i32::try_from(size.0).unwrap_or(800),
                 i32::try_from(size.1).unwrap_or(600),
                 SWP_NOZORDER | 0x10,
             );
         }
-        if previous_height != self.strip.height && crate::caption::legacy() {
+        if (previous_height != self.strip.height || previous_top != self.top())
+            && crate::caption::legacy()
+        {
             crate::config_ui::follow_at(self.handle, self.notice);
         }
-        Ok(self.strip.height)
+        Ok(self.top())
     }
     #[must_use]
     pub fn render_handle(&self) -> HWND {
@@ -209,7 +218,7 @@ impl Window {
             u32::try_from(rect.right).map_err(|_| 8_u32)?,
             u32::try_from(rect.bottom)
                 .map_err(|_| 8_u32)?
-                .saturating_sub(self.strip.height),
+                .saturating_sub(self.top()),
         ))
     }
     /// Whether this window owns keyboard focus.
@@ -277,7 +286,7 @@ impl Window {
                 self.surface,
                 ptr::null_mut(),
                 0,
-                i32::try_from(self.strip.height).unwrap_or(0),
+                i32::try_from(self.top()).unwrap_or(0),
                 i32::try_from(width).map_err(|_| 6_u32)?,
                 i32::try_from(height).map_err(|_| 6_u32)?,
                 SWP_NOZORDER | 0x10,
@@ -338,6 +347,10 @@ impl Window {
             }
             if crate::caption::enabled(window) {
                 crate::caption::frame(window);
+            }
+            // The Aero custom frame's band is glass from the first paint.
+            if crate::aero7::on(window) {
+                crate::glass::refresh(window, 0);
             }
             ShowWindow(window, SW_SHOW);
             UpdateWindow(window);
@@ -546,7 +559,7 @@ impl Window {
         let bytes = message.lParam.to_le_bytes();
         let x = i32::from(i16::from_le_bytes([bytes[0], bytes[1]]));
         let y = i32::from(i16::from_le_bytes([bytes[2], bytes[3]]))
-            - i32::try_from(self.strip.height).unwrap_or(0);
+            - i32::try_from(self.top()).unwrap_or(0);
         let mut client = windows_sys::Win32::Foundation::RECT::default();
         // SAFETY: The terminal owns the client and leave-tracking registration.
         unsafe {
@@ -571,7 +584,7 @@ impl Window {
             x >= 0
                 && y >= 0
                 && x < client.right
-                && y < client.bottom - i32::try_from(self.strip.height).unwrap_or(0),
+                && y < client.bottom - i32::try_from(self.top()).unwrap_or(0),
         );
     }
 
@@ -611,7 +624,7 @@ impl Window {
             &self.menu_bindings.borrow(),
             selection,
             self.strip.ink,
-            i32::try_from(self.strip.height).unwrap_or(0),
+            i32::try_from(self.top()).unwrap_or(0),
         )?;
         if palette {
             self.palette = window;
@@ -637,7 +650,7 @@ impl Window {
             bindings,
             selection,
             context,
-            self.strip.height,
+            self.top(),
             self.strip.ink,
         );
         crate::app_focus::release(self.handle);
@@ -653,7 +666,7 @@ impl Window {
             &bindings,
             selection,
             true,
-            self.strip.height,
+            self.top(),
             self.strip.ink,
         );
     }
@@ -796,7 +809,7 @@ impl Window {
                 self.input.resolve(&message);
                 self.mouse = crate::mouse::resolve(&message);
                 if let Some(mouse) = &mut self.mouse {
-                    mouse.y -= i32::try_from(self.strip.height).unwrap_or(0);
+                    mouse.y -= i32::try_from(self.strip.top()).unwrap_or(0);
                 }
                 if matches!(message.message, 0x0200..=0x0208 | 0x02a3 | 0x0215) {
                     self.inspector_mouse(&message);
@@ -1101,6 +1114,7 @@ unsafe fn paint_damage(state: &WindowState, window: HWND) -> LRESULT {
         let mut paint: PAINTSTRUCT = core::mem::zeroed();
         let dc = BeginPaint(window, &raw mut paint);
         if crate::caption::legacy() {
+            crate::aero7::paint(window, dc);
             crate::glass::repaint(window, dc);
         }
         if crate::caption::enabled(window) && paint.rcPaint.top == 0 {

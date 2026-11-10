@@ -1,0 +1,279 @@
+W72: the Windows 7 Aero caption, a DWM custom frame with the ☰ and the
+administrator shield on the glass (2026-11-10)
+
+Status: uncommitted, for the coordinator. Base d5270bf (W71); the owner's
+8ed9bc1 ("Show the tab bar by default", window-show-tab-bar = always, an empty
+value too) landed on main during the pass and is in the tree, unchanged. The
+untracked nix/ directory and stash@{0} are not mine and were not touched.
+
+Images (absolute paths)
+- /home/sal/dev/Voyager7/build/w72/overview.png: everything below on one sheet,
+  real VirtualBox captures of the final build against Notepad.
+- /home/sal/dev/Voyager7/build/w72/final/{n,e,th,tx,dn,de}/*.png: the final
+  runs (normal, elevated, live theme switch, title at the native place, the
+  shipped default `always` normal and elevated), each with acceptance.txt.
+- /home/sal/dev/Voyager7/build/w72/raw/: every earlier run (experiments
+  v1..v4, toggles tg*, x*, the W71 build b1, f5, startup bursts st-*).
+- /home/sal/dev/Voyager7/build/w72/analysis.txt: the pixel comparison numbers.
+Final binary: build/w72/bin/voyager7.exe, standalone-min, sha256 b3bd23c5...
+(the dist/ build of `cargo xtask package`, see Gates).
+
+1. What it does
+- Windows 7 (and Vista, untested) with DWM composition: the window gets a DWM
+  custom frame. With one tab and window-show-tab-bar = auto the strip hides
+  and the caption reads, as on Basic: icon, 6 px, ☰ plate, 6 px, shield
+  (elevated), 5 px, title. With the strip shown (two tabs, or `always`, now the
+  default) the caption is icon, 6 px, shield (elevated), 5 px, title, and the ☰
+  is in the strip. Not elevated and no ☰, the title is at the native place.
+- Basic, Classic and High Contrast keep title7's native-frame overlay (no
+  composition, so the custom frame is never on). Windows 8 and later never get
+  here (caption::legacy). Windows 10/11 code is untouched.
+
+2. Design (crates/v7-platform-windows/src/aero7.rs, new)
+- WM_NCCREATE: the frame is chosen before the first WM_NCCALCSIZE (legacy,
+  composition on, no High Contrast).
+- WM_NCCALCSIZE: DefWindowProc computes the native client, then the top goes
+  back to the window top (a maximized window keeps the rows it hides above the
+  monitor, SM_CYSIZEFRAME + SM_CXPADDEDBORDER). The removed rows are the caption
+  band, stored as V7AeroBand (30 px restored, 22 maximized at 96 DPI). The side
+  and bottom borders stay native, so the window's size and the client below the
+  band are exactly the native ones.
+- DwmExtendFrameIntoClientArea covers band + strip (glass::refresh); WM_SIZE
+  re-extends when the band changes (maximize/restore).
+- DwmDefWindowProc sees every message first: caption-button hit tests, hot and
+  pressed states, all the compositor's own.
+- WM_NCHITTEST (v7_core::caption::GlassCaption::hit, unit tested): side and
+  bottom borders from DefWindowProc; in the band the top border resizes
+  (HTTOP, diagonal ends a caption-button width long), the icon is HTSYSMENU
+  (to 2 px past it), the ☰ is HIT_MENU (19, as title7), the rest HTCAPTION
+  (drag, double-click, snap and the right-click system menu stay native).
+  Below the band: the strip host as before, offset by the band.
+- Painting: on WM_PAINT the band is drawn into a zeroed 32-bit DIB (premultiplied
+  alpha, so untouched pixels stay glass) and copied once into the client:
+  - the small icon, at the client's left edge, centred in the band. Drawn on
+    opaque black and on opaque white; the pair gives every pixel's coverage
+    and premultiplied colour exactly, whatever DrawIconEx does with alpha;
+  - the ☰ plate and the shield: title7's own code (title7::button, ::shield,
+    Basic's blue gloss, hover brighter, pressed darker, focus = hover + dotted
+    focus ring), drawn through title7::Memory's new glass mode, which keeps
+    alpha; the focus ring is drawn by hand (an XOR raster op could reach the
+    alpha byte) on the same checkerboard as DrawFocusRect;
+  - the title: theme CompositedWindow::Window, WP_CAPTION/WP_MAXCAPTION,
+    CS_ACTIVE/CS_INACTIVE, the theme's caption font (TMT_CAPTIONFONT), glow
+    size (TMT_TEXTGLOWSIZE: 12 at 96 DPI) and text colour (TMT_TEXTCOLOR).
+    DrawThemeTextEx(DTT_COMPOSITED | DTT_GLOWSIZE) draws the glow with white
+    glyphs; the glyphs are then drawn again from a coverage mask (the title in
+    black on opaque white), one coverage value per channel, so ClearType
+    fringes survive on glass.
+- Interaction: hover, leave and press of the ☰ go through title7::pointer
+  (shared with Basic): press opens the menu, the dismissal latch, Alt focus on
+  the hidden "Application menu" button (app_focus) placed over the plate; the
+  menu opens under the plate (title7::button_client is aero-aware).
+- Live switch: WM_DWMCOMPOSITIONCHANGED / WM_THEMECHANGED turn the frame on or
+  off (SWP_FRAMECHANGED) and the strip host lays the window out again
+  (0x804b): the strip visibility rule, the band offset of the strip, the
+  terminal child and every client coordinate (Strip::top() = band + strip).
+- title7 paints nothing over the nonclient caption while composition is on
+  (aero7::composited, checked only for the four paint messages).
+
+Other files
+- v7-core/src/caption.rs: HIT_MENU, GlassMetrics, GlassCaption,
+  glass_caption() and hit(), two tests; strip_visible's doc.
+- title7.rs: Memory::glass (transparent DIB, alpha-keeping blend, pixel/set,
+  dotted ring), pointer() factored out, aero routing in refresh,
+  button_client, over, message; HIT = v7_core::caption::HIT_MENU.
+- glass.rs: margins and V7GlassMargin include the band; the strip DIB is
+  blitted and hit-tested below the band; slot(window, chrome) and
+  strip_shield(): the strip's shield cell only under Aero without the frame.
+- tab_strip.rs: Strip::band and top(); strip events, wheel, tooltip and tab
+  menu offset by the band; the Aero strip-forcing rule only without the frame.
+- window.rs: terminal child, client size, mouse, menus and palette offset by
+  top(); the glass is extended before the first show.
+- app_focus.rs, menu_ui.rs, config_ui.rs: the band offset for the strip ☰,
+  the dismissal latch and the notice.
+- lib.rs: mod aero7.
+
+3. Measured against Notepad (VirtualBox win7, Aero, 96 DPI)
+Method: Notepad at the same rectangle over the same wallpaper, its title set
+to Voyager7's (WM_SETTEXT) and Voyager7's own icon given to it (WM_SETICON),
+so caption pixels compare one to one. Each window is captured alone (glass
+shows what is behind it), and a shot is taken only when two captures 400 ms
+apart are identical (the compositor animates the glass colour after an
+activation change). Numbers: analysis.txt; scripts/w72-analyse.py.
+
+Native geometry measured (window coordinates, restored): caption band 0..29
+(8 border rows + SM_CYCAPTION 22); small icon 16 x 16 at x 8 (the client's
+left edge), y 7 (centred in the whole band; maximized y 3 of 22); title
+rectangle from x 29 (icon + 5), glyphs one pixel into it; DWM's client-edge
+lines in the band's last two rows (28 light, 29 dark), drawn by DWM at the
+bottom of the extended glass; caption buttons 529..634.
+
+Results (final build)
+- One tab, strip hidden, caption band rows 0..29 outside the ☰-to-title span:
+  22 px differ (normal active), 43 (inactive), 16 (elevated, both), every one
+  by 1 level (the icon's alpha recovery rounding). Frame edges, glass,
+  caption buttons, client-edge lines: identical.
+- Title at the native place (strip shown, not elevated), against Notepad's
+  title: the rest of rows 0..27 differ in 19 px by 1 level; the title and its
+  glow (x 8..109) differ in 1985 of 2856 px, mean 14 levels, max 236.
+  At 1x they are not told apart; at 3x the glyph shapes differ slightly
+  (overview.png, "3x" cells). How it got there (build/w72/raw/v1..v4, the
+  variants measured in one run each):
+  - plain DrawThemeTextEx: greyscale glyphs, DWM's are ClearType; and 1 px
+    left of DWM's (cross-correlation of the glyph columns);
+  - the per-channel coverage pass: ClearType fringes;
+  - CLEARTYPE_NATURAL_QUALITY: DWM lays its title out with natural widths
+    (the title's extent matched only then); used only when the system smooths
+    with ClearType (SPI_GETFONTSMOOTHING/TYPE);
+  - coverage applied twice: DWM's strokes are heavier than one GDI pass
+    (glyph error 53 -> 41 levels; three passes no better);
+  - glow size: the theme's 12 kept; 14 measured 0.3 levels closer.
+  Residual: sub-pixel glyph differences; DWM's own text pipeline is not
+  public, and this is the closest found.
+- Two tabs (strip shown): rows 0..27 outside the title: inactive 24 px by 1
+  level; active 7111 px by at most 14 levels. Rows 28..29 differ by design:
+  the glass now runs down to the strip's bottom, so DWM draws the client edge
+  there (as the W71 Aero strip did). The active difference is DWM's glass
+  reflection over the taller extended glass.
+- Maximized: the band is 22 rows (the native caption's); the edges at rows
+  20..21 now match (they were missing in the first build: the glass was not
+  re-extended when the band changed; fixed). Outside the ☰-to-title span and
+  the last 214 columns: 100 px differ, max 20 (active). Near the caption
+  buttons (x 1690..1903) DWM draws a reflection streak on Notepad's caption that
+  it does not draw on extended client glass: 3803 px, max 38. Inactive, the
+  reflection texture is placed differently on client glass: 29495 px, max 36,
+  in faint vertical bands. Not controllable from the application.
+- Inactive: in this VM Notepad's active and inactive caption rows are
+  identical too, so the inactive comparison checks only that ours does the
+  same (it does: CS_INACTIVE text, frame state from WM_NCACTIVATE).
+- Spacing (published rectangles, screen x; window at 300): icon box ends 324,
+  ☰ 330..360 (6 px), shield 366..379 (6 px), title 384 (5 px); strip shown,
+  elevated: shield 330..343, title 348; normal ☰ then title 367 (7 px), all
+  as Basic (W71).
+
+4. Verified on the VirtualBox win7 guest (Aero), final build
+- probe (scripts/w72-probe.ps1 through scripts/w72-run.py), RESULT PASS,
+  normal and elevated, 16 checks each:
+  frame on under Aero; one tab hides the strip (auto); ☰ in the caption; hit
+  codes icon 3, ☰ 19, title 2, top 12, top-left 13, top-right 14, gap 2, shield
+  2, close 20, minimize 8, left 10, bottom 15, client 1; menu opens on press,
+  under the plate; Alt focuses the button; name "Application menu" ("...,
+  running as administrator" elevated); Enter opens the menu; the icon click
+  opens the system menu under the icon (308,179 for a client at 308,150), Alt+
+  Space too, a right click on the caption at the pointer; a double click on the
+  caption maximizes; two tabs: strip shown, no caption ☰, the strip ☰ is
+  client, the empty strip drags, the icon is still the system menu.
+- Live theme switch (Personalization: the Windows 7 Basic theme, then
+  aero.theme, no restart), RESULT PASS: Aero 1 and 2 tabs; Basic: native
+  frame, Basic chrome, title7's caption ☰ with one tab; Aero again: the custom
+  frame, the caption ☰, DWMWA_NCRENDERING_ENABLED true, 1 and 2 tabs. After the
+  round trip the window matches its first capture to 120 px by 1 level.
+- The shipped default (empty configuration, `always`), one tab, normal and
+  elevated: see section 7.
+- Startup (60 ms frame bursts, both builds): the first composed frame already
+  has the glass caption, buttons, ☰ and title; no blank or garbage frame.
+- No black or garbage band: the strip and the terminal sit below the band in
+  every capture, restored and maximized, one and two tabs.
+
+5. Known limits and open items
+- Composition turned off and on by an application (DwmEnableComposition, the
+  "disable desktop composition" compatibility setting, or Windows falling back
+  for performance), not a theme change: uxtheme then draws the Aero style
+  uncomposited, title7 paints its overlay on it, and from then on DWM does not
+  draw that window's frame (DWMWA_NCRENDERING_ENABLED stays false). The W71
+  build does the same (build/w72/raw/f5, tg0). Isolated with a temporary
+  experiment build (raw/x*): only title7's overlay painting causes it (not the
+  region exclusion, the locked WM_SETTEXT or WM_NCACTIVATE), and with GetDCEx
+  as well as GetWindowDC. Not recovered by SWP_FRAMECHANGED, hide/show, a style
+  toggle, DWMWA_NCRENDERING_POLICY toggles, SetWindowTheme (re)attach, or
+  default processing of WM_DWMCOMPOSITIONCHANGED. W72 detects it 500 ms after
+  the switch (aero7::settle) and gives that window back the native frame and
+  the strip ☰, exactly the W71 behaviour, instead of a frame without buttons.
+  Avoiding it would mean changing how Basic paints, which this pass leaves
+  alone.
+- Title glyphs: sub-pixel differences from DWM's text (section 3).
+- Maximized reflection streaks (section 3).
+- Vista: same code path (legacy), not tested. DWMWA_CAPTION_BUTTON_BOUNDS may
+  be missing there; the title then stops 105 px (scaled) before the right edge.
+- DPI above 96: geometry from metrics and px(), unit tested at 96 only for the
+  glass caption; no capture.
+- Hardware D3D11 in VirtualBox: not used (--warp, as briefed). Observed once:
+  the very first launch after a VM restart showed an all-glass window without
+  buttons for a few seconds (WARP initialising on a cold guest before the
+  first paint); it did not recur in any later launch, including the startup
+  bursts. Not investigated further.
+- The VirtualBox VM aborted once (host side, no guest log entry) during the
+  first full run; restarted with VBoxManage startvm, then ran clean all day.
+- The guest-control token is filtered, so elevated runs relaunch the probe
+  through UAC and the driver answers the prompt with Alt+Y scancodes.
+
+6. Gates
+- nix develop -c cargo xtask lint (fmt and both clippy passes): PASS (build/w72/lint.log).
+- nix develop -c cargo test --workspace -- --test-threads=1: 292 passed, 0
+  failed (build/w72/tests.log); 290 before plus the two glass_caption tests.
+- nix develop -c cargo xtask package: PASS, "no forbidden CRT or known
+  post-Win7 imports" (build/w72/package.log). standalone-min 4,256,256 bytes
+  (W71: 4,243,968; +12,288), 743,744 under the 5,000,000 cap.
+- cargo xtask vm-smoke (QEMU, VirtualBox off): 46 replay fixtures passed on
+  win7 and 46 on win10, plus the win10 ConPTY smoke (build/w72/vm-smoke.log).
+  No golden changed or was re-approved; tests/ is untouched.
+- NOT RUN: the W66/W70/W71 (and W68) probes and the menu/keyboard probes (W62
+  incl. AltGr, W64) on QEMU. The QEMU guests were shut off at the start; after
+  `virsh start` both booted to the Windows logon/lock screen (win7: "Sal" with a
+  password; win10: lock screen, display off), and those probes need the owner's
+  interactive session. The batch (build/w72/qemu/batch.sh through
+  scripts/w72-guest.py, which sets window-show-tab-bar = auto in the probes'
+  empty configs because of 8ed9bc1) failed at its first screen capture on
+  win10 ("The handle is invalid", build/w72/qemu/*/win10-acceptance.txt) and was
+  stopped. A request for the logon was not answered in 15 minutes. To run them:
+  log on to both guests, then
+    flock build/vm.lock nix develop -c sh build/w72/qemu/batch.sh
+  What still speaks for an unchanged Basic path: the custom frame is only on
+  under composition (never on QEMU); title7's only behavioural change is that
+  it skips its overlay while DwmIsCompositionEnabled is true; the Basic,
+  Classic and Win10 code paths otherwise run the same code with a 0 band; and
+  the VirtualBox live theme switch shows title7's Basic caption ☰ in place.
+
+7. The shipped default on Aero (`always`, from 8ed9bc1)
+- Empty configuration (`always`), one tab: the strip is shown with the ☰ in it;
+  the caption holds icon and title (not elevated) or icon, 6 px, shield, 5 px,
+  "Administrator: ..." (elevated). Probe runs build/w72/final/dn and de: RESULT
+  PASS; checks "one tab, strip shown, no caption ☰" and, elevated, "shield 6 px
+  after the icon, title 5 px after it" (shield 330..343, title 348 for an icon
+  ending at 324).
+- Normal against Notepad, rows 0..27 outside the icon-to-title span: 14 px
+  differ, max 2.
+- Elevated: the captures of that run show bare glass for Notepad as well (the
+  VirtualBox renderer was in its post-restart state, see 5), so no pixel
+  numbers; the same caption (strip shown, elevated) was captured and compared
+  earlier in final/e (2 tabs, section 3), and overview.png shows that.
+- The probes written for the old default now name `auto` explicitly
+  (scripts/w72-probe.ps1 writes it; scripts/w72-guest.py rewrites the older
+  probes' empty configs).
+
+8. Scripts (new)
+- scripts/w72-run.py: VirtualBox driver (scheduled task /IT as vboxuser,
+  UAC answer for -elevate, pulls SHOT files).
+- scripts/w72-probe.ps1: modes states, themes, toggle, text, variants,
+  startup, quick, native, before; -elevate; -variants default|always.
+- scripts/w72-analyse.py: row diffs and text-strip comparison.
+- scripts/w72-overview.py: overview.png.
+- scripts/w72-guest.py: W71's wrapper for C:\v7\w72 and --class=W72W.., and
+  the probes' empty configuration made explicit (window-show-tab-bar = auto,
+  because of 8ed9bc1); the probe scripts themselves are unchanged.
+
+9. Cleanup
+- VirtualBox win7: every run from C:\v7\w72 with --class=W72, scheduled task
+  Voyager7W72 deleted after each run; C:\v7\w72 removed; no Voyager7, Notepad
+  or PowerShell process left; theme aero.theme (re-applied after the theme
+  runs). Shut down with `shutdown /s /t 0` from guest control (the ACPI button
+  is ignored by the guest), then left off. It was running at the start; it
+  aborted once and was restarted with VBoxManage startvm.
+- QEMU win7/win10: started only with VirtualBox off; vm-smoke used its usual
+  C:\v7\w15; the stopped batch left no task or process, and C:\v7\w72 was
+  removed on both; both shut down with a guest-agent `shutdown /s /t 0`
+  (they were off at the start). C:\Program Files\Voyager7 and the desktops
+  were not touched; nothing typed into the logon screens.
+- Temporary experiment knobs used during the pass (title text variants,
+  title7 paint bisection) are removed from the code.
+- Nothing committed.

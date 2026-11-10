@@ -492,7 +492,9 @@ pub fn menu(
             crate::title7::dismissing(owner, point);
             windows_sys::Win32::Graphics::Gdi::ScreenToClient(owner, &raw mut point);
             let (left, right) = crate::caption::app_span();
-            if point.x >= left && point.x < right && point.y >= 0 && point.y < height as i32 {
+            // `height` ends the strip; the Aero custom frame's band is above it.
+            let band = crate::aero7::band(owner) as i32;
+            if point.x >= left && point.x < right && point.y >= band && point.y < height as i32 {
                 SetPropW(
                     owner,
                     windows_sys::w!("V7AppMenuDismissLatch"),

@@ -31,6 +31,8 @@ enum Graphics {
 #[derive(Debug, Default)]
 pub(crate) struct Strip {
     pub height: u32,
+    /// The Aero custom frame's caption band above the strip (`aero7::band`).
+    pub band: u32,
     handle: HWND,
     widget: Option<Widget>,
     engine: Option<v7_text::Engine>,
@@ -94,6 +96,10 @@ impl Strip {
         let _ = self.paint(owner);
     }
 
+    /// The client rows above the terminal: the caption band and the strip.
+    pub fn top(&self) -> u32 {
+        self.band + self.height
+    }
     pub fn menu_pending(&self) -> bool {
         self.menu.is_some()
     }
@@ -113,13 +119,16 @@ impl Strip {
         let unit = f32::from(crate::system_dpi()) / 8.0;
         let legacy = crate::caption::legacy();
         // Windows 7: `auto` hides the row with one tab; the ☰ then moves into
-        // the native title bar (Basic, Classic). Aero's composited frame cannot
-        // hold it, so the Aero row stays (see title7).
+        // the title bar: Basic and Classic paint it over the native caption
+        // (title7), Aero draws it in the custom frame's glass caption (aero7).
+        // Only Aero without the custom frame keeps the row.
         let aero = legacy
+            && !crate::aero7::on(owner)
             && match crate::glass::mode(owner) {
                 0 => crate::title7::aero(),
                 mode => mode == 1,
             };
+        self.band = crate::aero7::band(owner);
         self.height = if v7_core::caption::strip_visible(
             mode,
             tabs.len(),
@@ -234,9 +243,9 @@ impl Strip {
             pressed: self.app.0 && self.app.1,
             focused: app_focus(owner),
         });
-        // Aero only: Basic and Classic show the shield in the native caption
-        // (title7); Aero's composited caption cannot be painted.
-        let shield = (chrome == v7_tab_strip::Chrome::Aero)
+        // Basic, Classic and the Aero custom frame show the shield in the
+        // caption (title7, aero7).
+        let shield = crate::glass::strip_shield(owner, chrome)
             .then(|| crate::glass::shield_rect(self.height, unit))
             .flatten();
         widget.dirty |= widget.chrome != chrome
@@ -273,7 +282,7 @@ impl Strip {
             }
         }
         if legacy {
-            row.x = crate::glass::slot(chrome) as f32;
+            row.x = crate::glass::slot(owner, chrome) as f32;
             row.width = (row.width - row.x).max(0.0);
         }
         let mut atlas_changed = widget.update(tabs, row, unit, self.engine.as_mut().ok_or(8_u32)?);
@@ -465,7 +474,8 @@ impl Strip {
             return None;
         }
         let x = f32::from(message.lParam as i16);
-        let y = f32::from((message.lParam >> 16) as i16);
+        // Strip coordinates: below the Aero custom frame's caption band.
+        let y = f32::from((message.lParam >> 16) as i16) - self.band as f32;
         if message.message == 0x0100 && message.wParam == 27 && widget.pressed() {
             widget.cancel();
             // SAFETY: Esc cancels capture owned by the tab host.
@@ -503,6 +513,7 @@ impl Strip {
             unsafe {
                 ScreenToClient(owner, &raw mut point);
             }
+            point.y -= self.band as i32;
             if point.y < 0 || point.y >= self.height as i32 {
                 return None;
             }
@@ -693,7 +704,7 @@ impl Strip {
                 .unwrap_or_default();
             let mut point = windows_sys::Win32::Foundation::POINT {
                 x: rect.x as i32,
-                y: (rect.y + rect.height + 2.0) as i32,
+                y: (rect.y + rect.height + 2.0) as i32 + self.band as i32,
             };
             ClientToScreen(owner, &raw mut point);
 
@@ -825,6 +836,7 @@ impl Strip {
             windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&raw mut point);
             ScreenToClient(self.handle, &raw mut point);
         }
+        point.y -= self.band as i32;
         let (Hit::Tab(index) | Hit::Close(index)) = widget.hit(point.x as f32, point.y as f32)
         else {
             return;

@@ -158,6 +158,8 @@ mod card;
 mod app_focus;
 
 #[cfg(windows)]
+mod aero7;
+#[cfg(windows)]
 mod title7;
 
 #[cfg(windows)]

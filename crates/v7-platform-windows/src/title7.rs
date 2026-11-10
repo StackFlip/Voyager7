@@ -34,8 +34,10 @@
 //!   repaints.
 //!
 //! State changes (hover, press, keyboard focus) repaint the frame through
-//! `WM_NCPAINT`. Aero is not handled here: a composited frame ignores nonclient
-//! GDI (see docs/w57-2026-11-08.txt).
+//! `WM_NCPAINT`. Aero is not painted here: a composited frame ignores nonclient
+//! GDI (docs/w57-2026-11-08.txt), so under composition `aero7` gives the window
+//! a DWM custom frame and draws the same caption on the glass, with this
+//! module's ☰ plate, shield and state (docs/w72-2026-11-10.txt).
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -62,12 +64,11 @@ use windows_sys::Win32::{
 };
 use windows_sys::w;
 
-/// Nonclient hit code of the ☰. `HTOBJECT` is otherwise unused, so the default
-/// window procedure neither sizes, moves nor opens a menu for it.
-pub const HIT: usize = 19;
+/// Nonclient hit code of the ☰ (`v7_core::caption::HIT_MENU`, `HTOBJECT`).
+pub const HIT: usize = v7_core::caption::HIT_MENU as usize;
 
-/// Windows 7 with DWM composition (Aero). Its frame ignores nonclient GDI, so
-/// the strip keeps the ☰ there instead.
+/// Windows 7 with DWM composition (Aero). Its native frame ignores nonclient
+/// GDI; `aero7` replaces it with a custom frame (docs/w72-2026-11-10.txt).
 pub fn aero() -> bool {
     if !crate::caption::legacy() {
         return false;
@@ -127,8 +128,13 @@ pub fn set(window: HWND, menu: bool, shield: bool) {
     }
     refresh(window);
 }
-/// Repaint the frame so the overlay is redrawn over a fresh native caption.
+/// Repaint the frame so the overlay is redrawn over a fresh native caption;
+/// under the Aero custom frame, repaint the glass caption band.
 pub fn refresh(window: HWND) {
+    if crate::aero7::on(window) {
+        crate::aero7::refresh(window);
+        return;
+    }
     // SAFETY: Synchronous frame invalidation of our own window.
     unsafe {
         RedrawWindow(
@@ -252,6 +258,9 @@ fn geometry(window: HWND) -> Option<Geometry> {
 }
 /// The ☰ in client coordinates, for the accessible button and menu anchor.
 pub fn button_client(window: HWND) -> Option<RECT> {
+    if crate::aero7::on(window) {
+        return crate::aero7::button_client(window);
+    }
     let button = geometry(window)?.button?;
     let mut origin = POINT::default();
     let mut frame = RECT::default();
@@ -285,6 +294,9 @@ pub fn dismissing(window: HWND, point: POINT) {
 }
 /// Nonclient hit test inside the ☰, given a screen point.
 fn over(window: HWND, long: isize) -> bool {
+    if crate::aero7::on(window) {
+        return crate::aero7::over(window, long);
+    }
     let Some(g) = geometry(window) else {
         return false;
     };
@@ -304,7 +316,16 @@ fn over(window: HWND, long: isize) -> bool {
 /// Nonclient messages while we own the title span (the ☰ or the shield is
 /// shown); None keeps native handling. Without the ☰ nothing is ours to hit.
 pub fn message(window: HWND, message: u32, word: usize, long: isize) -> Option<isize> {
-    if !owned(window) {
+    // The Aero custom frame (aero7) sees the window's messages first; it has
+    // no native caption to paint over.
+    if let Some(result) = crate::aero7::message(window, message, word, long) {
+        return Some(result);
+    }
+    if !owned(window) || crate::aero7::on(window) {
+        return None;
+    }
+    // Nor under composition (aero7::composited).
+    if matches!(message, 0x0085 | 0x0086 | 0x000c | 0x0080) && crate::aero7::composited() {
         return None;
     }
     // SAFETY: Called from the window procedure with its live HWND and arguments.
@@ -341,6 +362,16 @@ pub fn message(window: HWND, message: u32, word: usize, long: isize) -> Option<i
                 }
                 None
             }
+            _ => pointer(window, message, word),
+        }
+    }
+}
+/// Nonclient pointer messages for the ☰ (`HIT`), shared with the Aero custom
+/// frame: hover, leave, and the press that opens the menu.
+pub(crate) fn pointer(window: HWND, message: u32, word: usize) -> Option<isize> {
+    // SAFETY: Scalar properties and a synchronous command on our live HWND.
+    unsafe {
+        match message {
             // WM_NCMOUSEMOVE: hover; the native caption buttons keep their tracking.
             0x00a0 => {
                 hover(window, word == HIT);
@@ -740,7 +771,7 @@ fn gradient(memory: &Memory, g: &Geometry, caption: RECT, area: RECT, focused: b
     }
 }
 /// Hover, pressed (menu open) and keyboard focus.
-fn state(window: HWND) -> (bool, bool, bool) {
+pub(crate) fn state(window: HWND) -> (bool, bool, bool) {
     // SAFETY: Read-only scalar properties on our live HWND.
     unsafe {
         (
@@ -798,17 +829,35 @@ fn publish(window: HWND, g: &Geometry) {
     }
 }
 
-/// A top-down 32-bit DIB, starting with the current screen pixels of `area`.
-struct Memory {
-    dc: HDC,
+/// A top-down 32-bit DIB, starting with the current screen pixels of `area`
+/// (`new`), or transparent for the Aero glass caption (`glass`), whose blends
+/// keep premultiplied alpha for the DWM redirection surface.
+pub(crate) struct Memory {
+    pub(crate) dc: HDC,
     bitmap: HGDIOBJ,
     previous: HGDIOBJ,
     bits: *mut u32,
     width: i32,
     height: i32,
+    glass: bool,
 }
 impl Memory {
     unsafe fn new(source: HDC, area: &RECT) -> Option<Self> {
+        // SAFETY: Forwarded to the shared constructor with the caller's DC.
+        unsafe { Self::create(source, area, false) }
+    }
+    /// A transparent (all zero) DIB for drawing on glass.
+    pub(crate) fn glass(width: i32, height: i32) -> Option<Self> {
+        let area = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        // SAFETY: No source DC: the DIB section starts zeroed.
+        unsafe { Self::create(ptr::null_mut(), &area, true) }
+    }
+    unsafe fn create(source: HDC, area: &RECT, glass: bool) -> Option<Self> {
         let (width, height) = (area.right - area.left, area.bottom - area.top);
         if width <= 0 || height <= 0 || width > 8192 || height > 512 {
             return None;
@@ -844,10 +893,12 @@ impl Memory {
                 return None;
             }
             let previous = SelectObject(dc, bitmap);
-            // Basic: the native background, without text, just painted.
-            BitBlt(
-                dc, 0, 0, width, height, source, area.left, area.top, SRCCOPY,
-            );
+            if !glass {
+                // Basic: the native background, without text, just painted.
+                BitBlt(
+                    dc, 0, 0, width, height, source, area.left, area.top, SRCCOPY,
+                );
+            }
             GdiFlush();
             Some(Self {
                 dc,
@@ -856,11 +907,13 @@ impl Memory {
                 bits: bits.cast(),
                 width,
                 height,
+                glass,
             })
         }
     }
-    /// Blend `color` (0x00RRGGBB) into one pixel with `coverage`.
-    fn blend(&self, x: i32, y: i32, color: u32, coverage: f32) {
+    /// Blend `color` (0x00RRGGBB) into one pixel with `coverage`. On glass the
+    /// pixel is premultiplied and its alpha grows with the coverage.
+    pub(crate) fn blend(&self, x: i32, y: i32, color: u32, coverage: f32) {
         if x < 0 || y < 0 || x >= self.width || y >= self.height || coverage <= 0.0 {
             return;
         }
@@ -875,7 +928,50 @@ impl Memory {
                 let b = ((color >> shift) & 0xff) as f32;
                 out |= ((a + (b - a) * coverage + 0.5) as u32 & 0xff) << shift;
             }
+            if self.glass {
+                let a = (under >> 24) as f32;
+                out |= ((a + (255.0 - a) * coverage + 0.5) as u32).min(255) << 24;
+            }
             *pixel = out;
+        }
+    }
+}
+impl Memory {
+    /// The premultiplied BGRA pixel at (x, y), 0 outside.
+    pub(crate) fn pixel(&self, x: i32, y: i32) -> u32 {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return 0;
+        }
+        // SAFETY: Bounds checked against the DIB dimensions above.
+        unsafe { *self.bits.add((y * self.width + x) as usize) }
+    }
+    pub(crate) fn set(&self, x: i32, y: i32, value: u32) {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return;
+        }
+        // SAFETY: Bounds checked against the DIB dimensions above.
+        unsafe {
+            *self.bits.add((y * self.width + x) as usize) = value;
+        }
+    }
+    /// `DrawFocusRect`'s dotted ring drawn by hand: on glass a raster XOR could
+    /// reach the alpha byte. Every other pixel of the outline is inverted, on
+    /// the same checkerboard as the system's focus brush.
+    fn dotted(&self, r: RECT) {
+        for y in r.top..r.bottom {
+            for x in r.left..r.right {
+                let edge = x == r.left || x == r.right - 1 || y == r.top || y == r.bottom - 1;
+                if edge && (x + y) & 1 == 0 {
+                    // Premultiplied: each channel c becomes alpha - c.
+                    let p = self.pixel(x, y);
+                    let alpha = p >> 24;
+                    let mut out = p & 0xff00_0000;
+                    for shift in [0, 8, 16] {
+                        out |= alpha.saturating_sub((p >> shift) & 0xff) << shift;
+                    }
+                    self.set(x, y, out);
+                }
+            }
         }
     }
 }
@@ -892,7 +988,12 @@ impl Drop for Memory {
 
 /// The ☰ button: Basic uses the strip's blue `WordPad` gloss at caption size;
 /// Classic and High Contrast use a native push button, like the caption buttons.
-fn button(memory: &Memory, r: RECT, themed: bool, (hot, pressed, focused): (bool, bool, bool)) {
+pub(crate) fn button(
+    memory: &Memory,
+    r: RECT,
+    themed: bool,
+    (hot, pressed, focused): (bool, bool, bool),
+) {
     let dpi = f32::from(crate::system_dpi()) / 96.0;
     let mut shift = 0;
     let ink;
@@ -936,16 +1037,20 @@ fn button(memory: &Memory, r: RECT, themed: bool, (hot, pressed, focused): (bool
             right: r.right - 3,
             bottom: r.bottom - 3,
         };
-        // SAFETY: Native dotted focus rectangle in our memory DC.
-        unsafe {
-            DrawFocusRect(memory.dc, &raw const ring);
+        if memory.glass {
+            memory.dotted(ring);
+        } else {
+            // SAFETY: Native dotted focus rectangle in our memory DC.
+            unsafe {
+                DrawFocusRect(memory.dc, &raw const ring);
+            }
         }
     }
 }
 /// The administrator shield (`v7_core::shield`): blue and gold quarters, or in
 /// High Contrast the caption text colour. Like the ☰ plate and the caption
 /// icon it keeps its colours when the window is inactive.
-fn shield(memory: &Memory, r: RECT, focused: bool) {
+pub(crate) fn shield(memory: &Memory, r: RECT, focused: bool) {
     let (width, height) = (r.right - r.left, r.bottom - r.top);
     let stroke = v7_core::shield::size(v7_core::caption::SHIELD_W7, crate::system_dpi()).2;
     let text = crate::caption::high_contrast().then(|| {
@@ -1045,7 +1150,7 @@ fn four_stop(along: f32, stops: [[u8; 3]; 4]) -> [u8; 3] {
         mix(low, bottom, lower * lower)
     }
 }
-fn sys(index: i32) -> u32 {
+pub(crate) fn sys(index: i32) -> u32 {
     // SAFETY: Read-only system colour.
     unsafe { GetSysColor(index) }
 }
@@ -1132,7 +1237,7 @@ fn title(window: HWND, dc: HDC, mut r: RECT, themed: bool, focused: bool) {
         DeleteObject(font);
     }
 }
-fn caption_font() -> windows_sys::Win32::Graphics::Gdi::HFONT {
+pub(crate) fn caption_font() -> windows_sys::Win32::Graphics::Gdi::HFONT {
     // SAFETY: NONCLIENTMETRICSW is plain data with its size set before the query.
     unsafe {
         let mut metrics: NONCLIENTMETRICSW = core::mem::zeroed();
@@ -1146,9 +1251,9 @@ fn caption_font() -> windows_sys::Win32::Graphics::Gdi::HFONT {
         CreateFontIndirectW(&raw const metrics.lfCaptionFont)
     }
 }
-type Open = unsafe extern "system" fn(HWND, *const u16) -> *mut core::ffi::c_void;
-type Close = unsafe extern "system" fn(*mut core::ffi::c_void) -> i32;
-type Draw = unsafe extern "system" fn(
+pub(crate) type Open = unsafe extern "system" fn(HWND, *const u16) -> *mut core::ffi::c_void;
+pub(crate) type Close = unsafe extern "system" fn(*mut core::ffi::c_void) -> i32;
+pub(crate) type Draw = unsafe extern "system" fn(
     *mut core::ffi::c_void,
     HDC,
     i32,
@@ -1159,7 +1264,7 @@ type Draw = unsafe extern "system" fn(
     u32,
     *const RECT,
 ) -> i32;
-type DrawEx = unsafe extern "system" fn(
+pub(crate) type DrawEx = unsafe extern "system" fn(
     *mut core::ffi::c_void,
     HDC,
     i32,
@@ -1173,33 +1278,33 @@ type DrawEx = unsafe extern "system" fn(
 /// `DTTOPTS` (uxtheme, Vista and later).
 #[repr(C)]
 #[derive(Default)]
-struct TextOptions {
-    size: u32,
-    flags: u32,
-    text: u32,
-    border: u32,
-    shadow: u32,
-    shadow_type: i32,
-    shadow_offset: POINT,
-    border_size: i32,
-    font_property: i32,
-    color_property: i32,
-    state: i32,
-    apply_overlay: i32,
-    glow_size: i32,
-    callback: usize,
-    parameter: isize,
+pub(crate) struct TextOptions {
+    pub(crate) size: u32,
+    pub(crate) flags: u32,
+    pub(crate) text: u32,
+    pub(crate) border: u32,
+    pub(crate) shadow: u32,
+    pub(crate) shadow_type: i32,
+    pub(crate) shadow_offset: POINT,
+    pub(crate) border_size: i32,
+    pub(crate) font_property: i32,
+    pub(crate) color_property: i32,
+    pub(crate) state: i32,
+    pub(crate) apply_overlay: i32,
+    pub(crate) glow_size: i32,
+    pub(crate) callback: usize,
+    pub(crate) parameter: isize,
 }
 // DTTOPTS is 72 bytes on x64: 56 bytes of 32-bit fields, then the callback
 // pointer and LPARAM.
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<TextOptions>() == 72);
-type Font = unsafe extern "system" fn(
+pub(crate) type Font = unsafe extern "system" fn(
     *mut core::ffi::c_void,
     i32,
     *mut windows_sys::Win32::Graphics::Gdi::LOGFONTW,
 ) -> i32;
-type Background = unsafe extern "system" fn(
+pub(crate) type Background = unsafe extern "system" fn(
     *mut core::ffi::c_void,
     HDC,
     i32,
@@ -1209,15 +1314,15 @@ type Background = unsafe extern "system" fn(
 ) -> i32;
 /// uxtheme entry points, resolved once. uxtheme stays loaded by comctl32.
 #[derive(Clone, Copy)]
-struct Theme {
-    open: Option<Open>,
-    close: Option<Close>,
-    draw: Option<Draw>,
-    draw_ex: Option<DrawEx>,
-    font: Option<Font>,
-    background: Option<Background>,
+pub(crate) struct Theme {
+    pub(crate) open: Option<Open>,
+    pub(crate) close: Option<Close>,
+    pub(crate) draw: Option<Draw>,
+    pub(crate) draw_ex: Option<DrawEx>,
+    pub(crate) font: Option<Font>,
+    pub(crate) background: Option<Background>,
 }
-fn theme() -> Theme {
+pub(crate) fn theme() -> Theme {
     static ADDRESSES: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
     let [loaded, open, close, draw, draw_ex, font, attribute] = &ADDRESSES;
     if loaded.load(Ordering::Relaxed) == 0 {

@@ -251,10 +251,13 @@ pub(crate) fn follow_at(owner: HWND, window: HWND) {
             x: client.right - margin.0 - width,
             y: margin.1
                 + if crate::glass::mode(owner) != 0 {
-                    i32::try_from(windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(
-                        owner,
-                        windows_sys::w!("V7TabHeight"),
-                    ) as usize)
+                    i32::try_from(
+                        windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(
+                            owner,
+                            windows_sys::w!("V7TabHeight"),
+                        ) as usize
+                            + crate::aero7::band(owner) as usize,
+                    )
                     .unwrap_or(0)
                 } else if crate::caption::enabled(owner) {
                     crate::caption::height()

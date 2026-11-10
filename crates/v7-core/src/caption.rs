@@ -213,9 +213,104 @@ pub fn status_rows(height: i32, dpi: u16) -> (i32, i32) {
     let baseline = libm::roundf(height as f32 * 0.5 + size * 0.3) as i32;
     (top, baseline)
 }
+/// Nonclient hit code of the Windows 7 title-bar ☰ (`HTOBJECT`, otherwise
+/// unused: the default window procedure neither sizes, moves nor opens a menu
+/// for it).
+pub const HIT_MENU: i32 = 19;
+/// What the Windows 7 Aero custom frame's caption band measures, in client
+/// pixels (docs/w72-2026-11-10.txt).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GlassMetrics {
+    /// The band's height: the native frame's top rows (caption and top
+    /// border) less what a maximized window hides off-screen.
+    pub band: i32,
+    pub width: i32,
+    /// The small icon (`SM_CXSMICON`, `SM_CYSMICON`).
+    pub icon: (i32, i32),
+    /// `SM_CYCAPTION`.
+    pub caption: i32,
+    /// The caption buttons' left edge.
+    pub buttons: i32,
+    /// The top resize border's rows (0 when maximized).
+    pub border: i32,
+    /// How far the top border's ends resize diagonally.
+    pub corner: i32,
+    pub dpi: u16,
+}
+/// The glass caption band: the parts and where the title starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GlassCaption {
+    pub metrics: GlassMetrics,
+    pub icon: [i32; 4],
+    /// The ☰ plate, the shield and the title's room: Basic's order and spacing.
+    pub menu: TitleMenu,
+    /// The title's left edge.
+    pub text: i32,
+}
+/// Lay out the Aero glass caption as the native one is (measured on Windows 7
+/// against Notepad at 96 DPI): the small icon at the client's left edge and
+/// the title 5 px after it, both centred in the whole band (icon at y 7 of 30
+/// restored, 3 of 22 maximized), the title's glyphs one pixel into DWM's title
+/// rectangle. With the ☰ or the shield the layout is Basic's (`title_menu`):
+/// the plate as tall as the caption rows less 4 px, on the band's centre.
+#[must_use]
+pub fn glass_caption(m: GlassMetrics, menu: bool, elevated: bool) -> GlassCaption {
+    let px = |v: i32| (v * i32::from(m.dpi) + 48) / 96;
+    let top = (m.band - m.icon.1) / 2;
+    let icon = [0, top, m.icon.0, top + m.icon.1];
+    let caption = m.caption.min(m.band);
+    let bar = (m.band - caption) / 2;
+    let layout = title_menu(
+        [icon[2] + px(5), bar, m.width, bar + caption],
+        icon[2],
+        m.buttons,
+        m.band,
+        m.dpi,
+        menu,
+        elevated,
+    );
+    let text = if layout.button.is_none() && layout.shield.is_none() {
+        icon[2] + px(5) + 1
+    } else {
+        layout.text[0]
+    };
+    GlassCaption {
+        metrics: m,
+        icon,
+        menu: layout,
+        text,
+    }
+}
+impl GlassCaption {
+    /// `WM_NCHITTEST` at client `(x, y)` inside the band; None below it. The
+    /// top border resizes (its ends diagonally), the icon opens the system
+    /// menu, the ☰ is `HIT_MENU`, and the rest drags (caption).
+    #[must_use]
+    pub fn hit(&self, x: i32, y: i32) -> Option<i32> {
+        let m = self.metrics;
+        if y < 0 || y >= m.band {
+            return None;
+        }
+        Some(if y < m.border {
+            if x < m.corner {
+                13 // HTTOPLEFT
+            } else if x >= m.width - m.corner {
+                14 // HTTOPRIGHT
+            } else {
+                12 // HTTOP
+            }
+        } else if x < self.icon[2] + (2 * i32::from(m.dpi) + 48) / 96 {
+            3 // HTSYSMENU
+        } else if self.menu.button.is_some_and(|b| x >= b[0] && x < b[2]) {
+            HIT_MENU
+        } else {
+            2 // HTCAPTION
+        })
+    }
+}
 /// Whether the tab row is shown. A Windows 10+ caption always is. `auto` shows
-/// it from two tabs, and also with one tab under Windows 7 Aero composition,
-/// whose title bar cannot hold the ☰ without a custom frame.
+/// it from two tabs, and also with one tab under Windows 7 Aero composition
+/// without the custom frame (Vista and Windows 7 have it; `aero` is then false).
 #[must_use]
 pub fn strip_visible(mode: &str, tabs: usize, caption: bool, aero: bool) -> bool {
     caption || mode == "always" || (mode == "auto" && (tabs >= 2 || aero))
@@ -223,6 +318,66 @@ pub fn strip_visible(mode: &str, tabs: usize, caption: bool, aero: bool) -> bool
 #[cfg(test)]
 mod tests {
     use super::Layout;
+    fn glass(band: i32, border: i32) -> super::GlassMetrics {
+        super::GlassMetrics {
+            band,
+            width: 624,
+            icon: (16, 16),
+            caption: 22,
+            buttons: 519,
+            border,
+            corner: 35,
+            dpi: 96,
+        }
+    }
+    #[test]
+    fn glass_caption_matches_the_native_aero_caption() {
+        use super::glass_caption;
+        // Restored, 96 DPI (Notepad: icon at 0..16 x 7..23, title from 21).
+        let plain = glass_caption(glass(30, 8), false, false);
+        assert_eq!(plain.icon, [0, 7, 16, 23]);
+        assert_eq!(plain.text, 22);
+        assert_eq!(plain.menu.button, None);
+        // The ☰: 6 px after the icon, as tall as the caption less 4 px, on
+        // the band's centre; the title 7 px after it.
+        let menu = glass_caption(glass(30, 8), true, false);
+        assert_eq!(menu.menu.button, Some([22, 6, 52, 24]));
+        assert_eq!(menu.text, 59);
+        // Elevated: the shield 6 px after the ☰, the title 5 px after it; with
+        // the strip shown the shield takes the plate's place.
+        let admin = glass_caption(glass(30, 8), true, true);
+        assert_eq!(admin.menu.shield, Some([58, 8, 71, 23]));
+        assert_eq!(admin.text, 76);
+        let strip = glass_caption(glass(30, 8), false, true);
+        assert_eq!(strip.menu.shield.map(|s| s[0]), Some(22));
+        assert_eq!(strip.text, 40);
+        // Maximized: 22 rows, nothing hidden above, no resize border.
+        let max = glass_caption(glass(22, 0), true, false);
+        assert_eq!(max.icon, [0, 3, 16, 19]);
+        assert_eq!(max.menu.button, Some([22, 2, 52, 20]));
+        // The title never reaches the caption buttons.
+        assert!(menu.menu.text[2] <= 519);
+    }
+    #[test]
+    fn glass_caption_hit_codes() {
+        use super::{HIT_MENU, glass_caption};
+        let g = glass_caption(glass(30, 8), true, false);
+        assert_eq!(g.hit(300, 2), Some(12));
+        assert_eq!(g.hit(3, 2), Some(13));
+        assert_eq!(g.hit(620, 2), Some(14));
+        assert_eq!(g.hit(8, 15), Some(3));
+        assert_eq!(g.hit(17, 15), Some(3));
+        assert_eq!(g.hit(19, 15), Some(2));
+        assert_eq!(g.hit(30, 15), Some(HIT_MENU));
+        assert_eq!(g.hit(52, 15), Some(2));
+        assert_eq!(g.hit(300, 29), Some(2));
+        assert_eq!(g.hit(300, 30), None);
+        assert_eq!(g.hit(300, -1), None);
+        // Maximized: the top rows drag, never resize.
+        let max = glass_caption(glass(22, 0), false, false);
+        assert_eq!(max.hit(300, 0), Some(2));
+        assert_eq!(max.hit(30, 10), Some(2));
+    }
     #[test]
     fn strip_auto_hides_with_one_tab_except_caption_and_aero() {
         use super::strip_visible;

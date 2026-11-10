@@ -41,12 +41,14 @@ fn target(owner: HWND) -> Option<RECT> {
     if crate::caption::legacy() && height > 0 {
         let unit = f32::from(crate::system_dpi()) / 8.0;
         let r = crate::glass::app_rect(height, unit);
+        // Below the Aero custom frame's caption band (aero7).
+        let band = crate::aero7::band(owner) as i32;
         #[allow(clippy::cast_possible_truncation)] // Bounded physical pixels.
         return Some(RECT {
             left: r.x as i32,
-            top: r.y as i32,
+            top: r.y as i32 + band,
             right: (r.x + r.width) as i32,
-            bottom: (r.y + r.height) as i32,
+            bottom: (r.y + r.height) as i32 + band,
         });
     }
     crate::caption::enabled(owner).then(|| {

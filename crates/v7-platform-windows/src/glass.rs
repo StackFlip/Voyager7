@@ -1,4 +1,6 @@
-//! Native Vista/Win7 frame extension. No nonclient painting or sizing is replaced.
+//! Native Vista/Win7 frame extension. Under the Aero custom frame (`aero7`) the
+//! glass also covers the caption band above the strip; nothing else of the
+//! nonclient frame is replaced here.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -47,11 +49,13 @@ pub fn refresh(window: HWND, height: u32) {
             themed = query() != 0;
         }
         let mut extended = false;
+        // The Aero custom frame's caption band is client area above the strip.
+        let top = crate::aero7::band(window) + height;
         if let Some(address) = GetProcAddress(dwm, c"DwmExtendFrameIntoClientArea".as_ptr().cast())
         {
             let extend: unsafe extern "system" fn(HWND, *const i32) -> i32 =
                 core::mem::transmute(address);
-            let margins = [0, 0, if composition != 0 { height as i32 } else { 0 }, 0];
+            let margins = [0, 0, if composition != 0 { top as i32 } else { 0 }, 0];
             extended = extend(window, margins.as_ptr()) >= 0 && composition != 0;
         }
         SetPropW(
@@ -68,7 +72,7 @@ pub fn refresh(window: HWND, height: u32) {
         SetPropW(
             window,
             w!("V7GlassMargin"),
-            (if extended { height } else { 0 }) as usize as _,
+            (if extended { top } else { 0 }) as usize as _,
         );
         if !dwm.is_null() {
             FreeLibrary(dwm);
@@ -115,22 +119,27 @@ pub fn palette(focused: bool) -> v7_tab_strip::Palette {
 pub fn app_slot() -> i32 {
     (i32::from(crate::system_dpi()) * 9 + 8) / 16
 }
-/// Everything left of the tabs: the application button, and under Aero when
-/// elevated the administrator shield's cell after it (21 px at 96 DPI), which
-/// drags the window like the empty strip. Basic and Classic show the shield in
-/// the native caption instead (title7, docs/w70-2026-11-09.txt); Aero's
-/// composited caption ignores nonclient GDI, so the strip keeps it there.
-pub fn slot(chrome: v7_tab_strip::Chrome) -> i32 {
+/// Everything left of the tabs: the application button, and when the strip
+/// holds the administrator shield (`strip_shield`) the shield's cell after it
+/// (21 px at 96 DPI), which drags the window like the empty strip.
+pub fn slot(window: HWND, chrome: v7_tab_strip::Chrome) -> i32 {
     app_slot()
-        + if chrome == v7_tab_strip::Chrome::Aero && crate::elevation::shield() {
+        + if strip_shield(window, chrome) && crate::elevation::shield() {
             (i32::from(crate::system_dpi()) * 21 + 48) / 96
         } else {
             0
         }
 }
-/// The administrator shield right of the application button (Aero only, see
-/// `slot`): 7 px after it (2 px into the shield's cell), on the button's
-/// vertical centre.
+/// Whether the strip shows the administrator shield: only under Aero without
+/// the custom frame (Vista or Windows 7 when `aero7` is off). Basic, Classic
+/// and the Aero custom frame show it in the caption (title7, aero7,
+/// docs/w70-2026-11-09.txt, docs/w72-2026-11-10.txt).
+pub fn strip_shield(window: HWND, chrome: v7_tab_strip::Chrome) -> bool {
+    chrome == v7_tab_strip::Chrome::Aero && !crate::aero7::on(window)
+}
+/// The administrator shield right of the application button (see
+/// `strip_shield`): 7 px after it (2 px into the shield's cell), on the
+/// button's vertical centre.
 #[allow(clippy::cast_precision_loss)]
 pub fn shield_rect(height: u32, unit: f32) -> Option<v7_tab_strip::Shield> {
     if !crate::elevation::shield() {
@@ -233,7 +242,8 @@ impl Surface {
             SetPropW(window, w!("V7StripWidth"), self.width as usize as _);
             SetPropW(window, w!("V7StripHeight"), self.height as usize as _);
             let dc = GetDC(window);
-            let success = BitBlt(dc, 0, 0, self.width, self.height, self.dc, 0, 0, SRCCOPY);
+            let top = crate::aero7::band(window) as i32;
+            let success = BitBlt(dc, 0, top, self.width, self.height, self.dc, 0, 0, SRCCOPY);
             ReleaseDC(window, dc);
             if success == 0 {
                 return Err(8);
@@ -268,7 +278,8 @@ pub fn repaint(window: HWND, target: HDC) {
         if !source.is_null() && !GetPropW(window, w!("V7TabHeight")).is_null() {
             let width = GetPropW(window, w!("V7StripWidth")) as usize as i32;
             let height = GetPropW(window, w!("V7StripHeight")) as usize as i32;
-            BitBlt(target, 0, 0, width, height, source, 0, 0, SRCCOPY);
+            let top = crate::aero7::band(window) as i32;
+            BitBlt(target, 0, top, width, height, source, 0, 0, SRCCOPY);
         }
     }
 }
@@ -280,6 +291,7 @@ pub fn hit(window: HWND, long: isize) -> isize {
             y: i32::from((long >> 16) as i16),
         };
         ScreenToClient(window, &raw mut point);
+        point.y -= crate::aero7::band(window) as i32;
         let height = GetPropW(window, w!("V7TabHeight")) as usize as i32;
         if point.y >= 0
             && point.y < height
