@@ -395,6 +395,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "v7-backend-scraper"
+version = "0.0.0"
+dependencies = [
+ "v7-vt",
+]
+
+[[package]]
 name = "v7-core"
 version = "0.0.0"
 dependencies = [

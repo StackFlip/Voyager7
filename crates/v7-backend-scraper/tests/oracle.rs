@@ -1,0 +1,374 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation
+)]
+use v7_backend_scraper::{Cell, Diff, Error, Hints, LEADING, Shape, Snapshot, TRAILING};
+use v7_vt::{Terminal, render::RenderState};
+
+fn check(terminal: &mut Terminal, snapshot: &Snapshot) {
+    let mut state = RenderState::new().unwrap();
+    state.update(terminal).unwrap();
+    assert_eq!(state.columns, snapshot.viewport.columns());
+    assert_eq!(state.row_count, snapshot.viewport.rows());
+    while let Some(y) = state.next_dirty_row().unwrap() {
+        let row = snapshot.row(y);
+        for x in 0..state.columns {
+            let cell = row[usize::from(x)];
+            let mut text = [0; 32];
+            let (count, wide, style) = state.cell(x, &mut text).unwrap();
+            if cell.attributes & TRAILING != 0 {
+                assert_eq!(wide, 2, "tail {x},{y}");
+                continue;
+            }
+            let expected = if (0xD800..=0xDBFF).contains(&cell.character) {
+                let low = row[usize::from(x) + 1].character;
+                char::from_u32(
+                    0x10000 + ((u32::from(cell.character) - 0xD800) << 10) + u32::from(low)
+                        - 0xDC00,
+                )
+                .unwrap()
+            } else if cell.character < 32 {
+                ' '
+            } else {
+                char::from_u32(u32::from(cell.character)).unwrap_or('\u{fffd}')
+            };
+            assert_eq!(
+                std::str::from_utf8(&text[..count]).unwrap(),
+                expected.to_string(),
+                "{x},{y}"
+            );
+            assert_eq!(
+                style.foreground,
+                snapshot.palette[usize::from(cell.attributes & 15)],
+                "fg {x},{y}"
+            );
+            assert_eq!(
+                style.background,
+                snapshot.palette[usize::from((cell.attributes >> 4) & 15)],
+                "bg {x},{y}"
+            );
+            assert_eq!(style.inverse(), cell.attributes & 0x4000 != 0);
+            assert_eq!(style.underline != 0, cell.attributes & 0x8000 != 0);
+        }
+    }
+    let c = snapshot.cursor;
+    let v = snapshot.viewport;
+    if c.column >= v.left && c.column <= v.right && c.row >= v.top && c.row <= v.bottom {
+        assert_eq!(state.cursor.column, c.column - v.left);
+        assert_eq!(state.cursor.row, c.row - v.top);
+        assert_eq!(state.cursor.visible, c.visible);
+        assert_eq!(state.cursor.blinking, c.blinking);
+        assert_eq!(
+            state.cursor.shape,
+            match c.shape {
+                Shape::Bar => 0,
+                Shape::Block => 1,
+                Shape::Underline => 2,
+            }
+        );
+    } else {
+        assert!(!state.cursor.visible);
+    }
+}
+fn start(snapshot: &Snapshot, diff: &mut Diff) -> Terminal {
+    let mut terminal =
+        Terminal::new(snapshot.viewport.columns(), snapshot.viewport.rows()).unwrap();
+    terminal.set_resize_pull_scrollback(false).unwrap();
+    terminal.write(diff.emit(None, snapshot, Hints::default()).unwrap());
+    check(&mut terminal, snapshot);
+    terminal
+}
+fn transition(old: &Snapshot, new: &Snapshot, hints: Hints<'_>) -> Terminal {
+    let mut diff = Diff::new(4 * 1024 * 1024).unwrap();
+    let mut terminal = start(old, &mut diff);
+    terminal
+        .resize(new.viewport.columns(), new.viewport.rows())
+        .unwrap();
+    terminal.write(diff.emit(Some(old), new, hints).unwrap());
+    check(&mut terminal, new);
+    terminal
+}
+fn numbered(columns: u16, rows: u16) -> Snapshot {
+    let mut s = Snapshot::new(columns, rows).unwrap();
+    for y in 0..rows {
+        for x in 0..columns {
+            s.cells[usize::from(y) * usize::from(columns) + usize::from(x)].character = 65 + y % 26;
+        }
+    }
+    s
+}
+#[test]
+fn cls_and_escape_clear_input_line_and_tui_redraw() {
+    let old = numbered(80, 25);
+    transition(
+        &old,
+        &Snapshot::new(80, 25).unwrap(),
+        Hints {
+            dy: Some(0),
+            ..Hints::default()
+        },
+    );
+    let mut new = old.clone();
+    new.cells[80..160].fill(Cell::default());
+    new.cursor.column = 12;
+    new.cursor.row = 1;
+    transition(&old, &new, Hints::default());
+    for (i, c) in new.cells.iter_mut().enumerate() {
+        c.character = 33 + (i % 80) as u16;
+        c.attributes = (i % 256) as u16 | 0xC000;
+    }
+    new.palette[7] = [17, 33, 55];
+    new.cursor.shape = Shape::Bar;
+    new.cursor.blinking = true;
+    transition(&old, &new, Hints::default());
+}
+fn row_records(dump: &str, count: u16) -> Vec<String> {
+    dump.lines()
+        .filter_map(|line| {
+            if !line.starts_with("row ") && !line.starts_with("style ") {
+                return None;
+            }
+            let mut parts = line.splitn(3, ' ');
+            let kind = parts.next()?;
+            let row: u16 = parts.next()?.parse().ok()?;
+            if row >= count {
+                return None;
+            }
+            Some(format!("{kind} {}", parts.next()?))
+        })
+        .collect()
+}
+#[test]
+fn dir_scroll_known_and_inferred_history_is_exact() {
+    let mut old = numbered(80, 25);
+    for (i, cell) in old.cells.iter_mut().enumerate() {
+        cell.attributes = (i % 256) as u16;
+    }
+    let mut initial_diff = Diff::new(1024 * 1024).unwrap();
+    let initial = start(&old, &mut initial_diff).dump().unwrap();
+    let screen = initial.split("scrollback rows=").next().unwrap();
+    for count in [1_u16, 8, 25] {
+        let mut new = old.clone();
+        new.cells.copy_within(usize::from(count) * 80.., 0);
+        new.cells[usize::from(25 - count) * 80..].fill(Cell {
+            character: 90,
+            attributes: 7,
+        });
+        for dy in [Some(-i32::from(count)), None] {
+            if count == 25 && dy.is_none() {
+                continue;
+            }
+            let terminal = transition(
+                &old,
+                &new,
+                Hints {
+                    dy,
+                    ..Hints::default()
+                },
+            );
+            let dump = terminal.dump().unwrap();
+            let history = dump.split_once("scrollback rows=").unwrap().1;
+            assert!(history.starts_with(&format!("{count}\n")), "{history}");
+            assert_eq!(row_records(history, count), row_records(screen, count));
+            let rows: Vec<_> = history.lines().filter(|s| s.starts_with("row ")).collect();
+            for y in 0..count {
+                assert!(rows[usize::from(y)].contains(&format!(
+                    "[{}]:0",
+                    char::from_u32(u32::from(65 + y)).unwrap()
+                )));
+            }
+        }
+    }
+}
+#[test]
+fn long_scroll_requires_and_preserves_intermediate_rows() {
+    let old = numbered(10, 3);
+    let new = Snapshot::new(10, 3).unwrap();
+    let history = numbered(10, 7);
+    let mut diff = Diff::new(10000).unwrap();
+    assert_eq!(
+        diff.emit(
+            Some(&old),
+            &new,
+            Hints {
+                dy: Some(-7),
+                ..Hints::default()
+            }
+        ),
+        Err(Error::MissingHistory)
+    );
+    let terminal = transition(
+        &old,
+        &new,
+        Hints {
+            dy: Some(-7),
+            scrolled_out: Some(&history.cells),
+            ..Hints::default()
+        },
+    );
+    let dump = terminal.dump().unwrap();
+    let history = dump.split_once("scrollback rows=7\n").unwrap().1;
+    for (i, row) in history
+        .lines()
+        .filter(|s| s.starts_with("row "))
+        .enumerate()
+    {
+        assert!(row.contains(&format!("[{}]:0", char::from_u32(65 + i as u32).unwrap())));
+    }
+}
+#[test]
+fn cjk_surrogates_and_replacing_wide_cells() {
+    let old = Snapshot::new(10, 3).unwrap();
+    let mut new = old.clone();
+    new.cells[0] = Cell {
+        character: 0x4E2D,
+        attributes: 7 | LEADING,
+    };
+    new.cells[1] = Cell {
+        character: 0x4E2D,
+        attributes: 7 | TRAILING,
+    };
+    new.cells[8] = Cell {
+        character: 0xD83D,
+        attributes: 7 | LEADING,
+    };
+    new.cells[9] = Cell {
+        character: 0xDE00,
+        attributes: 7 | TRAILING,
+    };
+    transition(&old, &new, Hints::default());
+    transition(&new, &old, Hints::default());
+    let mut changed = new.clone();
+    changed.cells[0].character = 0x6587;
+    changed.cells[1].character = 0x6587;
+    transition(&new, &changed, Hints::default());
+}
+fn random(seed: &mut u64) -> u16 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed as u16
+}
+#[test]
+fn fixed_seed_random_frames_and_resize_storm() {
+    let mut seed = 0x710A_BCDE_1234_5678;
+    let mut old = Snapshot::new(40, 12).unwrap();
+    let mut diff = Diff::new(1024 * 1024).unwrap();
+    let mut terminal = start(&old, &mut diff);
+    for frame in 0..300 {
+        let mut new = if frame % 7 == 0 {
+            Snapshot::new(8 + random(&mut seed) % 73, 3 + random(&mut seed) % 23).unwrap()
+        } else {
+            old.clone()
+        };
+        for _ in 0..100 {
+            let index = usize::from(random(&mut seed)) % new.cells.len();
+            new.cells[index] = Cell {
+                character: 32 + random(&mut seed) % 95,
+                attributes: random(&mut seed) & 0xC0FF,
+            };
+        }
+        new.cursor.column = random(&mut seed) % new.columns;
+        new.cursor.row = random(&mut seed) % new.rows;
+        new.cursor.visible = frame % 2 == 0;
+        terminal.resize(new.columns, new.rows).unwrap();
+        terminal.write(
+            diff.emit(
+                Some(&old),
+                &new,
+                Hints {
+                    dy: Some(0),
+                    dirty_rows: &[(0, 0)],
+                    ..Hints::default()
+                },
+            )
+            .unwrap(),
+        );
+        check(&mut terminal, &new);
+        old = new;
+    }
+}
+#[test]
+fn viewport_downscroll_and_limits() {
+    let mut old = numbered(20, 10);
+    let mut new = old.clone();
+    new.viewport = v7_backend_scraper::Rect {
+        left: 2,
+        top: 2,
+        right: 15,
+        bottom: 7,
+    };
+    transition(&old, &new, Hints::default());
+    old = Snapshot::new(20, 10).unwrap();
+    new = numbered(20, 10);
+    transition(
+        &old,
+        &new,
+        Hints {
+            dy: Some(2),
+            ..Hints::default()
+        },
+    );
+    let mut diff = Diff::new(1).unwrap();
+    assert_eq!(
+        diff.emit(None, &old, Hints::default()),
+        Err(Error::OutputLimit)
+    );
+    assert!(Snapshot::new(513, 25).is_err());
+    new.viewport.right = 50;
+    assert_eq!(
+        diff.emit(None, &new, Hints::default()),
+        Err(Error::Dimensions)
+    );
+}
+
+#[test]
+fn supplied_history_overrides_departing_rows_and_resize_scroll_is_rejected() {
+    let old = numbered(10, 3);
+    let new = Snapshot::new(10, 3).unwrap();
+    let history = [Cell {
+        character: 88,
+        attributes: 0x1E,
+    }; 10];
+    let terminal = transition(
+        &old,
+        &new,
+        Hints {
+            dy: Some(-1),
+            scrolled_out: Some(&history),
+            ..Hints::default()
+        },
+    );
+    let dump = terminal.dump().unwrap();
+    assert!(
+        dump.split_once("scrollback rows=1\n")
+            .unwrap()
+            .1
+            .contains("[X]:0")
+    );
+    let resized = Snapshot::new(12, 3).unwrap();
+    let mut diff = Diff::new(10000).unwrap();
+    assert_eq!(
+        diff.emit(
+            Some(&old),
+            &resized,
+            Hints {
+                dy: Some(-1),
+                ..Hints::default()
+            }
+        ),
+        Err(Error::ResizeScroll)
+    );
+    assert_eq!(
+        diff.emit(
+            Some(&old),
+            &new,
+            Hints {
+                dy: Some(i32::MIN),
+                ..Hints::default()
+            }
+        ),
+        Err(Error::ScrollLimit)
+    );
+}

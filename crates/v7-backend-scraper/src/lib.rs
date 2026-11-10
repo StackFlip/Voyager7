@@ -1,0 +1,173 @@
+//! Bounded console snapshots and allocation-free snapshot-to-VT conversion.
+#![no_std]
+#![forbid(unsafe_code)]
+extern crate alloc;
+mod diff;
+use alloc::{vec, vec::Vec};
+pub use diff::{Diff, Hints};
+
+/// Caps bound scan work and snapshot storage (4 MiB per snapshot).
+pub const CELLS_MAX: usize = 1_048_576;
+pub const COLUMNS_MAX: u16 = 512;
+pub const ROWS_MAX: u16 = 4096;
+pub const LEADING: u16 = 0x0100;
+pub const TRAILING: u16 = 0x0200;
+
+/// WCHAR and WORD from `CHAR_INFO`; colour nibbles use Windows BGR ordering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct Cell {
+    pub character: u16,
+    pub attributes: u16,
+}
+impl Default for Cell {
+    fn default() -> Self {
+        Self {
+            character: 32,
+            attributes: 7,
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    Dimensions,
+    OutputLimit,
+    MissingHistory,
+    ScrollLimit,
+    ResizeScroll,
+}
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "scraper: {self:?}")
+    }
+}
+impl core::error::Error for Error {}
+
+/// Inclusive console buffer coordinates, like `SMALL_RECT`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub left: u16,
+    pub top: u16,
+    pub right: u16,
+    pub bottom: u16,
+}
+impl Rect {
+    #[must_use]
+    pub fn columns(self) -> u16 {
+        self.right - self.left + 1
+    }
+    /// # Panics
+    /// Requires a validated snapshot and a row inside the viewport.
+    #[must_use]
+    #[allow(clippy::indexing_slicing)] // Bounds are asserted before the slice.
+    pub fn rows(self) -> u16 {
+        self.bottom - self.top + 1
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Block,
+    Underline,
+    Bar,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cursor {
+    pub column: u16,
+    pub row: u16,
+    pub visible: bool,
+    pub shape: Shape,
+    pub blinking: bool,
+}
+/// Full buffer storage; only the inclusive viewport is emitted. Mutate in place.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub cells: Vec<Cell>,
+    pub columns: u16,
+    pub rows: u16,
+    pub viewport: Rect,
+    pub cursor: Cursor,
+    /// RGB triples indexed in Windows colour order, not ANSI order.
+    pub palette: [[u8; 3]; 16],
+}
+impl Snapshot {
+    /// Allocate only at initialization or explicit reconfiguration.
+    /// # Errors
+    /// Rejects zero dimensions and dimensions exceeding the named caps.
+    pub fn new(columns: u16, rows: u16) -> Result<Self, Error> {
+        let count = usize::from(columns) * usize::from(rows);
+        if columns == 0
+            || columns > COLUMNS_MAX
+            || rows == 0
+            || rows > ROWS_MAX
+            || count > CELLS_MAX
+        {
+            return Err(Error::Dimensions);
+        }
+        let mut palette = [[0; 3]; 16];
+        for (i, rgb) in palette.iter_mut().enumerate() {
+            let low = if i & 8 == 0 { 0 } else { 85 };
+            *rgb = [
+                low + if i & 4 == 0 { 0 } else { 170 },
+                low + if i & 2 == 0 { 0 } else { 170 },
+                low + if i & 1 == 0 { 0 } else { 170 },
+            ];
+        }
+        Ok(Self {
+            cells: vec![Cell::default(); count],
+            columns,
+            rows,
+            viewport: Rect {
+                left: 0,
+                top: 0,
+                right: columns - 1,
+                bottom: rows - 1,
+            },
+            cursor: Cursor {
+                column: 0,
+                row: 0,
+                visible: true,
+                shape: Shape::Block,
+                blinking: false,
+            },
+            palette,
+        })
+    }
+    /// # Errors
+    /// Returns an error for inconsistent public snapshot metadata.
+    pub fn validate(&self) -> Result<(), Error> {
+        let v = self.viewport;
+        if self.columns == 0
+            || self.columns > COLUMNS_MAX
+            || self.rows == 0
+            || self.rows > ROWS_MAX
+            || self.cells.len() > CELLS_MAX
+            || self.cells.len() != usize::from(self.columns) * usize::from(self.rows)
+            || v.left > v.right
+            || v.top > v.bottom
+            || v.right >= self.columns
+            || v.bottom >= self.rows
+            || self.cursor.column >= self.columns
+            || self.cursor.row >= self.rows
+        {
+            return Err(Error::Dimensions);
+        }
+        Ok(())
+    }
+    /// # Panics
+    /// Requires a validated snapshot and a row inside the viewport.
+    #[must_use]
+    #[allow(clippy::indexing_slicing)] // Bounds are asserted before the slice.
+    pub fn row(&self, row: u16) -> &[Cell] {
+        assert!(row < self.viewport.rows());
+        let start = usize::from(row + self.viewport.top) * usize::from(self.columns)
+            + usize::from(self.viewport.left);
+        let end = start + usize::from(self.viewport.columns());
+        assert!(end <= self.cells.len());
+        &self.cells[start..end]
+    }
+}
+/// Windows BGR colour index to ANSI RGB colour index (involution).
+#[must_use]
+pub const fn ansi(index: u16) -> u16 {
+    (index & 0b1010) | ((index & 1) << 2) | ((index & 4) >> 2)
+}
