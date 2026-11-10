@@ -22,5 +22,6 @@ for label in sorted({a for a,b in groups}):
   diffs=[v[mode]-v['off'] for (l,rep),v in paired.items() if l==label and mode in v and 'off' in v]
   if not diffs:continue
   bs=sorted(statistics.median(rng.choices(diffs,k=len(diffs))) for _ in range(10000))
-  lines.append(f'| {label} | {mode} | {statistics.median(diffs):+.3f} | {sorted(diffs)[math.ceil(.95*len(diffs))-1]:+.3f} | [{bs[249]:+.3f}, {bs[9749]:+.3f}] | {len(diffs)} |')
+  ci=f'[{bs[249]:+.3f}, {bs[9749]:+.3f}]' if len(diffs)>=5 else 'insufficient pairs'
+  lines.append(f'| {label} | {mode} | {statistics.median(diffs):+.3f} | {sorted(diffs)[math.ceil(.95*len(diffs))-1]:+.3f} | {ci} | {len(diffs)} |')
 (root/'summary.md').write_text('\n'.join(lines)+'\n');(root/'summary.json').write_text(json.dumps({a+' / '+b:v for (a,b),v in groups.items()},indent=2));print('\n'.join(lines))
