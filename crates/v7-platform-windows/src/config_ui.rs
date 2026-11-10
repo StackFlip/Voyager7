@@ -14,10 +14,11 @@ use v7_core::bindings::{Action, Bindings};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{
-        BeginPaint, COLOR_3DSHADOW, COLOR_BTNFACE, COLOR_HOTLIGHT, COLOR_WINDOW,
-        CreateFontIndirectW, DT_CALCRECT, DT_LEFT, DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_SINGLELINE,
-        DT_WORDBREAK, DeleteObject, DrawTextW, EndPaint, GetDC, HDC, HFONT, InvalidateRect,
-        LOGFONTW, PAINTSTRUCT, ReleaseDC, SelectObject,
+        BeginPaint, BitBlt, COLOR_3DSHADOW, COLOR_BTNFACE, COLOR_HOTLIGHT, COLOR_WINDOW,
+        CreateCompatibleBitmap, CreateCompatibleDC, CreateFontIndirectW, DT_CALCRECT, DT_LEFT,
+        DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_SINGLELINE, DT_WORDBREAK, DeleteDC, DeleteObject,
+        DrawTextW, EndPaint, GetDC, HDC, HFONT, InvalidateRect, LOGFONTW, PAINTSTRUCT, ReleaseDC,
+        SRCCOPY, SelectObject,
     },
     UI::{
         Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
@@ -27,9 +28,9 @@ use windows_sys::Win32::{
             IDC_ARROW, IDC_HAND, InsertMenuW, IsWindow, LoadCursorW, MA_NOACTIVATE, MF_BYCOMMAND,
             MF_SEPARATOR, MF_STRING, ModifyMenuW, PostMessageW, RegisterClassW, SC_CLOSE,
             SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
-            SetWindowPos, ShowWindow, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE,
-            WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SYSCOMMAND, WNDCLASSW, WS_EX_NOACTIVATE,
-            WS_EX_TOOLWINDOW, WS_POPUP,
+            SetWindowPos, ShowWindow, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+            WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SYSCOMMAND, WNDCLASSW,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
         },
     },
 };
@@ -308,10 +309,12 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             WM_PAINT => {
                 let mut paint: PAINTSTRUCT = core::mem::zeroed();
                 let dc = BeginPaint(window, &raw mut paint);
-                draw(window, state, dc);
+                buffered(window, state, dc);
                 EndPaint(window, &raw const paint);
                 0
             }
+            // WM_PAINT covers every pixel; erasing first would flash.
+            WM_ERASEBKGND => 1,
             WM_MOUSEMOVE | WM_MOUSELEAVE => {
                 hover(window, state, message, l);
                 0
@@ -477,6 +480,40 @@ fn arrange(state: &mut State, width: i32) -> i32 {
         right = rect.left - look.x(12);
     }
     height
+}
+/// Paint off screen and copy the finished card in one step. Painting the
+/// border, background and text straight to the window shows each stage on a
+/// desktop without composition, which flickers on every hover change.
+fn buffered(window: HWND, state: &State, target: HDC) {
+    let mut client = RECT::default();
+    // SAFETY: The memory DC and bitmap are created, selected, restored and
+    // deleted within this call on the UI thread; `target` is the paint DC.
+    unsafe {
+        GetClientRect(window, &raw mut client);
+        let (width, height) = (client.right, client.bottom);
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let dc = CreateCompatibleDC(target);
+        let bitmap = if dc.is_null() {
+            ptr::null_mut()
+        } else {
+            CreateCompatibleBitmap(target, width, height)
+        };
+        if bitmap.is_null() {
+            if !dc.is_null() {
+                DeleteDC(dc);
+            }
+            draw(window, state, target);
+            return;
+        }
+        let previous = SelectObject(dc, bitmap);
+        draw(window, state, dc);
+        BitBlt(target, 0, 0, width, height, dc, 0, 0, SRCCOPY);
+        SelectObject(dc, previous);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+    }
 }
 fn draw(window: HWND, state: &State, dc: HDC) {
     let look = &state.look;
