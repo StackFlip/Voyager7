@@ -419,6 +419,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "v7-hook"
+version = "0.0.0"
+dependencies = [
+ "windows-sys",
+]
+
+[[package]]
 name = "v7-platform-windows"
 version = "0.0.0"
 dependencies = [

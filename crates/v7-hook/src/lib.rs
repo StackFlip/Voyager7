@@ -1,0 +1,22 @@
+//! Bounded hook/listener protocol. Windows resources are owned by the agent.
+#![no_std]
+#[cfg(test)]
+extern crate std;
+
+#[cfg(windows)]
+pub mod injector;
+pub mod protocol;
+pub mod state;
+pub mod text;
+
+#[cfg(windows)]
+pub mod transport;
+
+#[cfg(windows)]
+pub mod security;
+
+#[cfg(windows)]
+pub mod session;
+
+#[cfg(windows)]
+mod system_library;
