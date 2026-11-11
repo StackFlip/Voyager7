@@ -1,0 +1,845 @@
+//! Console agent, from the Microsoft Console API contract. Private executable mode.
+use crate::windows::Handle;
+use alloc::{format, vec, vec::Vec};
+use core::{
+    mem::{size_of, zeroed},
+    ptr,
+};
+use v7_backend_scraper::{Diff, Hints, Rect, Shape, Snapshot};
+use windows_sys::{
+    Win32::{
+        Foundation::{
+            GetLastError, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
+        },
+        Storage::FileSystem::{
+            CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile, WriteFile,
+        },
+        System::{
+            Console::{
+                CONSOLE_CURSOR_INFO, CONSOLE_SCREEN_BUFFER_INFOEX, COORD, CTRL_C_EVENT,
+                GenerateConsoleCtrlEvent, GetConsoleCursorInfo, GetConsoleScreenBufferInfoEx,
+                INPUT_RECORD, KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0, ReadConsoleOutputW,
+                SMALL_RECT, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
+                SetConsoleScreenBufferSize, SetConsoleWindowInfo, WriteConsoleInputW,
+            },
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                SetInformationJobObject,
+            },
+            LibraryLoader::GetModuleFileNameW,
+            SystemInformation::GetTickCount64,
+            Threading::{
+                CREATE_NEW_CONSOLE, CREATE_SUSPENDED, CreateProcessW,
+                DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
+                InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                PROCESS_INFORMATION, ResumeThread, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES,
+                STARTUPINFOEXW, STARTUPINFOW, Sleep, TerminateProcess, UpdateProcThreadAttribute,
+                WaitForSingleObject,
+            },
+        },
+    },
+    core::w,
+};
+
+pub(super) fn send(pipe: HANDLE, kind: u8, bytes: &[u8]) -> Result<(), u32> {
+    let mut remaining = bytes;
+    while !remaining.is_empty() {
+        let mut end = remaining.len().min(4096);
+        if kind == 0 && core::str::from_utf8(remaining).is_ok() {
+            while end < remaining.len() && remaining.get(end).is_some_and(|b| b & 0xc0 == 0x80) {
+                end -= 1;
+            }
+        }
+        let chunk = remaining.get(..end).ok_or(87_u32)?;
+        remaining = remaining.get(end..).ok_or(87_u32)?;
+        let mut packet = [0; 4101];
+        packet[0] = kind;
+        packet.get_mut(1..5).ok_or(87_u32)?.copy_from_slice(
+            &u32::try_from(chunk.len())
+                .map_err(|_| 87_u32)?
+                .to_le_bytes(),
+        );
+        packet
+            .get_mut(5..5 + chunk.len())
+            .ok_or(87_u32)?
+            .copy_from_slice(chunk);
+        write(pipe, packet.get(..5 + chunk.len()).ok_or(87_u32)?)?;
+    }
+    Ok(())
+}
+fn write(pipe: HANDLE, bytes: &[u8]) -> Result<(), u32> {
+    let mut count = 0;
+    // SAFETY: Synchronous call with a live slice and writable count.
+    if unsafe {
+        WriteFile(
+            pipe,
+            bytes.as_ptr(),
+            u32::try_from(bytes.len()).map_err(|_| 87_u32)?,
+            &raw mut count,
+            ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(unsafe { GetLastError() });
+    }
+    if count as usize != bytes.len() {
+        return Err(29);
+    }
+    Ok(())
+}
+
+pub(super) fn spawn(
+    command: &str,
+    cols: u16,
+    rows: u16,
+    input: HANDLE,
+    output: HANDLE,
+) -> Result<(Handle, Handle), u32> {
+    let (mut path, exe) = executable_path()?;
+    let mut line = agent_command(&exe, command, cols, rows, input, output)?;
+    path.push(0);
+    // SAFETY: All structures are Win32 POD, handles and buffers live through startup.
+    unsafe {
+        let job = create_job()?;
+        let mut length = 0;
+        InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &raw mut length);
+        let mut storage = vec![0_usize; length.div_ceil(size_of::<usize>())];
+        let list = storage.as_mut_ptr().cast();
+        if InitializeProcThreadAttributeList(list, 1, 0, &raw mut length) == 0 {
+            return Err(GetLastError());
+        }
+        let handles = [input, output];
+        let updated = UpdateProcThreadAttribute(
+            list,
+            0,
+            PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+            handles.as_ptr().cast(),
+            size_of_val(&handles),
+            ptr::null_mut(),
+            ptr::null(),
+        );
+        SetHandleInformation(input, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        SetHandleInformation(output, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        let mut startup: STARTUPINFOEXW = zeroed();
+        startup.StartupInfo.cb = u32::try_from(size_of::<STARTUPINFOEXW>()).map_err(|_| 87_u32)?;
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+        startup.StartupInfo.hStdInput = input;
+        startup.StartupInfo.hStdOutput = output;
+        startup.StartupInfo.hStdError = output;
+        startup.lpAttributeList = list;
+        let mut process: PROCESS_INFORMATION = zeroed();
+        let created = updated != 0
+            && CreateProcessW(
+                path.as_ptr(),
+                line.as_mut_ptr(),
+                ptr::null(),
+                ptr::null(),
+                1,
+                CREATE_NEW_CONSOLE | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+                ptr::null(),
+                ptr::null(),
+                &raw const startup.StartupInfo,
+                &raw mut process,
+            ) != 0;
+        let error = GetLastError();
+        DeleteProcThreadAttributeList(list);
+        SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(output, HANDLE_FLAG_INHERIT, 0);
+        if !created {
+            return Err(error);
+        }
+        let child = Handle(process.hProcess);
+        let thread = Handle(process.hThread);
+        if AssignProcessToJobObject(job.0, child.0) == 0 {
+            TerminateProcess(child.0, 1);
+            return Err(GetLastError());
+        }
+        if ResumeThread(thread.0) == u32::MAX {
+            TerminateProcess(child.0, 1);
+            return Err(GetLastError());
+        }
+        Ok((child, job))
+    }
+}
+
+/// Run before ordinary CLI dispatch. No window or renderer is initialized here.
+#[must_use]
+pub fn agent() -> Option<u32> {
+    let args = v7_platform_windows::arguments();
+    if args.get(1).is_none_or(|s| s != "--v7-console-agent") {
+        return None;
+    }
+    let result = run(&args);
+    let path = v7_platform_windows::fonts::environment("V7_SCRAPER_DIAGNOSTIC");
+    if !path.is_empty() {
+        let _ =
+            v7_platform_windows::write_file(&path, format!("{result:?} args={args:?}").as_bytes());
+    }
+    Some(result.unwrap_or_else(|e| e))
+}
+fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
+    let cols = args.get(2).and_then(|s| s.parse().ok()).ok_or(87_u32)?;
+    let rows = args.get(3).and_then(|s| s.parse().ok()).ok_or(87_u32)?;
+    // Console allocation can replace standard handles on Win7; use the inherited
+    // handle-list values explicitly rather than relying on GetStdHandle afterward.
+    let input = args
+        .get(4)
+        .and_then(|s| s.parse::<usize>().ok())
+        .ok_or(87_u32)? as HANDLE;
+    let output = args
+        .get(5)
+        .and_then(|s| s.parse::<usize>().ok())
+        .ok_or(87_u32)? as HANDLE;
+    // SAFETY: A GUI-subsystem executable has no console even with CREATE_NEW_CONSOLE.
+    // AllocConsole honors the parent's STARTF_USESHOWWINDOW / SW_HIDE startup settings.
+    unsafe {
+        if windows_sys::Win32::System::Console::GetConsoleWindow().is_null()
+            && windows_sys::Win32::System::Console::AllocConsole() == 0
+        {
+            return Err(GetLastError());
+        }
+    }
+    diagnostic_host();
+    let console = console_file(w!("CONOUT$"))?;
+    let keyboard = console_file(w!("CONIN$"))?;
+    resize(console.0, cols, rows)?;
+    // SAFETY: Retain the pipes privately; descendants receive console handles only.
+    unsafe {
+        SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(output, HANDLE_FLAG_INHERIT, 0);
+        windows_sys::Win32::System::Console::SetStdHandle(STD_INPUT_HANDLE, keyboard.0);
+        windows_sys::Win32::System::Console::SetStdHandle(STD_OUTPUT_HANDLE, console.0);
+        windows_sys::Win32::System::Console::SetStdHandle(
+            windows_sys::Win32::System::Console::STD_ERROR_HANDLE,
+            console.0,
+        );
+    }
+    // SAFETY: Ignore broadcast Ctrl+C in the agent; the child resets this handler state.
+    unsafe {
+        SetConsoleCtrlHandler(Some(ignore_control), 1);
+    }
+    let mut line: Vec<u16> = args
+        .get(6)
+        .ok_or(87_u32)?
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    // SAFETY: Mutable terminated command and initialized startup/process outputs.
+    let child = unsafe {
+        let mut startup: STARTUPINFOW = zeroed();
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdInput = keyboard.0;
+        startup.hStdOutput = console.0;
+        startup.hStdError = console.0;
+        startup.cb = u32::try_from(size_of::<STARTUPINFOW>()).map_err(|_| 87_u32)?;
+        let mut process: PROCESS_INFORMATION = zeroed();
+        if CreateProcessW(
+            ptr::null(),
+            line.as_mut_ptr(),
+            ptr::null(),
+            ptr::null(),
+            1,
+            0,
+            ptr::null(),
+            ptr::null(),
+            &raw const startup,
+            &raw mut process,
+        ) == 0
+        {
+            return Err(GetLastError());
+        }
+        let _thread = Handle(process.hThread);
+        Handle(process.hProcess)
+    };
+    pump(input, output, keyboard.0, console.0, child.0, cols, rows)
+}
+unsafe extern "system" fn ignore_control(_: u32) -> i32 {
+    1
+}
+fn console_file(name: *const u16) -> Result<Handle, u32> {
+    let security = windows_sys::Win32::Security::SECURITY_ATTRIBUTES {
+        nLength: u32::try_from(size_of::<windows_sys::Win32::Security::SECURITY_ATTRIBUTES>())
+            .map_err(|_| 87_u32)?,
+        lpSecurityDescriptor: ptr::null_mut(),
+        bInheritHandle: 1,
+    };
+    // SAFETY: Static terminated console device name; inheritance is set at creation
+    // because Win7 console handles do not support SetHandleInformation.
+    let handle = unsafe {
+        CreateFileW(
+            name,
+            0xc000_0000,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &raw const security,
+            OPEN_EXISTING,
+            0,
+            ptr::null_mut(),
+        )
+    };
+    if handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+        return Err(unsafe { GetLastError() });
+    }
+    Ok(Handle(handle))
+}
+fn resize(console: HANDLE, cols: u16, rows: u16) -> Result<(), u32> {
+    if !(2..=512).contains(&cols) || !(2..=200).contains(&rows) {
+        return Err(87);
+    }
+    let width = i16::try_from(cols).map_err(|_| 87_u32)?;
+    let height = i16::try_from(rows).map_err(|_| 87_u32)?;
+    // SAFETY: Query existing viewport before changing its size.
+    let mut info: CONSOLE_SCREEN_BUFFER_INFOEX = unsafe { zeroed() };
+    info.cbSize = u32::try_from(size_of::<CONSOLE_SCREEN_BUFFER_INFOEX>()).map_err(|_| 87_u32)?;
+    // SAFETY: Console handle and writable structure are live.
+    if unsafe { GetConsoleScreenBufferInfoEx(console, &raw mut info) } == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    let top = info.srWindow.Top.max(0).min(2048 - height);
+    // SAFETY: Shrink the window before shrinking the buffer; then grow the window.
+    unsafe {
+        let small = SMALL_RECT {
+            Left: 0,
+            Top: top,
+            Right: 1,
+            Bottom: top + 1,
+        };
+        if SetConsoleWindowInfo(console, 1, &raw const small) == 0 {
+            return Err(GetLastError());
+        }
+        if SetConsoleScreenBufferSize(console, COORD { X: width, Y: 2048 }) == 0 {
+            return Err(GetLastError());
+        }
+        let rect = SMALL_RECT {
+            Left: 0,
+            Top: top,
+            Right: width - 1,
+            Bottom: top + height - 1,
+        };
+        if SetConsoleWindowInfo(console, 1, &raw const rect) == 0 {
+            return Err(GetLastError());
+        }
+    }
+    Ok(())
+}
+
+fn pump(
+    input: HANDLE,
+    output: HANDLE,
+    keyboard: HANDLE,
+    console: HANDLE,
+    child: HANDLE,
+    cols: u16,
+    _rows: u16,
+) -> Result<u32, u32> {
+    let mut old = Snapshot::new(cols, 2048).map_err(|_| 87_u32)?;
+    let mut new = Snapshot::new(cols, 2048).map_err(|_| 87_u32)?;
+    let mut diff = Diff::new(8 * 1024 * 1024).map_err(|_| 8_u32)?;
+    let mut first = true;
+    let mut paused = false;
+    let mut clock = v7_backend_scraper::clock::Clock::default();
+    let wake = crate::scraper_wake::Wake::new(input)?;
+    // Intentional process lifetime loop: one bounded command batch and snapshot per frame.
+    loop {
+        assert!(old.cells.len() <= v7_backend_scraper::CELLS_MAX);
+        let mut resized = None;
+        let mut active = false;
+        for _ in 0..32 {
+            match command(input, keyboard, console, &wake)? {
+                Command::None => break,
+                Command::Pause => {
+                    reconcile(console, output, &mut old, &mut new, &mut diff, first)?;
+                    first = false;
+                    write(output, &[1, 0, 0, 0, 0])?;
+                    paused = true;
+                }
+                Command::Input => active = true,
+                Command::Resize(c, r) => {
+                    resized = Some((c, r));
+                    paused = false;
+                    active = true;
+                }
+            }
+        }
+        // SAFETY: Monotonic clock and live child process handle.
+        let now = unsafe { GetTickCount64() };
+        if active {
+            clock.input(now);
+        }
+        if !paused && clock.due(now) {
+            if let Some((c, r)) = resized {
+                resize(console, c, r)?;
+                old = Snapshot::new(c, 2048).map_err(|_| 87_u32)?;
+                new = Snapshot::new(c, 2048).map_err(|_| 87_u32)?;
+                first = true;
+            }
+            let changed = reconcile(console, output, &mut old, &mut new, &mut diff, first)?;
+            first = false;
+            clock.sampled(now, changed || active);
+        } else if resized.is_some() {
+            // Resize commands are rare reconfiguration; do not drop them during coalescing.
+            let (c, r) = resized.ok_or(87_u32)?;
+            resize(console, c, r)?;
+            old = Snapshot::new(c, 2048).map_err(|_| 87_u32)?;
+            new = Snapshot::new(c, 2048).map_err(|_| 87_u32)?;
+            first = true;
+        }
+        // SAFETY: Nonblocking process status check and bounded sleep.
+        unsafe {
+            if WaitForSingleObject(child, 0) == WAIT_OBJECT_0 {
+                reconcile(console, output, &mut old, &mut new, &mut diff, first)?;
+                let mut code = 0;
+                GetExitCodeProcess(child, &raw mut code);
+                return Ok(code);
+            }
+            wake.wait(if paused {
+                256
+            } else {
+                clock.wait_ms(GetTickCount64())
+            });
+        }
+    }
+}
+fn reconcile(
+    console: HANDLE,
+    output: HANDLE,
+    old: &mut Snapshot,
+    new: &mut Snapshot,
+    diff: &mut Diff,
+    first: bool,
+) -> Result<bool, u32> {
+    read(console, new, old.viewport.top)?;
+    let changed = first
+        || new.viewport != old.viewport
+        || new.cursor != old.cursor
+        || new.palette != old.palette
+        || (0..new.viewport.rows()).any(|y| new.row(y) != old.row(y));
+    if !changed {
+        return Ok(false);
+    }
+    let advance = v7_backend_scraper::acquisition::retained_scroll(old, new)
+        .unwrap_or_else(|| new.viewport.top.saturating_sub(old.viewport.top));
+    let hints = if !first && advance != 0 {
+        let start =
+            usize::from(new.viewport.top.saturating_sub(advance)) * usize::from(new.columns);
+        let end = usize::from(new.viewport.top) * usize::from(new.columns);
+        Hints {
+            dy: Some(-i32::from(advance)),
+            scrolled_out: new.cells.get(start..end),
+            dirty_rows: &[],
+        }
+    } else {
+        Hints::default()
+    };
+    let bytes = diff
+        .emit((!first).then_some(&*old), new, hints)
+        .map_err(|_| 87_u32)?;
+    let mut header = [0; 5];
+    header.get_mut(1..5).ok_or(87_u32)?.copy_from_slice(
+        &u32::try_from(bytes.len())
+            .map_err(|_| 87_u32)?
+            .to_le_bytes(),
+    );
+    write(output, &header)?;
+    write(output, bytes)?;
+    core::mem::swap(old, new);
+    Ok(true)
+}
+fn read(console: HANDLE, snapshot: &mut Snapshot, previous_top: u16) -> Result<(), u32> {
+    // SAFETY: POD console structures with correctly initialized size fields.
+    unsafe {
+        let mut info: CONSOLE_SCREEN_BUFFER_INFOEX = zeroed();
+        info.cbSize =
+            u32::try_from(size_of::<CONSOLE_SCREEN_BUFFER_INFOEX>()).map_err(|_| 87_u32)?;
+        if GetConsoleScreenBufferInfoEx(console, &raw mut info) == 0 {
+            return Err(GetLastError());
+        }
+        if info.dwSize.X != i16::try_from(snapshot.columns).map_err(|_| 87_u32)?
+            || info.dwSize.Y != i16::try_from(snapshot.rows).map_err(|_| 87_u32)?
+        {
+            return Err(87);
+        }
+        let v = info.srWindow;
+        if v.Left < 0
+            || v.Top < 0
+            || v.Right >= info.dwSize.X
+            || v.Bottom >= info.dwSize.Y
+            || v.Left > v.Right
+            || v.Top > v.Bottom
+        {
+            return Err(87);
+        }
+        snapshot.viewport = Rect {
+            left: u16::try_from(v.Left).map_err(|_| 87_u32)?,
+            top: u16::try_from(v.Top).map_err(|_| 87_u32)?,
+            right: u16::try_from(v.Right).map_err(|_| 87_u32)?,
+            bottom: u16::try_from(v.Bottom).map_err(|_| 87_u32)?,
+        };
+        let retained_top = if snapshot.viewport.bottom + 1 == snapshot.rows {
+            0
+        } else {
+            previous_top
+        };
+        read_cells(console, snapshot, retained_top, info.dwSize.X)?;
+        snapshot.cursor.column =
+            u16::try_from(info.dwCursorPosition.X.max(0)).map_err(|_| 87_u32)?;
+        snapshot.cursor.row = u16::try_from(info.dwCursorPosition.Y.max(0)).map_err(|_| 87_u32)?;
+        let mut cursor: CONSOLE_CURSOR_INFO = zeroed();
+        if GetConsoleCursorInfo(console, &raw mut cursor) == 0 {
+            return Err(GetLastError());
+        }
+        snapshot.cursor.visible = cursor.bVisible != 0;
+        snapshot.cursor.shape = if cursor.dwSize < 30 {
+            Shape::Underline
+        } else {
+            Shape::Block
+        };
+        for (rgb, color) in snapshot.palette.iter_mut().zip(info.ColorTable) {
+            *rgb = {
+                let [r, g, b, _] = color.to_le_bytes();
+                [r, g, b]
+            };
+        }
+    }
+    Ok(())
+}
+enum Command {
+    Pause,
+    None,
+    Input,
+    Resize(u16, u16),
+}
+fn command(
+    input: HANDLE,
+    keyboard: HANDLE,
+    console: HANDLE,
+    wake: &crate::scraper_wake::Wake,
+) -> Result<Command, u32> {
+    let Some(kind) = wake.take()? else {
+        return Ok(Command::None);
+    };
+    let mut packet = [0_u8; 4096];
+    let mut header = [0_u8; 4];
+    exact(input, &mut header)?;
+    let length = u32::from_le_bytes(header) as usize;
+    let bytes = packet.get_mut(..length).ok_or(87_u32)?;
+    exact(input, bytes)?;
+    let result = match kind {
+        0 => {
+            keys(keyboard, bytes)?;
+            Command::Input
+        }
+        1 if length == 4 => {
+            let c = u16::from_le_bytes(
+                bytes
+                    .get(..2)
+                    .ok_or(87_u32)?
+                    .try_into()
+                    .map_err(|_| 87_u32)?,
+            );
+            let r = u16::from_le_bytes(
+                bytes
+                    .get(2..4)
+                    .ok_or(87_u32)?
+                    .try_into()
+                    .map_err(|_| 87_u32)?,
+            );
+            Command::Resize(c, r)
+        }
+        2 if length == 1 => Command::Pause,
+        3 => {
+            save_snapshot(console, bytes)?;
+            Command::Pause
+        }
+        _ => return Err(87),
+    };
+    wake.consumed();
+    Ok(result)
+}
+fn exact(pipe: HANDLE, bytes: &mut [u8]) -> Result<(), u32> {
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let tail = bytes.get_mut(offset..).ok_or(87_u32)?;
+        let mut count = 0;
+        // SAFETY: Synchronous pipe read into the exact remaining writable slice.
+        if unsafe {
+            ReadFile(
+                pipe,
+                tail.as_mut_ptr(),
+                u32::try_from(tail.len()).map_err(|_| 87_u32)?,
+                &raw mut count,
+                ptr::null_mut(),
+            )
+        } == 0
+            || count == 0
+        {
+            return Err(109);
+        }
+        offset += count as usize;
+    }
+    Ok(())
+}
+
+fn keys(keyboard: HANDLE, bytes: &[u8]) -> Result<(), u32> {
+    let mut offset = 0;
+    while offset < bytes.len() {
+        if bytes.get(offset..).ok_or(87_u32)?.starts_with(b"\x1b[")
+            && let Some(end) = bytes
+                .get(offset + 2..)
+                .ok_or(87_u32)?
+                .iter()
+                .position(|&b| b == b'_')
+        {
+            let text = core::str::from_utf8(bytes.get(offset + 2..offset + 2 + end).ok_or(87_u32)?)
+                .map_err(|_| 87_u32)?;
+            let values = v7_backend_scraper::input::fields(text).ok_or(87_u32)?;
+            record(keyboard, values)?;
+            offset += end + 3;
+            continue;
+        }
+        // Paste and terminal replies use UTF-8 text. Keyboard events use win32-input-mode.
+        let text = core::str::from_utf8(bytes.get(offset..).ok_or(87_u32)?).map_err(|_| 87_u32)?;
+        for unit in text.encode_utf16() {
+            record(keyboard, [0, 0, u32::from(unit), 1, 0, 1])?;
+            record(keyboard, [0, 0, u32::from(unit), 0, 0, 1])?;
+        }
+        break;
+    }
+    Ok(())
+}
+fn record(keyboard: HANDLE, values: [u32; 6]) -> Result<(), u32> {
+    let [vk, scan, character, down, state, repeat] = values;
+    if character == 3 && down != 0 {
+        // SAFETY: Agent and child share this console; agent ignores the broadcast.
+        if unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        return Ok(());
+    }
+    // SAFETY: Correct discriminant and initialized KEY_EVENT union member.
+    unsafe {
+        let mut input: INPUT_RECORD = zeroed();
+        input.EventType = u16::try_from(KEY_EVENT).map_err(|_| 87_u32)?;
+        input.Event.KeyEvent = KEY_EVENT_RECORD {
+            bKeyDown: i32::from(down != 0),
+            wRepeatCount: u16::try_from(repeat).map_err(|_| 87_u32)?.max(1),
+            wVirtualKeyCode: u16::try_from(vk).map_err(|_| 87_u32)?,
+            wVirtualScanCode: u16::try_from(scan).map_err(|_| 87_u32)?,
+            uChar: KEY_EVENT_RECORD_0 {
+                UnicodeChar: u16::try_from(character).map_err(|_| 87_u32)?,
+            },
+            dwControlKeyState: state,
+        };
+        let mut count = 0;
+        if WriteConsoleInputW(keyboard, &raw const input, 1, &raw mut count) == 0 || count != 1 {
+            return Err(GetLastError());
+        }
+    }
+    Ok(())
+}
+
+fn read_cells(
+    console: HANDLE,
+    snapshot: &mut Snapshot,
+    previous_top: u16,
+    width: i16,
+) -> Result<(), u32> {
+    // SAFETY: Each destination slice covers exactly the clamped rectangle.
+    unsafe {
+        // At most 32 KiB per read: below Win7's observed ~52 KiB failure boundary.
+        let chunk_rows =
+            u16::try_from((8192 / u32::from(snapshot.columns)).max(1)).map_err(|_| 87_u32)?;
+        let mut top = previous_top.min(snapshot.viewport.top);
+        while top <= snapshot.viewport.bottom {
+            let bottom = (top + chunk_rows - 1).min(snapshot.viewport.bottom);
+            let start = usize::from(top) * usize::from(snapshot.columns);
+            let end = usize::from(bottom + 1) * usize::from(snapshot.columns);
+            let cells = snapshot.cells.get_mut(start..end).ok_or(87_u32)?;
+            let mut rect = SMALL_RECT {
+                Left: 0,
+                Top: i16::try_from(top).map_err(|_| 87_u32)?,
+                Right: width - 1,
+                Bottom: i16::try_from(bottom).map_err(|_| 87_u32)?,
+            };
+            let expected = rect;
+            if ReadConsoleOutputW(
+                console,
+                cells.as_mut_ptr().cast(),
+                COORD {
+                    X: width,
+                    Y: i16::try_from(bottom - top + 1).map_err(|_| 87_u32)?,
+                },
+                COORD { X: 0, Y: 0 },
+                &raw mut rect,
+            ) == 0
+            {
+                return Err(GetLastError());
+            }
+            if rect.Top != expected.Top
+                || rect.Bottom != expected.Bottom
+                || rect.Left != expected.Left
+                || rect.Right != expected.Right
+            {
+                return Err(87);
+            }
+            top = bottom + 1;
+        }
+    }
+    Ok(())
+}
+
+fn create_job() -> Result<Handle, u32> {
+    // SAFETY: Anonymous non-inheritable job with a POD limits structure.
+    unsafe {
+        let job = Handle(CreateJobObjectW(ptr::null(), ptr::null()));
+        if job.0.is_null() {
+            return Err(GetLastError());
+        }
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            job.0,
+            JobObjectExtendedLimitInformation,
+            ptr::from_ref(&limits).cast(),
+            u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()).map_err(|_| 87_u32)?,
+        ) == 0
+        {
+            return Err(GetLastError());
+        }
+        Ok(job)
+    }
+}
+
+fn executable_path() -> Result<(Vec<u16>, alloc::string::String), u32> {
+    let mut path = vec![0_u16; 32768];
+    // SAFETY: Path buffer has the advertised capacity.
+    let count = unsafe { GetModuleFileNameW(ptr::null_mut(), path.as_mut_ptr(), 32768) } as usize;
+    if count == 0 || count >= path.len() {
+        return Err(87);
+    }
+    path.truncate(count);
+    let exe = alloc::string::String::from_utf16_lossy(&path);
+    Ok((path, exe))
+}
+
+/// Headless transport diagnostic; saves the exact emitted VT and process status.
+/// # Errors
+/// Returns startup or diagnostic-file errors.
+pub fn probe(path: &str) -> Result<(), u32> {
+    let start = v7_platform_windows::fonts::ticks();
+    let command = v7_platform_windows::fonts::environment("V7_SCRAPER_COMMAND");
+    let command = if command.is_empty() {
+        "cmd.exe /d /c echo B7_SCRAPER_WORKS"
+    } else {
+        &command
+    };
+    let mut backend = crate::ConPty::start_selected(
+        command,
+        80,
+        24,
+        ptr::null_mut(),
+        0,
+        crate::Preference::Scraper,
+    )?;
+    let mut bytes = vec![0; 1024 * 1024];
+    let mut count = 0;
+    for _ in 0..500 {
+        count += backend.drain(bytes.get_mut(count..).ok_or(8_u32)?);
+        if backend.finished() {
+            break;
+        }
+        // SAFETY: Diagnostic process yields while its reader collects output.
+        unsafe {
+            Sleep(10);
+        }
+    }
+    let report = format!(
+        "exit={:?} bytes={count} elapsed_us={}\r\n",
+        backend.exit_code(),
+        v7_platform_windows::fonts::elapsed_us(start)
+    );
+    v7_platform_windows::write_file(&format!("{path}.status"), report.as_bytes())?;
+    v7_platform_windows::write_file(path, bytes.get(..count).ok_or(8_u32)?)
+}
+
+fn save_snapshot(console: HANDLE, path: &[u8]) -> Result<(), u32> {
+    let path = core::str::from_utf8(path).map_err(|_| 87_u32)?;
+    // SAFETY: Initialized metadata query for diagnostic buffer allocation.
+    let mut info: CONSOLE_SCREEN_BUFFER_INFOEX = unsafe { zeroed() };
+    info.cbSize = u32::try_from(size_of::<CONSOLE_SCREEN_BUFFER_INFOEX>()).map_err(|_| 87_u32)?;
+    // SAFETY: Console handle and writable structure are live.
+    if unsafe { GetConsoleScreenBufferInfoEx(console, &raw mut info) } == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    let mut snapshot = Snapshot::new(
+        u16::try_from(info.dwSize.X).map_err(|_| 87_u32)?,
+        u16::try_from(info.dwSize.Y).map_err(|_| 87_u32)?,
+    )
+    .map_err(|_| 87_u32)?;
+    read(console, &mut snapshot, 0)?;
+    let mut bytes = Vec::with_capacity(16 + snapshot.cells.len() * 4);
+    for value in [
+        snapshot.columns,
+        snapshot.rows,
+        snapshot.viewport.top,
+        snapshot.viewport.rows(),
+        snapshot.cursor.column,
+        snapshot.cursor.row,
+    ] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for cell in &snapshot.cells {
+        bytes.extend_from_slice(&cell.character.to_le_bytes());
+        bytes.extend_from_slice(&cell.attributes.to_le_bytes());
+    }
+    v7_platform_windows::write_file(path, &bytes)
+}
+
+fn diagnostic_host() {
+    let path = v7_platform_windows::fonts::environment("V7_SCRAPER_DIAGNOSTIC");
+    if path.is_empty() {
+        return;
+    }
+    // SAFETY: Thread id belongs to our console window; query handle is uniquely owned.
+    unsafe {
+        let window = windows_sys::Win32::System::Console::GetConsoleWindow();
+        let id = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+            window,
+            ptr::null_mut(),
+        );
+        let thread = Handle(windows_sys::Win32::System::Threading::OpenThread(
+            windows_sys::Win32::System::Threading::THREAD_QUERY_LIMITED_INFORMATION,
+            0,
+            id,
+        ));
+        if !thread.0.is_null() {
+            let pid = windows_sys::Win32::System::Threading::GetProcessIdOfThread(thread.0);
+            let _ = v7_platform_windows::write_file(
+                &format!("{path}.host"),
+                format!("{pid}").as_bytes(),
+            );
+        }
+    }
+}
+
+fn agent_command(
+    exe: &str,
+    command: &str,
+    cols: u16,
+    rows: u16,
+    input: HANDLE,
+    output: HANDLE,
+) -> Result<Vec<u16>, u32> {
+    let command = v7_backend_scraper::input::quote(command);
+    let line: Vec<u16> = format!(
+        "\"{exe}\" --v7-console-agent {cols} {rows} {} {} {command}",
+        input as usize, output as usize
+    )
+    .encode_utf16()
+    .chain(Some(0))
+    .collect();
+    if line.len() > 32767 {
+        return Err(87);
+    }
+    Ok(line)
+}

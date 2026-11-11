@@ -157,6 +157,7 @@ impl Settings {
             ("v7-legacy-default-colors", "false") => self.legacy_default_colors = false,
             ("v7-conpty", "auto" | "") => self.conpty = "auto",
             ("v7-conpty", "bundled") => self.conpty = "bundled",
+            ("v7-conpty", "scraper") => self.conpty = "scraper",
             ("v7-conpty", "system") => self.conpty = "system",
             ("v7-bidi", "implicit" | "") => self.implicit = true,
             ("v7-bidi", "off") => self.implicit = false,

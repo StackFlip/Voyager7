@@ -384,6 +384,9 @@ impl Presentation {
             terminal.configure(&limits).map_err(|_| ())?;
         }
         let plan = session.shell.map(|shell| {
+            if session.conpty == "scraper" || !v7_backend_conpty::ConPty::available() {
+                return (String::from(shell), None);
+            }
             self.settings
                 .integration
                 .plan(shell, &platform::fonts::environment("PROMPT"))
@@ -547,6 +550,9 @@ impl Presentation {
         terminal
             .set_colors(&next.colors)
             .map_err(|_| String::from("colors failed"))?;
+        input
+            .prepare_resize(terminal)
+            .map_err(|()| String::from("backend barrier failed"))?;
         terminal
             .resize(grid.0, grid.1)
             .map_err(|_| String::from("grid resize failed"))?;
@@ -864,6 +870,7 @@ impl Presentation {
                 .map_err(|_| ())?;
             return Ok(true);
         }
+        input.prepare_resize(terminal)?;
         terminal.resize(grid.0, grid.1).map_err(|_| ())?;
         input.resize(grid.0, grid.1, terminal)?;
         self.state.update(terminal).map_err(|_| ())?;

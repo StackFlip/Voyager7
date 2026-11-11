@@ -241,11 +241,43 @@ impl Diff {
                 *attributes = Some(style);
             }
             let point = scalar(cells, x);
-            let mut bytes = [0; 4];
-            self.write_str(point.encode_utf8(&mut bytes))?;
-            positioned = true;
+            positioned = self.grid_character(y, x, cells, point)?;
         }
         Ok(())
+    }
+    fn grid_character(
+        &mut self,
+        y: u16,
+        x: usize,
+        cells: &[Cell],
+        point: char,
+    ) -> Result<bool, fmt::Error> {
+        let cell = cells.get(x).ok_or(fmt::Error)?;
+        let pair = cells.get(x + 1).is_some_and(|next| {
+            (cell.attributes & LEADING != 0 && next.attributes & TRAILING != 0)
+                || ((0xD800..=0xDBFF).contains(&cell.character)
+                    && (0xDC00..=0xDFFF).contains(&next.character))
+        });
+        let span = if pair { 2 } else { 1 };
+        let width = usize::from(v7_vt::codepoint_width(point));
+        let mut bytes = [0; 4];
+        if width == 0 {
+            // A combining unit stored separately by conhost needs its own spacing base.
+            // Wrap is enabled briefly so a mark at the right edge attaches to that cell.
+            self.write_str("\x1b[?7h ")?;
+            self.write_str(point.encode_utf8(&mut bytes))?;
+            self.write_str("\x1b[?7l")?;
+        } else {
+            self.write_str(point.encode_utf8(&mut bytes))?;
+            if width < span {
+                self.write_str(" ")?;
+            }
+        }
+        if width != span {
+            write!(self, "\x1b[{};{}H", y + 1, (x + span + 1).min(cells.len()))?;
+            return Ok(false);
+        }
+        Ok(true)
     }
     fn row_ascii(
         &mut self,

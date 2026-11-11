@@ -372,3 +372,60 @@ fn supplied_history_overrides_departing_rows_and_resize_scroll_is_rejected() {
         Err(Error::ScrollLimit)
     );
 }
+
+#[test]
+fn conhost_separate_combining_unit_and_ambiguous_wide_columns() {
+    let mut snapshot = Snapshot::new(8, 2).unwrap();
+    let mut terminal = Terminal::new(8, 2).unwrap();
+    snapshot.cells[0].character = u16::from(b'e');
+    snapshot.cells[1].character = 0x0301;
+    snapshot.cells[2].character = u16::from(b'Z');
+    snapshot.cells[3] = Cell {
+        character: 0x2192,
+        attributes: 7 | LEADING,
+    };
+    snapshot.cells[4] = Cell {
+        character: 0x2192,
+        attributes: 7 | TRAILING,
+    };
+    snapshot.cells[5].character = u16::from(b'Q');
+    snapshot.cells[7].character = 0x0301;
+    let mut diff = Diff::new(65536).unwrap();
+    terminal.write(diff.emit(None, &snapshot, Hints::default()).unwrap());
+    let mut state = RenderState::new().unwrap();
+    state.update(&mut terminal).unwrap();
+    assert_eq!(state.next_dirty_row().unwrap(), Some(0));
+    for (x, expected) in ["e", " \u{301}", "Z", "→", " ", "Q", " ", " \u{301}"]
+        .iter()
+        .enumerate()
+    {
+        let mut bytes = [0; 16];
+        let (count, _, _) = state.cell(u16::try_from(x).unwrap(), &mut bytes).unwrap();
+        assert_eq!(
+            core::str::from_utf8(&bytes[..count]).unwrap(),
+            *expected,
+            "column {x}"
+        );
+    }
+}
+
+#[test]
+fn isolated_surrogate_does_not_erase_unchanged_neighbor() {
+    let mut old = Snapshot::new(8, 2).unwrap();
+    old.cells[0].character = 65;
+    old.cells[1].character = 90;
+    let mut new = old.clone();
+    new.cells[0].character = 0xD800;
+    let mut diff = Diff::new(65536).unwrap();
+    let mut terminal = Terminal::new(8, 2).unwrap();
+    terminal.write(diff.emit(None, &old, Hints::default()).unwrap());
+    terminal.write(diff.emit(Some(&old), &new, Hints::default()).unwrap());
+    let mut state = RenderState::new().unwrap();
+    state.update(&mut terminal).unwrap();
+    assert_eq!(state.next_dirty_row().unwrap(), Some(0));
+    for (column, expected) in [(0, "�"), (1, "Z")] {
+        let mut text = [0; 16];
+        let (count, _, _) = state.cell(column, &mut text).unwrap();
+        assert_eq!(core::str::from_utf8(&text[..count]).unwrap(), expected);
+    }
+}

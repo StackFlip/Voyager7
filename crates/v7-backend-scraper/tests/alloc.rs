@@ -37,6 +37,17 @@ fn no_allocations_per_frame() -> Result<(), v7_backend_scraper::Error> {
         for cell in &mut new.cells {
             cell.character = 33 + frame % 90;
         }
+        if let Some(cell) = new.cells.get_mut(1) {
+            cell.character = 0x0301;
+        }
+        if let Some(cell) = new.cells.get_mut(3) {
+            cell.character = 0x2192;
+            cell.attributes |= v7_backend_scraper::LEADING;
+        }
+        if let Some(cell) = new.cells.get_mut(4) {
+            cell.character = 0x2192;
+            cell.attributes |= v7_backend_scraper::TRAILING;
+        }
         diff.emit(
             Some(&old),
             &new,

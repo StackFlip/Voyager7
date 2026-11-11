@@ -8,5 +8,5 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[dev-dependencies]
+[dependencies]
 v7-vt = { path = "../v7-vt" }

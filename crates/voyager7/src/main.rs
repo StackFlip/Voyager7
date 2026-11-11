@@ -12,6 +12,7 @@ mod instances;
 mod memory;
 mod mouse;
 mod render;
+mod scraper_smoke;
 mod screen;
 mod selection;
 mod settings;
@@ -20,9 +21,33 @@ use v7_platform_windows as platform;
 use v7_vt::{Options, Terminal};
 platform::entry!(run);
 fn run() -> u32 {
+    if let Some(code) = v7_backend_conpty::agent() {
+        return code;
+    }
     platform::app_id::initialize();
     let start = platform::fonts::ticks();
     let arguments = platform::arguments();
+    if let Some(i) = arguments.iter().position(|a| a == "--scraper-probe") {
+        return match arguments.get(i + 1).map(|p| v7_backend_conpty::probe(p)) {
+            Some(Ok(())) => 0,
+            Some(Err(e)) => e,
+            None => 87,
+        };
+    }
+    if let Some(i) = arguments.iter().position(|a| a == "--scraper-metrics") {
+        return match arguments.get(i + 1).map(|p| scraper_smoke::metrics(p)) {
+            Some(Ok(())) => 0,
+            Some(Err(e)) => e,
+            None => 87,
+        };
+    }
+    if let Some(i) = arguments.iter().position(|a| a == "--scraper-seam") {
+        return match arguments.get(i + 1).map(|p| scraper_smoke::run(p)) {
+            Some(Ok(())) => 0,
+            Some(Err(e)) => e,
+            None => 87,
+        };
+    }
     if let Some(code) = cli::dispatch(&arguments) {
         return code;
     }
@@ -96,9 +121,6 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
     let Ok(mut terminal) = Terminal::new(80, 24) else {
         return 1;
     };
-    if !v7_backend_conpty::ConPty::available() {
-        terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
-    }
     let Ok(settings) = settings::Settings::load(arguments) else {
         return 1;
     };

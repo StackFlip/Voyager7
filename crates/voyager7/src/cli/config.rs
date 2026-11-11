@@ -174,7 +174,7 @@ fn validate(config: &mut Config) {
             "v7-tab-animations" | "v7-legacy-default-colors" => {
                 ["", "true", "false"].contains(&val.as_str())
             }
-            "v7-conpty" => ["", "auto", "bundled", "system"].contains(&val.as_str()),
+            "v7-conpty" => ["", "auto", "bundled", "system", "scraper"].contains(&val.as_str()),
             "v7-bidi-base" => ["", "auto", "ltr", "rtl"].contains(&val.as_str()),
             k if v7_core::colors::KEYS.contains(&k) => colors.set(k, &val),
             k if v7_core::interaction::KEYS.contains(&k) => interaction.set(k, &val),
@@ -306,7 +306,7 @@ fn extension(key: &str) -> Option<&'static str> {
             "Voyager7 legacy PSReadLine compatibility: true (default) rewrites exactly ESC[37m immediately followed by ESC[40m to SGR 39;49, only for the active bundled ConPTY provider. false preserves all bytes. Empty resets to true.\n",
         ),
         "v7-conpty" => Some(
-            "Voyager7 ConPTY: auto (default) or bundled tries conpty.dll and OpenConsole.exe next to the executable on build 17763+; any startup failure falls back to system. system uses kernel32 only. Flags are zero.\n",
+            "Voyager7 backend: scraper forces the hidden-console agent. auto uses it when the system ConPTY API is absent. ConPTY auto (default) or bundled tries conpty.dll and OpenConsole.exe next to the executable on build 17763+; any startup failure falls back to system. system uses kernel32 only. Flags are zero.\n",
         ),
         "v7-bidi" => Some(
             "Voyager7 bidirectional text: implicit (default) applies UAX #9; off preserves logical order.\n",

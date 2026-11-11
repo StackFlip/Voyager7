@@ -84,7 +84,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "v7-bidi" => &["implicit", "off"],
         "v7-bidi-base" => &["auto", "ltr", "rtl"],
         "window-show-tab-bar" => &["auto", "always", "never"],
-        "v7-conpty" => &["auto", "bundled", "system"],
+        "v7-conpty" => &["auto", "bundled", "system", "scraper"],
         "mouse-shift-capture" => &["false", "true", "always", "never"],
         "copy-on-select" => &["none", "clipboard", "primary", "both", "true", "false"],
         "clipboard-read" | "clipboard-write" => &["allow", "deny", "ask"],

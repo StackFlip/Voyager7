@@ -171,3 +171,9 @@ impl Snapshot {
 pub const fn ansi(index: u16) -> u16 {
     (index & 0b1010) | ((index & 1) << 2) | ((index & 4) >> 2)
 }
+
+pub mod clock;
+pub mod input;
+pub mod notices;
+
+pub mod acquisition;

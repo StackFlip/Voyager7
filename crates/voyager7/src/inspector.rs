@@ -67,7 +67,10 @@ impl Inspector {
             sheet.note("No pseudoconsole or child process: this is a replay, or ConPTY is unavailable on this version of Windows.");
             return sheet.into_string();
         };
-        if report.bundled {
+        if report.scraper {
+            sheet.field("Backend", "Console scraper agent");
+            sheet.note("Hidden console with adaptive polling; WinEvents and hook interception are disabled.");
+        } else if report.bundled {
             sheet.field("ConPTY provider", "Bundled (conpty.dll)");
             sheet.heading("Modules");
             sheet.code("conpty.dll", &report.module);

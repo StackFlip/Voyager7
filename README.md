@@ -202,7 +202,7 @@ Use `--config PATH` to select another file and `--key=value` for Ghostty-style
 overrides. All pinned Ghostty keys are accepted; unsupported settings warn.
 Voyager7-only keys use `v7-`: `v7-bidi = implicit|off`,
 `v7-legacy-default-colors = true|false` (default true, exact PSReadLine pair
-compatibility for bundled ConPTY only), `v7-bidi-base = auto|ltr|rtl` and `v7-conpty = auto|bundled|system`
+compatibility for bundled ConPTY only), `v7-bidi-base = auto|ltr|rtl` and `v7-conpty = auto|bundled|system|scraper`
 (defaults: implicit, auto, auto). CLI forms include `--v7-bidi=off`.
 Unprefixed extension names are unknown keys; there are no legacy aliases.
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
@@ -249,3 +249,9 @@ Silent install: `Voyager7-Setup.exe /S`, optionally followed by a quoted
 or `/noconpty`. Silent uninstall: `uninstall.exe /S`; add `/settings` only to
 remove the known user config files too. See
 [ADR 0011](docs/adr/0011-windows-packaging.md) for scope and alpha limits.
+
+The console scraper can be forced for testing with `v7-conpty = scraper`
+(`--v7-conpty=scraper`). It is selected automatically when the system ConPTY
+API is absent. It runs a private agent mode of the same executable, with a hidden
+console per Surface. Pure scraping can lose output that leaves the retained
+console buffer between polls; hook integration is still pending.

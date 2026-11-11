@@ -32,6 +32,7 @@ type Clear = unsafe extern "system" fn(isize, i32) -> i32;
 type Close = unsafe extern "system" fn(isize);
 #[derive(Debug)]
 struct Api {
+    scraper: bool,
     create: Create,
     resize: Resize,
     close: Close,
@@ -51,6 +52,7 @@ impl Api {
         unsafe {
             Some(Self {
                 module: None,
+                scraper: false,
                 clear: GetProcAddress(
                     module,
                     if sidecar {
@@ -120,7 +122,7 @@ impl Drop for Module {
     }
 }
 #[derive(Debug)]
-struct Handle(HANDLE);
+pub(super) struct Handle(pub(super) HANDLE);
 impl Default for Handle {
     fn default() -> Self {
         Self(ptr::null_mut())
@@ -148,6 +150,8 @@ fn pipe() -> Result<(Handle, Handle), u32> {
 }
 #[derive(Debug)]
 struct Shared {
+    scraper: bool,
+    barrier: AtomicBool,
     bytes: Box<[AtomicU8]>,
     read: AtomicUsize,
     write: AtomicUsize,
@@ -170,8 +174,10 @@ impl Shared {
 }
 /// Inspector facts about the selected provider and child. System `ConPTY` loads no
 /// conpty.dll or OpenConsole.exe, so its module fields stay empty.
+#[allow(clippy::struct_excessive_bools)] // Independent provider and compatibility facts.
 #[derive(Debug)]
 pub struct Report {
+    pub scraper: bool,
     pub bundled: bool,
     pub clear: bool,
     pub module: alloc::string::String,
@@ -196,6 +202,7 @@ pub struct ConPty {
     queued_read: usize,
     api: Api,
     console: isize,
+    job: Handle,
     input: Handle,
     child: Handle,
     reader: Handle,
@@ -211,6 +218,7 @@ impl ConPty {
         // SAFETY: The child and optional library are owned and live here.
         let pid = unsafe { windows_sys::Win32::System::Threading::GetProcessId(self.child.0) };
         let mut report = Report {
+            scraper: self.is_scraper(),
             bundled: self.api.module.is_some(),
             clear: self.api.clear.is_some(),
             module: alloc::string::String::new(),
@@ -248,6 +256,10 @@ impl ConPty {
         report.module_version = v7_platform_windows::file_version(&report.module);
         report.companion_version = v7_platform_windows::file_version(&report.companion);
         report
+    }
+    #[must_use]
+    pub fn is_scraper(&self) -> bool {
+        self.api.scraper
     }
     #[must_use]
     pub fn available() -> bool {
@@ -289,6 +301,9 @@ impl ConPty {
         flags: u32,
         preference: Preference,
     ) -> Result<Self, u32> {
+        if preference == Preference::Scraper || !Self::available() {
+            return Self::start_api(command, cols, rows, window, flags, scraper_api());
+        }
         if preference != Preference::System {
             match bundled_api()
                 .and_then(|api| Self::start_api(command, cols, rows, window, flags, api))
@@ -355,6 +370,7 @@ impl ConPty {
         if result < 0 {
             return Err(result.cast_unsigned());
         }
+        let scraper = api.scraper;
         let mut backend = Self {
             legacy_colors: api.module.is_some(),
             flags,
@@ -368,11 +384,14 @@ impl ConPty {
             input_trace,
             #[cfg(feature = "experiment")]
             output_trace,
+            job: Handle::default(),
             input,
             child: Handle::default(),
             reader: Handle::default(),
             waiter: Handle::default(),
             shared: Box::new(Shared {
+                scraper,
+                barrier: AtomicBool::new(false),
                 bytes: (0..CAP).map(|_| AtomicU8::new(0)).collect(),
                 read: AtomicUsize::new(0),
                 write: AtomicUsize::new(0),
@@ -384,28 +403,39 @@ impl ConPty {
                 window,
             }),
         };
-        // SAFETY: Shared stays at this boxed address until the reader joins in Drop.
-        unsafe {
-            backend.reader.0 = CreateThread(
-                ptr::null(),
-                0,
-                Some(reader),
-                ptr::from_ref(backend.shared.as_ref()).cast_mut().cast(),
-                0,
-                ptr::null_mut(),
-            );
-        }
-        if backend.reader.0.is_null() {
-            drop(input_read);
-            drop(output_write);
-            return Err(8);
-        }
-        let child = spawn(command, console);
+        backend.start_reader()?;
+        let child = if backend.api.scraper {
+            crate::scraper::spawn(command, cols, rows, input_read.0, output_write.0).map(
+                |(child, job)| {
+                    backend.job = job;
+                    child
+                },
+            )
+        } else {
+            spawn(command, console)
+        };
         drop(input_read);
         drop(output_write);
         backend.child = child?;
         backend.watch_child()?;
         Ok(backend)
+    }
+    fn start_reader(&mut self) -> Result<(), u32> {
+        // SAFETY: Shared stays at this boxed address until the reader joins in Drop.
+        unsafe {
+            self.reader.0 = CreateThread(
+                ptr::null(),
+                0,
+                Some(reader),
+                ptr::from_ref(self.shared.as_ref()).cast_mut().cast(),
+                0,
+                ptr::null_mut(),
+            );
+        }
+        if self.reader.0.is_null() {
+            return Err(8);
+        }
+        Ok(())
     }
     fn watch_child(&mut self) -> Result<(), u32> {
         self.shared
@@ -430,6 +460,9 @@ impl ConPty {
     /// # Errors
     /// Returns a Win32 error for a broken input channel.
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), u32> {
+        if self.api.scraper {
+            return crate::scraper::send(self.input.0, 0, bytes);
+        }
         if let Some(trace) = &mut self.input_trace {
             trace.record(bytes)?;
         }
@@ -459,6 +492,54 @@ impl ConPty {
             v7_platform_windows::desktop::trace_mark(2);
         }
         Ok(())
+    }
+    /// Pause scraping and consume all bytes in the previous geometry before a resize.
+    /// # Errors
+    /// Returns a broken channel or timeout if the agent cannot reach the barrier.
+    pub fn resize_barrier(&mut self, mut consume: impl FnMut(&[u8])) -> Result<(), u32> {
+        self.barrier(2, &[0], &mut consume)
+    }
+    /// Save a real-console snapshot while stopping at the same stream barrier.
+    /// # Errors
+    /// Returns transport, file, or timeout errors.
+    pub fn snapshot_barrier(
+        &mut self,
+        path: &str,
+        mut consume: impl FnMut(&[u8]),
+    ) -> Result<(), u32> {
+        self.barrier(3, path.as_bytes(), &mut consume)
+    }
+    fn barrier(
+        &mut self,
+        kind: u8,
+        payload: &[u8],
+        consume: &mut impl FnMut(&[u8]),
+    ) -> Result<(), u32> {
+        if !self.is_scraper() {
+            return Ok(());
+        }
+        self.shared.barrier.store(false, Ordering::Release);
+        crate::scraper::send(self.input.0, kind, payload)?;
+        let mut bytes = [0; 8192];
+        for _ in 0..3000 {
+            let count = self.drain(&mut bytes);
+            consume(bytes.get(..count).ok_or(87_u32)?);
+            if self.shared.barrier.load(Ordering::Acquire)
+                && count == 0
+                && self.shared.read.load(Ordering::Acquire)
+                    == self.shared.write.load(Ordering::Acquire)
+            {
+                return Ok(());
+            }
+            if self.finished() {
+                return Err(109);
+            }
+            // SAFETY: Bounded wait while draining prevents pipe backpressure deadlock.
+            unsafe {
+                Sleep(1);
+            }
+        }
+        Err(1460)
     }
     /// Configure the compatibility policy before the first drain.
     pub fn set_legacy_default_colors(&mut self, enabled: bool) {
@@ -530,6 +611,11 @@ impl ConPty {
     /// Returns invalid dimensions or a `ConPTY` failure.
     pub fn resize(&mut self, cols: u16, rows: u16) -> Result<(), u32> {
         let size = size(cols, rows)?;
+        if self.api.scraper {
+            let [a, b] = cols.to_le_bytes();
+            let [c, d] = rows.to_le_bytes();
+            return crate::scraper::send(self.input.0, 1, &[a, b, c, d]);
+        }
         // SAFETY: Sole live pseudoconsole handle; dimensions are positive.
         let result = unsafe { (self.api.resize)(self.console, size) };
         if result < 0 {
@@ -579,6 +665,9 @@ impl Drop for ConPty {
         unsafe {
             if !self.child.0.is_null() && self.exit_code().is_none() {
                 TerminateProcess(self.child.0, 1);
+            }
+            if !self.job.0.is_null() {
+                windows_sys::Win32::System::JobObjects::TerminateJobObject(self.job.0, 1);
             }
             (self.api.close)(self.console);
             if !self.waiter.0.is_null() {
@@ -655,16 +744,33 @@ unsafe extern "system" fn reader(context: *mut core::ffi::c_void) -> u32 {
     // SAFETY: Start gives this thread a boxed Shared; Drop joins before freeing it.
     let shared = unsafe { &*context.cast::<Shared>() };
     let mut buffer = [0_u8; 4096];
+    let mut remaining = 0_usize;
     // Intentional lifetime loop: each read and ring publication is bounded to 4096 bytes.
     loop {
         assert_eq!(shared.bytes.len(), CAP);
+        if shared.scraper && remaining == 0 {
+            match scraper_frame(shared.output.0) {
+                Ok((1, 0)) => {
+                    shared.barrier.store(true, Ordering::Release);
+                    shared.wake();
+                    continue;
+                }
+                Ok((0, length)) if length > 0 => remaining = length,
+                _ => break,
+            }
+        }
+        let limit = if shared.scraper {
+            remaining.min(4096)
+        } else {
+            4096
+        };
         let mut count = 0;
         // SAFETY: Dedicated thread owns reads; buffer is valid for the synchronous call.
         if unsafe {
             ReadFile(
                 shared.output.0,
                 buffer.as_mut_ptr(),
-                4096,
+                u32::try_from(limit).unwrap_or(4096),
                 &raw mut count,
                 ptr::null_mut(),
             )
@@ -673,6 +779,7 @@ unsafe extern "system" fn reader(context: *mut core::ffi::c_void) -> u32 {
         {
             break;
         }
+        remaining = remaining.saturating_sub(count as usize);
         v7_platform_windows::desktop::trace_mark(3);
         for byte in buffer.iter().take(usize::try_from(count).unwrap_or(0)) {
             let write = shared.write.load(Ordering::Relaxed);
@@ -721,6 +828,7 @@ pub enum Preference {
     Auto,
     Bundled,
     System,
+    Scraper,
 }
 fn load_library(path: &[u16]) -> Result<Api, u32> {
     let drive = path.get(1) == Some(&58) && path.get(2).is_some_and(|&c| c == 92 || c == 47);
@@ -787,4 +895,64 @@ fn bundled_api() -> Result<Api, u32> {
     path.truncate(end);
     path.extend("conpty.dll".encode_utf16().chain(Some(0)));
     load_library(&path)
+}
+
+// These callbacks own no pseudoconsole; the scraper uses the pipe transport only.
+unsafe extern "system" fn scraper_create(
+    _: COORD,
+    _: HANDLE,
+    _: HANDLE,
+    _: u32,
+    _: *mut isize,
+) -> i32 {
+    0
+}
+unsafe extern "system" fn scraper_resize(_: isize, _: COORD) -> i32 {
+    0
+}
+unsafe extern "system" fn scraper_close(_: isize) {}
+fn scraper_api() -> Api {
+    Api {
+        scraper: true,
+        create: scraper_create,
+        resize: scraper_resize,
+        close: scraper_close,
+        clear: None,
+        module: None,
+    }
+}
+
+fn scraper_frame(pipe: HANDLE) -> Result<(u8, usize), u32> {
+    let mut header = [0_u8; 5];
+    let mut offset = 0;
+    while offset < header.len() {
+        let tail = header.get_mut(offset..).ok_or(87_u32)?;
+        let mut count = 0;
+        // SAFETY: Writable header tail with its exact length; synchronous pipe read.
+        if unsafe {
+            ReadFile(
+                pipe,
+                tail.as_mut_ptr(),
+                u32::try_from(tail.len()).map_err(|_| 87_u32)?,
+                &raw mut count,
+                ptr::null_mut(),
+            )
+        } == 0
+            || count == 0
+        {
+            return Err(109);
+        }
+        offset += count as usize;
+    }
+    let length = u32::from_le_bytes(
+        header
+            .get(1..5)
+            .ok_or(87_u32)?
+            .try_into()
+            .map_err(|_| 87_u32)?,
+    );
+    if length > 8 * 1024 * 1024 {
+        return Err(87);
+    }
+    Ok((header.first().copied().ok_or(87_u32)?, length as usize))
 }

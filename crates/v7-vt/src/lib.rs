@@ -392,3 +392,13 @@ unsafe extern "C" fn title_changed(_terminal: *mut c_void, userdata: *mut c_void
     let replies = unsafe { &mut *userdata.cast::<Replies>() };
     replies.title_serial = replies.title_serial.wrapping_add(1);
 }
+
+/// Exact scalar width from the pinned Ghostty Unicode table. Allocation free.
+#[must_use]
+pub fn codepoint_width(point: char) -> u8 {
+    unsafe extern "C" {
+        fn ghostty_unicode_codepoint_width(point: u32) -> u8;
+    }
+    // SAFETY: Pure total C API, taking a Unicode scalar and returning 0, 1, or 2.
+    unsafe { ghostty_unicode_codepoint_width(u32::from(point)) }
+}

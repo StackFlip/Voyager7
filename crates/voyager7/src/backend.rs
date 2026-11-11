@@ -1,11 +1,17 @@
 //! Surface Backend seam for `ConPTY` and the future Scraper and Hook.
 use v7_backend_conpty::ConPty;
 pub trait Backend {
+    fn console_input(&self) -> bool {
+        false
+    }
     fn write(&mut self, bytes: &[u8]) -> Result<(), u32>;
     fn drain(&mut self, bytes: &mut [u8]) -> usize;
     fn resize(&mut self, cols: u16, rows: u16) -> Result<(), u32>;
 }
 impl Backend for ConPty {
+    fn console_input(&self) -> bool {
+        self.is_scraper()
+    }
     fn write(&mut self, bytes: &[u8]) -> Result<(), u32> {
         self.write(bytes)
     }
@@ -26,7 +32,7 @@ pub fn key(
     use v7_vt::key::{Action, Event, Key};
     let windows_input = input;
     let input = v7_core::input::translate(input);
-    if terminal.mode(9001) {
+    if terminal.mode(9001) || backend.console_input() {
         let mut bytes = [0; 1024];
         let count = v7_core::win32_input::encode(windows_input, &mut bytes).ok_or(())?;
         backend
@@ -123,7 +129,7 @@ impl SurfaceInput {
         shell: Option<&str>,
         preference: (&str, bool),
     ) -> Result<Self, ()> {
-        let mut backend = if let Some(shell) = shell.filter(|_| ConPty::available()) {
+        let mut backend = if let Some(shell) = shell {
             terminal.set_resize_pull_scrollback(false).map_err(|_| ())?;
             Some(
                 ConPty::start_selected(
@@ -133,6 +139,7 @@ impl SurfaceInput {
                     window.handle(),
                     0,
                     match preference.0 {
+                        "scraper" => v7_backend_conpty::Preference::Scraper,
                         "system" => v7_backend_conpty::Preference::System,
                         "bundled" => v7_backend_conpty::Preference::Bundled,
                         _ => v7_backend_conpty::Preference::Auto,
@@ -277,6 +284,17 @@ impl SurfaceInput {
     }
     pub fn arrow(&mut self, terminal: &v7_vt::Terminal, up: bool) -> Result<(), ()> {
         use v7_vt::key::{Action, Event, Key};
+        if let Some(backend) = &mut self.backend
+            && backend.is_scraper()
+        {
+            return backend
+                .write(if up {
+                    b"\x1b[38;72;0;1;256;1_"
+                } else {
+                    b"\x1b[40;80;0;1;256;1_"
+                })
+                .map_err(|_| ());
+        }
         self.encoder.sync_terminal(terminal);
         let mut bytes = [0; 128];
         let count = self
@@ -297,6 +315,14 @@ impl SurfaceInput {
         if let Some(backend) = &mut self.backend {
             backend
                 .write(bytes.get(..count).ok_or(())?)
+                .map_err(|_| ())?;
+        }
+        Ok(())
+    }
+    pub fn prepare_resize(&mut self, terminal: &mut v7_vt::Terminal) -> Result<(), ()> {
+        if let Some(backend) = &mut self.backend {
+            backend
+                .resize_barrier(|bytes| terminal.write(bytes))
                 .map_err(|_| ())?;
         }
         Ok(())
@@ -338,6 +364,9 @@ struct Observed<'a> {
     encoding: &'static str,
 }
 impl Backend for Observed<'_> {
+    fn console_input(&self) -> bool {
+        self.backend.is_scraper()
+    }
     fn write(&mut self, bytes: &[u8]) -> Result<(), u32> {
         let result = self.backend.write(bytes);
         if result.is_ok() {
