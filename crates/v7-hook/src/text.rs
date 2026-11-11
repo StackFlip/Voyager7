@@ -53,9 +53,39 @@ pub fn utf16_chunk(source: &[u16], destination: &mut [u8]) -> (usize, usize) {
     (units, bytes)
 }
 
+/// Copy UTF-16LE path bytes without splitting a valid surrogate pair. Returns source units consumed.
+#[must_use]
+pub fn utf16_le_chunk(source: &[u16], destination: &mut [u8]) -> usize {
+    let mut units = source.len().min(destination.len() / 2);
+    if units < source.len() && units != 0 {
+        let previous = source.get(units - 1).copied().unwrap_or(0);
+        let next = source.get(units).copied().unwrap_or(0);
+        if (0xd800..=0xdbff).contains(&previous) && (0xdc00..=0xdfff).contains(&next) {
+            units -= 1;
+        }
+    }
+    for (unit, bytes) in source
+        .iter()
+        .take(units)
+        .zip(destination.chunks_exact_mut(2))
+    {
+        bytes.copy_from_slice(&unit.to_le_bytes());
+    }
+    units
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn current_directory_chunks_are_utf16_without_split_surrogates() {
+        let source = [0x43, 0x3a, 0x5c, 0xd83d, 0xde00];
+        let mut bytes = [0; 8];
+        assert_eq!(utf16_le_chunk(&source, &mut bytes), 3);
+        assert_eq!(&bytes[..6], b"C\0:\0\\\0");
+        assert_eq!(utf16_le_chunk(&source[3..], &mut bytes), 2);
+        assert_eq!(&bytes[..4], &[0x3d, 0xd8, 0x00, 0xde]);
+    }
     #[test]
     fn accepted_unicode_prefix_counts_exact_lf() {
         assert_eq!(wide_line_feeds(&[0x010a, 0x020a, 10, 10], 3), 1);

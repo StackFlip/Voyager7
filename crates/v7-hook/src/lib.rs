@@ -23,3 +23,7 @@ mod system_library;
 
 pub mod imports;
 pub mod initialization;
+pub mod modes;
+
+#[cfg(windows)]
+mod shared_lock;

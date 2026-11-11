@@ -1,7 +1,26 @@
 //! Interception artifact. Initialization is explicit and runs outside the loader lock.
 #![cfg_attr(windows, no_std)]
 #[cfg(windows)]
+mod buffers;
+#[cfg(windows)]
+mod directory;
+#[cfg(windows)]
+use v7_hook::{protocol, security, transport};
+#[cfg(windows)]
 mod interception;
+#[cfg(windows)]
+mod lifetime;
+#[cfg(windows)]
+mod loader;
+#[cfg(windows)]
+#[path = "shared_lock.rs"]
+mod local_lock;
+#[cfg(windows)]
+mod propagation;
+#[cfg(windows)]
+mod runtime;
+#[cfg(windows)]
+mod writer;
 
 // Reuse the project's tested CRT-free x64 memory primitives.
 #[cfg(windows)]

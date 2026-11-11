@@ -5,6 +5,7 @@ mod decoder_size;
 mod desktop;
 mod fonts;
 mod hook;
+mod hook_report;
 mod icon;
 mod package;
 mod package_shells;
@@ -68,7 +69,13 @@ fn dispatch() -> TaskResult {
             _ => Err("usage: cargo xtask vm-package [--desktop]".into()),
         },
         Some("package") => package::package(),
+        Some("hook-report") => hook_report::report(&args.next().ok_or("usage: cargo xtask hook-report <results.csv>")?),
         Some("build-hook") => hook::build(),
+        Some("vm-hook-suite") => {
+            let domain = args.next().unwrap_or_else(|| "win10".into());
+            let mode = args.next().unwrap_or_else(|| "soak".into());
+            hook::suite(&domain, &mode)
+        }
         Some("vm-hook-probe") => hook::probe(args.next().as_deref().unwrap_or("win10")),
         Some("decoder-size") => decoder_size::decoder_size(),
         Some("size") => size::size(),

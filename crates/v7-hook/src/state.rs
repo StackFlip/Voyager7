@@ -112,6 +112,9 @@ impl<const N: usize> State<N> {
             }
         }
         for buffer in &mut self.buffers {
+            if !buffer.valid {
+                continue;
+            }
             if !self
                 .entries
                 .iter()
@@ -170,6 +173,13 @@ impl<const N: usize> State<N> {
             _ => false,
         };
         Ok(if vt { native | 4 } else { native })
+    }
+
+    /// Return a previously validated identity without probing the operating system again.
+    /// # Errors
+    /// Returns `UnknownHandle` for stale or unregistered values.
+    pub fn target(&self, process: u32, handle: u64) -> Result<Target, Error> {
+        self.find(process, handle).map(|entry| entry.target)
     }
 
     fn find(&self, process: u32, handle: u64) -> Result<&Entry, Error> {

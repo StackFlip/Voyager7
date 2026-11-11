@@ -2,7 +2,7 @@
 //! A writer publishes only after copying its record; abandoned writes leave head intact.
 
 /// Version of the shared-memory layout; mismatches must fall back to scraping.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 5;
 /// One MiB of queued data bounds latency and per-session committed memory.
 pub const SLOT_COUNT: usize = 256;
 /// UTF-8 payload limit. Chunk flags preserve API-call boundaries.
@@ -18,6 +18,17 @@ pub enum Kind {
     LineFeeds = 2,
     /// Reconcile the console grid; LF alone is not a scroll count.
     Dirty = 3,
+    /// Absolute current directory, UTF-16LE without a NUL, split on scalar-safe boundaries.
+    CurrentDirectory = 4,
+}
+
+/// Payload-free activity header. No 4096-byte scratch or stack copy is needed to publish it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub buffer: u64,
+    pub process: u32,
+    pub kind: Kind,
+    pub line_feeds: u32,
 }
 
 /// Owned record returned by the listener, with no reference into shared memory.
@@ -115,16 +126,93 @@ impl<const N: usize> Queue<N> {
         Ok(())
     }
 
+    /// Validated occupancy for diagnostics and fault-test synchronization.
+    /// # Errors
+    /// Returns `Corrupt` for invalid committed header state.
+    pub fn len(&self) -> Result<u64, Error> {
+        self.validate()?;
+        Ok(self.head - self.tail)
+    }
+
+    /// Queue occupancy is read only while holding the session ownership lock.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.head == self.tail
+    }
+    /// Only the full-to-not-full transition needs a capacity wake.
+    #[must_use]
+    pub const fn is_full(&self) -> bool {
+        match self.head.checked_sub(self.tail) {
+            Some(used) => used == N as u64,
+            None => false,
+        }
+    }
+
+    /// Fault-test-only immutable-header corruption, before opening any other endpoint.
+    #[cfg(feature = "fault-tests")]
+    pub fn invalidate_version_for_test(&mut self) {
+        self.version = u32::MAX;
+    }
+
+    /// Stage a deliberately invalid unpublished slot for the disposable guest fault fixture.
+    /// # Errors
+    /// Returns normal queue validation/capacity failures.
+    #[cfg(feature = "fault-tests")]
+    pub fn stage_for_test(&mut self) -> Result<(), Error> {
+        self.validate()?;
+        if self.head - self.tail == N as u64 {
+            return Err(Error::Full);
+        }
+        let index = usize::try_from(self.head % N as u64).map_err(|_| Error::Corrupt)?;
+        let record = self.records.get_mut(index).ok_or(Error::Corrupt)?;
+        record.kind = u32::MAX;
+        record.length = u32::MAX;
+        record.sequence = u64::MAX;
+        Ok(())
+    }
+
     /// Commit one record. No reservation is visible before its contents are complete.
     /// # Errors
     /// Returns capacity, lifetime, size, corruption, or sequence exhaustion errors.
     pub fn push(&mut self, mut record: Record) -> Result<u64, Error> {
+        let slot = self.available_slot()?;
+        if record.length as usize > PAYLOAD_BYTES {
+            return Err(Error::Oversized);
+        }
+        if !(1..=4).contains(&record.kind) || record.boundaries > 3 || record.reserved != 0 {
+            return Err(Error::Corrupt);
+        }
+        validate_directory(&record)?;
+        record.sequence = self.head + 1;
+        copy_record(&record, self.records.get_mut(slot).ok_or(Error::Corrupt)?)?;
+        Ok(self.commit())
+    }
+
+    /// Publish a legacy clock without constructing or copying unused payload bytes.
+    /// # Errors
+    /// Returns normal queue failures, or `Corrupt` for a payload-bearing kind.
+    pub fn push_notice(&mut self, notice: Notice) -> Result<u64, Error> {
+        if !matches!(notice.kind, Kind::LineFeeds | Kind::Dirty) {
+            return Err(Error::Corrupt);
+        }
+        let slot = self.available_slot()?;
+        let sequence = self.head + 1;
+        let record = self.records.get_mut(slot).ok_or(Error::Corrupt)?;
+        record.sequence = sequence;
+        record.buffer = notice.buffer;
+        record.process = notice.process;
+        record.kind = notice.kind as u32;
+        record.line_feeds = notice.line_feeds;
+        record.length = 0;
+        record.boundaries = 3;
+        record.reserved = 0;
+        Ok(self.commit())
+    }
+
+    fn available_slot(&self) -> Result<usize, Error> {
         self.validate()?;
         if self.listener_alive == 0 {
             return Err(Error::ListenerGone);
-        }
-        if record.length as usize > PAYLOAD_BYTES {
-            return Err(Error::Oversized);
         }
         if self.head == u64::MAX {
             return Err(Error::Exhausted);
@@ -132,16 +220,13 @@ impl<const N: usize> Queue<N> {
         if self.head - self.tail == N as u64 {
             return Err(Error::Full);
         }
-        if !(1..=3).contains(&record.kind) || record.boundaries > 3 || record.reserved != 0 {
-            return Err(Error::Corrupt);
-        }
-        record.sequence = self.head + 1;
-        let slot = usize::try_from(self.head % N as u64).map_err(|_| Error::Corrupt)?;
-        *self.records.get_mut(slot).ok_or(Error::Corrupt)? = record;
-        // The Windows adapter places a release fence before releasing the mutex.
+        usize::try_from(self.head % N as u64).map_err(|_| Error::Corrupt)
+    }
+    fn commit(&mut self) -> u64 {
+        // Publish only a complete header/payload under the adapter's ownership lock.
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
         self.head += 1;
-        Ok(record.sequence)
+        self.head
     }
 
     /// Consume one record, retaining exact session ordering.
@@ -153,17 +238,20 @@ impl<const N: usize> Queue<N> {
             return Ok(None);
         }
         let slot = usize::try_from(self.tail % N as u64).map_err(|_| Error::Corrupt)?;
-        let record = *self.records.get(slot).ok_or(Error::Corrupt)?;
+        let stored = self.records.get(slot).ok_or(Error::Corrupt)?;
+        let mut record = Record::empty(Kind::Dirty);
+        copy_record(stored, &mut record)?;
         if record.sequence != self.tail + 1 {
             return Err(Error::Corrupt);
         }
         if record.length as usize > PAYLOAD_BYTES
-            || !(1..=3).contains(&record.kind)
+            || !(1..=4).contains(&record.kind)
             || record.boundaries > 3
             || record.reserved != 0
         {
             return Err(Error::Corrupt);
         }
+        validate_directory(&record)?;
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
         self.tail += 1;
         Ok(Some(record))
@@ -175,10 +263,102 @@ impl<const N: usize> Queue<N> {
     }
 }
 
+fn validate_directory(record: &Record) -> Result<(), Error> {
+    if record.kind == Kind::CurrentDirectory as u32
+        && (record.length == 0
+            || !record.length.is_multiple_of(2)
+            || record.buffer != 0
+            || record.line_feeds != 0)
+    {
+        return Err(Error::Corrupt);
+    }
+    Ok(())
+}
+
+/// Copy initialized header/payload bytes only. Unused slot payload is never exposed by pop.
+fn copy_record(source: &Record, target: &mut Record) -> Result<(), Error> {
+    let length = source.length as usize;
+    if length > PAYLOAD_BYTES {
+        return Err(Error::Corrupt);
+    }
+    target.sequence = source.sequence;
+    target.buffer = source.buffer;
+    target.process = source.process;
+    target.kind = source.kind;
+    target.line_feeds = source.line_feeds;
+    target.length = source.length;
+    target.boundaries = source.boundaries;
+    target.reserved = source.reserved;
+    target
+        .data
+        .get_mut(..length)
+        .ok_or(Error::Corrupt)?
+        .copy_from_slice(source.data.get(..length).ok_or(Error::Corrupt)?);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn compact_notice_overwrites_header_without_exposing_prior_payload() {
+        let mut queue = Queue::<1>::new();
+        let mut data = Record::empty(Kind::Vt);
+        data.data.fill(0xa5);
+        data.length = 4096;
+        assert_eq!(queue.push(data), Ok(1));
+        assert!(queue.pop().is_ok());
+        let notice = Notice {
+            kind: Kind::LineFeeds,
+            buffer: 7,
+            process: 42,
+            line_feeds: 3,
+        };
+        assert_eq!(queue.push_notice(notice), Ok(2));
+        assert_eq!(queue.push_notice(notice), Err(Error::Full));
+        let record = queue
+            .pop()
+            .unwrap_or(None)
+            .unwrap_or(Record::empty(Kind::Dirty));
+        assert_eq!(record.sequence, 2);
+        assert_eq!(record.buffer, 7);
+        assert_eq!(record.process, 42);
+        assert_eq!(record.line_feeds, 3);
+        assert_eq!(record.kind, Kind::LineFeeds as u32);
+        assert_eq!(record.length, 0);
+        assert_eq!(record.boundaries, 3);
+        assert_eq!(record.reserved, 0);
+        assert!(record.data.iter().all(|byte| *byte == 0));
+        assert_eq!(
+            queue.push_notice(Notice {
+                kind: Kind::Vt,
+                ..notice
+            }),
+            Err(Error::Corrupt)
+        );
+    }
+
+    #[test]
+    fn directory_records_require_utf16_bytes_and_zero_buffer() {
+        let mut queue = Queue::<1>::new();
+        let mut record = Record::empty(Kind::CurrentDirectory);
+        record.length = 3;
+        assert_eq!(queue.push(record), Err(Error::Corrupt));
+        record.length = 6;
+        record.buffer = 1;
+        assert_eq!(queue.push(record), Err(Error::Corrupt));
+        record.buffer = 0;
+        record
+            .data
+            .get_mut(..6)
+            .unwrap()
+            .copy_from_slice(b"C\0:\0\\\0");
+        assert_eq!(queue.push(record), Ok(1));
+        let path = queue.pop().unwrap().unwrap();
+        assert_eq!(path.kind, Kind::CurrentDirectory as u32);
+        assert_eq!(path.data.get(..6), Some(&b"C\0:\0\\\0"[..]));
+    }
     #[test]
     fn bounded_queue_preserves_order_across_wraps() {
         let mut queue = Queue::<2>::new();

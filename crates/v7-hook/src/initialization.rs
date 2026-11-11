@@ -1,10 +1,10 @@
 //! Cross-process initialization argument and explicit coverage acknowledgment.
 
 /// Wire version is independent of queue layout version.
-pub const VERSION: u32 = 1;
-/// Current artifact observes legacy writes; it cannot acknowledge full VT coverage.
+pub const VERSION: u32 = 2;
+/// Historical observer status, rejected by production injectors.
 pub const LEGACY_OBSERVER: u32 = 1;
-/// Required status for production hook success. Reserved until all hooks are implemented.
+/// Required status after installing the production interception set without failures.
 pub const READY: u32 = 3;
 
 /// Fixed-width, pointer-free argument for the DLL's exported remote thread entry.
@@ -14,10 +14,12 @@ pub struct Initialization {
     pub version: u32,
     pub listener_pid: u32,
     pub names: [[u16; 64]; 4],
+    pub inherited_modes: [u32; 2],
+    pub inherited_buffers: [u64; 2],
     pub modules: u32,
     pub slots: u32,
     pub failures: u32,
-    /// Zero is pending, 1 is legacy observer, 2 is failure, 3 is complete coverage.
+    /// Zero is pending, 1 is legacy observer, 2 is failure, 3 is the installed production interception set.
     pub status: u32,
 }
 
@@ -29,6 +31,8 @@ impl Initialization {
             version: VERSION,
             listener_pid,
             names,
+            inherited_modes: [0; 2],
+            inherited_buffers: [0; 2],
             modules: 0,
             slots: 0,
             failures: 0,
@@ -36,7 +40,15 @@ impl Initialization {
         }
     }
 
-    /// Only complete coverage with at least one installed slot acknowledges production success.
+    /// Bind both standard output handles to a buffer owned and validated by the listener.
+    /// The caller must have created the console and configured stdout/stderr to that same buffer.
+    /// Obtain the identity from `Endpoint::allocate_buffer` before injecting any children.
+    pub fn bind_standard_output(&mut self, identity: u64) {
+        self.inherited_modes = [1; 2];
+        self.inherited_buffers = [identity; 2];
+    }
+
+    /// Only an installed interception set with at least one slot acknowledges production success.
     #[must_use]
     pub const fn ready(&self) -> bool {
         self.version == VERSION

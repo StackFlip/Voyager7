@@ -1,5 +1,5 @@
 //! Windows shared queue. Kernel mutex abandonment provides producer recovery.
-use crate::protocol::{Error as ProtocolError, Queue, Record, SLOT_COUNT};
+use crate::protocol::{Error as ProtocolError, Notice, Queue, Record, SLOT_COUNT};
 use core::{
     mem::size_of,
     ptr::null_mut,
@@ -25,6 +25,12 @@ use windows_sys::Win32::{
 };
 
 type SharedQueue = Queue<SLOT_COUNT>;
+#[repr(C)]
+struct Layout {
+    queue: SharedQueue,
+    modes: crate::modes::Modes,
+    lock: crate::shared_lock::Metadata,
+}
 
 /// Transport failures trigger scraper fallback, never a successful VT write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,11 +59,15 @@ pub struct Names<'a> {
 pub struct Endpoint {
     mapping: HANDLE,
     mutex: HANDLE,
+    call_mutex: HANDLE,
     data: HANDLE,
     capacity: HANDLE,
     listener_process: HANDLE,
     queue: *mut SharedQueue,
+    modes: *mut crate::modes::Modes,
     listener: bool,
+    lock: Option<crate::shared_lock::SharedLock>,
+    metadata: *mut crate::shared_lock::Metadata,
 }
 
 impl Endpoint {
@@ -98,13 +108,15 @@ impl Endpoint {
                 security,
                 PAGE_READWRITE,
                 0,
-                u32::try_from(size_of::<SharedQueue>())
+                u32::try_from(size_of::<Layout>())
                     .map_err(|_| Error::Protocol(ProtocolError::Oversized))?,
                 names.mapping.as_ptr(),
             );
             check_created(endpoint.mapping)?;
             endpoint.mutex = CreateMutexW(security, 1, names.mutex.as_ptr());
             check_created(endpoint.mutex)?;
+            endpoint.call_mutex = CreateMutexW(security, 0, call_name(names)?.as_ptr());
+            check_created(endpoint.call_mutex)?;
             endpoint.data = CreateEventW(security, 0, 0, names.data.as_ptr());
             check_created(endpoint.data)?;
             endpoint.capacity = CreateEventW(security, 1, 1, names.capacity.as_ptr());
@@ -114,6 +126,15 @@ impl Endpoint {
             endpoint.map()?;
             // Mapping is new, zero-filled, correctly aligned, and privately locked.
             (*endpoint.queue).initialize();
+            // Mode atomics have a valid zero representation in this new, privately owned mapping.
+            core::ptr::write(endpoint.modes, crate::modes::Modes::new());
+            core::ptr::write(endpoint.metadata, crate::shared_lock::Metadata::new());
+            endpoint.lock = Some(crate::shared_lock::SharedLock::new(
+                endpoint.metadata,
+                endpoint.listener_process,
+                names.mapping,
+                true,
+            )?);
             fence(Ordering::Release);
             if ReleaseMutex(endpoint.mutex) == 0 {
                 return Err(os_error());
@@ -138,6 +159,12 @@ impl Endpoint {
                 names.mutex.as_ptr(),
             );
             check_handle(endpoint.mutex)?;
+            endpoint.call_mutex = OpenMutexW(
+                PROCESS_SYNCHRONIZE | MUTEX_MODIFY_STATE,
+                0,
+                call_name(names)?.as_ptr(),
+            );
+            check_handle(endpoint.call_mutex)?;
             endpoint.data = OpenEventW(
                 PROCESS_SYNCHRONIZE | EVENT_MODIFY_STATE,
                 0,
@@ -154,54 +181,115 @@ impl Endpoint {
             check_handle(endpoint.listener_process)?;
             endpoint.map()?;
         }
+        endpoint.check_version()?;
+        endpoint.lock = Some(crate::shared_lock::SharedLock::new(
+            endpoint.metadata,
+            endpoint.listener_process,
+            names.mapping,
+            false,
+        )?);
         endpoint.with_queue(|queue| queue.validate().map_err(Error::Protocol))?;
         Ok(endpoint)
+    }
+
+    fn check_version(&self) -> Result<(), Error> {
+        // The initial kernel mutex publishes the immutable header before any shared-lock
+        // metadata is interpreted. A stale layout must not drive the ownership algorithm.
+        self.wait(self.mutex, 10000)?;
+        // SAFETY: Every supported mapping starts with a repr(C) u32 version. Initialization
+        // owns this mutex; after publication the version never changes in production.
+        let version = unsafe { core::ptr::read_volatile(self.queue.cast::<u32>()) };
+        // SAFETY: The wait acquired the initial publication mutex.
+        if unsafe { ReleaseMutex(self.mutex) } == 0 {
+            return Err(os_error());
+        }
+        if version != crate::protocol::VERSION {
+            return Err(Error::Protocol(ProtocolError::Corrupt));
+        }
+        Ok(())
     }
 
     fn empty(listener: bool) -> Self {
         Self {
             mapping: null_mut(),
             mutex: null_mut(),
+            call_mutex: null_mut(),
             data: null_mut(),
             capacity: null_mut(),
             listener_process: null_mut(),
             queue: null_mut(),
+            modes: null_mut(),
             listener,
+            lock: None,
+            metadata: null_mut(),
         }
     }
 
     unsafe fn map(&mut self) -> Result<(), Error> {
         // SAFETY: Mapping handle is owned; explicit size prevents mapping a smaller foreign layout.
-        self.queue = unsafe {
-            MapViewOfFile(
-                self.mapping,
-                FILE_MAP_ALL_ACCESS,
-                0,
-                0,
-                size_of::<SharedQueue>(),
-            )
-        }
-        .Value
-        .cast();
-        if self.queue.is_null() {
+        let layout: *mut Layout =
+            unsafe { MapViewOfFile(self.mapping, FILE_MAP_ALL_ACCESS, 0, 0, size_of::<Layout>()) }
+                .Value
+                .cast();
+        if layout.is_null() {
             return Err(os_error());
         }
+        // SAFETY: The mapping covers Layout; queue and mode accesses use disjoint fields.
+        self.queue = unsafe { core::ptr::addr_of_mut!((*layout).queue) };
+        self.modes = unsafe { core::ptr::addr_of_mut!((*layout).modes) };
+        self.metadata = unsafe { core::ptr::addr_of_mut!((*layout).lock) };
         Ok(())
+    }
+
+    /// Allocate a session-wide buffer identity at handle validation time.
+    #[must_use]
+    pub fn allocate_buffer(&self) -> Option<u64> {
+        // SAFETY: This disjoint mapped field contains only process-shared atomics.
+        unsafe { (*self.modes).allocate() }
+    }
+    /// Observe a shared mode without probing conhost or taking a kernel mutex.
+    #[must_use]
+    pub fn buffer_mode(&self, identity: u64) -> Option<bool> {
+        // SAFETY: Mode entries are atomic and never reclaimed while this mapping is owned.
+        unsafe { (*self.modes).get(identity) }
+    }
+    /// Publish an output buffer's virtual mode to all attached producers.
+    #[must_use]
+    pub fn set_buffer_mode(&self, identity: u64, enabled: bool) -> bool {
+        // SAFETY: The shared integer mode entry is updated atomically.
+        unsafe { (*self.modes).set(identity, enabled) }
+    }
+
+    /// Return the listener's known active console buffer identity.
+    #[must_use]
+    pub fn active_buffer(&self) -> Option<u64> {
+        // SAFETY: This separate mapped registry contains only atomic integer fields.
+        unsafe { (*self.modes).active() }
+    }
+    /// Publish a successful native active-buffer switch.
+    #[must_use]
+    pub fn set_active_buffer(&self, identity: u64) -> bool {
+        // SAFETY: The mode registry atomically validates and publishes the identity.
+        unsafe { (*self.modes).set_active(identity) }
     }
 
     fn with_queue<T>(
         &mut self,
         action: impl FnOnce(&mut SharedQueue) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.wait(self.mutex, 10000)?;
+        let token = self
+            .lock
+            .as_ref()
+            .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+            .acquire()?;
         fence(Ordering::Acquire);
         // SAFETY: A mapped, initialized queue is exclusively protected by the session mutex.
         let result = action(unsafe { &mut *self.queue });
         fence(Ordering::Release);
-        // SAFETY: wait returned only after acquiring the mutex, including abandonment.
-        if unsafe { ReleaseMutex(self.mutex) } == 0 {
-            return Err(os_error());
-        }
+        self.lock
+            .as_ref()
+            .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+            .release(token)?;
         result
     }
 
@@ -218,20 +306,115 @@ impl Endpoint {
         }
     }
 
+    /// Number of abandoned queue owners recovered in this session.
+    #[must_use]
+    pub fn recovered_writers(&self) -> u64 {
+        self.lock
+            .as_ref()
+            .map_or(0, crate::shared_lock::SharedLock::recoveries)
+    }
+
+    /// Read occupancy under the real ownership lock for guest fault-test synchronization.
+    /// # Errors
+    /// Returns transport/queue failures.
+    #[cfg(feature = "fault-tests")]
+    pub fn queued_records(&mut self) -> Result<u64, Error> {
+        self.with_queue(|queue| queue.len().map_err(Error::Protocol))
+    }
+
+    /// Invalidate an otherwise unused test listener before opening a second endpoint.
+    /// # Errors
+    /// Returns ownership failures. The caller must not publish this test mapping afterward.
+    #[cfg(feature = "fault-tests")]
+    pub fn invalidate_version_for_test(&mut self) -> Result<(), Error> {
+        self.with_queue(|queue| {
+            queue.invalidate_version_for_test();
+            Ok(())
+        })
+    }
+
+    /// Exit this disposable test process while owning the queue mutex and an unpublished slot.
+    /// # Errors
+    /// Returns validation/OS errors before the intentional process exit.
+    #[cfg(feature = "fault-tests")]
+    pub fn abandon_for_test(&mut self) -> Result<core::convert::Infallible, Error> {
+        let _token = self
+            .lock
+            .as_ref()
+            .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+            .acquire()?;
+        // SAFETY: Exclusive queue ownership was acquired above; process exit deliberately abandons it.
+        unsafe {
+            (*self.queue).stage_for_test().map_err(Error::Protocol)?;
+            windows_sys::Win32::System::Threading::ExitProcess(0)
+        }
+    }
+
+    /// Serialize an entire multi-record API call across all session producers.
+    /// # Errors
+    /// Returns listener/OS errors or the callback's transport error. Abandoned owners
+    /// leave only committed chunks, never queue reservations.
+    pub fn serialize_call<T>(
+        &mut self,
+        action: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.wait(self.call_mutex, 10000)?;
+        let result = action(self);
+        // SAFETY: The wait acquired this endpoint's process-shared abandoned-owner-aware mutex.
+        if unsafe { ReleaseMutex(self.call_mutex) } == 0 {
+            return Err(os_error());
+        }
+        result
+    }
+
     /// Send one complete chunk, blocking on capacity rather than yielding or spinning.
     /// # Errors
     /// Returns protocol/OS errors or listener death; callers must not acknowledge unsent VT.
     pub fn send(&mut self, record: Record) -> Result<u64, Error> {
+        // SAFETY: The endpoint owns a synchronization handle for the listener process.
+        match unsafe {
+            windows_sys::Win32::System::Threading::WaitForSingleObject(self.listener_process, 0)
+        } {
+            WAIT_TIMEOUT => self.publish(&record),
+            WAIT_OBJECT_0 => Err(Error::ListenerGone),
+            _ => Err(os_error()),
+        }
+    }
+    /// Publish a legacy activity hint. Listener death is observed on blocking paths;
+    /// unconsumed hints after death are harmless because the scraper remains authoritative.
+    /// # Errors
+    /// Returns transport failures. VT must use `send`, which checks listener liveness per chunk.
+    pub fn notify(&mut self, record: Record) -> Result<u64, Error> {
+        if record.kind != crate::protocol::Kind::LineFeeds as u32
+            && record.kind != crate::protocol::Kind::Dirty as u32
+        {
+            return Err(Error::Protocol(ProtocolError::Corrupt));
+        }
+        self.publish(&record)
+    }
+    /// Publish a compact activity header, with the same ordering/recovery as full records.
+    /// # Errors
+    /// Returns transport failures or an invalid payload-bearing notice kind.
+    pub fn notify_notice(&mut self, notice: Notice) -> Result<u64, Error> {
+        self.publish_with(|queue| queue.push_notice(notice))
+    }
+    fn publish(&mut self, record: &Record) -> Result<u64, Error> {
+        self.publish_with(|queue| queue.push(*record))
+    }
+    fn publish_with(
+        &mut self,
+        mut push: impl FnMut(&mut SharedQueue) -> Result<u64, ProtocolError>,
+    ) -> Result<u64, Error> {
         let capacity = self.capacity;
         let data = self.data;
         loop {
             let result = self.with_queue(|queue| {
                 // Signal before publication under the mutex: writer death cannot lose a wake.
                 // SAFETY: data is a live event owned by this endpoint.
-                if unsafe { SetEvent(data) } == 0 {
+                if queue.is_empty() && unsafe { SetEvent(data) } == 0 {
                     return Err(os_error());
                 }
-                let result = queue.push(record).map_err(Error::Protocol);
+                let result = push(queue).map_err(Error::Protocol);
                 if result == Err(Error::Protocol(ProtocolError::Full)) {
                     // SAFETY: Reset under the same mutex used by the consumer avoids lost wakes.
                     if unsafe { ResetEvent(capacity) } == 0 {
@@ -258,7 +441,7 @@ impl Endpoint {
         let capacity = self.capacity;
         let result = self.with_queue(|queue| {
             // SAFETY: Signal under the mutex before freeing capacity; no abandoned-owner wake gap.
-            if unsafe { SetEvent(capacity) } == 0 {
+            if queue.is_full() && unsafe { SetEvent(capacity) } == 0 {
                 return Err(os_error());
             }
             queue.pop().map_err(Error::Protocol)
@@ -270,7 +453,7 @@ impl Endpoint {
         let capacity = self.capacity;
         let result = self.with_queue(|queue| {
             // SAFETY: Signal under the mutex before freeing capacity; no abandoned-owner wake gap.
-            if unsafe { SetEvent(capacity) } == 0 {
+            if queue.is_full() && unsafe { SetEvent(capacity) } == 0 {
                 return Err(os_error());
             }
             queue.pop().map_err(Error::Protocol)
@@ -291,6 +474,7 @@ impl Drop for Endpoint {
                 SetEvent(self.capacity);
             }
         }
+        self.lock = None;
         // SAFETY: Each nonnull resource is owned by this endpoint; no mapping references escape.
         unsafe {
             if !self.queue.is_null() {
@@ -301,6 +485,7 @@ impl Drop for Endpoint {
             for handle in [
                 self.mapping,
                 self.mutex,
+                self.call_mutex,
                 self.data,
                 self.capacity,
                 self.listener_process,
@@ -348,4 +533,19 @@ fn check_created(handle: HANDLE) -> Result<(), Error> {
         return Err(Error::NameCollision);
     }
     Ok(())
+}
+
+fn call_name(names: &Names<'_>) -> Result<[u16; 256], Error> {
+    let mut name = [0; 256];
+    let body = names
+        .mapping
+        .get(..names.mapping.len().saturating_sub(1))
+        .ok_or(Error::InvalidName)?;
+    name.get_mut(..body.len())
+        .ok_or(Error::InvalidName)?
+        .copy_from_slice(body);
+    for (target, source) in name.iter_mut().skip(body.len()).zip("-call".encode_utf16()) {
+        *target = source;
+    }
+    Ok(name)
 }

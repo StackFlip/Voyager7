@@ -1,6 +1,5 @@
-//! Legacy observation checkpoint; VT ownership and child propagation are not enabled.
+//! Explicit initialization, module IAT coverage, resolver interception and loader rescans.
 use core::{
-    cell::UnsafeCell,
     ffi::c_void,
     mem::size_of,
     ptr::null_mut,
@@ -8,7 +7,7 @@ use core::{
 };
 use v7_hook::{
     imports,
-    protocol::{Kind, Record},
+    protocol::Kind,
     transport::{Endpoint, Names},
 };
 use windows_sys::Win32::{
@@ -16,7 +15,7 @@ use windows_sys::Win32::{
         CloseHandle, FreeLibrary, GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE, SetLastError,
     },
     System::{
-        Console::{COORD, SetConsoleScreenBufferSize, WriteConsoleA, WriteConsoleW},
+        Console::{COORD, SetConsoleScreenBufferSize},
         Diagnostics::Debug::ReadProcessMemory,
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW,
@@ -37,10 +36,6 @@ use windows_sys::Win32::{
 };
 
 use v7_hook::initialization::Initialization;
-struct Shared(UnsafeCell<Option<Endpoint>>);
-// SAFETY: Every endpoint access is protected by the process-local Windows mutex.
-unsafe impl Sync for Shared {}
-static ENDPOINT: Shared = Shared(UnsafeCell::new(None));
 static INITIALIZED: AtomicU32 = AtomicU32::new(0);
 static LOCK: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::AtomicPtr::new(null_mut());
 
@@ -55,7 +50,7 @@ pub unsafe extern "system" fn Voyager7HookInitialize(argument: *mut Initializati
     // SAFETY: The remote caller supplies the documented writable argument layout.
     let config = unsafe { &mut *argument };
     config.status = 2;
-    if config.version != 1
+    if config.version != v7_hook::initialization::VERSION
         || INITIALIZED
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
@@ -77,16 +72,30 @@ pub unsafe extern "system" fn Voyager7HookInitialize(argument: *mut Initializati
     if lock.is_null() {
         return 2;
     }
-    // SAFETY: Initialization is single-use and no hook is published until after this store.
+    // SAFETY: Initialization is single-use, before publication of any hook.
     unsafe {
-        *ENDPOINT.0.get() = Some(endpoint);
+        if crate::runtime::install(endpoint, config).is_err() {
+            CloseHandle(lock);
+            return 2;
+        }
     }
     LOCK.store(lock, Ordering::Release);
+    if !crate::propagation::initialize() {
+        return 2;
+    }
+    crate::runtime::access(crate::runtime::Runtime::inherit);
+    #[cfg(feature = "loader-experiment")]
+    let _ = crate::loader::register();
     let report = patch_modules();
     config.modules = report.0;
     config.slots = report.1;
     config.failures = report.2;
-    config.status = if report.2 == 0 && report.1 > 0 { 1 } else { 2 };
+    config.status = if report.2 == 0 && report.1 > 0 {
+        v7_hook::initialization::READY
+    } else {
+        2
+    };
+    crate::runtime::access(|runtime| runtime.active = config.ready());
     config.status
 }
 fn terminated(name: &[u16]) -> &[u16] {
@@ -96,83 +105,39 @@ fn terminated(name: &[u16]) -> &[u16] {
         .unwrap_or(&[])
 }
 
-fn notice(kind: Kind, handle: HANDLE, line_feeds: u32) {
-    let lock = LOCK.load(Ordering::Acquire);
-    if lock.is_null() {
-        return;
-    }
-    // SAFETY: The mutex is process-lifetime; no unloading the hook while installed is supported.
-    unsafe {
-        if !matches!(WaitForSingleObject(lock, 10000), 0 | 0x80) {
-            return;
-        }
-        if let Some(endpoint) = &mut *ENDPOINT.0.get() {
-            let mut record = Record::empty(kind);
-            record.process = GetCurrentProcessId();
-            // Process-local identity only, not a validated shared screen-buffer identity.
-            record.buffer = handle as u64;
-            record.line_feeds = line_feeds;
-            if endpoint.send(record).is_err() {
-                *ENDPOINT.0.get() = None;
-            }
-        }
-        ReleaseMutex(lock);
-    }
-}
-
-unsafe extern "system" fn wide(
-    h: HANDLE,
-    p: *const c_void,
-    n: u32,
-    out: *mut u32,
-    reserved: *const c_void,
-) -> i32 {
-    // SAFETY: Forward the original API arguments unchanged; inspect only a successful accepted prefix.
-    unsafe {
-        let result = WriteConsoleW(h, p.cast(), n, out, reserved);
-        let error = GetLastError();
-        if result != 0 && !out.is_null() && !p.is_null() {
-            let text = core::slice::from_raw_parts(p.cast::<u16>(), (*out).min(n) as usize);
-            notice(Kind::LineFeeds, h, v7_hook::text::wide_line_feeds(text, n));
-        }
-        SetLastError(error);
-        result
-    }
-}
-unsafe extern "system" fn narrow(
-    h: HANDLE,
-    p: *const u8,
-    n: u32,
-    out: *mut u32,
-    reserved: *const c_void,
-) -> i32 {
-    // SAFETY: Forward to conhost; dirty is encoding-independent until code-page conversion is implemented.
-    unsafe {
-        let result = WriteConsoleA(h, p, n, out, reserved);
-        let error = GetLastError();
-        if result != 0 {
-            notice(Kind::Dirty, h, 0);
-        }
-        SetLastError(error);
-        result
-    }
-}
 unsafe extern "system" fn resize(h: HANDLE, size: COORD) -> i32 {
     // SAFETY: The OS validates the caller's console handle and dimensions.
     unsafe {
         let result = SetConsoleScreenBufferSize(h, size);
         let error = GetLastError();
         if result != 0 {
-            notice(Kind::Dirty, h, 0);
+            crate::runtime::access(|runtime| runtime.notice(Kind::Dirty, h, 0));
         }
         SetLastError(error);
         result
     }
 }
-fn replacement(name: &[u8]) -> usize {
+pub(crate) fn replacement(name: &[u8]) -> usize {
     match name {
-        b"WriteConsoleW" => wide as *const () as usize,
-        b"WriteConsoleA" => narrow as *const () as usize,
+        b"WriteConsoleW" => crate::writer::wide as *const () as usize,
+        b"WriteConsoleA" => crate::writer::narrow as *const () as usize,
+        b"SetCurrentDirectoryW" => crate::directory::wide as *const () as usize,
+        b"SetCurrentDirectoryA" => crate::directory::narrow as *const () as usize,
+        b"CreateConsoleScreenBuffer" => crate::buffers::create as *const () as usize,
+        b"SetConsoleActiveScreenBuffer" => crate::buffers::activate as *const () as usize,
+        b"CreateFileW" => crate::buffers::file_w as *const () as usize,
+        b"CreateFileA" => crate::buffers::file_a as *const () as usize,
+        b"CreateProcessW" => crate::propagation::wide as *const () as usize,
+        b"CreateProcessA" => crate::propagation::narrow as *const () as usize,
+        b"SetConsoleMode" => crate::writer::set_mode as *const () as usize,
+        b"GetConsoleMode" => crate::writer::get_mode as *const () as usize,
+        b"WriteFile" => crate::writer::file as *const () as usize,
+        b"CloseHandle" => crate::lifetime::close as *const () as usize,
+        b"SetStdHandle" => crate::lifetime::standard as *const () as usize,
+        b"FreeConsole" => crate::lifetime::free as *const () as usize,
+        b"AttachConsole" => crate::lifetime::attach as *const () as usize,
+        b"AllocConsole" => crate::lifetime::allocate as *const () as usize,
+        b"DuplicateHandle" => crate::lifetime::duplicate as *const () as usize,
         b"SetConsoleScreenBufferSize" => resize as *const () as usize,
         b"GetProcAddress" => resolve as *const () as usize,
         b"LoadLibraryA" => load_a as *const () as usize,
@@ -198,10 +163,8 @@ unsafe extern "system" fn resolve(
             let bytes = core::slice::from_raw_parts(name, length);
             let address = replacement(bytes);
             // Replace only the actual kernel32 API, never an unrelated DLL's same-named export.
-            let kernel = GetModuleHandleW(windows_sys::w!("kernel32.dll"));
             if address != 0
-                && original.map(|f| f as *const () as usize)
-                    == GetProcAddress(kernel, name).map(|f| f as *const () as usize)
+                && native_addresses(name).contains(&original.map_or(0, |f| f as *const () as usize))
             {
                 SetLastError(error);
                 return Some(core::mem::transmute::<
@@ -276,7 +239,7 @@ unsafe fn patch_entry(entry: &MODULEENTRY32W) -> (u32, u32) {
         let mut own = null_mut();
         GetModuleHandleExW(
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | 2,
-            (wide as *const ()).cast::<u16>(),
+            (crate::writer::wide as *const ()).cast::<u16>(),
             &raw mut own,
         );
         let excluded = [
@@ -297,7 +260,11 @@ unsafe fn patch_entry(entry: &MODULEENTRY32W) -> (u32, u32) {
         {
             return (0, 1);
         }
-        let result = patch_image(entry);
+        let result = if pinned == entry.hModule {
+            patch_image(entry)
+        } else {
+            (0, 1)
+        };
         FreeLibrary(pinned);
         result
     }
@@ -353,11 +320,7 @@ unsafe fn apply_imports(entry: &MODULEENTRY32W, image: &[u8]) -> (u32, u32) {
             return;
         };
         destination.copy_from_slice(name);
-        let kernel = GetModuleHandleW(windows_sys::w!("kernel32.dll"));
-        let Some(original) = GetProcAddress(kernel, terminated.as_ptr()) else {
-            failures += 1;
-            return;
-        };
+        let originals = native_addresses(terminated.as_ptr());
         let slot = (entry.modBaseAddr as usize + offset) as *mut core::sync::atomic::AtomicUsize;
         let current = (*slot).load(Ordering::Acquire);
         if current == address {
@@ -365,7 +328,7 @@ unsafe fn apply_imports(entry: &MODULEENTRY32W, image: &[u8]) -> (u32, u32) {
             return;
         }
         // Same-named exports belonging to third-party libraries are outside this hook's scope.
-        if current != original as *const () as usize {
+        if !originals.contains(&current) || current == 0 {
             return;
         }
         let lock = LOCK.load(Ordering::Acquire);
@@ -397,4 +360,21 @@ unsafe fn apply_imports(entry: &MODULEENTRY32W, image: &[u8]) -> (u32, u32) {
         failures += 1;
     }
     (slots, failures)
+}
+
+unsafe fn native_addresses(name: *const u8) -> [usize; 2] {
+    // SAFETY: Both libraries are already resident system modules. The caller supplies a terminated export name.
+    unsafe {
+        let mut addresses = [0; 2];
+        for (destination, library) in addresses.iter_mut().zip([
+            windows_sys::w!("kernel32.dll"),
+            windows_sys::w!("kernelbase.dll"),
+        ]) {
+            let module = GetModuleHandleW(library);
+            if !module.is_null() {
+                *destination = GetProcAddress(module, name).map_or(0, |f| f as *const () as usize);
+            }
+        }
+        addresses
+    }
 }
