@@ -95,27 +95,72 @@ unsafe extern "system" fn pipes(_: *mut core::ffi::c_void) -> u32 {
     }
 }
 unsafe extern "system" fn pipe_client(h: *mut core::ffi::c_void) -> u32 {
+    let mut sequence = 0;
     loop {
         let mut rec: Record = zeroed();
-        let mut pos = 0;
-        while pos < size_of::<Record>() {
-            let mut n = 0;
-            if ReadFile(
-                h,
-                (&mut rec as *mut Record as *mut u8).add(pos),
-                (size_of::<Record>() - pos) as u32,
-                &mut n,
-                null_mut(),
-            ) == 0
-                || n == 0
-            {
+        // Byte pipe: read a fixed header, validate length, then read its payload.
+        for (offset, length) in [(0usize, 24usize), (24, 0)] {
+            let length = if offset == 24 {
+                rec.len as usize
+            } else {
+                length
+            };
+            if length > PAYLOAD {
                 CloseHandle(h);
-                return 0;
+                return 1;
             }
-            pos += n as usize;
+            let mut pos = 0;
+            while pos < length {
+                let mut n = 0;
+                if ReadFile(
+                    h,
+                    (&mut rec as *mut Record as *mut u8).add(offset + pos),
+                    (length - pos) as u32,
+                    &mut n,
+                    null_mut(),
+                ) == 0
+                    || n == 0
+                {
+                    CloseHandle(h);
+                    return 0;
+                }
+                pos += n as usize;
+            }
         }
+        if rec.seq != sequence {
+            BADSEQ.fetch_add(1, Ordering::Relaxed);
+        }
+        sequence += 1;
         accept(&rec)
     }
+}
+static mut LAST_CPU: u64 = 0;
+unsafe fn cpu(h: HANDLE) -> u64 {
+    let (mut c, mut e, mut k, mut u): (FILETIME, FILETIME, FILETIME, FILETIME) =
+        (zeroed(), zeroed(), zeroed(), zeroed());
+    if GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u) == 0 {
+        ExitProcess(93);
+    }
+    ((k.dwHighDateTime as u64) << 32 | k.dwLowDateTime as u64)
+        + ((u.dwHighDateTime as u64) << 32 | u.dwLowDateTime as u64)
+}
+unsafe fn conhosts() -> Vec<u32> {
+    let h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    let mut p: PROCESSENTRY32W = zeroed();
+    p.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+    let mut ids = Vec::new();
+    if Process32FirstW(h, &mut p) != 0 {
+        loop {
+            if String::from_utf16_lossy(&p.szExeFile).starts_with("conhost.exe") {
+                ids.push(p.th32ProcessID);
+            }
+            if Process32NextW(h, &mut p) == 0 {
+                break;
+            }
+        }
+    }
+    CloseHandle(h);
+    ids
 }
 unsafe fn start(cmd: &str, mode: &str) -> (u32, u32, i64, i64) {
     if mode != "inherit" {
@@ -156,6 +201,7 @@ unsafe fn start(cmd: &str, mode: &str) -> (u32, u32, i64, i64) {
     if wait != WAIT_OBJECT_0 {
         TerminateProcess(pi.hProcess, 88);
     }
+    LAST_CPU = cpu(pi.hProcess);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     (
@@ -278,6 +324,59 @@ unsafe fn helper(args: &str) {
             "CURSOR,{ok},{got},{n},{},{}\n",
             info.dwCursorPosition.X, info.dwCursorPosition.Y
         ));
+    } else if args.contains("--cache") {
+        let mut n = 0;
+        SetLastError(1234);
+        WriteFile(h, b"x".as_ptr(), 1, &mut n, null_mut());
+        let old = h;
+        CloseHandle(h);
+        let f = CreateFileW(
+            w("C:\\v7\\s8\\reuse.txt").as_ptr(),
+            GENERIC_WRITE,
+            0,
+            null(),
+            CREATE_ALWAYS,
+            0,
+            null_mut(),
+        );
+        let saved = GetStdHandle(STD_OUTPUT_HANDLE);
+        SetStdHandle(STD_OUTPUT_HANDLE, f);
+        let ok = WriteFile(
+            GetStdHandle(STD_OUTPUT_HANDLE),
+            b"file\n".as_ptr(),
+            5,
+            &mut n,
+            null_mut(),
+        );
+        SetStdHandle(STD_OUTPUT_HANDLE, saved);
+        log(format!("CACHE,{},{},{ok},{n}\n", old as usize, f as usize));
+        CloseHandle(f);
+        // Reopen console repeatedly: Win7 console handles reuse their own namespace.
+        for _ in 0..100 {
+            let c = CreateFileW(
+                w("CONOUT$").as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                null(),
+                OPEN_EXISTING,
+                0,
+                null_mut(),
+            );
+            if WriteFile(c, b"c\n".as_ptr(), 2, &mut n, null_mut()) == 0 {
+                ExitProcess(90);
+            }
+            CloseHandle(c);
+        }
+    } else if args.contains("--lines") {
+        let line = b"small output line 0123456789\r\n";
+        let mut n = 0;
+        for _ in 0..25000 {
+            if WriteFile(h, line.as_ptr(), line.len() as u32, &mut n, null_mut()) == 0
+                || n != line.len() as u32
+            {
+                ExitProcess(91);
+            }
+        }
     } else if args.contains("--micro") {
         let wide = args.contains("wide");
         let len = if args.contains("large") { 4096 } else { 1 };
@@ -345,7 +444,9 @@ pub unsafe extern "system" fn mainCRTStartup() -> ! {
         n += 1
     }
     let args = String::from_utf16_lossy(core::slice::from_raw_parts(p, n));
-    if args.contains("--scenario")
+    if args.contains("--lines")
+        || args.contains("--cache")
+        || args.contains("--scenario")
         || args.contains("--transport")
         || args.contains("--micro")
         || args.contains("--vt")
@@ -355,7 +456,17 @@ pub unsafe extern "system" fn mainCRTStartup() -> ! {
     {
         helper(&args)
     }
+    let previous = conhosts();
     AllocConsole();
+    Sleep(100);
+    let new_hosts: Vec<u32> = conhosts()
+        .into_iter()
+        .filter(|p| !previous.contains(p))
+        .collect();
+    if new_hosts.len() != 1 {
+        ExitProcess(92);
+    }
+    let conhost = OpenProcess(PROCESS_QUERY_INFORMATION, 0, new_hosts[0]);
     ShowWindow(GetConsoleWindow(), SW_HIDE);
     LOG = CreateFileW(
         w("C:\\v7\\s8\\results.csv").as_ptr(),
@@ -369,7 +480,11 @@ pub unsafe extern "system" fn mainCRTStartup() -> ! {
     transport(true);
     let mut freq = 0;
     QueryPerformanceFrequency(&mut freq);
-    log(format!("META,{freq},{}\n", GetCurrentProcessId()));
+    log(format!(
+        "META,{freq},{},conhost,{}\n",
+        GetCurrentProcessId(),
+        new_hosts[0]
+    ));
     CreateThread(null(), 0, Some(reader), null(), 0, null_mut());
     CreateThread(null(), 0, Some(pipes), null(), 0, null_mut());
     Sleep(100);
@@ -433,7 +548,7 @@ pub unsafe extern "system" fn mainCRTStartup() -> ! {
     }
     if args.contains("throughput") {
         let f = CreateFileW(
-            w("C:\\v7\\s8\\text50.txt").as_ptr(),
+            w("C:\\v7\\s8\\text25.txt").as_ptr(),
             GENERIC_WRITE,
             0,
             null(),
@@ -445,42 +560,34 @@ pub unsafe extern "system" fn mainCRTStartup() -> ! {
         chunk[998] = 13;
         chunk[999] = 10;
         let mut wrote = 0;
-        for _ in 0..50000 {
+        for _ in 0..2500 {
             WriteFile(f, chunk.as_ptr(), 1000, &mut wrote, null_mut());
         }
         CloseHandle(f);
-        for rep in 0..7 {
-            for workload in ["type", "dir"] {
-                for k in 0..4 {
-                    let mode = ["off", "ring", "pipe", "event"][(k + rep) % 4];
-                    if mode == "event" {
-                        REG.store(1, Ordering::Release);
-                        while REG.load(Ordering::Acquire) != 2 {
-                            Sleep(1)
-                        }
-                    }
-                    let cmd = if workload == "type" {
-                        "cmd.exe /d /c type C:\\v7\\s8\\text50.txt"
-                    } else {
-                        "cmd.exe /d /c dir /s C:\\v7\\s7\\tree"
+        for rep in 0..if args.contains("pilot") { 1 } else { 21 } {
+            for workload in ["type", "dir", "lines"] {
+                for k in 0..3 {
+                    let mode = ["off", "ring", "pipe"][(k + rep) % 3];
+                    let cmd = match workload {
+                        "type" => "cmd.exe /d /c type C:\\v7\\s8\\text25.txt",
+                        "dir" => "cmd.exe /d /c dir /s C:\\v7\\s7\\tree",
+                        _ => "C:\\v7\\s8\\s8probe.exe --lines",
                     };
-                    let loads = (*RING).loads.load(Ordering::Relaxed);
                     let count = RECEIVED.load(Ordering::Relaxed);
+                    let before_cpu = cpu(conhost);
                     let r = start(cmd, mode);
-                    if mode == "event" {
-                        REG.store(3, Ordering::Release);
-                        while REG.load(Ordering::Acquire) != 0 {
-                            Sleep(1)
-                        }
-                    }
+                    let host_cpu = cpu(conhost) - before_cpu;
+                    Sleep(30); // Drain transport outside the timing window.
                     log(format!(
-                        "THROUGHPUT,{rep},{workload},{mode},{},{},{},{},{},{}\n",
+                        "THROUGHPUT,{rep},{workload},{mode},{},{},{},{},{},{},{},{}\n",
                         r.0,
                         r.1,
                         r.2,
                         r.3,
-                        (*RING).loads.load(Ordering::Relaxed) - loads,
-                        RECEIVED.load(Ordering::Relaxed) - count
+                        LAST_CPU,
+                        host_cpu,
+                        RECEIVED.load(Ordering::Relaxed) - count,
+                        LFS.load(Ordering::Relaxed)
                     ));
                 }
             }
@@ -498,6 +605,7 @@ pub unsafe extern "system" fn mainCRTStartup() -> ! {
     for rep in 0..if quick { 1 } else { 21 } {
         SetEnvironmentVariableW(w("S8_REP").as_ptr(), w(&format!("{rep}")).as_ptr());
         for workload in [
+            "--cache",
             "--transport",
             "--micro wide small",
             "--micro wide large",
@@ -531,7 +639,7 @@ pub unsafe extern "system" fn mainCRTStartup() -> ! {
             }
         }
     }
-    if !quick {
+    if !quick && !args.contains("cost") {
         for rep in 0..1000 {
             let r = start("C:\\v7\\s8\\s8probe.exe --empty", "ring");
             log(format!(

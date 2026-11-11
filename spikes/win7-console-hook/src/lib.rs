@@ -5,6 +5,113 @@ use core::sync::atomic::AtomicUsize;
 static MODE_HANDLE: AtomicUsize = AtomicUsize::new(0);
 static MODE: AtomicU64 = AtomicU64::new(0);
 static CURSOR: AtomicU64 = AtomicU64::new(0);
+// Serialize cache lifetime operations and WriteFile, including close/reuse races.
+// Coverage is the same eager main-image IAT boundary as the rest of this spike.
+static CACHE_LOCK: AtomicU64 = AtomicU64::new(0);
+static mut CACHE: [(usize, bool); 64] = [(0, false); 64];
+unsafe fn cache_lock() {
+    while CACHE_LOCK
+        .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        Sleep(0);
+    }
+}
+unsafe fn invalidate(h: HANDLE) {
+    for e in &mut CACHE {
+        if e.0 == h as usize {
+            e.0 = 0;
+        }
+    }
+    if MODE_HANDLE.load(Ordering::Relaxed) == h as usize {
+        MODE_HANDLE.store(0, Ordering::Relaxed);
+        MODE.store(0, Ordering::Relaxed);
+    }
+}
+unsafe fn console(h: HANDLE) -> bool {
+    let saved = GetLastError();
+    let slot = (h as usize >> 2) % 64;
+    if CACHE[slot].0 != h as usize || h.is_null() {
+        let mut m = 0;
+        CACHE[slot] = (h as usize, GetConsoleMode(h, &mut m) != 0);
+    }
+    SetLastError(saved);
+    CACHE[slot].1
+}
+unsafe extern "system" fn close(h: HANDLE) -> i32 {
+    cache_lock();
+    invalidate(h);
+    let ok = CloseHandle(h);
+    let e = GetLastError();
+    CACHE_LOCK.store(0, Ordering::Release);
+    SetLastError(e);
+    ok
+}
+unsafe extern "system" fn stdhandle(id: u32, h: HANDLE) -> i32 {
+    cache_lock();
+    invalidate(GetStdHandle(id));
+    invalidate(h);
+    let ok = SetStdHandle(id, h);
+    let e = GetLastError();
+    CACHE_LOCK.store(0, Ordering::Release);
+    SetLastError(e);
+    ok
+}
+unsafe fn invalidate_all() {
+    CACHE = [(0, false); 64];
+    MODE_HANDLE.store(0, Ordering::Relaxed);
+    MODE.store(0, Ordering::Relaxed);
+}
+unsafe extern "system" fn freeconsole() -> i32 {
+    cache_lock();
+    invalidate_all();
+    let ok = FreeConsole();
+    let e = GetLastError();
+    CACHE_LOCK.store(0, Ordering::Release);
+    SetLastError(e);
+    ok
+}
+unsafe extern "system" fn attachconsole(pid: u32) -> i32 {
+    cache_lock();
+    invalidate_all();
+    let ok = AttachConsole(pid);
+    let e = GetLastError();
+    CACHE_LOCK.store(0, Ordering::Release);
+    SetLastError(e);
+    ok
+}
+unsafe extern "system" fn allocconsole() -> i32 {
+    cache_lock();
+    invalidate_all();
+    let ok = AllocConsole();
+    let e = GetLastError();
+    CACHE_LOCK.store(0, Ordering::Release);
+    SetLastError(e);
+    ok
+}
+unsafe extern "system" fn duplicate(
+    a: HANDLE,
+    h: HANDLE,
+    b: HANDLE,
+    out: *mut HANDLE,
+    access: u32,
+    inherit: i32,
+    options: u32,
+) -> i32 {
+    cache_lock();
+    // Conservative invalidation also covers DUPLICATE_CLOSE_SOURCE failure semantics.
+    if options & DUPLICATE_CLOSE_SOURCE != 0 {
+        invalidate(h);
+    }
+    let ok = DuplicateHandle(a, h, b, out, access, inherit, options);
+    let e = GetLastError();
+    if ok != 0 && !out.is_null() {
+        invalidate(*out);
+    }
+    CACHE_LOCK.store(0, Ordering::Release);
+    SetLastError(e);
+    ok
+}
 unsafe extern "system" fn setmode(h: HANDLE, m: u32) -> i32 {
     let mut info: CONSOLE_SCREEN_BUFFER_INFO = zeroed();
     let output = GetConsoleScreenBufferInfo(h, &mut info) != 0;
@@ -38,8 +145,7 @@ unsafe fn write(
     file: bool,
     res: *mut core::ffi::c_void,
 ) -> i32 {
-    let mut mode = 0;
-    if file && GetConsoleMode(h, &mut mode) == 0 {
+    if file && !console(h) {
         return WriteFile(h, p, n, out, res.cast());
     }
     let raw = core::slice::from_raw_parts(p, n as usize * if wide { 2 } else { 1 });
@@ -124,7 +230,12 @@ unsafe extern "system" fn wf(
     o: *mut u32,
     r: *mut windows_sys::Win32::System::IO::OVERLAPPED,
 ) -> i32 {
-    write(h, p, n, o, false, true, r.cast())
+    cache_lock();
+    let ok = write(h, p, n, o, false, true, r.cast());
+    let e = GetLastError();
+    CACHE_LOCK.store(0, Ordering::Release);
+    SetLastError(e);
+    ok
 }
 unsafe extern "system" fn resize(h: HANDLE, c: COORD) -> i32 {
     let ok = SetConsoleScreenBufferSize(h, c);
@@ -232,6 +343,12 @@ unsafe fn patch(base: *mut u8) {
                         b"WriteConsoleW" => wcw as usize,
                         b"WriteConsoleA" => wca as usize,
                         b"WriteFile" => wf as usize,
+                        b"CloseHandle" => close as usize,
+                        b"SetStdHandle" => stdhandle as usize,
+                        b"FreeConsole" => freeconsole as usize,
+                        b"AttachConsole" => attachconsole as usize,
+                        b"AllocConsole" => allocconsole as usize,
+                        b"DuplicateHandle" => duplicate as usize,
                         b"SetConsoleScreenBufferSize" => resize as usize,
                         b"CreateProcessW" => cpw as usize,
                         b"CreateProcessA" => cpa as usize,

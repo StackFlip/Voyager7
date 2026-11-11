@@ -75,6 +75,8 @@ static mut MAPPING: HANDLE = null_mut();
 static mut RING: *mut Ring = null_mut();
 static mut EVENT: HANDLE = null_mut();
 static mut PIPE: HANDLE = null_mut();
+static PIPE_LOCK: AtomicU64 = AtomicU64::new(0);
+static PIPE_SEQ: AtomicU64 = AtomicU64::new(0);
 unsafe fn transport(create: bool) {
     let name = w("Local\\Voyager7S8Ring");
     let h = if create {
@@ -118,14 +120,25 @@ unsafe fn emit(kind: u32, b: &[u8], lf: u32) {
         rec.lf = lf;
         rec.len = b.len().min(PAYLOAD) as u32;
         rec.data[..rec.len as usize].copy_from_slice(&b[..rec.len as usize]);
+        while PIPE_LOCK
+            .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            Sleep(0);
+        }
+        rec.seq = PIPE_SEQ.fetch_add(1, Ordering::Relaxed);
         let mut n = 0;
-        WriteFile(
+        let ok = WriteFile(
             PIPE,
             (&rec as *const Record).cast(),
-            size_of::<Record>() as u32,
+            (24 + rec.len) as u32,
             &mut n,
             null_mut(),
         );
+        if ok == 0 || n != 24 + rec.len {
+            r.drops.fetch_add(1, Ordering::Relaxed);
+        }
+        PIPE_LOCK.store(0, Ordering::Release);
         return;
     }
     loop {
