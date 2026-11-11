@@ -27,6 +27,8 @@ use windows_sys::Win32::{
 pub enum Loaded {
     /// Target loader returned; this does not mean hook coverage is ready.
     AwaitingAcknowledgment,
+    /// Target explicitly acknowledged complete interception coverage.
+    Acknowledged,
     /// x86 targets remain wholly on the scraper path.
     Wow64Skipped,
 }
@@ -39,6 +41,12 @@ pub enum Error {
     InvalidImage,
     MissingExport,
     InvalidPath,
+    Coverage {
+        modules: u32,
+        slots: u32,
+        failures: u32,
+        status: u32,
+    },
 }
 
 /// Load an absolute UTF-16 DLL path into a same-session suspended child.
@@ -334,4 +342,67 @@ unsafe fn forwarder(process: HANDLE, pid: u32, address: usize, depth: u32) -> Re
     }
     // SAFETY: The recursion has an explicit depth cap and all reads remain checked.
     unsafe { remote_export(process, pid, library, name, depth) }
+}
+
+/// Load the DLL, invoke its initialization entry, and require complete coverage acknowledgment.
+/// # Safety
+/// The same live suspended process and VM/thread rights required by `load` apply.
+/// # Errors
+/// Returns load, remote-call, readback, or coverage errors. Partial initialization
+/// is returned as `Error::Coverage`, never as successful production injection.
+pub unsafe fn initialize(
+    process: HANDLE,
+    process_id: u32,
+    path: &[u16],
+    module_name: &str,
+    configuration: crate::initialization::Initialization,
+) -> Result<Loaded, Error> {
+    // SAFETY: The caller supplies the same suspended target throughout initialization.
+    unsafe {
+        if load(process, process_id, path)? == Loaded::Wow64Skipped {
+            return Ok(Loaded::Wow64Skipped);
+        }
+        let entry = remote_export(
+            process,
+            process_id,
+            module_name,
+            b"Voyager7HookInitialize",
+            0,
+        )?;
+        let bytes = size_of::<crate::initialization::Initialization>();
+        let remote = remote_copy(
+            process,
+            (&raw const configuration).cast(),
+            bytes,
+            PAGE_READWRITE,
+        )?;
+        let called = run_thread(process, entry, remote);
+        if called == Err(Error::Timeout) {
+            return called.map(|()| Loaded::AwaitingAcknowledgment);
+        }
+        let mut report = configuration;
+        let mut read = 0;
+        let copied = ReadProcessMemory(
+            process,
+            remote,
+            (&raw mut report).cast(),
+            bytes,
+            &raw mut read,
+        );
+        let error = os_error();
+        VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        called?;
+        if copied == 0 || read != bytes {
+            return Err(error);
+        }
+        if !report.ready() {
+            return Err(Error::Coverage {
+                modules: report.modules,
+                slots: report.slots,
+                failures: report.failures,
+                status: report.status,
+            });
+        }
+        Ok(Loaded::Acknowledged)
+    }
 }

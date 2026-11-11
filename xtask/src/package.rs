@@ -4,6 +4,7 @@ use std::{fs, process::Command};
 const RELEASE: &str = "target/x86_64-pc-windows-gnu/release";
 pub fn package() -> TaskResult {
     crate::sidecar::sidecar()?;
+    crate::hook::build()?;
     run(Command::new("cargo")
         .env_remove("VOYAGER7_SETUP_TEST_ID")
         .args([

@@ -9,7 +9,8 @@ from pathlib import Path
 # Rust emits these target defaults even for no_std; our platform owns startup.
 DROP = {"-lgcc", "-lgcc_eh", "-lmsvcrt", "-lmingw32", "-lmingwex",
         "-l:libpthread.a", "-lpthread", "-fno-use-linker-plugin"}
-args = [arg for arg in sys.argv[1:] if arg not in DROP]
+args = [arg[4:] if arg.startswith("-Wl,") and arg.endswith(".def") else arg
+        for arg in sys.argv[1:] if arg not in DROP]
 console = any("voyager7_console" in arg or "voyager7-console" in arg for arg in args if arg.endswith(".exe"))
 command = ["zig", "cc", "-target", "x86_64-windows-gnu", "-nostdlib",
                   "-Wl,--entry,mainCRTStartup", "-Wl,--subsystem," + ("console" if console else "windows"),

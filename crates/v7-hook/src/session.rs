@@ -40,6 +40,12 @@ impl SessionNames {
         Ok(Self { objects })
     }
 
+    /// Copy the pointer-free names into an initialization argument for a suspended target.
+    #[must_use]
+    pub const fn wire_names(&self) -> [[u16; 64]; 4] {
+        self.objects
+    }
+
     /// Names retain their NUL termination in the fixed-size backing arrays.
     #[must_use]
     pub fn names(&self) -> Names<'_> {

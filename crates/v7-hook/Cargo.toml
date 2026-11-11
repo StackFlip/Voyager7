@@ -11,5 +11,23 @@ workspace = true
 [lib]
 crate-type = ["rlib"]
 
+[features]
+dll = []
+
+[[example]]
+name = "v7_hook_dll"
+crate-type = ["cdylib"]
+path = "src/dll.rs"
+required-features = ["dll"]
+test = false
+bench = false
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_Memory", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug", "Win32_Globalization", "Win32_System_Console", "Win32_System_SystemInformation"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_Memory", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Globalization", "Win32_System_Console", "Win32_System_SystemInformation"] }
+
+[[example]]
+name = "h8_probe"
+path = "src/probe.rs"
+required-features = ["dll"]
+test = false
+bench = false

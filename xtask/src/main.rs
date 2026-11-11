@@ -4,6 +4,7 @@ mod cli;
 mod decoder_size;
 mod desktop;
 mod fonts;
+mod hook;
 mod icon;
 mod package;
 mod package_shells;
@@ -67,6 +68,8 @@ fn dispatch() -> TaskResult {
             _ => Err("usage: cargo xtask vm-package [--desktop]".into()),
         },
         Some("package") => package::package(),
+        Some("build-hook") => hook::build(),
+        Some("vm-hook-probe") => hook::probe(args.next().as_deref().unwrap_or("win10")),
         Some("decoder-size") => decoder_size::decoder_size(),
         Some("size") => size::size(),
         Some("sidecar") => sidecar::sidecar(),
@@ -107,6 +110,19 @@ fn lint() -> TaskResult {
         "--workspace",
         "--lib",
         "--bins",
+        "--target",
+        TARGET,
+        "--",
+        "-D",
+        "warnings",
+    ]))?;
+    run(Command::new("cargo").args([
+        "clippy",
+        "-p",
+        "v7-hook",
+        "--features",
+        "dll",
+        "--examples",
         "--target",
         TARGET,
         "--",
