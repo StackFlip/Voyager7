@@ -6,6 +6,20 @@
 use v7_backend_scraper::{Cell, Diff, Error, Hints, LEADING, Shape, Snapshot, TRAILING};
 use v7_vt::{Terminal, render::RenderState};
 
+thread_local! { static THEME: ([u8; 3], [u8; 3], [[u8; 3]; 256]) = { let c = Terminal::new(1, 1).unwrap().colors.clone(); (c.foreground, c.background, c.palette) }; }
+fn expected_color(snapshot: &Snapshot, index: u16, foreground: bool) -> [u8; 3] {
+    let theme = &THEME.with(|t| *t);
+    if index == if foreground { 7 } else { 0 } {
+        return if foreground { theme.0 } else { theme.1 };
+    }
+    thread_local! { static BASELINE: [[u8; 3]; 16] = Snapshot::new(1, 1).unwrap().palette; }
+    let baseline = BASELINE.with(|p| *p);
+    if snapshot.palette[usize::from(index)] == baseline[usize::from(index)] {
+        theme.2[usize::from(v7_backend_scraper::ansi(index))]
+    } else {
+        snapshot.palette[usize::from(index)]
+    }
+}
 fn check(terminal: &mut Terminal, snapshot: &Snapshot) {
     let mut state = RenderState::new().unwrap();
     state.update(terminal).unwrap();
@@ -40,12 +54,12 @@ fn check(terminal: &mut Terminal, snapshot: &Snapshot) {
             );
             assert_eq!(
                 style.foreground,
-                snapshot.palette[usize::from(cell.attributes & 15)],
+                expected_color(snapshot, cell.attributes & 15, true),
                 "fg {x},{y}"
             );
             assert_eq!(
                 style.background,
-                snapshot.palette[usize::from((cell.attributes >> 4) & 15)],
+                expected_color(snapshot, (cell.attributes >> 4) & 15, false),
                 "bg {x},{y}"
             );
             assert_eq!(style.inverse(), cell.attributes & 0x4000 != 0);
@@ -428,4 +442,49 @@ fn isolated_surrogate_does_not_erase_unchanged_neighbor() {
         let (count, _, _) = state.cell(column, &mut text).unwrap();
         assert_eq!(core::str::from_utf8(&text[..count]).unwrap(), expected);
     }
+}
+
+#[test]
+fn startup_defaults_cmd_color_and_palette_restore() {
+    let old = Snapshot::new(8, 2).unwrap();
+    let mut diff = Diff::new(65536).unwrap();
+    let bytes = diff.emit(None, &old, Hints::default()).unwrap();
+    assert!(!bytes.windows(3).any(|s| s == b"]4;"));
+    assert!(bytes.windows(6).any(|s| s == b"39;49m"));
+    let mut terminal = start(&old, &mut diff);
+    let mut blue = old.clone();
+    for c in &mut blue.cells {
+        c.attributes = 0x1f;
+    }
+    terminal.write(diff.emit(Some(&old), &blue, Hints::default()).unwrap());
+    check(&mut terminal, &blue);
+    terminal.write(diff.emit(Some(&blue), &old, Hints::default()).unwrap());
+    check(&mut terminal, &old);
+    let mut changed = blue.clone();
+    changed.palette[1] = [12, 34, 56];
+    terminal.write(diff.emit(Some(&old), &changed, Hints::default()).unwrap());
+    check(&mut terminal, &changed);
+    let bytes = diff.emit(None, &blue, Hints::default()).unwrap();
+    assert!(bytes.windows(7).any(|s| s == b"]104;4\x1b"));
+    terminal.write(bytes);
+    check(&mut terminal, &blue);
+}
+
+#[test]
+fn captured_default_pair_is_fixed_and_channels_are_independent() {
+    let mut snapshot = Snapshot::new(8, 2).unwrap();
+    let mut diff = Diff::new(65536).unwrap();
+    diff.set_startup_colors(0x1e, snapshot.palette);
+    snapshot.cells.fill(Cell {
+        character: 88,
+        attributes: 0x1e,
+    });
+    let bytes = diff.emit(None, &snapshot, Hints::default()).unwrap();
+    assert!(bytes.windows(6).any(|s| s == b"39;49m"));
+    snapshot.cells[0].attributes = 0x1f;
+    let bytes = diff.emit(None, &snapshot, Hints::default()).unwrap();
+    assert!(bytes.windows(6).any(|s| s == b"97;49m"));
+    snapshot.cells[0].attributes = 0x0e;
+    let bytes = diff.emit(None, &snapshot, Hints::default()).unwrap();
+    assert!(bytes.windows(6).any(|s| s == b"39;40m"));
 }

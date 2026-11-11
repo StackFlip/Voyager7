@@ -399,6 +399,7 @@ dependencies = [
 name = "v7-backend-scraper"
 version = "0.0.0"
 dependencies = [
+ "v7-core",
  "v7-vt",
 ]
 

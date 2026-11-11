@@ -384,29 +384,38 @@ impl Presentation {
             terminal.configure(&limits).map_err(|_| ())?;
         }
         let plan = session.shell.map(|shell| {
-            if session.conpty == "scraper" || !v7_backend_conpty::ConPty::available() {
-                return (String::from(shell), None);
-            }
             self.settings
                 .integration
                 .plan(shell, &platform::fonts::environment("PROMPT"))
         });
         terminal.cmd_directory.enabled = plan.as_ref().is_some_and(|p| p.1.is_some());
-        let mut input =
-            platform::ipc::with_prompt(plan.as_ref().and_then(|p| p.1.as_deref()), || {
+        let mut input = platform::ipc::with_prompt(
+            plan.as_ref().and_then(|p| {
+                if session.conpty == "scraper" || !v7_backend_conpty::ConPty::available() {
+                    None
+                } else {
+                    p.1.as_deref()
+                }
+            }),
+            || {
                 platform::ipc::in_directory(session.cwd, || {
                     crate::backend::SurfaceInput::new(
                         window,
                         terminal,
                         self.screen.cols,
                         self.screen.rows,
-                        plan.as_ref().map(|p| p.0.as_str()),
+                        if session.conpty == "scraper" || !v7_backend_conpty::ConPty::available() {
+                            session.shell
+                        } else {
+                            plan.as_ref().map(|p| p.0.as_str())
+                        },
                         (session.conpty, self.settings.legacy_default_colors),
                     )
                 })
-            })
-            .map_err(|_| ())?
-            .map_err(|_| ())??;
+            },
+        )
+        .map_err(|_| ())?
+        .map_err(|_| ())??;
         install_clipboard(
             terminal,
             window,

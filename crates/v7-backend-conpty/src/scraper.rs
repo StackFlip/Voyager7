@@ -219,6 +219,8 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
     unsafe {
         SetConsoleCtrlHandler(Some(ignore_control), 1);
     }
+    let diff = startup_diff(console.0)?;
+    crate::scraper_metadata::initialize_title(args.get(6).ok_or(87_u32)?)?;
     let mut line: Vec<u16> = args
         .get(6)
         .ok_or(87_u32)?
@@ -252,7 +254,23 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
         let _thread = Handle(process.hThread);
         Handle(process.hProcess)
     };
-    pump(input, output, keyboard.0, console.0, child.0, cols, rows)
+    pump(input, output, keyboard.0, console.0, child.0, cols, diff)
+}
+fn startup_diff(console: HANDLE) -> Result<Diff, u32> {
+    let mut diff = Diff::new(8 * 1024 * 1024).map_err(|_| 8_u32)?;
+    // SAFETY: Live console and initialized size-tagged output structure.
+    let mut info: CONSOLE_SCREEN_BUFFER_INFOEX = unsafe { zeroed() };
+    info.cbSize = u32::try_from(size_of_val(&info)).map_err(|_| 87_u32)?;
+    if unsafe { GetConsoleScreenBufferInfoEx(console, &raw mut info) } == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    let mut palette = [[0; 3]; 16];
+    for (rgb, color) in palette.iter_mut().zip(info.ColorTable) {
+        let [r, g, b, _] = color.to_le_bytes();
+        *rgb = [r, g, b];
+    }
+    diff.set_startup_colors(info.wAttributes, palette);
+    Ok(diff)
 }
 unsafe extern "system" fn ignore_control(_: u32) -> i32 {
     1
@@ -330,11 +348,11 @@ fn pump(
     console: HANDLE,
     child: HANDLE,
     cols: u16,
-    _rows: u16,
+    mut diff: Diff,
 ) -> Result<u32, u32> {
     let mut old = Snapshot::new(cols, 2048).map_err(|_| 87_u32)?;
     let mut new = Snapshot::new(cols, 2048).map_err(|_| 87_u32)?;
-    let mut diff = Diff::new(8 * 1024 * 1024).map_err(|_| 8_u32)?;
+    let mut metadata = crate::scraper_metadata::Metadata::new(output)?;
     let mut first = true;
     let mut paused = false;
     let mut clock = v7_backend_scraper::clock::Clock::default();
@@ -367,6 +385,7 @@ fn pump(
             clock.input(now);
         }
         if !paused && clock.due(now) {
+            metadata.refresh(output)?;
             if let Some((c, r)) = resized {
                 resize(console, c, r)?;
                 old = Snapshot::new(c, 2048).map_err(|_| 87_u32)?;

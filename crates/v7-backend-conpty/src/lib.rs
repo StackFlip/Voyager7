@@ -15,3 +15,6 @@ pub use scraper::{agent, probe};
 
 #[cfg(windows)]
 mod scraper_wake;
+
+#[cfg(windows)]
+mod scraper_metadata;

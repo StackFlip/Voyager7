@@ -11,13 +11,16 @@ pub struct Hints<'a> {
     /// All departing rows in chronological order, required when -dy > screen height.
     pub scrolled_out: Option<&'a [Cell]>,
 }
-/// Reusable capped output. No mutable state from earlier conversions is required.
+/// Reusable capped output with startup colours and palette reset state across resizes.
 #[derive(Debug)]
 pub struct Diff {
     output: String,
     limit: usize,
     source_hashes: Vec<u64>,
     target_hashes: Vec<u64>,
+    default_attributes: u16,
+    startup_palette: [[u8; 3]; 16],
+    last_palette: Option<[[u8; 3]; 16]>,
 }
 impl Write for Diff {
     fn write_str(&mut self, text: &str) -> fmt::Result {
@@ -41,7 +44,15 @@ impl Diff {
             limit,
             source_hashes: vec![0; usize::from(ROWS_MAX)],
             target_hashes: vec![0; usize::from(ROWS_MAX)],
+            default_attributes: 7,
+            startup_palette: Snapshot::new(1, 1)?.palette,
+            last_palette: None,
         })
+    }
+    /// Capture before starting the shell. Defaults remain fixed across `color` and resize.
+    pub fn set_startup_colors(&mut self, attributes: u16, palette: [[u8; 3]; 16]) {
+        self.default_attributes = attributes & 0xff;
+        self.startup_palette = palette;
     }
     /// Receiver must resize to the new viewport before consuming returned bytes.
     /// On error no bytes are returned; retry with a larger buffer at reconfiguration.
@@ -84,6 +95,7 @@ impl Diff {
         }
         self.emit_inner(old, new, hints, same_size, scroll)
             .map_err(|_| Error::OutputLimit)?;
+        self.last_palette = Some(new.palette);
         Ok(self.output.as_bytes())
     }
     fn detect(&mut self, old: Option<&Snapshot>, new: &Snapshot) -> i32 {
@@ -169,7 +181,18 @@ impl Diff {
         for i in 0..16_u16 {
             let index = usize::from(i);
             assert!(index < new.palette.len());
-            if old.is_none_or(|s| s.palette.get(index) != new.palette.get(index)) {
+            if old.map_or(
+                self.last_palette
+                    .as_ref()
+                    .unwrap_or(&self.startup_palette)
+                    .get(index),
+                |s| s.palette.get(index),
+            ) != new.palette.get(index)
+            {
+                if new.palette.get(index) == self.startup_palette.get(index) {
+                    write!(self, "\x1b]104;{}\x1b\\", ansi(i))?;
+                    continue;
+                }
                 let [r, g, b] = *new.palette.get(index).ok_or(fmt::Error)?;
                 write!(self, "\x1b]4;{};rgb:{r:02x}/{g:02x}/{b:02x}\x1b\\", ansi(i))?;
             }
@@ -319,11 +342,25 @@ impl Diff {
         let mut first = true;
         if previous.is_none_or(|old| old & 15 != attributes & 15) {
             let fg = ansi(attributes & 15);
-            self.parameter(if fg < 8 { 30 + fg } else { 90 + fg - 8 }, &mut first)?;
+            let code = if attributes & 15 == self.default_attributes & 15 {
+                39
+            } else if fg < 8 {
+                30 + fg
+            } else {
+                90 + fg - 8
+            };
+            self.parameter(code, &mut first)?;
         }
         if previous.is_none_or(|old| old & 0xF0 != attributes & 0xF0) {
             let bg = ansi((attributes >> 4) & 15);
-            self.parameter(if bg < 8 { 40 + bg } else { 100 + bg - 8 }, &mut first)?;
+            let code = if attributes & 0xf0 == self.default_attributes & 0xf0 {
+                49
+            } else if bg < 8 {
+                40 + bg
+            } else {
+                100 + bg - 8
+            };
+            self.parameter(code, &mut first)?;
         }
         for (mask, on, off) in [(0x4000, 7, 27), (0x8000, 4, 24)] {
             if previous.unwrap_or(0) & mask != attributes & mask {

@@ -193,3 +193,68 @@ be faithfully represented by the current standard-VT-only stream; explicit CUP
 preserves subsequent columns but does not force a wide Ghostty glyph narrow.
 This backend is working, with these limits documented; it is not a claim that all
 alpha performance budgets or all font/code-page layouts are solved.
+
+## Theme colours and cmd metadata correction (B7C)
+
+The agent captures `wAttributes` and `ColorTable` from
+`CONSOLE_SCREEN_BUFFER_INFOEX` **before** starting the shell. Defaults are the
+startup foreground/background nibbles, fixed for the session, including resize;
+they are not the latest `wAttributes`. Matching channels emit SGR 39/49.
+Other channels use the theme's ANSI palette, with the existing Windows BGR to
+ANSI RGB permutation. Thus cmd `color 1F` selects Windows blue (1, ANSI 4) and
+bright white (15), rather than redefining the defaults. `color 07` restores the
+startup pair on the usual 0x07 console. Initial conhost RGB values never overwrite
+the theme. Only entries changed from the captured palette emit OSC 4; returning
+to the captured entry emits OSC 104, including after a full repaint/resize.
+The diff retains the last successfully emitted palette for that resize case.
+The Ghostty oracle covers default channels, a nonstandard startup pair, `color
+1F`/`07`, palette mutation/reset and a full repaint reset. The zero-allocation
+conversion test remains green.
+
+The first stream includes the inherited starting directory as OSC 9;9. Cmd's
+existing cwd observer is enabled without inserting VT into the Win7 PROMPT.
+The hidden console is initially titled with the shell executable, so cmd inherits
+`cmd.exe`, rather than the private agent executable. Each refresh tick polls
+`GetConsoleTitleW` using reusable buffers and emits OSC 2 on change. The existing
+tab policy then shows cwd at a prompt, the command during execution, and honours
+explicit user console titles, as for ConPTY.
+
+The hook seam is `v7_backend_scraper::notices::CWD_RECORD_KIND = 4`: protocol v5
+UTF-16LE absolute paths, no NUL, 4096-byte chunks, after a
+successful `SetCurrentDirectoryW`. The listener must filter to the root shell PID
+so a transient command cannot replace the shell's cwd. `CwdNotice::from_record` decodes complete records (boundaries 3) into preallocated
+scratch and validates the path. It safely rejects fragmented notices until a bounded
+listener assembler exists. Its Display implementation emits OSC 9;9 and is used for the
+agent's startup report. The hook crate/transport is not changed here. The concurrent hook now defines kind 4 in protocol v5; the UTF-16LE adapter matches
+that format. Fragmented/oversized records must be dropped until assembled. Until that transport is connected,
+`cd` leaves the scraper tab at its initial directory. No prompt-text heuristic is
+used: PROMPT is configurable, output can resemble a prompt, and wrapping/input
+editing make that inference unreliable. The documented `GetCurrentDirectory`
+queries the calling process, not the child. No PEB or undocumented API is used.
+
+Primary contracts: [buffer attributes and palette](https://learn.microsoft.com/en-us/windows/console/console-screen-buffer-infoex),
+[console titles](https://learn.microsoft.com/en-us/windows/console/getconsoletitle),
+[current directory](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getcurrentdirectory).
+
+B7C verification: `build/b7c/overview.png` compares before/after on both guests
+and inbox ConPTY on Win10, with individual startup, colour, cd, running-ping and
+returned-prompt captures alongside it. `pixels.txt` samples terminal/tab pixels:
+Win7 before #000000/#282c34, Win10 before #0c0c0c/#282c34; both after
+#282c34/#282c34. `color 1F` is #81a2be with #eaeaea foreground on both scraper
+guests and ConPTY; `color 07` restores #282c34. This verifies the fixed startup
+pair against ConPTY. Startup and running-command titles match; after cd and the
+returned prompt, scraper retains C:\v7\b7c while ConPTY reports C:\Windows,
+which is the documented missing hook-transport integration, not a claimed pass.
+
+Gates: 333 workspace tests pass (`tests-complete.txt`), including zero allocations
+per diff; package/import checks pass (`package-complete.txt`); 46/46 unchanged
+fixtures pass on each guest (`vm-smoke-done.txt`). Full lint reaches the concurrent
+hook's large-stack-array errors in `src/directory.rs:35` and `src/probe.rs:296`
+(`lint-complete.txt`);
+Windows Clippy for our crates and portable all-target Clippy pass
+(`targeted-clippy.txt`, `portable-clippy.txt`). Final standalone-min is 4,310,016
+bytes versus 4,304,384: +5,632 bytes (0.131%). Its SHA-256 is
+`b22b4d937936e1bab67678cd6e5752265cc2236852c7f973f5d3d8f2eb9951de`, identical
+to the executable used for the final captures and VM smoke. Both guests remain
+signed in; B7C tasks/processes and C:\v7\b7c were removed (`*-cleanup.txt`).
+No approved goldens or owner installation/desktop files were changed. No commits were made.

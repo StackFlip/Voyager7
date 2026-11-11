@@ -9,4 +9,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+v7-core = { path = "../v7-core" }
 v7-vt = { path = "../v7-vt" }
