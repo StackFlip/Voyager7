@@ -258,3 +258,58 @@ bytes versus 4,304,384: +5,632 bytes (0.131%). Its SHA-256 is
 to the executable used for the final captures and VM smoke. Both guests remain
 signed in; B7C tasks/processes and C:\v7\b7c were removed (`*-cleanup.txt`).
 No approved goldens or owner installation/desktop files were changed. No commits were made.
+
+## B7D: viewport reconciliation, cursor policy and `+boo`
+
+The reader mistook window-top movement for known scrolling, inferred scrolling
+across projection changes, and exited with error 87 on backing-buffer resize.
+The acquisition baseline reproduces that exit after PowerShell sets BufferHeight
+(its caller reports pipe error 232). It also sampled cursor/window metadata before
+reading concurrently changing cells. Geometry changes now force an explicit
+viewport repaint and cursor placement; buffer resize reallocates bounded storage;
+metadata is checked again after acquisition and torn frames are retried. Program
+window-size changes are fitted to the Surface without shrinking the backing buffer.
+Until trustworthy hook records are connected, the agent uses known-zero scrolling,
+trading scraper scrollback accumulation for authoritative visible cells.
+
+The owner's exact overwrite trigger is **not established**: the original build
+passed the continuous small-directory exit/clear sequence. These fixes address
+observed torn sampling and demonstrated unsafe geometry handling. The old seam
+resized after every check, masking continuity errors; it now continues through
+input barriers, compares every visible cell's text/colours and the cursor, and
+covers saturation, PS exit, PS cls/Clear-Host, cmd cls, buffer resize and explicit
+window movement. Both guests pass. Opt-in V7_SCRAPER_TRACE and V7_TERMINAL_TRACE
+record timestamped metadata, repaint decisions and terminal frames.
+
+Conhost's startup cursor size previously overrode the terminal configuration on
+every frame. The diff captures that size before launching the shell and preserves
+the configured style until a client changes it; visibility remains independent.
+Returning to startup size restores the terminal default. Oracle tests cover an
+existing bar cursor, size overrides, both window directions, clear-to-top and resize.
+
+`+boo` inspected inherited GUI-process handles before attaching. Moreover, a
+zero-byte write incorrectly validated unusable inherited console handles through
+voyager7.com. Attachment now retains usable redirected streams and opens fresh
+CONIN$/CONOUT$ handles when inherited handles remain invalid. Both the GUI exe and
+waiting voyager7.com launcher report the 100×41 requirement at 80×24 and unsupported
+VT at 110×45 on Win7; inside Voyager7 the unsupported-VT message is visible.
+The launcher exists as voyager7.com on both installations. No Console API renderer
+was added: that session fallback would also need the scraper to follow active
+screen buffers. The future hook can accept VT when the terminal/hidden window is
+large enough. Contracts: [attachment](https://learn.microsoft.com/en-us/windows/console/attachconsole),
+[console handles](https://learn.microsoft.com/en-us/windows/console/console-handles),
+[buffer/window coordinates](https://learn.microsoft.com/en-us/windows/console/console-screen-buffer-infoex),
+[buffer sizing](https://learn.microsoft.com/en-us/windows/console/setconsolescreenbuffersize),
+and [cursor size](https://learn.microsoft.com/en-us/windows/console/setconsolecursorinfo).
+
+Evidence: build/b7d/overview.png, per-guest frame traces, seam reports, CLI stderr
+and before/after images. Win10 desktop captures were white, so the overview uses
+renderer readbacks; both raw forms are retained, alongside inbox ConPTY readbacks.
+Final lint, all 335 workspace tests, package/import checks and vm-smoke pass;
+46/46 approved fixtures remain pixel-identical on each guest. Standalone-min is
+4,315,136 bytes versus 4,310,016: +5,120 bytes (0.119%). Final SHA-256:
+9c088d93be8c99265031fe8bb8ba1d25a82c327959bacb961b778b0420e92cf5.
+Final gate logs have the -final suffix; package-final.txt and tests-final.txt are
+complete. Both guests remain signed in; B7D tasks, processes and guest directories
+were removed. No owner installation/desktop files, approved goldens or hook source
+were changed by B7D. No commits were made.

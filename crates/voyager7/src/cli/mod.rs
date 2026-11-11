@@ -32,7 +32,10 @@ pub fn dispatch(arguments: &[String]) -> Option<u32> {
     platform::cli::attach();
     let result = execute(action, args);
     if let Err(message) = &result {
-        let _ = platform::cli::output(&format!("Voyager7: {message}\n"), true);
+        let text = format!("Voyager7: {message}\n");
+        if platform::cli::output(&text, true).is_err() {
+            platform::cli::error_dialog(&text);
+        }
     }
     Some(u32::from(result.is_err()))
 }

@@ -19,6 +19,8 @@ pub struct Diff {
     source_hashes: Vec<u64>,
     target_hashes: Vec<u64>,
     default_attributes: u16,
+    startup_cursor_size: Option<u32>,
+    cursor_overridden: bool,
     startup_palette: [[u8; 3]; 16],
     last_palette: Option<[[u8; 3]; 16]>,
 }
@@ -45,9 +47,15 @@ impl Diff {
             source_hashes: vec![0; usize::from(ROWS_MAX)],
             target_hashes: vec![0; usize::from(ROWS_MAX)],
             default_attributes: 7,
+            startup_cursor_size: None,
+            cursor_overridden: false,
             startup_palette: Snapshot::new(1, 1)?.palette,
             last_palette: None,
         })
+    }
+    /// Keep the configured cursor until a console client changes its size.
+    pub fn set_startup_cursor_size(&mut self, size: u32) {
+        self.startup_cursor_size = Some(size);
     }
     /// Capture before starting the shell. Defaults remain fixed across `color` and resize.
     pub fn set_startup_colors(&mut self, attributes: u16, palette: [[u8; 3]; 16]) {
@@ -77,7 +85,10 @@ impl Diff {
         if old.is_some() && !same_size && hints.dy.is_some_and(|dy| dy != 0) {
             return Err(Error::ResizeScroll);
         }
-        let scroll = if same_size {
+        let same_projection = old.is_some_and(|s| {
+            s.columns == new.columns && s.rows == new.rows && s.viewport == new.viewport
+        });
+        let scroll = if same_size && same_projection {
             hints.dy.unwrap_or_else(|| self.detect(old, new))
         } else {
             0
@@ -93,7 +104,7 @@ impl Diff {
                 return Err(Error::MissingHistory);
             }
         }
-        self.emit_inner(old, new, hints, same_size, scroll)
+        self.emit_inner(old, new, hints, same_size && same_projection, scroll)
             .map_err(|_| Error::OutputLimit)?;
         self.last_palette = Some(new.palette);
         Ok(self.output.as_bytes())
@@ -389,14 +400,23 @@ impl Diff {
                 c.column - v.left + 1
             )?;
         }
-        let shape = match c.shape {
-            Shape::Block => 2,
-            Shape::Underline => 4,
-            Shape::Bar => 6,
-        } - u8::from(c.blinking);
+        let configured = c.size.is_some() && c.size == self.startup_cursor_size;
+        if configured {
+            if self.cursor_overridden {
+                self.write_str("\x1b[0 q")?;
+            }
+        } else {
+            let shape = match c.shape {
+                Shape::Block => 2,
+                Shape::Underline => 4,
+                Shape::Bar => 6,
+            } - u8::from(c.blinking);
+            write!(self, "\x1b[{shape} q")?;
+        }
+        self.cursor_overridden = !configured;
         write!(
             self,
-            "\x1b[{shape} q\x1b[?25{}",
+            "\x1b[?25{}",
             if inside && c.visible { 'h' } else { 'l' }
         )
     }

@@ -77,6 +77,8 @@ pub struct Cursor {
     pub visible: bool,
     pub shape: Shape,
     pub blinking: bool,
+    /// Raw Console API size; None for VT-native snapshots.
+    pub size: Option<u32>,
 }
 /// Full buffer storage; only the inclusive viewport is emitted. Mutate in place.
 #[derive(Debug, Clone)]
@@ -128,6 +130,7 @@ impl Snapshot {
                 visible: true,
                 shape: Shape::Block,
                 blinking: false,
+                size: None,
             },
             palette,
         })

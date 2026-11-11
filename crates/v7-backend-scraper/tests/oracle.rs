@@ -488,3 +488,70 @@ fn captured_default_pair_is_fixed_and_channels_are_independent() {
     let bytes = diff.emit(None, &snapshot, Hints::default()).unwrap();
     assert!(bytes.windows(6).any(|s| s == b"39;40m"));
 }
+
+#[test]
+fn window_moves_clear_to_top_and_buffer_resize() {
+    let mut old = numbered(80, 100);
+    old.viewport = v7_backend_scraper::Rect {
+        left: 0,
+        top: 10,
+        right: 79,
+        bottom: 33,
+    };
+    old.cursor.row = 12;
+    let mut diff = Diff::new(4 * 1024 * 1024).unwrap();
+    let mut terminal = start(&old, &mut diff);
+    for (rows, top, clear) in [
+        (100, 30, false),
+        (100, 5, false),
+        (100, 0, true),
+        (150, 40, false),
+        (80, 2, false),
+    ] {
+        let mut new = numbered(80, rows);
+        new.viewport = v7_backend_scraper::Rect {
+            left: 0,
+            top,
+            right: 79,
+            bottom: top + 23,
+        };
+        if clear {
+            new.cells.fill(Cell::default());
+        }
+        new.cursor.row = top + 2;
+        let bytes = diff.emit(Some(&old), &new, Hints::default()).unwrap();
+        assert!(
+            !bytes.contains(&b'\n'),
+            "a viewport move is not a line feed"
+        );
+        terminal.write(bytes);
+        check(&mut terminal, &new);
+        old = new;
+    }
+}
+
+#[test]
+fn console_startup_cursor_preserves_config_and_size_changes_override() {
+    let mut s = Snapshot::new(20, 4).unwrap();
+    s.cursor.size = Some(25);
+    s.cursor.shape = Shape::Underline;
+    let mut diff = Diff::new(16384).unwrap();
+    diff.set_startup_cursor_size(25);
+    let mut terminal = Terminal::new(20, 4).unwrap();
+    terminal.write(b"\x1b[6 q");
+    let bytes = diff.emit(None, &s, Hints::default()).unwrap();
+    assert!(!bytes.windows(2).any(|p| p == b" q"));
+    terminal.write(bytes);
+    let mut state = RenderState::new().unwrap();
+    state.update(&mut terminal).unwrap();
+    assert_eq!(state.cursor.shape, 0);
+    s.cursor.size = Some(100);
+    s.cursor.shape = Shape::Block;
+    terminal.write(diff.emit(None, &s, Hints::default()).unwrap());
+    state.update(&mut terminal).unwrap();
+    assert_eq!(state.cursor.shape, 1);
+    s.cursor.size = Some(25);
+    terminal.write(diff.emit(None, &s, Hints::default()).unwrap());
+    state.update(&mut terminal).unwrap();
+    assert_eq!(state.cursor.shape, 1);
+}

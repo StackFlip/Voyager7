@@ -270,6 +270,12 @@ fn startup_diff(console: HANDLE) -> Result<Diff, u32> {
         *rgb = [r, g, b];
     }
     diff.set_startup_colors(info.wAttributes, palette);
+    // SAFETY: Live console and writable cursor metadata, before launching the shell.
+    let mut cursor: CONSOLE_CURSOR_INFO = unsafe { zeroed() };
+    if unsafe { GetConsoleCursorInfo(console, &raw mut cursor) } == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    diff.set_startup_cursor_size(cursor.dwSize);
     Ok(diff)
 }
 unsafe extern "system" fn ignore_control(_: u32) -> i32 {
@@ -348,10 +354,11 @@ fn pump(
     console: HANDLE,
     child: HANDLE,
     cols: u16,
-    mut diff: Diff,
+    diff: Diff,
 ) -> Result<u32, u32> {
     let mut old = Snapshot::new(cols, 2048).map_err(|_| 87_u32)?;
     let mut new = Snapshot::new(cols, 2048).map_err(|_| 87_u32)?;
+    let mut diff = Reconciler::new(diff);
     let mut metadata = crate::scraper_metadata::Metadata::new(output)?;
     let mut first = true;
     let mut paused = false;
@@ -371,7 +378,10 @@ fn pump(
                     write(output, &[1, 0, 0, 0, 0])?;
                     paused = true;
                 }
-                Command::Input => active = true,
+                Command::Input => {
+                    active = true;
+                    paused = false;
+                }
                 Command::Resize(c, r) => {
                     resized = Some((c, r));
                     paused = false;
@@ -419,39 +429,56 @@ fn pump(
         }
     }
 }
+struct Reconciler {
+    diff: Diff,
+    trace: alloc::string::String,
+}
+impl Reconciler {
+    fn new(diff: Diff) -> Self {
+        Self {
+            diff,
+            trace: v7_platform_windows::fonts::environment("V7_SCRAPER_TRACE"),
+        }
+    }
+}
 fn reconcile(
     console: HANDLE,
     output: HANDLE,
     old: &mut Snapshot,
     new: &mut Snapshot,
-    diff: &mut Diff,
+    diff: &mut Reconciler,
     first: bool,
 ) -> Result<bool, u32> {
-    read(console, new, old.viewport.top)?;
+    if !first {
+        fit_viewport(console, old)?;
+    }
+    match read(console, new, old.viewport.top) {
+        Ok(()) => {}
+        Err(1237) => return Ok(true),
+        Err(error) => return Err(error),
+    }
     let changed = first
+        || new.columns != old.columns
+        || new.rows != old.rows
         || new.viewport != old.viewport
         || new.cursor != old.cursor
         || new.palette != old.palette
         || (0..new.viewport.rows()).any(|y| new.row(y) != old.row(y));
+    // Window coordinates are not a count of line feeds. A clear or cursor move
+    // can relocate the window in either direction without scrolling the buffer.
+    let repaint =
+        first || old.columns != new.columns || old.rows != new.rows || old.viewport != new.viewport;
+    let hints = Hints {
+        dy: Some(0),
+        ..Hints::default()
+    };
+    trace_frame(&diff.trace, new, first, repaint)?;
     if !changed {
         return Ok(false);
     }
-    let advance = v7_backend_scraper::acquisition::retained_scroll(old, new)
-        .unwrap_or_else(|| new.viewport.top.saturating_sub(old.viewport.top));
-    let hints = if !first && advance != 0 {
-        let start =
-            usize::from(new.viewport.top.saturating_sub(advance)) * usize::from(new.columns);
-        let end = usize::from(new.viewport.top) * usize::from(new.columns);
-        Hints {
-            dy: Some(-i32::from(advance)),
-            scrolled_out: new.cells.get(start..end),
-            dirty_rows: &[],
-        }
-    } else {
-        Hints::default()
-    };
     let bytes = diff
-        .emit((!first).then_some(&*old), new, hints)
+        .diff
+        .emit((!repaint).then_some(&*old), new, hints)
         .map_err(|_| 87_u32)?;
     let mut header = [0; 5];
     header.get_mut(1..5).ok_or(87_u32)?.copy_from_slice(
@@ -463,6 +490,67 @@ fn reconcile(
     write(output, bytes)?;
     core::mem::swap(old, new);
     Ok(true)
+}
+// The Surface owns viewport dimensions, as with ConPTY. Console applications may
+// resize their backing buffer, but a window resize must remain inside the Surface.
+fn fit_viewport(console: HANDLE, old: &Snapshot) -> Result<(), u32> {
+    // SAFETY: Live borrowed console; validated dimensions fit in signed coordinates.
+    unsafe {
+        let mut info: CONSOLE_SCREEN_BUFFER_INFOEX = zeroed();
+        info.cbSize = u32::try_from(size_of_val(&info)).map_err(|_| 87_u32)?;
+        if GetConsoleScreenBufferInfoEx(console, &raw mut info) == 0 {
+            return Err(GetLastError());
+        }
+        let cols = i16::try_from(old.viewport.columns()).map_err(|_| 87_u32)?;
+        let rows = i16::try_from(old.viewport.rows()).map_err(|_| 87_u32)?;
+        let v = info.srWindow;
+        if v.Right - v.Left + 1 == cols && v.Bottom - v.Top + 1 == rows {
+            return Ok(());
+        }
+        let size = COORD {
+            X: info.dwSize.X.max(cols),
+            Y: info.dwSize.Y.max(rows),
+        };
+        if (size.X != info.dwSize.X || size.Y != info.dwSize.Y)
+            && SetConsoleScreenBufferSize(console, size) == 0
+        {
+            return Err(GetLastError());
+        }
+        let left = v.Left.min(size.X - cols);
+        let top = v.Top.min(size.Y - rows);
+        let window = SMALL_RECT {
+            Left: left,
+            Top: top,
+            Right: left + cols - 1,
+            Bottom: top + rows - 1,
+        };
+        if SetConsoleWindowInfo(console, 1, &raw const window) == 0 {
+            return Err(GetLastError());
+        }
+    }
+    Ok(())
+}
+fn trace_frame(trace: &str, new: &Snapshot, first: bool, repaint: bool) -> Result<(), u32> {
+    if !trace.is_empty() {
+        use core::fmt::Write;
+        let mut log = v7_platform_windows::read_file(trace).unwrap_or_default();
+        let mut line = alloc::string::String::new();
+        let _ = writeln!(
+            line,
+            "ticks={} buffer={}x{} window={:?} cursor={:?} dy={:?} first={first} repaint={repaint}",
+            v7_platform_windows::fonts::ticks(),
+            new.columns,
+            new.rows,
+            new.viewport,
+            new.cursor,
+            Some(0_i32)
+        );
+        log.extend_from_slice(line.as_bytes());
+        if log.len() < 16 * 1024 * 1024 {
+            v7_platform_windows::write_file(trace, &log)?;
+        }
+    }
+    Ok(())
 }
 fn read(console: HANDLE, snapshot: &mut Snapshot, previous_top: u16) -> Result<(), u32> {
     // SAFETY: POD console structures with correctly initialized size fields.
@@ -476,7 +564,11 @@ fn read(console: HANDLE, snapshot: &mut Snapshot, previous_top: u16) -> Result<(
         if info.dwSize.X != i16::try_from(snapshot.columns).map_err(|_| 87_u32)?
             || info.dwSize.Y != i16::try_from(snapshot.rows).map_err(|_| 87_u32)?
         {
-            return Err(87);
+            *snapshot = Snapshot::new(
+                u16::try_from(info.dwSize.X).map_err(|_| 87_u32)?,
+                u16::try_from(info.dwSize.Y).map_err(|_| 87_u32)?,
+            )
+            .map_err(|_| 87_u32)?;
         }
         let v = info.srWindow;
         if v.Left < 0
@@ -500,6 +592,7 @@ fn read(console: HANDLE, snapshot: &mut Snapshot, previous_top: u16) -> Result<(
             previous_top
         };
         read_cells(console, snapshot, retained_top, info.dwSize.X)?;
+        validate_sample(console, &info)?;
         snapshot.cursor.column =
             u16::try_from(info.dwCursorPosition.X.max(0)).map_err(|_| 87_u32)?;
         snapshot.cursor.row = u16::try_from(info.dwCursorPosition.Y.max(0)).map_err(|_| 87_u32)?;
@@ -508,6 +601,7 @@ fn read(console: HANDLE, snapshot: &mut Snapshot, previous_top: u16) -> Result<(
             return Err(GetLastError());
         }
         snapshot.cursor.visible = cursor.bVisible != 0;
+        snapshot.cursor.size = Some(cursor.dwSize);
         snapshot.cursor.shape = if cursor.dwSize < 30 {
             Shape::Underline
         } else {
@@ -519,6 +613,27 @@ fn read(console: HANDLE, snapshot: &mut Snapshot, previous_top: u16) -> Result<(
                 [r, g, b]
             };
         }
+    }
+    Ok(())
+}
+fn validate_sample(console: HANDLE, info: &CONSOLE_SCREEN_BUFFER_INFOEX) -> Result<(), u32> {
+    // SAFETY: Live borrowed console and initialized writable metadata.
+    let v = info.srWindow;
+    let mut after: CONSOLE_SCREEN_BUFFER_INFOEX = unsafe { zeroed() };
+    after.cbSize = info.cbSize;
+    if unsafe { GetConsoleScreenBufferInfoEx(console, &raw mut after) } == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    if after.dwSize.X != info.dwSize.X
+        || after.dwSize.Y != info.dwSize.Y
+        || after.srWindow.Left != v.Left
+        || after.srWindow.Top != v.Top
+        || after.srWindow.Right != v.Right
+        || after.srWindow.Bottom != v.Bottom
+        || after.dwCursorPosition.X != info.dwCursorPosition.X
+        || after.dwCursorPosition.Y != info.dwCursorPosition.Y
+    {
+        return Err(1237);
     }
     Ok(())
 }

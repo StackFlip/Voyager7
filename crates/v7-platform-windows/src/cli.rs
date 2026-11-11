@@ -201,6 +201,9 @@ impl Animation {
             GetConsoleCursorInfo, GetConsoleScreenBufferInfo, SetConsoleCtrlHandler,
             SetConsoleCursorInfo, SetConsoleMode,
         };
+        // GUI children can inherit console handles without being attached to it.
+        // Preserve redirected streams, but attach before deciding console versus pipe.
+        attach_parent();
         // SAFETY: Console APIs receive writable output structs and borrowed handles.
         unsafe {
             let handle = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -247,6 +250,9 @@ impl Animation {
                     handle,
                     result.mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN,
                 ) != 0;
+                if !result.vt {
+                    return Err(50);
+                }
                 result.enter_screen(&info)?;
                 SetConsoleCursorInfo(result.handle, &raw const hidden);
             }
@@ -499,25 +505,45 @@ fn attach_parent() {
             let handle = GetStdHandle(kind);
             let kind_file = GetFileType(handle);
             let mut mode = 0;
-            let mut written = 0;
             let usable = kind_file == 1
                 || kind_file == 3
-                || (kind_file == 2
-                    && (GetConsoleMode(handle, &raw mut mode) != 0
-                        || WriteFile(
-                            handle,
-                            b"".as_ptr(),
-                            0,
-                            &raw mut written,
-                            core::ptr::null_mut(),
-                        ) != 0));
+                || (kind_file == 2 && GetConsoleMode(handle, &raw mut mode) != 0);
             (kind, handle, usable)
         });
         AttachConsole(u32::MAX);
         for (kind, handle, usable) in saved {
             if usable {
                 SetStdHandle(kind, handle);
+            } else {
+                attach_standard(kind);
             }
+        }
+    }
+}
+
+fn attach_standard(kind: u32) {
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    let name = if kind == STD_INPUT_HANDLE {
+        windows_sys::core::w!("CONIN$")
+    } else {
+        windows_sys::core::w!("CONOUT$")
+    };
+    // SAFETY: Open this process's attached console. STARTF_USESTDHANDLES can leave
+    // inherited console handles invalid even after AttachConsole succeeds on Win7.
+    unsafe {
+        let handle = CreateFileW(
+            name,
+            0xc000_0000,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            core::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            core::ptr::null_mut(),
+        );
+        if handle != INVALID_HANDLE_VALUE {
+            SetStdHandle(kind, handle);
         }
     }
 }
@@ -594,5 +620,20 @@ impl Drop for TimerResolution {
             (self.end)(1);
             windows_sys::Win32::Foundation::FreeLibrary(self.module);
         }
+    }
+}
+
+/// Surface an action failure when a GUI launch has no writable error stream.
+pub fn error_dialog(message: &str) {
+    let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: Terminated strings live through the synchronous dialog.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+            core::ptr::null_mut(),
+            text.as_ptr(),
+            windows_sys::core::w!("Voyager7"),
+            windows_sys::Win32::UI::WindowsAndMessaging::MB_OK
+                | windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
+        );
     }
 }
