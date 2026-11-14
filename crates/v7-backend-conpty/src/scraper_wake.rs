@@ -67,10 +67,20 @@ impl Wake {
             SetEvent(self.shared.consumed.0);
         }
     }
-    pub(super) fn wait(&self, milliseconds: u32) {
+    pub(super) fn wait(&self, activity: Option<HANDLE>, milliseconds: u32) {
         // SAFETY: Event stays live until reader joins; timeout bounds this wait.
         unsafe {
-            WaitForSingleObject(self.shared.ready.0, milliseconds);
+            if let Some(activity) = activity {
+                let handles = [self.shared.ready.0, activity];
+                windows_sys::Win32::System::Threading::WaitForMultipleObjects(
+                    2,
+                    handles.as_ptr(),
+                    0,
+                    milliseconds,
+                );
+            } else {
+                WaitForSingleObject(self.shared.ready.0, milliseconds);
+            }
         }
     }
 }

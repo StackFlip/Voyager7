@@ -27,3 +27,8 @@ pub mod modes;
 
 #[cfg(windows)]
 mod shared_lock;
+
+pub mod legacy;
+
+pub mod perf;
+pub mod shell;

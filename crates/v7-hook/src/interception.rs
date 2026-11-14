@@ -105,20 +105,91 @@ fn terminated(name: &[u16]) -> &[u16] {
         .unwrap_or(&[])
 }
 
-unsafe extern "system" fn resize(h: HANDLE, size: COORD) -> i32 {
-    // SAFETY: The OS validates the caller's console handle and dimensions.
-    unsafe {
-        let result = SetConsoleScreenBufferSize(h, size);
-        let error = GetLastError();
+fn mutation(handle: HANDLE, mut native: impl FnMut() -> i32) -> i32 {
+    crate::runtime::access(|runtime| {
+        let entry = runtime.handle(handle);
+        let result = if runtime.active
+            && entry.is_some_and(|entry| entry.output() && entry.buffer != 0)
+            && runtime
+                .endpoint
+                .as_ref()
+                .is_some_and(Endpoint::legacy_credit)
+        {
+            let buffer = entry.map_or(0, |entry| entry.buffer);
+            let Some(endpoint) = runtime.endpoint.as_mut() else {
+                return 0;
+            };
+            endpoint.control_call(buffer, |_| {
+                let result = native();
+                // SAFETY: LastError is thread-local and captured immediately after the native API.
+                Ok((result, unsafe { GetLastError() }))
+            })
+        } else {
+            let result = native();
+            // SAFETY: Preserve the original API error through activity publication.
+            Ok((result, unsafe { GetLastError() }))
+        };
+        let (result, error) = match result {
+            Ok(value) => value,
+            Err(v7_hook::transport::Error::OperatingSystem(code)) => (0, code),
+            Err(v7_hook::transport::Error::Timeout) => (0, 1460),
+            Err(_) => (0, 109),
+        };
         if result != 0 {
-            crate::runtime::access(|runtime| runtime.notice(Kind::Dirty, h, 0));
+            runtime.notice(Kind::Dirty, handle, 0);
         }
-        SetLastError(error);
+        // SAFETY: LastError is thread-local.
+        unsafe {
+            SetLastError(error);
+        }
         result
-    }
+    })
+    .unwrap_or_else(native)
+}
+unsafe extern "system" fn resize(handle: HANDLE, size: COORD) -> i32 {
+    // SAFETY: Native API validates the borrowed console and coordinates.
+    mutation(handle, || unsafe {
+        SetConsoleScreenBufferSize(handle, size)
+    })
+}
+unsafe extern "system" fn window(
+    handle: HANDLE,
+    absolute: i32,
+    region: *const windows_sys::Win32::System::Console::SMALL_RECT,
+) -> i32 {
+    // SAFETY: Native API retains all pointer and coordinate validation.
+    mutation(handle, || unsafe {
+        windows_sys::Win32::System::Console::SetConsoleWindowInfo(handle, absolute, region)
+    })
+}
+unsafe extern "system" fn screen_info(
+    handle: HANDLE,
+    info: *const windows_sys::Win32::System::Console::CONSOLE_SCREEN_BUFFER_INFOEX,
+) -> i32 {
+    // SAFETY: Native API validates the caller's sized metadata structure.
+    mutation(handle, || unsafe {
+        windows_sys::Win32::System::Console::SetConsoleScreenBufferInfoEx(handle, info)
+    })
 }
 pub(crate) fn replacement(name: &[u8]) -> usize {
     match name {
+        b"SetConsoleWindowInfo" => window as *const () as usize,
+        b"SetConsoleScreenBufferInfoEx" => screen_info as *const () as usize,
+        b"ScrollConsoleScreenBufferW" => crate::scroll::wide as *const () as usize,
+        b"ScrollConsoleScreenBufferA" => crate::scroll::narrow as *const () as usize,
+        b"FillConsoleOutputCharacterW" => crate::grid::wide as *const () as usize,
+        b"FillConsoleOutputCharacterA" => crate::grid::narrow as *const () as usize,
+        b"FillConsoleOutputAttribute" => crate::grid::attributes as *const () as usize,
+        b"SetConsoleCursorPosition" => crate::metadata::cursor as *const () as usize,
+        b"SetConsoleCursorInfo" => crate::metadata::style as *const () as usize,
+        b"SetConsoleTextAttribute" => crate::metadata::attributes as *const () as usize,
+        b"GetConsoleScreenBufferInfo" => crate::query::info as *const () as usize,
+        b"GetConsoleScreenBufferInfoEx" => crate::query::extended as *const () as usize,
+        b"ReadConsoleW" => crate::reader::wide as *const () as usize,
+        b"ReadConsoleA" => crate::reader::narrow as *const () as usize,
+        b"ReadConsoleInputW" => crate::reader::input_wide as *const () as usize,
+        b"ReadConsoleInputA" => crate::reader::input_narrow as *const () as usize,
+        b"ReadFile" => crate::reader::file as *const () as usize,
         b"WriteConsoleW" => crate::writer::wide as *const () as usize,
         b"WriteConsoleA" => crate::writer::narrow as *const () as usize,
         b"SetCurrentDirectoryW" => crate::directory::wide as *const () as usize,
@@ -308,6 +379,19 @@ unsafe fn patch_image(entry: &MODULEENTRY32W) -> (u32, u32) {
 unsafe fn apply_imports(entry: &MODULEENTRY32W, image: &[u8]) -> (u32, u32) {
     let mut slots = 0;
     let mut failures = 0;
+    let lock = LOCK.load(Ordering::Acquire);
+    // SAFETY: One patcher owns page protections and slot replacement until all
+    // original protections have been restored. Native exports bypass our IAT.
+    if !matches!(unsafe { WaitForSingleObject(lock, 10000) }, 0 | 0x80) {
+        return (0, 1);
+    }
+    let Some(page_size) = (unsafe { native_page_size() }) else {
+        unsafe {
+            ReleaseMutex(lock);
+        }
+        return (0, 1);
+    };
+    let mut page: Option<(usize, u32)> = None;
     // SAFETY: Image is a private snapshot and the target module remains pinned throughout.
     let result = imports::visit(image, |name, offset| unsafe {
         let address = replacement(name);
@@ -331,15 +415,8 @@ unsafe fn apply_imports(entry: &MODULEENTRY32W, image: &[u8]) -> (u32, u32) {
         if !originals.contains(&current) || current == 0 {
             return;
         }
-        let lock = LOCK.load(Ordering::Acquire);
-        if !matches!(WaitForSingleObject(lock, 10000), 0 | 0x80) {
+        if !protect_page(&mut page, page_size, slot as usize) {
             failures += 1;
-            return;
-        }
-        let mut previous = 0;
-        if VirtualProtect(slot.cast(), 8, PAGE_READWRITE, &raw mut previous) == 0 {
-            failures += 1;
-            ReleaseMutex(lock);
             return;
         }
         if (*slot)
@@ -350,16 +427,56 @@ unsafe fn apply_imports(entry: &MODULEENTRY32W, image: &[u8]) -> (u32, u32) {
         } else {
             slots += 1;
         }
-        let mut ignored = 0;
-        if VirtualProtect(slot.cast(), 8, previous, &raw mut ignored) == 0 {
+    });
+    // SAFETY: Every modified slot lies in this one page; its original
+    // protection was obtained before the first write to that page.
+    unsafe {
+        if !restore_page(page, page_size) {
             failures += 1;
         }
         ReleaseMutex(lock);
-    });
+    }
     if result.is_err() {
         failures += 1;
     }
     (slots, failures)
+}
+
+// Page protection is shared by neighboring IAT slots. The caller owns LOCK
+// throughout selection and restoration; imports::visit guarantees slot alignment.
+unsafe fn native_page_size() -> Option<usize> {
+    let mut system: windows_sys::Win32::System::SystemInformation::SYSTEM_INFO =
+        unsafe { core::mem::zeroed() };
+    unsafe {
+        windows_sys::Win32::System::SystemInformation::GetSystemInfo(&raw mut system);
+    }
+    let size = system.dwPageSize as usize;
+    (size.is_power_of_two() && size >= 8).then_some(size)
+}
+unsafe fn restore_page(page: Option<(usize, u32)>, size: usize) -> bool {
+    page.is_none_or(|(base, previous)| {
+        let mut ignored = 0;
+        // SAFETY: The caller retains this pinned image page and its original protection.
+        unsafe { VirtualProtect(base as *mut c_void, size, previous, &raw mut ignored) != 0 }
+    })
+}
+unsafe fn protect_page(page: &mut Option<(usize, u32)>, size: usize, slot: usize) -> bool {
+    let base = slot & !(size - 1);
+    if page.is_some_and(|(current, _)| current == base) {
+        return true;
+    }
+    // SAFETY: The caller exclusively owns page protection changes under LOCK.
+    if !unsafe { restore_page(*page, size) } {
+        return false;
+    }
+    *page = None;
+    let mut previous = 0;
+    // SAFETY: The aligned eight-byte slot is wholly inside a pinned image page.
+    if unsafe { VirtualProtect(slot as *mut c_void, 8, PAGE_READWRITE, &raw mut previous) } == 0 {
+        return false;
+    }
+    *page = Some((base, previous));
+    true
 }
 
 unsafe fn native_addresses(name: *const u8) -> [usize; 2] {

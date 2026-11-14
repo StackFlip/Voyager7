@@ -59,7 +59,7 @@ mod windows {
         }
         let (mut listener, names) = Endpoint::listen().map_err(|_| 1001_u32)?;
         // SAFETY: The checked development artifact is loaded by absolute path.
-        let module = unsafe { LoadLibraryW(windows_sys::w!("C:\\v7\\h8\\v7-hook.dll")) };
+        let module = unsafe { LoadLibraryW(windows_sys::w!("C:\\v7\\b8\\h8\\v7-hook.dll")) };
         if module.is_null() {
             return Err(1002);
         }
@@ -92,7 +92,7 @@ mod windows {
         directory_probe(&mut listener)?;
         shell_probe(
             &mut listener,
-            "C:\\Windows\\System32\\cmd.exe /d /c cd /d C:\\v7\\h8 & echo H8 cmd & C:\\v7\\h8\\h8-child.exe --child",
+            "C:\\Windows\\System32\\cmd.exe /d /c cd /d C:\\v7\\b8\\h8 & echo H8 cmd & C:\\v7\\b8\\h8\\h8-child.exe --child",
             2,
         )?;
         wow64_probe(&mut listener)?;
@@ -200,7 +200,7 @@ mod windows {
                 Ok(Some(record)) => {
                     if record.kind == Kind::CurrentDirectory as u32
                         && record.process == LAST_LAUNCH.load(core::sync::atomic::Ordering::Relaxed)
-                        && directory_matches(&record, "C:\\v7\\h8")
+                        && directory_matches(&record, "C:\\v7\\b8\\h8")
                     {
                         DIRECTORY_SEEN.store(true, core::sync::atomic::Ordering::Relaxed);
                     }
@@ -256,7 +256,7 @@ mod windows {
         Ok(())
     }
     fn wow64_probe(listener: &mut Endpoint) -> Result<(), u32> {
-        if launch("C:\\v7\\h8\\h8-wow64.exe")? != 0 {
+        if launch("C:\\v7\\b8\\h8\\h8-wow64.exe")? != 0 {
             return Err(1310);
         }
         if drain(listener)? != 0 {
@@ -325,19 +325,19 @@ mod windows {
             if length == 0 || length >= 1024 {
                 return Err(1340);
             }
-            CreateDirectoryW(windows_sys::w!("C:\\v7\\h8\\cwd Ω"), core::ptr::null());
-            if SetCurrentDirectoryW(windows_sys::w!("C:\\v7\\h8")) == 0 {
+            CreateDirectoryW(windows_sys::w!("C:\\v7\\b8\\h8\\cwd Ω"), core::ptr::null());
+            if SetCurrentDirectoryW(windows_sys::w!("C:\\v7\\b8\\h8")) == 0 {
                 return Err(1341);
             }
-            check_directory(listener, "C:\\v7\\h8")?;
+            check_directory(listener, "C:\\v7\\b8\\h8")?;
             if SetCurrentDirectoryW(windows_sys::w!(".\\cwd Ω")) == 0 {
                 return Err(1342);
             }
-            check_directory(listener, "C:\\v7\\h8\\cwd Ω")?;
+            check_directory(listener, "C:\\v7\\b8\\h8\\cwd Ω")?;
             if SetCurrentDirectoryA(c"..".as_ptr().cast()) == 0 {
                 return Err(1343);
             }
-            check_directory(listener, "C:\\v7\\h8")?;
+            check_directory(listener, "C:\\v7\\b8\\h8")?;
             if SetCurrentDirectoryW(windows_sys::w!("nonexistent-h8-directory")) != 0 {
                 return Err(1344);
             }
@@ -399,7 +399,7 @@ mod windows {
             let mut wide: STARTUPINFOW = core::mem::zeroed();
             wide.cb = u32::try_from(core::mem::size_of::<STARTUPINFOW>()).unwrap_or(0);
             if CreateProcessW(
-                windows_sys::w!("C:\\v7\\h8\\does-not-exist.exe"),
+                windows_sys::w!("C:\\v7\\b8\\h8\\does-not-exist.exe"),
                 core::ptr::null_mut(),
                 core::ptr::null(),
                 core::ptr::null(),
@@ -417,7 +417,7 @@ mod windows {
             let mut narrow: STARTUPINFOA = core::mem::zeroed();
             narrow.cb = u32::try_from(core::mem::size_of::<STARTUPINFOA>()).unwrap_or(0);
             if CreateProcessA(
-                c"C:\\v7\\h8\\does-not-exist.exe".as_ptr().cast(),
+                c"C:\\v7\\b8\\h8\\does-not-exist.exe".as_ptr().cast(),
                 core::ptr::null_mut(),
                 core::ptr::null(),
                 core::ptr::null(),
@@ -448,7 +448,7 @@ mod windows {
             let mut command = [0_u16; 128];
             for (destination, unit) in command
                 .iter_mut()
-                .zip("C:\\v7\\h8\\h8-child.exe --child".encode_utf16())
+                .zip("C:\\v7\\b8\\h8\\h8-child.exe --child".encode_utf16())
             {
                 *destination = unit;
             }
@@ -905,7 +905,7 @@ mod windows {
     fn loader_probe(listener: &mut Endpoint) -> Result<(), u32> {
         // SAFETY: This own-code checked DLL writes one LF in DllMain, then one in AfterLoad.
         unsafe {
-            let late = LoadLibraryW(windows_sys::w!("C:\\v7\\h8\\late-writer.dll"));
+            let late = LoadLibraryW(windows_sys::w!("C:\\v7\\b8\\h8\\late-writer.dll"));
             if late.is_null() {
                 return Err(1015);
             }
@@ -962,7 +962,7 @@ mod windows {
         // SAFETY: Write only our task's result file, with bounded initialized bytes.
         unsafe {
             let file = CreateFileW(
-                windows_sys::w!("C:\\v7\\h8\\probe.csv"),
+                windows_sys::w!("C:\\v7\\b8\\h8\\probe.csv"),
                 0x4000_0000,
                 0,
                 core::ptr::null(),

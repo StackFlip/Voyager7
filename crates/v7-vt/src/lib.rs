@@ -8,6 +8,7 @@ mod dump;
 mod ffi;
 mod options;
 pub mod render;
+pub mod rendition;
 mod win32_mode;
 use alloc::string::String;
 use core::{ffi::c_void, ptr};
@@ -32,10 +33,24 @@ pub struct Terminal {
     pub cmd_directory: v7_core::shell_integration::CmdDirectory,
     win32_mode: win32_mode::Mode,
     selection_pins: [*mut c_void; 2],
+    resize_reflow: bool,
     _allocator: alloc::boxed::Box<ffi::Allocator>,
     replies: alloc::boxed::Box<Replies>,
 }
 impl Terminal {
+    /// Query the cursor maintained by libghostty-vt, in viewport cell coordinates.
+    /// # Errors
+    /// Returns a terminal query error.
+    pub fn cursor_position(&self) -> Result<(u16, u16), Error> {
+        let (mut x, mut y) = (0_u16, 0_u16);
+        // SAFETY: Public terminal.h cursor getters take u16 output pointers.
+        unsafe {
+            self.get(3, &mut x)?;
+            self.get(4, &mut y)?;
+        }
+        Ok((x, y))
+    }
+
     /// Match `ConPTY`'s keep-cursor-row clear: retain the prompt row and column
     /// at the top of the primary screen, erasing the rest and scrollback.
     /// # Errors
@@ -86,6 +101,7 @@ impl Terminal {
             cmd_directory: v7_core::shell_integration::CmdDirectory::default(),
             win32_mode: win32_mode::Mode::default(),
             selection_pins: [ptr::null_mut(); 2],
+            resize_reflow: true,
             _allocator: allocator,
             replies: alloc::boxed::Box::new(Replies {
                 bytes: alloc::vec![0; 8192],
@@ -210,14 +226,56 @@ impl Terminal {
             ffi::ghostty_terminal_vt_write(self.raw, bytes.as_ptr(), bytes.len());
         }
     }
+    /// Native console grids do not reflow their retained rows when their width changes.
+    pub fn set_resize_reflow(&mut self, enabled: bool) {
+        self.resize_reflow = enabled;
+    }
     /// # Errors
     /// Returns an error for invalid dimensions or allocation failure.
     pub fn resize(&mut self, cols: u16, rows: u16) -> Result<(), Error> {
         if cols == 0 || rows == 0 {
             return Err(Error(-1));
         }
+        if !self.resize_reflow {
+            self.prepare_native_resize(rows)?;
+        }
+        let restore_wrap = !self.resize_reflow && self.mode(7);
+        if restore_wrap {
+            self.write(b"\x1b[?7l");
+        }
         // SAFETY: The handle is live and uniquely borrowed; cell dimensions are fixed for replay.
-        unsafe { check(ffi::ghostty_terminal_resize(self.raw, cols, rows, 8, 16)) }
+        let result = unsafe { check(ffi::ghostty_terminal_resize(self.raw, cols, rows, 8, 16)) };
+        if restore_wrap {
+            self.write(b"\x1b[?7h");
+        }
+        result
+    }
+    fn prepare_native_resize(&mut self, rows: u16) -> Result<(), Error> {
+        let mut previous_rows = 0_u16;
+        // SAFETY: Public terminal data key 2 writes the u16 row count.
+        unsafe {
+            self.get(2, &mut previous_rows)?;
+        }
+        if rows >= previous_rows || self.active_screen()? != 0 || self.mode(6) {
+            return Ok(());
+        }
+        let (column, row) = self.cursor_position()?;
+        let first_removed = rows.max(row.saturating_add(1));
+        if first_removed < previous_rows {
+            // Conhost keeps the cursor visible and drops rows below the new
+            // viewport. Literal painted spaces otherwise count as text to VT
+            // resize and can push a retained top row into history a second time.
+            // Clear only rows that the native viewport will no longer display.
+            let bytes = alloc::format!(
+                "\x1b[{};1H\x1b[0m\x1b[J{}\x1b[{};{}H",
+                first_removed + 1,
+                self.rendition()?,
+                row + 1,
+                column + 1
+            );
+            self.write(bytes.as_bytes());
+        }
+        Ok(())
     }
     /// Dump the deterministic corpus format. Allocates diagnostic output.
     /// # Errors

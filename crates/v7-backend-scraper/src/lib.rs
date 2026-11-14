@@ -9,7 +9,7 @@ pub use diff::{Diff, Hints};
 /// Caps bound scan work and snapshot storage (4 MiB per snapshot).
 pub const CELLS_MAX: usize = 1_048_576;
 pub const COLUMNS_MAX: u16 = 512;
-pub const ROWS_MAX: u16 = 4096;
+pub const ROWS_MAX: u16 = 32_767;
 pub const LEADING: u16 = 0x0100;
 pub const TRAILING: u16 = 0x0200;
 
@@ -156,6 +156,45 @@ impl Snapshot {
         }
         Ok(())
     }
+    /// Copy the visible native projection into an initialized viewport-sized frame.
+    /// Native window movement is independent of the terminal's geometry epoch.
+    /// # Errors
+    /// Rejects invalid snapshots or a target with different viewport dimensions.
+    pub fn project(&self, target: &mut Self) -> Result<(), Error> {
+        self.validate()?;
+        target.validate()?;
+        let width = self.viewport.columns();
+        let height = self.viewport.rows();
+        if target.columns != width || target.rows != height {
+            return Err(Error::Dimensions);
+        }
+        for row in 0..height {
+            let start = usize::from(row) * usize::from(width);
+            target
+                .cells
+                .get_mut(start..start + usize::from(width))
+                .ok_or(Error::Dimensions)?
+                .copy_from_slice(self.row(row));
+        }
+        let inside = self.cursor.column >= self.viewport.left
+            && self.cursor.column <= self.viewport.right
+            && self.cursor.row >= self.viewport.top
+            && self.cursor.row <= self.viewport.bottom;
+        target.cursor = self.cursor;
+        target.cursor.column = if inside {
+            self.cursor.column - self.viewport.left
+        } else {
+            0
+        };
+        target.cursor.row = if inside {
+            self.cursor.row - self.viewport.top
+        } else {
+            0
+        };
+        target.cursor.visible &= inside;
+        target.palette = self.palette;
+        target.validate()
+    }
     /// # Panics
     /// Requires a validated snapshot and a row inside the viewport.
     #[must_use]
@@ -180,3 +219,9 @@ pub mod input;
 pub mod notices;
 
 pub mod acquisition;
+
+pub mod cwd;
+
+pub mod ownership;
+
+pub mod attributes;

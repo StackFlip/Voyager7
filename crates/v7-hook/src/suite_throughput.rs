@@ -132,7 +132,7 @@ impl Drop for File {
     }
 }
 fn directory(path: &[u16]) -> Result<(), u32> {
-    // SAFETY: All paths are in C:\v7\h8; an already-existing directory is normal for a retry.
+    // SAFETY: All paths are in C:\v7\b8\h8; an already-existing directory is normal for a retry.
     if unsafe { CreateDirectoryW(path.as_ptr(), null()) } == 0 && last_error() != 183 {
         return Err(last_error());
     }
@@ -141,7 +141,7 @@ fn directory(path: &[u16]) -> Result<(), u32> {
 fn tree_path(directory: Option<u32>, file: Option<u32>) -> Result<[u16; 128], u32> {
     let mut bytes = [0; 128];
     let mut length = 0;
-    append(&mut bytes, &mut length, b"C:\\v7\\h8\\tree")?;
+    append(&mut bytes, &mut length, b"C:\\v7\\b8\\h8\\tree")?;
     if let Some(index) = directory {
         append(&mut bytes, &mut length, b"\\d")?;
         decimal(&mut bytes, &mut length, index)?;
@@ -172,7 +172,7 @@ fn decimal(bytes: &mut [u8], length: &mut usize, value: u32) -> Result<(), u32> 
     )
 }
 fn prepare() -> Result<(), u32> {
-    let path = wide::<128>("C:\\v7\\h8\\text25.txt")?.0;
+    let path = wide::<128>("C:\\v7\\b8\\h8\\text25.txt")?.0;
     let file = File::create(&path)?;
     let mut line = [b'x'; 1000];
     line.get_mut(998..)
@@ -200,15 +200,15 @@ pub(super) fn run(
         for (metric, command, bytes) in [
             (
                 "type",
-                "C:\\Windows\\System32\\cmd.exe /d /c type C:\\v7\\h8\\text25.txt",
+                "C:\\Windows\\System32\\cmd.exe /d /c type C:\\v7\\b8\\h8\\text25.txt",
                 2_500_000,
             ),
             (
                 "dir",
-                "C:\\Windows\\System32\\cmd.exe /d /c dir /s C:\\v7\\h8\\tree",
+                "C:\\Windows\\System32\\cmd.exe /d /c dir /s C:\\v7\\b8\\h8\\tree",
                 0,
             ),
-            ("lines", "C:\\v7\\h8\\h8-workload.exe lines", 750_000),
+            ("lines", "C:\\v7\\b8\\h8\\h8-workload.exe lines", 750_000),
         ] {
             for order in 0..2 {
                 let hooked = (order + block) % 2 == 1;

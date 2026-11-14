@@ -817,7 +817,8 @@ impl Presentation {
             self.state.update(terminal).map_err(|_| ())?;
             self.screen.update(&mut self.state)?;
         }
-        if changed && crate::fonts::refresh_emoji(&self.screen, &mut self.engine)? {
+        let rows_changed = changed && self.screen.dirty.iter().any(|row| *row);
+        if rows_changed && crate::fonts::refresh_emoji(&self.screen, &mut self.engine)? {
             let selection = self.frame.selection;
             self.frame = Frame::new(
                 self.frame.width,
@@ -836,8 +837,8 @@ impl Presentation {
                 cursor_appearance(self.screen.cursor),
                 self.screen.cursor_color,
             );
-        let rows_changed = changed && self.screen.dirty.iter().any(|row| *row);
         if !rows_changed && !cursor_changed && !self.frame.selection_dirty {
+            self.state.clean().map_err(|_| ())?;
             return Ok(false);
         }
         if !changed {

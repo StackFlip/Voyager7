@@ -1,0 +1,464 @@
+//! Explicit native fills remain visible even when the hidden console already held blanks.
+use alloc::string::String;
+use core::fmt::Write;
+use v7_vt::{Terminal, render::RenderState};
+const ROW_BYTES: usize = 128 * 1024;
+#[derive(Clone, Copy)]
+pub(super) struct Fill {
+    pub(super) column: u16,
+    pub(super) row: u16,
+    pub(super) count: u32,
+    pub(super) width: u16,
+    pub(super) top: u16,
+    pub(super) value: u16,
+    pub(super) attributes: bool,
+}
+#[derive(Clone, Copy)]
+pub(super) struct Scroll {
+    pub(super) source: [i16; 4],
+    pub(super) clip: [i16; 4],
+    pub(super) destination: [i16; 2],
+    pub(super) character: u16,
+    pub(super) attributes: u16,
+    pub(super) width: u16,
+    pub(super) height: u16,
+    pub(super) top: u16,
+    pub(super) left: u16,
+}
+pub(super) struct Grid {
+    state: RenderState,
+    bytes: String,
+    defaults: u16,
+}
+impl Grid {
+    pub(super) fn new(defaults: u16) -> Result<Self, u32> {
+        Ok(Self {
+            state: RenderState::new().map_err(|_| 8_u32)?,
+            bytes: String::with_capacity(ROW_BYTES),
+            defaults,
+        })
+    }
+    pub(super) fn fill(
+        &mut self,
+        terminal: &mut Terminal,
+        fill: Fill,
+        mut send: impl FnMut(&[u8]) -> Result<(), u32>,
+    ) -> Result<(), u32> {
+        if fill.width == 0 || fill.column >= fill.width {
+            return Err(87);
+        }
+        self.state.update(terminal).map_err(|_| 8_u32)?;
+        self.state.visit_all().map_err(|_| 87_u32)?;
+        let cursor = self.state.cursor;
+        let pen = terminal.rendition().map_err(|_| 87_u32)?;
+        let wrap = terminal.mode(7);
+        while let Some(row) = self.state.next_dirty_row().map_err(|_| 87_u32)? {
+            self.bytes.clear();
+            self.bytes.push_str("\x1b[?7l");
+            self.row(row, fill)?;
+            assert!(self.bytes.len() <= ROW_BYTES);
+            terminal.write(self.bytes.as_bytes());
+            send(self.bytes.as_bytes())?;
+        }
+        self.bytes.clear();
+        write!(
+            self.bytes,
+            "\x1b[{};{}H{pen}\x1b[?7{}",
+            cursor.row + 1,
+            cursor.column + 1,
+            if wrap { 'h' } else { 'l' }
+        )
+        .map_err(|_| 8_u32)?;
+        terminal.write(self.bytes.as_bytes());
+        send(self.bytes.as_bytes())?;
+        self.state.clean().map_err(|_| 87_u32)
+    }
+    pub(super) fn scroll(
+        &mut self,
+        terminal: &mut Terminal,
+        scroll: Scroll,
+        mut send: impl FnMut(&[u8]) -> Result<(), u32>,
+    ) -> Result<(), u32> {
+        self.state.update(terminal).map_err(|_| 8_u32)?;
+        let cursor = self.state.cursor;
+        let pen = terminal.rendition().map_err(|_| 87_u32)?;
+        let wrap = terminal.mode(7);
+        for row in 0..self.state.row_count {
+            self.bytes.clear();
+            self.bytes.push_str("\x1b[?7l");
+            self.scroll_row(row, scroll)?;
+            assert!(self.bytes.len() <= ROW_BYTES);
+            terminal.write(self.bytes.as_bytes());
+            send(self.bytes.as_bytes())?;
+        }
+        self.bytes.clear();
+        write!(
+            self.bytes,
+            "\x1b[{};{}H{pen}\x1b[?7{}",
+            cursor.row + 1,
+            cursor.column + 1,
+            if wrap { 'h' } else { 'l' }
+        )
+        .map_err(|_| 8_u32)?;
+        terminal.write(self.bytes.as_bytes());
+        send(self.bytes.as_bytes())?;
+        self.state.clean().map_err(|_| 87_u32)
+    }
+    pub(super) fn native_cells(
+        &mut self,
+        terminal: &mut Terminal,
+        payload: &[u8],
+        mut send: impl FnMut(&[u8]) -> Result<(), u32>,
+    ) -> Result<(), u32> {
+        let word = |offset| -> Result<u16, u32> {
+            Ok(u16::from_le_bytes(
+                payload
+                    .get(offset..offset + 2)
+                    .ok_or(13_u32)?
+                    .try_into()
+                    .map_err(|_| 13_u32)?,
+            ))
+        };
+        let column = word(0)?;
+        let row = word(2)?;
+        let cells = payload.get(4..).ok_or(13_u32)?;
+        if !cells.len().is_multiple_of(4) {
+            return Err(13);
+        }
+        let cursor = terminal.cursor_position().map_err(|_| 87_u32)?;
+        let pen = terminal.rendition().map_err(|_| 87_u32)?;
+        let wrap = terminal.mode(7);
+        self.bytes.clear();
+        self.bytes.push_str("\x1b[?7l");
+        for index in 0..cells.len() / 4 {
+            let character = word(4 + index * 4)?;
+            let attributes = word(6 + index * 4)?;
+            write!(
+                self.bytes,
+                "\x1b[{};{}H{}{}",
+                row + 1,
+                usize::from(column) + index + 1,
+                v7_backend_scraper::attributes::Attributes {
+                    value: attributes,
+                    defaults: self.defaults
+                },
+                scalar(character)
+            )
+            .map_err(|_| 8_u32)?;
+        }
+        write!(
+            self.bytes,
+            "\x1b[{};{}H{pen}\x1b[?7{}",
+            cursor.1 + 1,
+            cursor.0 + 1,
+            if wrap { 'h' } else { 'l' }
+        )
+        .map_err(|_| 8_u32)?;
+        if self.bytes.len() > ROW_BYTES {
+            return Err(87);
+        }
+        terminal.write(self.bytes.as_bytes());
+        send(self.bytes.as_bytes())
+    }
+    fn scroll_row(&mut self, row: u16, scroll: Scroll) -> Result<(), u32> {
+        let dy = i32::from(scroll.destination[1]) - i32::from(scroll.source[1]);
+        let dx = i32::from(scroll.destination[0]) - i32::from(scroll.source[0]);
+        let y = i32::from(scroll.top) + i32::from(row);
+        let source_y = y - dy;
+        let selected = source_y >= i32::from(scroll.top)
+            && source_y < i32::from(scroll.top) + i32::from(self.state.row_count);
+        if selected {
+            self.state
+                .select_row(u16::try_from(source_y - i32::from(scroll.top)).map_err(|_| 87_u32)?)
+                .map_err(|_| 87_u32)?;
+        }
+        for column in 0..self.state.columns {
+            let x = i32::from(scroll.left) + i32::from(column);
+            if !inside(x, y, scroll.clip) {
+                continue;
+            }
+            let copy = inside(x - dx, source_y, scroll.source)
+                && x - dx >= 0
+                && source_y >= 0
+                && x - dx < i32::from(scroll.width)
+                && source_y < i32::from(scroll.height);
+            if copy {
+                let source_column = x - dx - i32::from(scroll.left);
+                if !selected || source_column < 0 || source_column >= i32::from(self.state.columns)
+                {
+                    continue; // The producer follows with native-cell patches for these sources.
+                }
+                self.copy_cell(
+                    row,
+                    column,
+                    u16::try_from(source_column).map_err(|_| 87_u32)?,
+                )?;
+            } else if inside(x, y, scroll.source) {
+                write!(
+                    self.bytes,
+                    "\x1b[{};{}H{}{}",
+                    row + 1,
+                    column + 1,
+                    v7_backend_scraper::attributes::Attributes {
+                        value: scroll.attributes,
+                        defaults: self.defaults
+                    },
+                    scalar(scroll.character)
+                )
+                .map_err(|_| 8_u32)?;
+            }
+        }
+        Ok(())
+    }
+    fn copy_cell(&mut self, row: u16, column: u16, source: u16) -> Result<(), u32> {
+        let mut text = [0; 32];
+        let (length, wide, _) = self.state.cell(source, &mut text).map_err(|_| 87_u32)?;
+        if wide == 2 {
+            return Ok(());
+        }
+        write!(
+            self.bytes,
+            "\x1b[{};{}H{}",
+            row + 1,
+            column + 1,
+            self.state.cell_rendition(source).map_err(|_| 87_u32)?
+        )
+        .map_err(|_| 8_u32)?;
+        if length == 0 {
+            self.bytes.push(' ');
+        } else {
+            self.bytes.push_str(
+                core::str::from_utf8(text.get(..length).ok_or(87_u32)?).map_err(|_| 87_u32)?,
+            );
+        }
+        Ok(())
+    }
+    fn row(&mut self, row: u16, fill: Fill) -> Result<(), u32> {
+        let start = u32::from(fill.row) * u32::from(fill.width) + u32::from(fill.column);
+        let end = start.checked_add(fill.count).ok_or(87_u32)?;
+        for column in 0..self.state.columns.min(fill.width) {
+            let index =
+                (u32::from(fill.top) + u32::from(row)) * u32::from(fill.width) + u32::from(column);
+            if index < start || index >= end {
+                continue;
+            }
+            let mut text = [0; 32];
+            let (length, wide, _) = self.state.cell(column, &mut text).map_err(|_| 87_u32)?;
+            if fill.attributes && wide == 2 {
+                continue;
+            }
+            write!(self.bytes, "\x1b[{};{}H", row + 1, column + 1).map_err(|_| 8_u32)?;
+            if fill.attributes {
+                write!(
+                    self.bytes,
+                    "{}",
+                    v7_backend_scraper::attributes::Attributes {
+                        value: fill.value,
+                        defaults: self.defaults
+                    }
+                )
+                .map_err(|_| 8_u32)?;
+                if length == 0 {
+                    self.bytes.push(' ');
+                } else {
+                    self.bytes.push_str(
+                        core::str::from_utf8(text.get(..length).ok_or(87_u32)?)
+                            .map_err(|_| 87_u32)?,
+                    );
+                }
+            } else {
+                write!(
+                    self.bytes,
+                    "{}{}",
+                    self.state.cell_rendition(column).map_err(|_| 87_u32)?,
+                    scalar(fill.value)
+                )
+                .map_err(|_| 8_u32)?;
+            }
+        }
+        Ok(())
+    }
+}
+fn scalar(unit: u16) -> char {
+    if unit < 32 || unit == 127 {
+        ' '
+    } else {
+        char::from_u32(u32::from(unit)).unwrap_or('\u{fffd}')
+    }
+}
+fn inside(x: i32, y: i32, rect: [i16; 4]) -> bool {
+    x >= i32::from(rect[0])
+        && x <= i32::from(rect[2])
+        && y >= i32::from(rect[1])
+        && y <= i32::from(rect[3])
+}
+#[cfg(test)]
+mod tests {
+    use super::{Fill, Grid};
+    use v7_vt::{ColorSource, Terminal};
+    #[test]
+    fn fills_erase_stale_native_blanks_and_preserve_untouched_vt() {
+        let mut terminal = Terminal::new(8, 3).unwrap();
+        terminal.write(b"\x1b[38;2;12;34;56mABCDEFGH\r\nnext\x1b[2;3H");
+        let mut grid = Grid::new(7).unwrap();
+        let fill = Fill {
+            column: 2,
+            row: 0,
+            count: 3,
+            width: 8,
+            top: 0,
+            value: 32,
+            attributes: false,
+        };
+        grid.fill(&mut terminal, fill, |_| Ok(())).unwrap();
+        assert_eq!(terminal.inspector_cell(0, 0).unwrap().text, "A");
+        assert_eq!(terminal.inspector_cell(2, 0).unwrap().text, " ");
+        assert_eq!(
+            terminal.inspector_cell(4, 0).unwrap().foreground,
+            ColorSource::Rgb([12, 34, 56])
+        );
+        assert_eq!(terminal.cursor_position().unwrap(), (2, 1));
+        assert!(terminal.mode(7));
+        grid.fill(
+            &mut terminal,
+            Fill {
+                value: 0x1e,
+                attributes: true,
+                ..fill
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(terminal.inspector_cell(2, 0).unwrap().text, " ");
+        assert_eq!(
+            terminal.inspector_cell(2, 0).unwrap().foreground,
+            ColorSource::Palette(11)
+        );
+        assert_eq!(
+            terminal.inspector_cell(0, 0).unwrap().foreground,
+            ColorSource::Rgb([12, 34, 56])
+        );
+        grid.fill(
+            &mut terminal,
+            Fill {
+                column: 0,
+                count: 24,
+                value: 32,
+                ..fill
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        for row in 0..3 {
+            for col in 0..8 {
+                assert_eq!(terminal.inspector_cell(col, row).unwrap().text, " ");
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod scroll_tests {
+    use super::{Grid, Scroll};
+    use v7_vt::{ColorSource, Terminal};
+    #[test]
+    fn full_buffer_cls_and_clipped_scroll_follow_native_copy_then_fill_rules() {
+        let mut terminal = Terminal::new(8, 3).unwrap();
+        terminal.write(b"\x1b[31mfirst\r\n\x1b[38;2;12;34;56msecond\r\nthird\x1b[2;3H");
+        let mut grid = Grid::new(7).unwrap();
+        let scroll = Scroll {
+            source: [0, 1, 7, 2],
+            clip: [0, 0, 7, 7],
+            destination: [0, 0],
+            character: 32,
+            attributes: 7,
+            width: 8,
+            height: 8,
+            top: 0,
+            left: 0,
+        };
+        grid.scroll(&mut terminal, scroll, |_| Ok(())).unwrap();
+        assert_eq!(terminal.inspector_cell(0, 0).unwrap().text, "s");
+        assert_eq!(
+            terminal.inspector_cell(0, 0).unwrap().foreground,
+            ColorSource::Rgb([12, 34, 56])
+        );
+        assert_eq!(terminal.inspector_cell(0, 1).unwrap().text, "t");
+        assert_eq!(terminal.inspector_cell(0, 2).unwrap().text, " ");
+        assert_eq!(terminal.cursor_position().unwrap(), (2, 1));
+        grid.scroll(
+            &mut terminal,
+            Scroll {
+                source: [0, 0, 7, 7],
+                destination: [0, -8],
+                ..scroll
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        for y in 0..3 {
+            for x in 0..8 {
+                assert_eq!(terminal.inspector_cell(x, y).unwrap().text, " ");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod native_patch_tests {
+    use super::{Fill, Grid, Scroll};
+    use v7_vt::{ColorSource, Terminal};
+    #[test]
+    fn outside_source_native_patch_preserves_other_truecolor_cells_and_pen() {
+        let mut terminal = Terminal::new(8, 3).unwrap();
+        terminal.write(b"\x1b[38;2;12;34;56mABCDEFGH\x1b[2;3H");
+        let mut grid = Grid::new(7).unwrap();
+        grid.scroll(
+            &mut terminal,
+            Scroll {
+                source: [0, 5, 1, 5],
+                clip: [0, 0, 7, 9],
+                destination: [0, 0],
+                character: 32,
+                attributes: 7,
+                width: 8,
+                height: 10,
+                top: 0,
+                left: 0,
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        grid.native_cells(
+            &mut terminal,
+            &[0, 0, 0, 0, b'X', 0, 7, 0, b'Y', 0, 7, 0],
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(terminal.inspector_cell(0, 0).unwrap().text, "X");
+        assert_eq!(terminal.inspector_cell(1, 0).unwrap().text, "Y");
+        assert_eq!(terminal.inspector_cell(2, 0).unwrap().text, "C");
+        assert_eq!(
+            terminal.inspector_cell(2, 0).unwrap().foreground,
+            ColorSource::Rgb([12, 34, 56])
+        );
+        assert_eq!(terminal.cursor_position().unwrap(), (2, 1));
+        assert!(terminal.mode(7));
+        grid.fill(
+            &mut terminal,
+            Fill {
+                column: 0,
+                row: 0,
+                count: 2,
+                width: 8,
+                top: 0,
+                value: 27,
+                attributes: false,
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(terminal.inspector_cell(0, 0).unwrap().text, " ");
+        assert_eq!(terminal.inspector_cell(1, 0).unwrap().text, " ");
+        assert_eq!(terminal.inspector_cell(2, 0).unwrap().text, "C");
+    }
+}

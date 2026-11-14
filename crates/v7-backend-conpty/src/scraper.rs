@@ -2,10 +2,11 @@
 use crate::windows::Handle;
 use alloc::{format, vec, vec::Vec};
 use core::{
+    fmt::Write as _,
     mem::{size_of, zeroed},
     ptr,
 };
-use v7_backend_scraper::{Diff, Hints, Rect, Shape, Snapshot};
+use v7_backend_scraper::{Diff, Rect, Shape, Snapshot};
 use windows_sys::{
     Win32::{
         Foundation::{
@@ -43,10 +44,11 @@ use windows_sys::{
 };
 
 pub(super) fn send(pipe: HANDLE, kind: u8, bytes: &[u8]) -> Result<(), u32> {
+    let utf8 = kind == 0 && core::str::from_utf8(bytes).is_ok();
     let mut remaining = bytes;
     while !remaining.is_empty() {
         let mut end = remaining.len().min(4096);
-        if kind == 0 && core::str::from_utf8(remaining).is_ok() {
+        if utf8 {
             while end < remaining.len() && remaining.get(end).is_some_and(|b| b & 0xc0 == 0x80) {
                 end -= 1;
             }
@@ -221,19 +223,42 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
     }
     let diff = startup_diff(console.0)?;
     crate::scraper_metadata::initialize_title(args.get(6).ok_or(87_u32)?)?;
-    let mut line: Vec<u16> = args
-        .get(6)
-        .ok_or(87_u32)?
-        .encode_utf16()
-        .chain(Some(0))
-        .collect();
+    let child = start_shell(
+        args.get(6).ok_or(87_u32)?,
+        keyboard.0,
+        console.0,
+        (diff.startup_attributes(), diff.startup_cursor_size()),
+    )?;
+    pump(
+        input,
+        output,
+        keyboard.0,
+        console.0,
+        child,
+        (cols, rows),
+        diff,
+    )
+}
+fn start_shell(
+    command: &str,
+    keyboard: HANDLE,
+    console: HANDLE,
+    defaults: (u16, Option<u32>),
+) -> Result<(Handle, Option<crate::scraper_hook::Hook>), u32> {
+    let mut line: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
+    let mut prepared = [0_u16; 4096];
+    if let Some(count) =
+        v7_hook::shell::prepare(line.get(..line.len() - 1).ok_or(87_u32)?, &mut prepared)
+    {
+        line = prepared.get(..count).ok_or(87_u32)?.to_vec();
+    }
     // SAFETY: Mutable terminated command and initialized startup/process outputs.
     let child = unsafe {
         let mut startup: STARTUPINFOW = zeroed();
         startup.dwFlags = STARTF_USESTDHANDLES;
-        startup.hStdInput = keyboard.0;
-        startup.hStdOutput = console.0;
-        startup.hStdError = console.0;
+        startup.hStdInput = keyboard;
+        startup.hStdOutput = console;
+        startup.hStdError = console;
         startup.cb = u32::try_from(size_of::<STARTUPINFOW>()).map_err(|_| 87_u32)?;
         let mut process: PROCESS_INFORMATION = zeroed();
         if CreateProcessW(
@@ -242,7 +267,7 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
             ptr::null(),
             ptr::null(),
             1,
-            0,
+            CREATE_SUSPENDED,
             ptr::null(),
             ptr::null(),
             &raw const startup,
@@ -251,10 +276,16 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
         {
             return Err(GetLastError());
         }
-        let _thread = Handle(process.hThread);
-        Handle(process.hProcess)
+        let thread = Handle(process.hThread);
+        let child = Handle(process.hProcess);
+        let hook = crate::scraper_hook::Hook::inject(child.0, process.dwProcessId, defaults);
+        if ResumeThread(thread.0) == u32::MAX {
+            TerminateProcess(child.0, 1);
+            return Err(GetLastError());
+        }
+        (child, hook)
     };
-    pump(input, output, keyboard.0, console.0, child.0, cols, diff)
+    Ok(child)
 }
 fn startup_diff(console: HANDLE) -> Result<Diff, u32> {
     let mut diff = Diff::new(8 * 1024 * 1024).map_err(|_| 8_u32)?;
@@ -319,7 +350,22 @@ fn resize(console: HANDLE, cols: u16, rows: u16) -> Result<(), u32> {
     if unsafe { GetConsoleScreenBufferInfoEx(console, &raw mut info) } == 0 {
         return Err(unsafe { GetLastError() });
     }
-    let top = info.srWindow.Top.max(0).min(2048 - height);
+    if info.dwSize.X == width
+        && info.dwSize.Y >= 2048
+        && info.srWindow.Right - info.srWindow.Left + 1 == width
+        && info.srWindow.Bottom - info.srWindow.Top + 1 == height
+    {
+        return Ok(());
+    }
+    let buffer_rows = info.dwSize.Y.max(2048).max(height);
+    let top = i16::try_from(crate::scraper_acquire::resized_top(
+        u16::try_from(info.srWindow.Top.max(0)).map_err(|_| 87_u32)?,
+        u16::try_from(info.srWindow.Bottom.max(0)).map_err(|_| 87_u32)?,
+        u16::try_from(info.dwCursorPosition.Y.max(0)).map_err(|_| 87_u32)?,
+        rows,
+        u16::try_from(buffer_rows).map_err(|_| 87_u32)?,
+    ))
+    .map_err(|_| 87_u32)?;
     // SAFETY: Shrink the window before shrinking the buffer; then grow the window.
     unsafe {
         let small = SMALL_RECT {
@@ -331,7 +377,14 @@ fn resize(console: HANDLE, cols: u16, rows: u16) -> Result<(), u32> {
         if SetConsoleWindowInfo(console, 1, &raw const small) == 0 {
             return Err(GetLastError());
         }
-        if SetConsoleScreenBufferSize(console, COORD { X: width, Y: 2048 }) == 0 {
+        if SetConsoleScreenBufferSize(
+            console,
+            COORD {
+                X: width,
+                Y: buffer_rows,
+            },
+        ) == 0
+        {
             return Err(GetLastError());
         }
         let rect = SMALL_RECT {
@@ -347,100 +400,610 @@ fn resize(console: HANDLE, cols: u16, rows: u16) -> Result<(), u32> {
     Ok(())
 }
 
+fn blank_snapshot(cols: u16, rows: u16) -> Result<Snapshot, u32> {
+    let mut snapshot = Snapshot::new(cols, 2048).map_err(|_| 87_u32)?;
+    snapshot.viewport.bottom = rows.checked_sub(1).ok_or(87_u32)?;
+    Ok(snapshot)
+}
+
+#[allow(clippy::too_many_lines)] // One bounded agent tick keeps input, ring drain and snapshot ordering explicit.
 fn pump(
     input: HANDLE,
     output: HANDLE,
     keyboard: HANDLE,
     console: HANDLE,
-    child: HANDLE,
-    cols: u16,
+    child: (Handle, Option<crate::scraper_hook::Hook>),
+    size: (u16, u16),
     diff: Diff,
 ) -> Result<u32, u32> {
-    let mut old = Snapshot::new(cols, 2048).map_err(|_| 87_u32)?;
-    let mut new = Snapshot::new(cols, 2048).map_err(|_| 87_u32)?;
-    let mut diff = Reconciler::new(diff);
+    let (cols, rows) = size;
+    let (child, mut hook) = child;
+    let mut old = blank_snapshot(cols, rows)?;
+    let mut new = blank_snapshot(cols, rows)?;
+    let mut diff = Reconciler::new(diff, cols, rows)?;
     let mut metadata = crate::scraper_metadata::Metadata::new(output)?;
     let mut first = true;
+    if acquire(
+        console,
+        output,
+        &mut old,
+        &mut new,
+        &mut diff,
+        true,
+        hook.as_mut(),
+    )? {
+        first = false;
+    }
     let mut paused = false;
+    let mut pause_requested = false;
+    let mut snapshot_request = Vec::with_capacity(4096);
+    let mut pending_output = false;
+    let mut echo = None;
     let mut clock = v7_backend_scraper::clock::Clock::default();
     let wake = crate::scraper_wake::Wake::new(input)?;
     // Intentional process lifetime loop: one bounded command batch and snapshot per frame.
     loop {
         assert!(old.cells.len() <= v7_backend_scraper::CELLS_MAX);
+        if let Some(hook) = &mut hook
+            && hook.drain(output, &mut diff.terminal)?
+        {
+            // SAFETY: The system clock is always available.
+            pending_output = true;
+            clock.output(unsafe { GetTickCount64() });
+        }
+        if let Some(hook) = &mut hook
+            && let Some(barrier) = hook.barrier.take()
+        {
+            let result = if barrier.kind == 13 {
+                output_mode(
+                    console, output, &mut old, &mut new, &mut diff, hook, barrier,
+                )
+            } else {
+                echo_barrier(
+                    console, output, &mut old, &mut new, &mut diff, &mut echo, barrier,
+                )
+            };
+            hook.answer_barrier(barrier, result.err().unwrap_or(0))?;
+        }
+        if let Some(hook) = &mut hook
+            && hook.handoff
+        {
+            diff.mirror
+                .apply(console, &mut diff.terminal, diff.diff.startup_attributes())?;
+            read_steady(console, &mut old, new.viewport.top)?;
+            diff.frames.seed(&old)?;
+            diff.native_seeded = true;
+            first = false;
+            hook.handoff = false;
+        }
+        if let Some(hook) = &mut hook
+            && hook.pending_acquisition()
+            && hook
+                .acquire_native(|ledger| {
+                    capture_native(console, &mut old, &mut new, &mut diff, ledger, first)
+                })?
+                .is_some()
+        {
+            first = false;
+        }
+        finish_capture(output, &mut old, &mut new, &mut diff)?;
+        let vt_owned = echo.is_some() || hook.as_ref().is_some_and(|h| h.ownership.vt());
         let mut resized = None;
         let mut active = false;
+        let mut resume_producers = false;
         for _ in 0..32 {
-            match command(input, keyboard, console, &wake)? {
+            match command(input, keyboard, &wake, &mut snapshot_request)? {
                 Command::None => break,
-                Command::Pause => {
-                    reconcile(console, output, &mut old, &mut new, &mut diff, first)?;
-                    first = false;
-                    write(output, &[1, 0, 0, 0, 0])?;
-                    paused = true;
+                Command::Pause | Command::Snapshot => {
+                    pause_requested = true;
+                    break;
                 }
                 Command::Input => {
+                    diff.stages.mark(0);
                     active = true;
+                    resume_producers = paused;
                     paused = false;
                 }
                 Command::Resize(c, r) => {
-                    resized = Some((c, r));
+                    if (c, r) != diff.geometry {
+                        resized = Some((c, r));
+                    }
+                    resume_producers = true;
                     paused = false;
                     active = true;
                 }
             }
+        }
+        if pause_requested
+            && pause(
+                console,
+                output,
+                &mut old,
+                &mut new,
+                &mut diff,
+                first,
+                hook.as_mut(),
+            )?
+        {
+            first = false;
+            if !snapshot_request.is_empty() {
+                save_snapshot(console, &snapshot_request)?;
+                snapshot_request.clear();
+            }
+            write(output, &[1, 0, 0, 0, 0])?;
+            paused = true;
+            pause_requested = false;
         }
         // SAFETY: Monotonic clock and live child process handle.
         let now = unsafe { GetTickCount64() };
         if active {
             clock.input(now);
+            if (!vt_owned || echo.is_some())
+                && resized.is_none()
+                && !paused
+                && input_sample(
+                    console,
+                    output,
+                    &mut old,
+                    &mut new,
+                    &mut diff,
+                    (first, echo.is_some()),
+                    hook.as_mut(),
+                )?
+            {
+                first = false;
+                // Input echo is produced by ReadConsole inside conhost, without a
+                // completed hook write. Avoid a quantized Windows 7 timer wait.
+                clock.sampled(unsafe { GetTickCount64() }, true);
+            }
         }
         if !paused && clock.due(now) {
             metadata.refresh(output)?;
             if let Some((c, r)) = resized {
                 resize(console, c, r)?;
-                old = Snapshot::new(c, 2048).map_err(|_| 87_u32)?;
-                new = Snapshot::new(c, 2048).map_err(|_| 87_u32)?;
+                diff.resize(c, r)?;
+                old = blank_snapshot(c, r)?;
+                new = blank_snapshot(c, r)?;
                 first = true;
             }
-            let changed = reconcile(console, output, &mut old, &mut new, &mut diff, first)?;
-            first = false;
-            clock.sampled(now, changed || active);
+            let changed = if echo.is_some() {
+                reconcile_echo(console, output, &mut old, &mut new, &mut diff)?
+            } else if vt_owned {
+                false
+            } else {
+                acquire(
+                    console,
+                    output,
+                    &mut old,
+                    &mut new,
+                    &mut diff,
+                    first,
+                    hook.as_mut(),
+                )?
+            };
+            if changed
+                || !hook
+                    .as_ref()
+                    .is_some_and(crate::scraper_hook::Hook::pending_acquisition)
+            {
+                first = false;
+            }
+            clock.sampled_output(
+                now,
+                changed || active,
+                !active && diff.acquired_rows >= u32::from(diff.geometry.1),
+            );
+            pending_output = false;
         } else if resized.is_some() {
             // Resize commands are rare reconfiguration; do not drop them during coalescing.
             let (c, r) = resized.ok_or(87_u32)?;
             resize(console, c, r)?;
-            old = Snapshot::new(c, 2048).map_err(|_| 87_u32)?;
-            new = Snapshot::new(c, 2048).map_err(|_| 87_u32)?;
+            diff.resize(c, r)?;
+            old = blank_snapshot(c, r)?;
+            new = blank_snapshot(c, r)?;
             first = true;
+        }
+        if resume_producers && let Some(hook) = &mut hook {
+            if resized.is_some() && !vt_owned {
+                hook.acquire_native(|ledger| {
+                    capture_native(console, &mut old, &mut new, &mut diff, ledger, first)
+                })?
+                .ok_or(1460_u32)?;
+                first = false;
+                finish_capture(output, &mut old, &mut new, &mut diff)?;
+            }
+            hook.pause(false)?;
+        }
+        if let Some(hook) = &mut hook {
+            hook.arm_notifications(!pending_output)?;
         }
         // SAFETY: Nonblocking process status check and bounded sleep.
         unsafe {
-            if WaitForSingleObject(child, 0) == WAIT_OBJECT_0 {
-                reconcile(console, output, &mut old, &mut new, &mut diff, first)?;
+            if WaitForSingleObject(child.0, 0) == WAIT_OBJECT_0 {
+                if let Some(hook) = &mut hook {
+                    hook.drain(output, &mut diff.terminal)?;
+                }
+                if !vt_owned {
+                    acquire(
+                        console,
+                        output,
+                        &mut old,
+                        &mut new,
+                        &mut diff,
+                        first,
+                        hook.as_mut(),
+                    )?;
+                }
                 let mut code = 0;
-                GetExitCodeProcess(child, &raw mut code);
+                GetExitCodeProcess(child.0, &raw mut code);
                 return Ok(code);
             }
-            wake.wait(if paused {
-                256
-            } else {
-                clock.wait_ms(GetTickCount64())
-            });
+            wake.wait(
+                hook.as_ref().map(crate::scraper_hook::Hook::event),
+                if paused {
+                    256
+                } else {
+                    clock.wait_ms(GetTickCount64())
+                },
+            );
+            diff.stages.mark(1);
         }
     }
+}
+fn pause(
+    console: HANDLE,
+    output: HANDLE,
+    old: &mut Snapshot,
+    new: &mut Snapshot,
+    diff: &mut Reconciler,
+    first: bool,
+    hook: Option<&mut crate::scraper_hook::Hook>,
+) -> Result<bool, u32> {
+    let Some(hook) = hook.filter(|hook| hook.credit()) else {
+        reconcile(console, output, old, new, diff, first)?;
+        return Ok(true);
+    };
+    hook.pause(true)?;
+    // SAFETY: The hook stays live and every path below releases this token before returning.
+    let Some(token) = (unsafe { hook.hold()? }) else {
+        return Ok(false);
+    };
+    let result: Result<bool, u32> = (|| {
+        hook.drain(output, &mut diff.terminal)?;
+        if hook.barrier.is_some() {
+            return Ok(false);
+        }
+        if hook.handoff {
+            diff.mirror
+                .apply(console, &mut diff.terminal, diff.diff.startup_attributes())?;
+            read_steady(console, old, new.viewport.top)?;
+            diff.frames.seed(old)?;
+            diff.native_seeded = true;
+            hook.handoff = false;
+        }
+        if !hook.ownership.vt() {
+            // SAFETY: The token acquired above protects the native capture and ledger throughout this callback.
+            unsafe {
+                hook.capture_held(|ledger| capture_native(console, old, new, diff, ledger, first))?;
+            }
+        }
+        Ok(true)
+    })();
+    // SAFETY: This is the unique unreleased token from hold(), including the error paths in result.
+    unsafe {
+        hook.release(token)?;
+    }
+    let ready = result?;
+    finish_capture(output, old, new, diff)?;
+    Ok(ready)
+}
+fn input_sample(
+    console: HANDLE,
+    output: HANDLE,
+    old: &mut Snapshot,
+    new: &mut Snapshot,
+    diff: &mut Reconciler,
+    modes: (bool, bool),
+    mut hook: Option<&mut crate::scraper_hook::Hook>,
+) -> Result<bool, u32> {
+    let (first, overlay) = modes;
+    let started = v7_platform_windows::fonts::ticks();
+    // Bounded only to active input. Idle still blocks on the existing events.
+    for _ in 0..2048 {
+        let changed = if overlay {
+            reconcile_echo(console, output, old, new, diff)?
+        } else {
+            acquire(console, output, old, new, diff, first, hook.as_deref_mut())?
+        };
+        if changed {
+            return Ok(true);
+        }
+        if v7_platform_windows::fonts::elapsed_us(started) >= 8000 {
+            break;
+        }
+        // SAFETY: Yield to the shell/conhost threads rather than raising timer resolution.
+        unsafe {
+            Sleep(0);
+        }
+    }
+    Ok(false)
+}
+fn output_mode(
+    console: HANDLE,
+    output: HANDLE,
+    old: &mut Snapshot,
+    new: &mut Snapshot,
+    diff: &mut Reconciler,
+    hook: &mut crate::scraper_hook::Hook,
+    barrier: crate::scraper_hook::Barrier,
+) -> Result<(), u32> {
+    if barrier.value & 4 == 0 {
+        diff.mirror
+            .apply(console, &mut diff.terminal, diff.diff.startup_attributes())?;
+        read_steady(console, old, new.viewport.top)?;
+        diff.frames.seed(old)?;
+        diff.native_seeded = true;
+    } else {
+        if !hook.ownership.vt() {
+            reconcile(console, output, old, new, diff, false)?;
+            diff.rendition.clear();
+            write!(
+                diff.rendition,
+                "{}",
+                v7_backend_scraper::attributes::Attributes {
+                    value: u16::try_from((barrier.value >> 32) & 0xffff).map_err(|_| 87_u32)?,
+                    defaults: diff.diff.startup_attributes(),
+                }
+            )
+            .map_err(|_| 8_u32)?;
+            diff.terminal.write(diff.rendition.as_bytes());
+            send(output, 0, diff.rendition.as_bytes())?;
+        }
+        let wrap: &[u8] = if barrier.value & 2 != 0 {
+            b"\x1b[?7h"
+        } else {
+            b"\x1b[?7l"
+        };
+        diff.terminal.write(wrap);
+        send(output, 0, wrap)?;
+        let newline: &[u8] = if barrier.value & 8 == 0 {
+            b"\x1b[20h"
+        } else {
+            b"\x1b[20l"
+        };
+        diff.terminal.write(newline);
+        send(output, 0, newline)?;
+    }
+    hook.applied_mode(barrier)
+}
+fn echo_barrier(
+    console: HANDLE,
+    output: HANDLE,
+    old: &mut Snapshot,
+    new: &mut Snapshot,
+    diff: &mut Reconciler,
+    echo: &mut Option<(u32, u64)>,
+    barrier: crate::scraper_hook::Barrier,
+) -> Result<(), u32> {
+    let owner = (barrier.process, barrier.buffer);
+    if barrier.kind == 6 {
+        if echo.is_some() {
+            return Err(170);
+        }
+        read_steady(console, new, old.viewport.top)?;
+        core::mem::swap(old, new);
+        *echo = Some(owner);
+    } else {
+        if *echo != Some(owner) {
+            return Err(87);
+        }
+        reconcile_echo(console, output, old, new, diff)?;
+        *echo = None;
+    }
+    Ok(())
+}
+fn read_steady(console: HANDLE, snapshot: &mut Snapshot, previous_top: u16) -> Result<(), u32> {
+    for _ in 0..4 {
+        match read(console, snapshot, previous_top) {
+            Err(1237) => {}
+            result => return result,
+        }
+    }
+    Err(1237)
+}
+fn reconcile_echo(
+    console: HANDLE,
+    output: HANDLE,
+    old: &mut Snapshot,
+    new: &mut Snapshot,
+    diff: &mut Reconciler,
+) -> Result<bool, u32> {
+    diff.stages.mark(2);
+    read_steady(console, new, old.viewport.top)?;
+    diff.stages.mark(3);
+    let geometry = (new.viewport.columns(), new.viewport.rows());
+    if geometry != (old.viewport.columns(), old.viewport.rows()) {
+        diff.resize(geometry.0, geometry.1)?;
+        core::mem::swap(old, new);
+        return Ok(true);
+    }
+    let changed = new.viewport != old.viewport
+        || new.cursor != old.cursor
+        || new.palette != old.palette
+        || (0..new.viewport.rows()).any(|row| new.row(row) != old.row(row));
+    if !changed {
+        return Ok(false);
+    }
+    let scroll = i32::from(old.viewport.top) - i32::from(new.viewport.top);
+    diff.rendition.clear();
+    write!(
+        diff.rendition,
+        "{}",
+        diff.terminal.rendition().map_err(|_| 87_u32)?
+    )
+    .map_err(|_| 8_u32)?;
+    assert!(diff.rendition.len() <= 256);
+    let bytes = diff
+        .diff
+        .emit_overlay(old, new, scroll)
+        .map_err(|_| 87_u32)?;
+    diff.terminal.write(bytes);
+    diff.stages.mark(4);
+    send(output, 0, bytes)?;
+    diff.stages.emitted();
+    diff.terminal.write(diff.rendition.as_bytes());
+    send(output, 0, diff.rendition.as_bytes())?;
+    core::mem::swap(old, new);
+    Ok(true)
+}
+struct NativeCapture {
+    layout: Option<v7_hook::legacy::Layout>,
+    first: bool,
 }
 struct Reconciler {
     diff: Diff,
+    model: Diff,
     trace: alloc::string::String,
+    terminal: v7_vt::Terminal,
+    geometry: (u16, u16),
+    native_seeded: bool,
+    pending_capture: Option<NativeCapture>,
+    acquired_rows: u32,
+    stages: crate::scraper_trace::Stages,
+    frames: crate::scraper_acquire::Frames,
+    rendition: alloc::string::String,
+    mirror: crate::scraper_mirror::Mirror,
 }
 impl Reconciler {
-    fn new(diff: Diff) -> Self {
-        Self {
+    fn resize(&mut self, cols: u16, rows: u16) -> Result<(), u32> {
+        if self.geometry != (cols, rows) {
+            self.terminal.resize(cols, rows).map_err(|_| 87_u32)?;
+            self.geometry = (cols, rows);
+            self.frames.resize(cols, rows)?;
+            self.native_seeded = false;
+            self.acquired_rows = 0;
+        }
+        Ok(())
+    }
+    fn new(diff: Diff, cols: u16, rows: u16) -> Result<Self, u32> {
+        let mut terminal = v7_vt::Terminal::new(cols, rows).map_err(|_| 8_u32)?;
+        terminal.set_resize_reflow(false);
+        Ok(Self {
+            model: diff.fork().map_err(|_| 8_u32)?,
+            terminal,
+            geometry: (cols, rows),
+            native_seeded: false,
+            pending_capture: None,
+            acquired_rows: 0,
+            stages: crate::scraper_trace::Stages::new(),
+            frames: crate::scraper_acquire::Frames::new(cols, rows)?,
+            rendition: alloc::string::String::with_capacity(256),
+            mirror: crate::scraper_mirror::Mirror::new()?,
             diff,
             trace: v7_platform_windows::fonts::environment("V7_SCRAPER_TRACE"),
-        }
+        })
     }
 }
+fn acquire(
+    console: HANDLE,
+    output: HANDLE,
+    old: &mut Snapshot,
+    new: &mut Snapshot,
+    diff: &mut Reconciler,
+    first: bool,
+    hook: Option<&mut crate::scraper_hook::Hook>,
+) -> Result<bool, u32> {
+    if let Some(hook) = hook
+        && hook.credit()
+    {
+        let changed = hook
+            .acquire_native(|ledger| capture_native(console, old, new, diff, ledger, first))?
+            .unwrap_or(false);
+        finish_capture(output, old, new, diff)?;
+        return Ok(changed);
+    }
+    reconcile(console, output, old, new, diff, first)
+}
+fn capture_native(
+    console: HANDLE,
+    old: &mut Snapshot,
+    new: &mut Snapshot,
+    diff: &mut Reconciler,
+    ledger: &mut v7_hook::legacy::Ledger,
+    first: bool,
+) -> Result<bool, u32> {
+    diff.stages.mark(2);
+    let first = first || !diff.native_seeded;
+    let layout = ledger.layout();
+    diff.acquired_rows = layout.map_or(0, v7_hook::legacy::Layout::advanced_rows);
+    let retained = layout.map_or(old.viewport.top, |layout| {
+        old.viewport
+            .top
+            .saturating_sub(u16::try_from(layout.scrolled()).unwrap_or(u16::MAX))
+    });
+    read_steady(console, new, retained)?;
+    diff.stages.mark(3);
+    if !first && (new.viewport.columns(), new.viewport.rows()) != diff.geometry {
+        fit_viewport(console, old)?;
+        read_steady(console, new, retained)?;
+    }
+    let mut mode = 0;
+    // SAFETY: Borrowed native console output and initialized mode storage.
+    if unsafe { windows_sys::Win32::System::Console::GetConsoleMode(console, &raw mut mode) } == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    if layout.is_some_and(|layout| layout.advanced_rows() != 0) && ledger.mode() != mode {
+        return Err(13);
+    }
+    diff.resize(new.viewport.columns(), new.viewport.rows())?;
+    let changed = first
+        || layout.is_some_and(|layout| layout.advanced_rows() != 0)
+        || old.columns != new.columns
+        || old.rows != new.rows
+        || old.viewport != new.viewport
+        || old.cursor != new.cursor
+        || old.palette != new.palette
+        || (0..new.viewport.rows()).any(|row| new.row(row) != old.row(row));
+    assert!(diff.pending_capture.is_none());
+    if changed {
+        diff.pending_capture = Some(NativeCapture { layout, first });
+    }
+    let _ = ledger.reset(
+        new.columns,
+        new.rows,
+        new.cursor.column,
+        new.cursor.row,
+        mode,
+    );
+    Ok(changed)
+}
+// Snapshot ownership is local now. Release the native writer lock before VT
+// conversion or pipe backpressure; the next credit epoch cannot overwrite it.
+fn finish_capture(
+    output: HANDLE,
+    old: &mut Snapshot,
+    new: &mut Snapshot,
+    diff: &mut Reconciler,
+) -> Result<(), u32> {
+    let Some(NativeCapture { layout, first }) = diff.pending_capture.take() else {
+        return Ok(());
+    };
+    trace_frame(&diff.trace, new, first, first)?;
+    let bytes = diff.frames.emit(&mut diff.diff, old, new, layout, first).inspect_err(|error| {
+        if !diff.trace.is_empty() {
+            let _ = v7_platform_windows::write_file(&format!("{}.prediction", diff.trace), format!("error={error} first={first} layout={layout:?} old={:?}/{:?} new={:?}/{:?}\r\n", old.viewport, old.cursor, new.viewport, new.cursor).as_bytes());
+        }
+    })?;
+    diff.stages.mark(4);
+    send(output, 0, bytes)?;
+    diff.terminal
+        .write(diff.frames.emit_model(&mut diff.model, first)?);
+    diff.stages.emitted();
+    diff.native_seeded = true;
+    core::mem::swap(old, new);
+    Ok(())
+}
+
 fn reconcile(
     console: HANDLE,
     output: HANDLE,
@@ -449,6 +1012,7 @@ fn reconcile(
     diff: &mut Reconciler,
     first: bool,
 ) -> Result<bool, u32> {
+    let first = first || !diff.native_seeded;
     if !first {
         fit_viewport(console, old)?;
     }
@@ -457,6 +1021,7 @@ fn reconcile(
         Err(1237) => return Ok(true),
         Err(error) => return Err(error),
     }
+    diff.resize(new.viewport.columns(), new.viewport.rows())?;
     let changed = first
         || new.columns != old.columns
         || new.rows != old.rows
@@ -466,20 +1031,14 @@ fn reconcile(
         || (0..new.viewport.rows()).any(|y| new.row(y) != old.row(y));
     // Window coordinates are not a count of line feeds. A clear or cursor move
     // can relocate the window in either direction without scrolling the buffer.
-    let repaint =
-        first || old.columns != new.columns || old.rows != new.rows || old.viewport != new.viewport;
-    let hints = Hints {
-        dy: Some(0),
-        ..Hints::default()
-    };
+    let repaint = first
+        || old.viewport.columns() != new.viewport.columns()
+        || old.viewport.rows() != new.viewport.rows();
     trace_frame(&diff.trace, new, first, repaint)?;
     if !changed {
         return Ok(false);
     }
-    let bytes = diff
-        .diff
-        .emit((!repaint).then_some(&*old), new, hints)
-        .map_err(|_| 87_u32)?;
+    let bytes = diff.frames.emit(&mut diff.diff, old, new, None, repaint)?;
     let mut header = [0; 5];
     header.get_mut(1..5).ok_or(87_u32)?.copy_from_slice(
         &u32::try_from(bytes.len())
@@ -488,6 +1047,9 @@ fn reconcile(
     );
     write(output, &header)?;
     write(output, bytes)?;
+    diff.terminal
+        .write(diff.frames.emit_model(&mut diff.model, repaint)?);
+    diff.native_seeded = true;
     core::mem::swap(old, new);
     Ok(true)
 }
@@ -532,7 +1094,6 @@ fn fit_viewport(console: HANDLE, old: &Snapshot) -> Result<(), u32> {
 }
 fn trace_frame(trace: &str, new: &Snapshot, first: bool, repaint: bool) -> Result<(), u32> {
     if !trace.is_empty() {
-        use core::fmt::Write;
         let mut log = v7_platform_windows::read_file(trace).unwrap_or_default();
         let mut line = alloc::string::String::new();
         let _ = writeln!(
@@ -586,12 +1147,7 @@ fn read(console: HANDLE, snapshot: &mut Snapshot, previous_top: u16) -> Result<(
             right: u16::try_from(v.Right).map_err(|_| 87_u32)?,
             bottom: u16::try_from(v.Bottom).map_err(|_| 87_u32)?,
         };
-        let retained_top = if snapshot.viewport.bottom + 1 == snapshot.rows {
-            0
-        } else {
-            previous_top
-        };
-        read_cells(console, snapshot, retained_top, info.dwSize.X)?;
+        read_cells(console, snapshot, previous_top, info.dwSize.X)?;
         validate_sample(console, &info)?;
         snapshot.cursor.column =
             u16::try_from(info.dwCursorPosition.X.max(0)).map_err(|_| 87_u32)?;
@@ -639,6 +1195,7 @@ fn validate_sample(console: HANDLE, info: &CONSOLE_SCREEN_BUFFER_INFOEX) -> Resu
 }
 enum Command {
     Pause,
+    Snapshot,
     None,
     Input,
     Resize(u16, u16),
@@ -646,8 +1203,8 @@ enum Command {
 fn command(
     input: HANDLE,
     keyboard: HANDLE,
-    console: HANDLE,
     wake: &crate::scraper_wake::Wake,
+    snapshot: &mut Vec<u8>,
 ) -> Result<Command, u32> {
     let Some(kind) = wake.take()? else {
         return Ok(Command::None);
@@ -681,9 +1238,10 @@ fn command(
             Command::Resize(c, r)
         }
         2 if length == 1 => Command::Pause,
-        3 => {
-            save_snapshot(console, bytes)?;
-            Command::Pause
+        3 if !bytes.is_empty() => {
+            snapshot.clear();
+            snapshot.extend_from_slice(bytes);
+            Command::Snapshot
         }
         _ => return Err(87),
     };
@@ -734,8 +1292,16 @@ fn keys(keyboard: HANDLE, bytes: &[u8]) -> Result<(), u32> {
         // Paste and terminal replies use UTF-8 text. Keyboard events use win32-input-mode.
         let text = core::str::from_utf8(bytes.get(offset..).ok_or(87_u32)?).map_err(|_| 87_u32)?;
         for unit in text.encode_utf16() {
-            record(keyboard, [0, 0, u32::from(unit), 1, 0, 1])?;
-            record(keyboard, [0, 0, u32::from(unit), 0, 0, 1])?;
+            // Native line editors also inspect the virtual key, including PSReadLine.
+            let (key, scan) = match unit {
+                13 => (13, 0x1c),
+                27 => (27, 1),
+                8 => (8, 0x0e),
+                9 => (9, 0x0f),
+                _ => (0, 0),
+            };
+            record(keyboard, [key, scan, u32::from(unit), 1, 0, 1])?;
+            record(keyboard, [key, scan, u32::from(unit), 0, 0, 1])?;
         }
         break;
     }
@@ -844,7 +1410,7 @@ fn create_job() -> Result<Handle, u32> {
     }
 }
 
-fn executable_path() -> Result<(Vec<u16>, alloc::string::String), u32> {
+pub(super) fn executable_path() -> Result<(Vec<u16>, alloc::string::String), u32> {
     let mut path = vec![0_u16; 32768];
     // SAFETY: Path buffer has the advertised capacity.
     let count = unsafe { GetModuleFileNameW(ptr::null_mut(), path.as_mut_ptr(), 32768) } as usize;

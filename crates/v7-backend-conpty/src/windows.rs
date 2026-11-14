@@ -461,7 +461,14 @@ impl ConPty {
     /// Returns a Win32 error for a broken input channel.
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), u32> {
         if self.api.scraper {
-            return crate::scraper::send(self.input.0, 0, bytes);
+            if !bytes.is_empty() {
+                v7_platform_windows::desktop::trace_mark(1);
+            }
+            let result = crate::scraper::send(self.input.0, 0, bytes);
+            if !bytes.is_empty() {
+                v7_platform_windows::desktop::trace_mark(2);
+            }
+            return result;
         }
         if let Some(trace) = &mut self.input_trace {
             trace.record(bytes)?;

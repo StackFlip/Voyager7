@@ -1,14 +1,20 @@
 //! Session-wide mode publication. Entries never move or recycle during a session.
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 /// Cap covers distinct output buffers; handle aliases reuse an existing identity.
 pub const BUFFER_COUNT: usize = 256;
 /// Atomics contain integers only and are naturally aligned in the shared mapping.
 #[derive(Debug)]
 #[repr(C)]
 pub struct Modes {
+    features: AtomicU32,
+    reader: AtomicU32,
+    legacy: [AtomicU64; BUFFER_COUNT],
+    legacy_ack: [AtomicU64; BUFFER_COUNT],
     next: AtomicU32,
     active: AtomicU32,
     entries: [AtomicU32; BUFFER_COUNT],
+    positions: [AtomicU64; BUFFER_COUNT],
+    acknowledged: [AtomicU64; BUFFER_COUNT],
 }
 impl Default for Modes {
     fn default() -> Self {
@@ -19,10 +25,101 @@ impl Modes {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            features: AtomicU32::new(1),
+            reader: AtomicU32::new(0),
+            legacy: [const { AtomicU64::new(0) }; BUFFER_COUNT],
+            legacy_ack: [const { AtomicU64::new(0) }; BUFFER_COUNT],
             next: AtomicU32::new(0),
             active: AtomicU32::new(0),
             entries: [const { AtomicU32::new(0) }; BUFFER_COUNT],
+            positions: [const { AtomicU64::new(0) }; BUFFER_COUNT],
+            acknowledged: [const { AtomicU64::new(0) }; BUFFER_COUNT],
         }
+    }
+    /// Arm notifications only when the listener needs an immediate wake.
+    pub fn claim_reader(&self, process: u32) -> bool {
+        self.reader.load(Ordering::Acquire) != process
+            && self.reader.swap(process, Ordering::AcqRel) != process
+    }
+    /// Arm notifications only when the listener needs an immediate wake.
+    pub fn arm(&self, armed: bool) {
+        if armed {
+            self.features.fetch_or(1, Ordering::AcqRel);
+        } else {
+            self.features.fetch_and(!1, Ordering::AcqRel);
+        }
+    }
+    #[must_use]
+    pub fn wake(&self, empty: bool, pressure: bool) -> bool {
+        pressure || (empty && self.features.fetch_and(!1, Ordering::AcqRel) & 1 != 0)
+    }
+    pub fn enable_integration(&self) {
+        self.features.fetch_or(4, Ordering::Release);
+    }
+    #[must_use]
+    pub fn integrated(&self) -> bool {
+        self.features.load(Ordering::Acquire) & 4 != 0
+    }
+    pub fn enable_credit(&self) {
+        self.features.fetch_or(8, Ordering::Release);
+    }
+    #[must_use]
+    pub fn credit(&self) -> bool {
+        self.features.load(Ordering::Acquire) & 8 != 0
+    }
+    /// Opt in only when the listener independently consumes coalesced activity.
+    pub fn enable_legacy(&self) {
+        self.features.fetch_or(2, Ordering::Release);
+    }
+    /// One committed atomic contains the LF total modulo 2^32 and an activity tag.
+    /// Pending LF is bounded below 2^20; overflow/contention uses the ordinary queue.
+    pub fn legacy_notify(&self, identity: u64, count: u32) -> bool {
+        if self.features.load(Ordering::Acquire) & 2 == 0 {
+            return false;
+        }
+        let Some(index) = identity
+            .checked_sub(1)
+            .and_then(|i| usize::try_from(i).ok())
+        else {
+            return false;
+        };
+        let (Some(slot), Some(ack)) = (self.legacy.get(index), self.legacy_ack.get(index)) else {
+            return false;
+        };
+        for _ in 0..8 {
+            let value = slot.load(Ordering::Relaxed);
+            let pending = low(value).wrapping_sub(low(ack.load(Ordering::Acquire)));
+            if u64::from(pending) + u64::from(count) >= 1 << 20 {
+                return false;
+            }
+            let next = value.wrapping_add((1_u64 << 32) + u64::from(count));
+            if slot
+                .compare_exchange(value, next, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                return true;
+            }
+        }
+        false
+    }
+    /// Single listener only; atomically acknowledge exactly the committed prefix read.
+    pub fn take_legacy(&self) -> (bool, u64) {
+        let mut dirty = false;
+        let mut line_feeds = 0_u64;
+        for (slot, ack) in self.legacy.iter().zip(&self.legacy_ack) {
+            let value = slot.load(Ordering::Acquire);
+            let old = ack.swap(value, Ordering::AcqRel);
+            dirty |= old != value;
+            line_feeds += u64::from(low(value).wrapping_sub(low(old)));
+        }
+        (dirty, line_feeds)
+    }
+    #[must_use]
+    pub fn legacy_pending(&self) -> bool {
+        self.legacy
+            .iter()
+            .zip(&self.legacy_ack)
+            .any(|(slot, ack)| slot.load(Ordering::Acquire) != ack.load(Ordering::Acquire))
     }
     /// Reserve an immutable identity. Failed writers can leave holes, never live entry reuse.
     #[must_use]
@@ -43,14 +140,26 @@ impl Modes {
     }
     /// Publish a mode change across processes and all registered aliases.
     pub fn set(&self, identity: u64, enabled: bool) -> bool {
+        self.set_options(identity, enabled, false)
+    }
+    /// Publish VT and delayed-wrap together, so concurrent setters cannot tear the mode.
+    pub fn set_options(&self, identity: u64, enabled: bool, no_return: bool) -> bool {
         let Some(entry) = self.entry(identity) else {
             return false;
         };
         if entry.load(Ordering::Acquire) & 2 == 0 {
             return false;
         }
-        entry.store(2 | u32::from(enabled), Ordering::Release);
+        entry.store(
+            2 | u32::from(enabled) | (u32::from(enabled && no_return) << 2),
+            Ordering::Release,
+        );
         true
+    }
+    #[must_use]
+    pub fn no_return(&self, identity: u64) -> bool {
+        self.entry(identity)
+            .is_some_and(|entry| entry.load(Ordering::Acquire) & 7 == 7)
     }
     /// Read without a syscall; published entries are never reclaimed while mapped.
     #[must_use]
@@ -89,14 +198,124 @@ impl Modes {
             Some(u64::from(identity))
         }
     }
+    /// Publish the listener's terminal cursor after processing an ordered barrier.
+    pub fn answer(&self, identity: u64, sequence: u64, position: u64) -> bool {
+        let Some(index) = identity
+            .checked_sub(1)
+            .and_then(|i| usize::try_from(i).ok())
+        else {
+            return false;
+        };
+        let (Some(position_slot), Some(ack)) =
+            (self.positions.get(index), self.acknowledged.get(index))
+        else {
+            return false;
+        };
+        position_slot.store(position, Ordering::Relaxed);
+        ack.store(sequence, Ordering::Release);
+        true
+    }
+    #[must_use]
+    pub fn answered(&self, identity: u64, sequence: u64) -> Option<u64> {
+        let index = usize::try_from(identity.checked_sub(1)?).ok()?;
+        if self.acknowledged.get(index)?.load(Ordering::Acquire) < sequence {
+            return None;
+        }
+        Some(self.positions.get(index)?.load(Ordering::Relaxed))
+    }
     fn entry(&self, identity: u64) -> Option<&AtomicU32> {
         let index = usize::try_from(identity.checked_sub(1)?).ok()?;
         self.entries.get(index)
     }
 }
+
+fn low(value: u64) -> u32 {
+    let [a, b, c, d, ..] = value.to_le_bytes();
+    u32::from_le_bytes([a, b, c, d])
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn concurrent_activity_and_acknowledgment_never_lose_counts() {
+        extern crate std;
+        use std::{sync::Arc, thread};
+        let modes = Arc::new(Modes::new());
+        let buffer = modes.allocate().unwrap();
+        modes.enable_legacy();
+        let live = Arc::new(AtomicU32::new(4));
+        let fallback = Arc::new(AtomicU64::new(0));
+        let mut workers = std::vec::Vec::new();
+        for _ in 0..4 {
+            let modes = modes.clone();
+            let live = live.clone();
+            let fallback = fallback.clone();
+            workers.push(thread::spawn(move || {
+                for _ in 0..25000 {
+                    if !modes.legacy_notify(buffer, 1) {
+                        fallback.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                live.fetch_sub(1, Ordering::Release);
+            }));
+        }
+        let mut received = 0;
+        for _ in 0..1_000_000 {
+            received += modes.take_legacy().1;
+            if live.load(Ordering::Acquire) == 0 {
+                break;
+            }
+            thread::yield_now();
+        }
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        received += modes.take_legacy().1;
+        assert_eq!(received + fallback.load(Ordering::Acquire), 100_000);
+        assert!(!modes.legacy_pending());
+    }
+    #[test]
+    fn coalesced_activity_keeps_exact_lf_and_zero_lf_final_wake() {
+        let modes = Modes::new();
+        let id = modes.allocate().unwrap();
+        assert!(!modes.legacy_notify(id, 3));
+        modes.enable_legacy();
+        for _ in 0..1000 {
+            assert!(modes.legacy_notify(id, 3));
+        }
+        assert!(modes.legacy_pending());
+        assert_eq!(modes.take_legacy(), (true, 3000));
+        assert!(!modes.legacy_pending());
+        assert!(modes.legacy_notify(id, 0));
+        assert_eq!(modes.take_legacy(), (true, 0));
+        assert_eq!(modes.take_legacy(), (false, 0));
+        assert!(!modes.legacy_notify(id, 1 << 20));
+    }
+    #[test]
+    fn delayed_wrap_is_shared_only_with_vt() {
+        let modes = Modes::new();
+        let id = modes.allocate().unwrap();
+        assert!(modes.set_options(id, true, true));
+        assert_eq!(modes.get(id), Some(true));
+        assert!(modes.no_return(id));
+        assert!(modes.set_options(id, true, false));
+        assert!(!modes.no_return(id));
+        assert!(modes.set_options(id, false, true));
+        assert_eq!(modes.get(id), Some(false));
+        assert!(!modes.no_return(id));
+    }
+    #[test]
+    fn cursor_barrier_requires_matching_sequence() {
+        let modes = Modes::new();
+        let buffer = modes.allocate().unwrap();
+        assert_eq!(modes.answered(buffer, 1), None);
+        assert!(modes.answer(buffer, 10, 0x0001_0002));
+        assert_eq!(modes.answered(buffer, 10), Some(0x0001_0002));
+        assert_eq!(modes.answered(buffer, 11), None);
+        assert!(modes.set(buffer, false));
+        assert_eq!(modes.answered(buffer, 10), Some(0x0001_0002));
+        assert!(!modes.answer(0, 11, 0));
+    }
     #[test]
     fn aliases_observe_one_session_mode() {
         let modes = Modes::new();

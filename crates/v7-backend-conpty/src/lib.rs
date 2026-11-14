@@ -18,3 +18,21 @@ mod scraper_wake;
 
 #[cfg(windows)]
 mod scraper_metadata;
+
+#[cfg(windows)]
+mod scraper_hook;
+
+#[cfg(windows)]
+mod hook_cache;
+
+#[cfg(windows)]
+mod scraper_mirror;
+
+#[cfg(any(windows, test))]
+mod scraper_grid;
+
+#[cfg(windows)]
+mod scraper_trace;
+
+#[cfg(windows)]
+mod scraper_acquire;

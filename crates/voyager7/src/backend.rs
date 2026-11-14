@@ -151,6 +151,10 @@ impl SurfaceInput {
             None
         };
         if let Some(backend) = &mut backend {
+            terminal.set_resize_reflow(!backend.is_scraper());
+            if backend.is_scraper() {
+                terminal.cmd_directory.enabled = true;
+            }
             backend.set_legacy_default_colors(preference.1);
         }
         Ok(Self {

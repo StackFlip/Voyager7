@@ -173,24 +173,29 @@ fn vm_smoke() -> TaskResult {
     for domain in ["win7", "win10"] {
         run(vm_command(domain).arg("ping"))?;
         // `if not exist` is idempotent and returns success when the directory exists.
-        run(vm_command(domain).args(["exec", r"if not exist C:\v7\w15 mkdir C:\v7\w15"]))?;
-        run(vm_command(domain).args(["push", EXE, r"C:\v7\w15\voyager7.exe"]))?;
-        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\w15\corpus"]))?;
+        run(vm_command(domain).args(["exec", r"if not exist C:\v7\b8\w15 mkdir C:\v7\b8\w15"]))?;
+        run(vm_command(domain).args(["push", EXE, r"C:\v7\b8\w15\voyager7.exe"]))?;
+        run(vm_command(domain).args([
+            "push",
+            "build/h8/v7-hook.dll",
+            r"C:\v7\b8\w15\v7-hook.dll",
+        ]))?;
+        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\b8\w15\corpus"]))?;
         run(vm_command(domain)
             .arg("push")
             .arg(&script_path)
-            .arg(r"C:\v7\w15\replays.cmd"))?;
+            .arg(r"C:\v7\b8\w15\replays.cmd"))?;
         let start = Instant::now();
         run(vm_command(domain).args([
             "exec",
-            r"C:\v7\w15\voyager7.exe --smoke",
+            r"C:\v7\b8\w15\voyager7.exe --smoke",
             "--timeout",
             "30",
         ]))?;
-        run(vm_command(domain).args(["exec", r"C:\v7\w15\replays.cmd", "--timeout", "180"]))?;
+        run(vm_command(domain).args(["exec", r"C:\v7\b8\w15\replays.cmd", "--timeout", "180"]))?;
         run(vm_command(domain).args([
             "exec",
-            r"C:\v7\w15\voyager7.exe --conpty-smoke",
+            r"C:\v7\b8\w15\voyager7.exe --conpty-smoke",
             "--timeout",
             "30",
         ]))?;
@@ -223,7 +228,7 @@ fn replay_script() -> Result<String, Box<dyn Error>> {
             .ok_or("fixture name encoding")?;
         write!(
             script,
-            r"C:\v7\w15\voyager7.exe --replay C:\v7\w15\corpus\{name}.vt --expect C:\v7\w15\corpus\expected\{name}.txt"
+            r"C:\v7\b8\w15\voyager7.exe --replay C:\v7\b8\w15\corpus\{name}.vt --expect C:\v7\b8\w15\corpus\expected\{name}.txt"
         )?;
         script.push_str("\r\nif errorlevel 1 exit /b 1\r\n");
     }

@@ -27,7 +27,7 @@ fn change(mut native: impl FnMut() -> i32) -> i32 {
         unsafe {
             let error = GetLastError();
             if result != 0 {
-                publish_current(runtime);
+                publish_current(runtime, false);
             }
             SetLastError(error);
         }
@@ -35,7 +35,19 @@ fn change(mut native: impl FnMut() -> i32) -> i32 {
     });
     result.unwrap_or_else(native)
 }
-fn publish_current(runtime: &mut crate::runtime::Runtime) {
+pub(super) fn publish_reader(runtime: &mut crate::runtime::Runtime) {
+    // SAFETY: This process remains live for the entire reader call.
+    let process = unsafe { GetCurrentProcessId() };
+    let changed = runtime
+        .endpoint
+        .as_ref()
+        .is_some_and(|e| e.claim_reader(process));
+    if changed || !runtime.reader_claimed {
+        runtime.reader_claimed = true;
+        publish_current(runtime, true);
+    }
+}
+fn publish_current(runtime: &mut crate::runtime::Runtime, foreground: bool) {
     // SAFETY: The caller holds the runtime lock; no other directory publication can borrow this scratch.
     let directory = unsafe { &mut *DIRECTORY.0.get() };
     // SAFETY: The buffer has the full documented Windows path capacity.
@@ -45,7 +57,7 @@ fn publish_current(runtime: &mut crate::runtime::Runtime) {
         && let Some(path) = directory.get(..count as usize)
         && let Some(endpoint) = runtime.endpoint.as_mut()
     {
-        let sent = endpoint.serialize_call(|endpoint| send_directory(endpoint, path));
+        let sent = endpoint.serialize_call(|endpoint| send_directory(endpoint, path, foreground));
         if sent.is_err() {
             runtime.disconnect();
         }
@@ -54,6 +66,7 @@ fn publish_current(runtime: &mut crate::runtime::Runtime) {
 fn send_directory(
     endpoint: &mut v7_hook::transport::Endpoint,
     path: &[u16],
+    foreground: bool,
 ) -> Result<(), v7_hook::transport::Error> {
     let mut consumed = 0;
     // The fixed Windows path cap bounds publication to at most seventeen records.
@@ -70,8 +83,9 @@ fn send_directory(
             return Err(v7_hook::transport::Error::InvalidName);
         }
         record.length = u32::try_from(units * 2).unwrap_or(0);
-        record.boundaries =
-            u32::from(consumed == 0) | if consumed + units == path.len() { 2 } else { 0 };
+        record.boundaries = u32::from(consumed == 0)
+            | if consumed + units == path.len() { 2 } else { 0 }
+            | if consumed == 0 && foreground { 4 } else { 0 };
         // SAFETY: GetCurrentProcessId has no preconditions.
         record.process = unsafe { GetCurrentProcessId() };
         endpoint.send(record)?;

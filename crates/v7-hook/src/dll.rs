@@ -7,7 +7,11 @@ mod directory;
 #[cfg(windows)]
 use v7_hook::{protocol, security, transport};
 #[cfg(windows)]
+mod grid;
+#[cfg(windows)]
 mod interception;
+#[cfg(windows)]
+mod legacy_writer;
 #[cfg(windows)]
 mod lifetime;
 #[cfg(windows)]
@@ -16,9 +20,17 @@ mod loader;
 #[path = "shared_lock.rs"]
 mod local_lock;
 #[cfg(windows)]
+mod metadata;
+#[cfg(windows)]
 mod propagation;
 #[cfg(windows)]
+mod query;
+#[cfg(windows)]
+mod reader;
+#[cfg(windows)]
 mod runtime;
+#[cfg(windows)]
+mod scroll;
 #[cfg(windows)]
 mod writer;
 

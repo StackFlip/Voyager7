@@ -1,0 +1,292 @@
+//! Native ASCII output spends bounded row credit before conhost can overwrite unseen rows.
+use crate::runtime::Runtime;
+use core::ffi::c_void;
+use v7_hook::{
+    legacy::{Ledger, Prefix},
+    perf,
+    protocol::{Kind, Notice},
+    transport::{Endpoint, Error},
+};
+use windows_sys::Win32::{
+    Foundation::{GetLastError, HANDLE, SetLastError},
+    Storage::FileSystem::WriteFile,
+    System::Console::{WriteConsoleA, WriteConsoleW},
+};
+#[derive(Clone, Copy)]
+struct Encoding<T> {
+    plan: fn(&Ledger, &[T]) -> (Prefix, Ledger),
+    commit: fn(&mut Ledger, &[T]) -> bool,
+    feeds: fn(&[T]) -> u32,
+}
+struct Accepted {
+    count: usize,
+    requested: usize,
+    result: i32,
+    error: u32,
+}
+enum Step {
+    Acquire,
+    Accepted(Accepted),
+}
+fn eligible(runtime: &mut Runtime, handle: HANDLE) -> bool {
+    runtime.active
+        && runtime.handle(handle).is_some_and(|entry| {
+            entry.output() && entry.writable() && entry.buffer != 0 && !entry.vt
+        })
+        && runtime
+            .endpoint
+            .as_ref()
+            .is_some_and(Endpoint::legacy_credit)
+}
+pub unsafe fn wide(
+    runtime: &mut Runtime,
+    handle: HANDLE,
+    text: *const c_void,
+    count: u32,
+    out: *mut u32,
+    reserved: *const c_void,
+) -> Option<i32> {
+    if text.is_null() || count == 0 || !reserved.is_null() || !eligible(runtime, handle) {
+        return None;
+    }
+    // SAFETY: A console write caller provides count readable UTF-16 units; the bounded scanner never exceeds them.
+    unsafe {
+        let source = core::slice::from_raw_parts(text.cast::<u16>(), count as usize);
+        let encoding = Encoding {
+            plan: Ledger::plan_wide,
+            commit: Ledger::accepted_wide,
+            feeds: |source| {
+                source
+                    .iter()
+                    .fold(0, |count, &unit| count + u32::from(unit == 10))
+            },
+        };
+        Some(run(
+            runtime,
+            handle,
+            source,
+            out,
+            encoding,
+            |source, count, accepted| {
+                WriteConsoleW(handle, source.cast(), count, accepted, reserved)
+            },
+        ))
+    }
+}
+pub unsafe fn bytes(
+    runtime: &mut Runtime,
+    handle: HANDLE,
+    text: *const u8,
+    count: u32,
+    out: *mut u32,
+    reserved: *mut c_void,
+    file: bool,
+) -> Option<i32> {
+    if text.is_null()
+        || count == 0
+        || !reserved.is_null()
+        || (file && out.is_null())
+        || !eligible(runtime, handle)
+    {
+        return None;
+    }
+    // SAFETY: Synchronous console writes provide count readable bytes; asynchronous/file handles remain native.
+    unsafe {
+        let source = core::slice::from_raw_parts(text, count as usize);
+        let encoding = Encoding {
+            plan: Ledger::plan,
+            commit: Ledger::accepted,
+            feeds: |source| {
+                source
+                    .iter()
+                    .fold(0, |count, &byte| count + u32::from(byte == 10))
+            },
+        };
+        Some(run(
+            runtime,
+            handle,
+            source,
+            out,
+            encoding,
+            |source, count, accepted| {
+                if file {
+                    WriteFile(handle, source, count, accepted, reserved.cast())
+                } else {
+                    WriteConsoleA(handle, source, count, accepted, reserved)
+                }
+            },
+        ))
+    }
+}
+#[allow(clippy::too_many_lines)] // Keep native error handling and opt-in stage measurements in one transaction.
+fn run<T: Copy>(
+    runtime: &mut Runtime,
+    handle: HANDLE,
+    source: &[T],
+    out: *mut u32,
+    encoding: Encoding<T>,
+    mut native: impl FnMut(*const T, u32, *mut u32) -> i32,
+) -> i32 {
+    let buffer = runtime.handle(handle).map_or(0, |entry| entry.buffer);
+    let Some(endpoint) = runtime.endpoint.as_mut() else {
+        return 0;
+    };
+    let started = perf::ticks();
+    endpoint.profile_add(perf::LEGACY_CALLS, 1);
+    let mut offset = 0;
+    let mut short = false;
+    // SAFETY: Capture native success's incoming LastError before our synchronization calls.
+    let mut outcome = (1, unsafe { GetLastError() });
+    for _ in 0..source.len().saturating_mul(2).saturating_add(64) {
+        if offset == source.len() {
+            break;
+        }
+        endpoint.profile_add(perf::CALL_ITERATIONS, 1);
+        let remaining = source.get(offset..).unwrap_or_default();
+        let result = endpoint.legacy_call(buffer, |endpoint, ledger| {
+            step(
+                endpoint,
+                ledger,
+                buffer,
+                remaining,
+                encoding,
+                outcome.1,
+                &mut native,
+            )
+        });
+        match result {
+            Ok(Step::Acquire) => {}
+            Ok(Step::Accepted(accepted)) => {
+                offset += accepted.count;
+                outcome = (accepted.result, accepted.error);
+                if accepted.result == 0 || accepted.count < accepted.requested {
+                    short = true;
+                    break;
+                }
+            }
+            Err(error) => {
+                outcome = (0, failure(error));
+                break;
+            }
+        }
+    }
+    if offset < source.len() && !short && outcome.0 != 0 {
+        outcome = (0, 1460);
+    }
+    assert!(offset <= source.len());
+    endpoint.profile_add(perf::LEGACY_TICKS, perf::ticks().saturating_sub(started));
+    // SAFETY: This is the original optional accepted-count output; only the successfully native-written prefix is acknowledged.
+    unsafe {
+        if !out.is_null() {
+            *out = u32::try_from(offset).unwrap_or(u32::MAX);
+        }
+        SetLastError(outcome.1);
+    }
+    outcome.0
+}
+#[allow(clippy::too_many_lines)] // The measured native transaction preserves exact accepted-prefix/error ordering.
+fn step<T: Copy>(
+    endpoint: &mut Endpoint,
+    ledger: &mut Ledger,
+    buffer: u64,
+    source: &[T],
+    encoding: Encoding<T>,
+    incoming: u32,
+    native: &mut impl FnMut(*const T, u32, *mut u32) -> i32,
+) -> Result<Step, Error> {
+    if !ledger.initialized() {
+        endpoint.profile_add(perf::UNINITIALIZED, 1);
+        endpoint.request_legacy(buffer)?;
+        return Ok(Step::Acquire);
+    }
+    let plan_start = perf::ticks();
+    let (prefix, predicted) = (encoding.plan)(ledger, source);
+    let (requested, trusted) = match prefix {
+        Prefix::Acquire => {
+            endpoint.profile_add(perf::CREDIT_EXHAUSTED, 1);
+            endpoint.request_legacy(buffer)?;
+            return Ok(Step::Acquire);
+        }
+        Prefix::Write(length) => (length, true),
+        Prefix::Untrusted => {
+            endpoint.profile_add(perf::UNTRUSTED, 1);
+            (source.len(), false)
+        }
+    };
+    endpoint.profile_add(perf::PLAN_TICKS, perf::ticks().saturating_sub(plan_start));
+    let native_start = perf::ticks();
+    let mut count = 0;
+    // SAFETY: Restore the API caller's error state immediately before the native operation.
+    unsafe {
+        SetLastError(incoming);
+    }
+    let result = native(
+        source.as_ptr(),
+        u32::try_from(requested).map_err(|_| Error::OperatingSystem(87))?,
+        &raw mut count,
+    );
+    // SAFETY: GetLastError is thread-local and read immediately after the original native API.
+    let mut accepted = Accepted {
+        count: usize::try_from(count).map_err(|_| Error::OperatingSystem(13))?,
+        requested,
+        result,
+        error: unsafe { GetLastError() },
+    };
+    endpoint.profile_add(
+        perf::NATIVE_TICKS,
+        perf::ticks().saturating_sub(native_start),
+    );
+    endpoint.profile_add(perf::NATIVE_CALLS, 1);
+    endpoint.profile_add(perf::NATIVE_UNITS, accepted.count as u64);
+    let commit_start = perf::ticks();
+    if accepted.count > requested {
+        return Err(Error::OperatingSystem(13));
+    }
+    let prefix = source
+        .get(..accepted.count)
+        .ok_or(Error::OperatingSystem(13))?;
+    if trusted {
+        if accepted.count == requested {
+            *ledger = predicted;
+        } else if !(encoding.commit)(ledger, prefix) {
+            accepted.result = 0;
+            accepted.error = 13;
+        }
+    } else {
+        ledger.invalidate();
+        if let Err(error) = endpoint.request_legacy(buffer) {
+            accepted.result = 0;
+            accepted.error = failure(error);
+        }
+    }
+    endpoint.profile_add(
+        perf::COMMIT_TICKS,
+        perf::ticks().saturating_sub(commit_start),
+    );
+    let notify_start = perf::ticks();
+    if accepted.count != 0 {
+        let notice = Notice {
+            buffer,
+            kind: Kind::LineFeeds,
+            line_feeds: (encoding.feeds)(prefix),
+            // SAFETY: The producer process is live during this native call.
+            process: unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() },
+        };
+        if let Err(error) = endpoint.notify_notice(notice) {
+            accepted.result = 0;
+            accepted.error = failure(error);
+        }
+    }
+    endpoint.profile_add(
+        perf::NOTIFY_TICKS,
+        perf::ticks().saturating_sub(notify_start),
+    );
+    Ok(Step::Accepted(accepted))
+}
+fn failure(error: Error) -> u32 {
+    match error {
+        Error::OperatingSystem(code) => code,
+        Error::Timeout => 1460,
+        _ => 109,
+    }
+}

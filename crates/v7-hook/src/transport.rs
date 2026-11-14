@@ -3,7 +3,7 @@ use crate::protocol::{Error as ProtocolError, Notice, Queue, Record, SLOT_COUNT}
 use core::{
     mem::size_of,
     ptr::null_mut,
-    sync::atomic::{Ordering, fence},
+    sync::atomic::{AtomicU32, AtomicU64, Ordering, fence},
 };
 use windows_sys::Win32::{
     Foundation::{
@@ -30,6 +30,13 @@ struct Layout {
     queue: SharedQueue,
     modes: crate::modes::Modes,
     lock: crate::shared_lock::Metadata,
+    call_lock: crate::shared_lock::Metadata,
+    ledgers: [crate::legacy::Ledger; crate::modes::BUFFER_COUNT],
+    acquisition: AtomicU32,
+    paused: AtomicU32,
+    acquisition_error: AtomicU32,
+    epochs: [AtomicU64; crate::modes::BUFFER_COUNT],
+    profile: [AtomicU64; crate::perf::COUNT],
 }
 
 /// Transport failures trigger scraper fallback, never a successful VT write.
@@ -59,8 +66,8 @@ pub struct Names<'a> {
 pub struct Endpoint {
     mapping: HANDLE,
     mutex: HANDLE,
-    call_mutex: HANDLE,
     data: HANDLE,
+    query: HANDLE,
     capacity: HANDLE,
     listener_process: HANDLE,
     queue: *mut SharedQueue,
@@ -68,9 +75,108 @@ pub struct Endpoint {
     listener: bool,
     lock: Option<crate::shared_lock::SharedLock>,
     metadata: *mut crate::shared_lock::Metadata,
+    call_metadata: *mut crate::shared_lock::Metadata,
+    call_lock: Option<crate::shared_lock::SharedLock>,
+    ledgers: *mut crate::legacy::Ledger,
+    call_recoveries: u64,
+    acquisition: *mut AtomicU32,
+    acquisition_error: *mut AtomicU32,
+    epochs: *mut AtomicU64,
+    profile: *mut AtomicU64,
+    acquisition_event: HANDLE,
+    paused: *mut AtomicU32,
+    run_event: HANDLE,
 }
 
 impl Endpoint {
+    /// Record a diagnostic counter only in explicitly instrumented builds.
+    #[inline]
+    pub fn profile_add(&self, index: usize, value: u64) {
+        #[cfg(feature = "profiling")]
+        if index < crate::perf::COUNT {
+            // SAFETY: The initialized mapped atomic array lives for this endpoint.
+            unsafe {
+                (*self.profile.add(index)).fetch_add(value, Ordering::Relaxed);
+            }
+        }
+        #[cfg(not(feature = "profiling"))]
+        let _ = (self, index, value);
+    }
+    /// Return an approximate concurrent diagnostic snapshot.
+    #[must_use]
+    pub fn profile_snapshot(&self) -> [u64; crate::perf::COUNT] {
+        core::array::from_fn(|index| {
+            // SAFETY: The initialized mapped atomic array lives for this endpoint.
+            unsafe { (*self.profile.add(index)).load(Ordering::Relaxed) }
+        })
+    }
+    /// Atomically arm idle wakes and recheck queued work under the publication lock.
+    /// # Errors
+    /// Returns queue/event failures. Rechecking prevents a producer racing the arm from losing a wake.
+    pub fn arm_notifications(&mut self, armed: bool) -> Result<(), Error> {
+        // SAFETY: Mapped atomic registry has endpoint lifetime.
+        unsafe {
+            (*self.modes).arm(armed);
+        }
+        if armed {
+            let data = self.data;
+            let modes = self.modes;
+            self.with_queue(|queue| {
+                // SAFETY: Mode counters are disjoint mapped atomics.
+                if !queue.is_empty() || unsafe { (*modes).legacy_pending() } {
+                    // SAFETY: Live endpoint-owned event; producer commits under this same lock.
+                    if unsafe { SetEvent(data) } == 0 {
+                        return Err(os_error());
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+    /// Enable model queries and native API control records for an integrated scraper.
+    pub fn enable_integration(&self) {
+        // SAFETY: The registry is mapped for this endpoint's lifetime.
+        unsafe {
+            (*self.modes).enable_integration();
+        }
+    }
+    #[must_use]
+    pub fn integrated(&self) -> bool {
+        // SAFETY: Feature flags are disjoint mapped atomics.
+        unsafe { (*self.modes).integrated() }
+    }
+    /// Enable row-credit backpressure after the listener has installed its acquisition handler.
+    pub fn enable_legacy_credit(&self) {
+        // SAFETY: Feature flags are mapped atomics.
+        unsafe {
+            (*self.modes).enable_credit();
+        }
+    }
+    #[must_use]
+    pub fn legacy_credit(&self) -> bool {
+        // SAFETY: Feature flags stay mapped for this endpoint's lifetime.
+        unsafe { (*self.modes).credit() }
+    }
+    /// Enable allocation-free legacy activity counters for this listener.
+    pub fn enable_legacy_activity(&self) {
+        // SAFETY: Registry storage is mapped and all fields are atomic.
+        unsafe {
+            (*self.modes).enable_legacy();
+        }
+    }
+    /// Consume activity independently of ring records. LF remains an activity count.
+    #[must_use]
+    pub fn take_legacy_activity(&self) -> (bool, u64) {
+        // SAFETY: The scraper owns the sole listener; registry storage stays mapped.
+        unsafe { (*self.modes).take_legacy() }
+    }
+    /// Borrow the ring activity event for a listener wait set. The endpoint owns it.
+    #[must_use]
+    pub fn data_event(&self) -> HANDLE {
+        self.data
+    }
+
     /// Create a user-only listener with fresh random names in the current session.
     /// # Errors
     /// Returns security, random provider, or kernel-object errors.
@@ -115,8 +221,14 @@ impl Endpoint {
             check_created(endpoint.mapping)?;
             endpoint.mutex = CreateMutexW(security, 1, names.mutex.as_ptr());
             check_created(endpoint.mutex)?;
-            endpoint.call_mutex = CreateMutexW(security, 0, call_name(names)?.as_ptr());
-            check_created(endpoint.call_mutex)?;
+            endpoint.run_event =
+                CreateEventW(security, 1, 1, derived_name(names, "-run")?.as_ptr());
+            check_created(endpoint.run_event)?;
+            endpoint.acquisition_event =
+                CreateEventW(security, 1, 1, derived_name(names, "-acquire")?.as_ptr());
+            check_created(endpoint.acquisition_event)?;
+            endpoint.query = CreateEventW(security, 0, 0, derived_name(names, "-query")?.as_ptr());
+            check_created(endpoint.query)?;
             endpoint.data = CreateEventW(security, 0, 0, names.data.as_ptr());
             check_created(endpoint.data)?;
             endpoint.capacity = CreateEventW(security, 1, 1, names.capacity.as_ptr());
@@ -126,9 +238,28 @@ impl Endpoint {
             endpoint.map()?;
             // Mapping is new, zero-filled, correctly aligned, and privately locked.
             (*endpoint.queue).initialize();
+            core::ptr::write(endpoint.acquisition, AtomicU32::new(0));
+            core::ptr::write(endpoint.paused, AtomicU32::new(0));
+            core::ptr::write(endpoint.acquisition_error, AtomicU32::new(0));
+            for index in 0..crate::modes::BUFFER_COUNT {
+                core::ptr::write(endpoint.epochs.add(index), AtomicU64::new(0));
+            }
+            for index in 0..crate::perf::COUNT {
+                core::ptr::write(endpoint.profile.add(index), AtomicU64::new(0));
+            }
             // Mode atomics have a valid zero representation in this new, privately owned mapping.
             core::ptr::write(endpoint.modes, crate::modes::Modes::new());
             core::ptr::write(endpoint.metadata, crate::shared_lock::Metadata::new());
+            core::ptr::write(endpoint.call_metadata, crate::shared_lock::Metadata::new());
+            for index in 0..crate::modes::BUFFER_COUNT {
+                core::ptr::write(endpoint.ledgers.add(index), crate::legacy::Ledger::new());
+            }
+            endpoint.call_lock = Some(crate::shared_lock::SharedLock::new(
+                endpoint.call_metadata,
+                endpoint.listener_process,
+                &call_name(names)?,
+                true,
+            )?);
             endpoint.lock = Some(crate::shared_lock::SharedLock::new(
                 endpoint.metadata,
                 endpoint.listener_process,
@@ -159,12 +290,24 @@ impl Endpoint {
                 names.mutex.as_ptr(),
             );
             check_handle(endpoint.mutex)?;
-            endpoint.call_mutex = OpenMutexW(
-                PROCESS_SYNCHRONIZE | MUTEX_MODIFY_STATE,
+            endpoint.run_event = OpenEventW(
+                PROCESS_SYNCHRONIZE | EVENT_MODIFY_STATE,
                 0,
-                call_name(names)?.as_ptr(),
+                derived_name(names, "-run")?.as_ptr(),
             );
-            check_handle(endpoint.call_mutex)?;
+            check_handle(endpoint.run_event)?;
+            endpoint.acquisition_event = OpenEventW(
+                PROCESS_SYNCHRONIZE | EVENT_MODIFY_STATE,
+                0,
+                derived_name(names, "-acquire")?.as_ptr(),
+            );
+            check_handle(endpoint.acquisition_event)?;
+            endpoint.query = OpenEventW(
+                PROCESS_SYNCHRONIZE | EVENT_MODIFY_STATE,
+                0,
+                derived_name(names, "-query")?.as_ptr(),
+            );
+            check_handle(endpoint.query)?;
             endpoint.data = OpenEventW(
                 PROCESS_SYNCHRONIZE | EVENT_MODIFY_STATE,
                 0,
@@ -186,6 +329,12 @@ impl Endpoint {
             endpoint.metadata,
             endpoint.listener_process,
             names.mapping,
+            false,
+        )?);
+        endpoint.call_lock = Some(crate::shared_lock::SharedLock::new(
+            endpoint.call_metadata,
+            endpoint.listener_process,
+            &call_name(names)?,
             false,
         )?);
         endpoint.with_queue(|queue| queue.validate().map_err(Error::Protocol))?;
@@ -213,8 +362,8 @@ impl Endpoint {
         Self {
             mapping: null_mut(),
             mutex: null_mut(),
-            call_mutex: null_mut(),
             data: null_mut(),
+            query: null_mut(),
             capacity: null_mut(),
             listener_process: null_mut(),
             queue: null_mut(),
@@ -222,6 +371,17 @@ impl Endpoint {
             listener,
             lock: None,
             metadata: null_mut(),
+            call_metadata: null_mut(),
+            call_lock: None,
+            ledgers: null_mut(),
+            call_recoveries: 0,
+            acquisition: null_mut(),
+            acquisition_error: null_mut(),
+            epochs: null_mut(),
+            profile: null_mut(),
+            acquisition_event: null_mut(),
+            paused: null_mut(),
+            run_event: null_mut(),
         }
     }
 
@@ -238,6 +398,13 @@ impl Endpoint {
         self.queue = unsafe { core::ptr::addr_of_mut!((*layout).queue) };
         self.modes = unsafe { core::ptr::addr_of_mut!((*layout).modes) };
         self.metadata = unsafe { core::ptr::addr_of_mut!((*layout).lock) };
+        self.call_metadata = unsafe { core::ptr::addr_of_mut!((*layout).call_lock) };
+        self.ledgers = unsafe { core::ptr::addr_of_mut!((*layout).ledgers).cast() };
+        self.acquisition = unsafe { core::ptr::addr_of_mut!((*layout).acquisition) };
+        self.paused = unsafe { core::ptr::addr_of_mut!((*layout).paused) };
+        self.acquisition_error = unsafe { core::ptr::addr_of_mut!((*layout).acquisition_error) };
+        self.epochs = unsafe { core::ptr::addr_of_mut!((*layout).epochs).cast() };
+        self.profile = unsafe { core::ptr::addr_of_mut!((*layout).profile).cast() };
         Ok(())
     }
 
@@ -260,11 +427,27 @@ impl Endpoint {
         unsafe { (*self.modes).set(identity, enabled) }
     }
 
+    /// Set the delayed-wrap bit after enabling the shared VT mode.
+    pub fn set_output_mode(&self, identity: u64, enabled: bool, no_return: bool) -> bool {
+        // SAFETY: Disjoint registry fields are atomic for the mapping lifetime.
+        unsafe { (*self.modes).set_options(identity, enabled, no_return) }
+    }
+    #[must_use]
+    pub fn no_return(&self, identity: u64) -> bool {
+        // SAFETY: Disjoint registry fields are atomic for the mapping lifetime.
+        unsafe { (*self.modes).no_return(identity) }
+    }
+
     /// Return the listener's known active console buffer identity.
     #[must_use]
     pub fn active_buffer(&self) -> Option<u64> {
         // SAFETY: This separate mapped registry contains only atomic integer fields.
         unsafe { (*self.modes).active() }
+    }
+    /// Whether this process replaced the most recent native console reader.
+    pub fn claim_reader(&self, process: u32) -> bool {
+        // SAFETY: The process id slot is a mapped atomic for this endpoint's lifetime.
+        unsafe { (*self.modes).claim_reader(process) }
     }
     /// Publish a successful native active-buffer switch.
     #[must_use]
@@ -277,20 +460,29 @@ impl Endpoint {
         &mut self,
         action: impl FnOnce(&mut SharedQueue) -> Result<T, Error>,
     ) -> Result<T, Error> {
+        let token = self.enter_queue()?;
+        // SAFETY: The mapped queue is exclusive until leave_queue releases this token.
+        let result = action(unsafe { &mut *self.queue });
+        self.leave_queue(token)?;
+        result
+    }
+    #[inline(never)]
+    fn enter_queue(&self) -> Result<u64, Error> {
         let token = self
             .lock
             .as_ref()
             .ok_or(Error::Protocol(ProtocolError::Corrupt))?
             .acquire()?;
         fence(Ordering::Acquire);
-        // SAFETY: A mapped, initialized queue is exclusively protected by the session mutex.
-        let result = action(unsafe { &mut *self.queue });
+        Ok(token)
+    }
+    #[inline(never)]
+    fn leave_queue(&self, token: u64) -> Result<(), Error> {
         fence(Ordering::Release);
         self.lock
             .as_ref()
             .ok_or(Error::Protocol(ProtocolError::Corrupt))?
-            .release(token)?;
-        result
+            .release(token)
     }
 
     fn wait(&self, object: HANDLE, timeout_ms: u32) -> Result<(), Error> {
@@ -306,6 +498,126 @@ impl Endpoint {
         }
     }
 
+    /// Complete a cursor barrier from the single authoritative terminal state.
+    /// # Errors
+    /// Returns invalid-buffer or event failures.
+    pub fn answer(&self, buffer: u64, sequence: u64, position: u64) -> Result<(), Error> {
+        // SAFETY: Registry storage is disjoint and all fields are atomic.
+        if !unsafe { (*self.modes).answer(buffer, sequence, position) } {
+            return Err(Error::Protocol(ProtocolError::Corrupt));
+        }
+        // SAFETY: The endpoint owns this auto-reset response event.
+        if unsafe { SetEvent(self.query) } == 0 {
+            return Err(os_error());
+        }
+        Ok(())
+    }
+    /// Order a query after all earlier VT calls across all writers, then wait for its answer.
+    /// # Errors
+    /// Returns transport failure, listener death, or a bounded response timeout.
+    pub fn query(&mut self, buffer: u64) -> Result<u64, Error> {
+        self.serialize_call(|endpoint| {
+            endpoint.request(&Self::barrier(crate::protocol::Kind::CursorQuery, buffer))
+        })
+    }
+    /// Query after ordered output while the caller already owns the call lock.
+    /// # Safety
+    /// Caller holds this endpoint's exclusive call lock until the response completes.
+    /// # Errors
+    /// Returns explicit transport failure, listener death, or bounded response timeout.
+    pub unsafe fn query_held(&mut self, buffer: u64) -> Result<u64, Error> {
+        self.request(&Self::barrier(crate::protocol::Kind::CursorQuery, buffer))
+    }
+    fn barrier(kind: crate::protocol::Kind, buffer: u64) -> Record {
+        let mut record = Record::empty(kind);
+        record.buffer = buffer;
+        // SAFETY: This process exists throughout the call.
+        record.process = unsafe { GetCurrentProcessId() };
+        record
+    }
+    fn request(&mut self, barrier: &Record) -> Result<u64, Error> {
+        let buffer = barrier.buffer;
+        // One deadline covers capacity, stale response events and the actual response.
+        // SAFETY: This monotonic system clock is always available on Windows 7.
+        let started = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+        let sequence =
+            self.publish_until(Some(started + 1000), true, |queue| queue.push(*barrier))?;
+        // One producer owns the call mutex, so no other query can consume this event.
+        for _ in 0..257 {
+            // SAFETY: Atomic response fields remain mapped for this endpoint's lifetime.
+            if let Some(position) = unsafe { (*self.modes).answered(buffer, sequence) } {
+                return Ok(position);
+            }
+            // SAFETY: GetTickCount64 has no preconditions.
+            let elapsed =
+                unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
+                    .saturating_sub(started);
+            if elapsed >= 1000 {
+                return Err(Error::Timeout);
+            }
+            self.wait(self.query, u32::try_from(1000 - elapsed).unwrap_or(1))?;
+        }
+        Err(Error::Timeout)
+    }
+    /// Move the native echo origin to the ordered VT cursor, then establish a baseline.
+    /// # Errors
+    /// Returns transport/cursor movement failure; the caller must not begin stale echo.
+    pub fn begin_echo(
+        &mut self,
+        buffer: u64,
+        move_cursor: impl FnOnce(u64) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.serialize_call(|endpoint| {
+            let position =
+                endpoint.request(&Self::barrier(crate::protocol::Kind::CursorQuery, buffer))?;
+            move_cursor(position)?;
+            let result =
+                endpoint.request(&Self::barrier(crate::protocol::Kind::EchoBegin, buffer))?;
+            if result == 0 {
+                Ok(())
+            } else {
+                Err(Error::OperatingSystem(u32::try_from(result).unwrap_or(13)))
+            }
+        })
+    }
+    /// Order a final native echo acquisition before later VT writes.
+    /// # Errors
+    /// Returns listener death, explicit rejection or a bounded timeout.
+    pub fn end_echo(&mut self, buffer: u64) -> Result<(), Error> {
+        self.serialize_call(|endpoint| {
+            let result =
+                endpoint.request(&Self::barrier(crate::protocol::Kind::EchoEnd, buffer))?;
+            if result == 0 {
+                Ok(())
+            } else {
+                Err(Error::OperatingSystem(u32::try_from(result).unwrap_or(13)))
+            }
+        })
+    }
+
+    /// Complete an output-mode transition while the caller owns `serialize_call`.
+    /// # Errors
+    /// Returns an explicit backend error or bounded barrier timeout.
+    pub fn mode_applied(&mut self, buffer: u64, mode: u32, attributes: u16) -> Result<(), Error> {
+        let mut record = Self::barrier(crate::protocol::Kind::OutputMode, buffer);
+        record.length = 8;
+        record
+            .data
+            .get_mut(..4)
+            .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+            .copy_from_slice(&mode.to_le_bytes());
+        record
+            .data
+            .get_mut(4..6)
+            .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+            .copy_from_slice(&attributes.to_le_bytes());
+        let result = self.request(&record)?;
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(Error::OperatingSystem(u32::try_from(result).unwrap_or(13)))
+        }
+    }
     /// Number of abandoned queue owners recovered in this session.
     #[must_use]
     pub fn recovered_writers(&self) -> u64 {
@@ -317,7 +629,6 @@ impl Endpoint {
     /// Read occupancy under the real ownership lock for guest fault-test synchronization.
     /// # Errors
     /// Returns transport/queue failures.
-    #[cfg(feature = "fault-tests")]
     pub fn queued_records(&mut self) -> Result<u64, Error> {
         self.with_queue(|queue| queue.len().map_err(Error::Protocol))
     }
@@ -358,13 +669,361 @@ impl Endpoint {
         &mut self,
         action: impl FnOnce(&mut Self) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.wait(self.call_mutex, 10000)?;
+        let token = self.enter_call()?;
         let result = action(self);
-        // SAFETY: The wait acquired this endpoint's process-shared abandoned-owner-aware mutex.
-        if unsafe { ReleaseMutex(self.call_mutex) } == 0 {
-            return Err(os_error());
-        }
+        self.leave_call(token)?;
         result
+    }
+    #[inline(never)]
+    fn leave_call(&self, token: u64) -> Result<(), Error> {
+        self.call_lock
+            .as_ref()
+            .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+            .release(token)
+    }
+    #[inline(never)]
+    fn enter_call(&mut self) -> Result<u64, Error> {
+        for _ in 0..64 {
+            let lock_start = crate::perf::ticks();
+            let contentions = self
+                .call_lock
+                .as_ref()
+                .map_or(0, crate::shared_lock::SharedLock::contentions);
+            let token = self
+                .call_lock
+                .as_ref()
+                .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+                .acquire()?;
+            self.profile_add(
+                crate::perf::CALL_LOCK_TICKS,
+                crate::perf::ticks().saturating_sub(lock_start),
+            );
+            self.profile_add(
+                crate::perf::CALL_CONTENTIONS,
+                self.call_lock
+                    .as_ref()
+                    .map_or(0, crate::shared_lock::SharedLock::contentions)
+                    .saturating_sub(contentions),
+            );
+            // SAFETY: These atomics stay mapped and are independent of the call-lock protected ledger.
+            let (pending, error, paused) = unsafe {
+                (
+                    (*self.acquisition).load(Ordering::Acquire),
+                    (*self.acquisition_error).load(Ordering::Acquire),
+                    (*self.paused).load(Ordering::Acquire) != 0,
+                )
+            };
+            if !self.listener && (pending != 0 || error != 0 || paused) {
+                self.call_lock
+                    .as_ref()
+                    .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+                    .release(token)?;
+                if error != 0 {
+                    return Err(Error::OperatingSystem(error));
+                }
+                if paused {
+                    self.wait(self.run_event, 1000)?;
+                } else {
+                    let wait_start = crate::perf::ticks();
+                    self.profile_add(crate::perf::CREDIT_WAITS, 1);
+                    let acquired = self.acquire_legacy(u64::from(pending));
+                    self.profile_add(
+                        crate::perf::CREDIT_WAIT_TICKS,
+                        crate::perf::ticks().saturating_sub(wait_start),
+                    );
+                    acquired?;
+                }
+                continue;
+            }
+            self.recover_calls();
+            return Ok(token);
+        }
+        Err(Error::Timeout)
+    }
+    /// Acquire a stable native snapshot without waiting behind a producer.
+    /// # Errors
+    /// Returns call-lock failures or the callback's error.
+    pub fn try_serialize_call<T>(
+        &mut self,
+        action: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        let Some(token) = self
+            .call_lock
+            .as_ref()
+            .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+            .try_acquire()?
+        else {
+            return Ok(None);
+        };
+        self.recover_calls();
+        let result = action(self);
+        self.call_lock
+            .as_ref()
+            .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+            .release(token)?;
+        result.map(Some)
+    }
+    fn recover_calls(&mut self) {
+        let recovered = self
+            .call_lock
+            .as_ref()
+            .map_or(0, crate::shared_lock::SharedLock::recoveries);
+        if recovered != self.call_recoveries {
+            // SAFETY: The call lock is owned, all ledger slots are initialized and disjoint from queue state.
+            unsafe {
+                for index in 0..crate::modes::BUFFER_COUNT {
+                    (*self.ledgers.add(index)).invalidate();
+                }
+            }
+            self.call_recoveries = recovered;
+        }
+    }
+
+    /// Keep producers stopped across a resize barrier, after their current bounded calls finish.
+    /// # Errors
+    /// Returns role or event failures.
+    pub fn pause_producers(&self, paused: bool) -> Result<(), Error> {
+        if !self.listener {
+            return Err(Error::WrongRole);
+        }
+        // SAFETY: Pause state is atomic and the listener owns the manual-reset event.
+        unsafe {
+            (*self.paused).store(u32::from(paused), Ordering::Release);
+            let result = if paused {
+                ResetEvent(self.run_event)
+            } else {
+                SetEvent(self.run_event)
+            };
+            if result == 0 {
+                return Err(os_error());
+            }
+        }
+        Ok(())
+    }
+    /// Hold the call lock across a listener drain and native resize transaction.
+    /// # Safety
+    /// Keep this endpoint alive and release the returned token exactly once with
+    /// `release_held_call`. Do not recursively acquire the call lock while held.
+    /// # Errors
+    /// Returns ownership failures; None means an in-flight producer must first drain.
+    pub unsafe fn try_hold_call(&mut self) -> Result<Option<u64>, Error> {
+        let token = self
+            .call_lock
+            .as_ref()
+            .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+            .try_acquire()?;
+        if token.is_some() {
+            self.recover_calls();
+        }
+        Ok(token)
+    }
+    /// Release a manually held listener call transaction.
+    /// # Safety
+    /// Token must be the unique, unreleased result of this endpoint's `try_hold_call`.
+    /// # Errors
+    /// Returns ownership or event failures.
+    pub unsafe fn release_held_call(&self, token: u64) -> Result<(), Error> {
+        self.call_lock
+            .as_ref()
+            .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+            .release(token)
+    }
+    /// Borrow the ledger within a manually held listener transaction.
+    /// # Safety
+    /// Caller holds this endpoint's call token exclusively for the callback duration.
+    /// # Errors
+    /// Returns an invalid buffer or callback failure.
+    pub unsafe fn held_legacy<T>(
+        &mut self,
+        buffer: u64,
+        action: impl FnOnce(&mut crate::legacy::Ledger) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let ledger = self.ledger(buffer)?;
+        // SAFETY: Caller guarantees exclusive call ownership; the initialized ledger is disjoint from queue/atomics.
+        unsafe { action(&mut *ledger) }
+    }
+    /// Serialize native output and its bounded layout ledger as one session operation.
+    /// # Errors
+    /// Returns an invalid buffer, call-lock failure, or callback error.
+    pub fn legacy_call<T>(
+        &mut self,
+        buffer: u64,
+        action: impl FnOnce(&mut Self, &mut crate::legacy::Ledger) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.serialize_call(|endpoint| {
+            let ledger = endpoint.ledger(buffer)?;
+            // SAFETY: The call lock exclusively protects initialized ledger slots. The callback cannot let a borrow escape.
+            unsafe { action(endpoint, &mut *ledger) }
+        })
+    }
+    /// Serialize a native control; integrated credit listeners first acquire pending output.
+    /// # Errors
+    /// Returns native acquisition, lock or callback errors.
+    pub fn control_call<T>(
+        &mut self,
+        buffer: u64,
+        action: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        if self.legacy_credit() {
+            self.native_control(buffer, action)
+        } else {
+            self.serialize_call(action)
+        }
+    }
+    /// Flush pending row credit before a native mutation, then invalidate cursor/layout prediction.
+    /// # Errors
+    /// Returns acquisition, call-lock or callback failures.
+    pub fn native_control<T>(
+        &mut self,
+        buffer: u64,
+        action: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let token = self.enter_native_control(buffer)?;
+        let result = action(self);
+        self.leave_call(token)?;
+        result
+    }
+    #[inline(never)]
+    fn enter_native_control(&mut self, buffer: u64) -> Result<u64, Error> {
+        for _ in 0..64 {
+            let token = self.enter_call()?;
+            let ledger = match self.ledger(buffer) {
+                Ok(ledger) => ledger,
+                Err(error) => {
+                    self.leave_call(token)?;
+                    return Err(error);
+                }
+            };
+            // SAFETY: enter_call owns the token protecting this mapped ledger.
+            if unsafe { (*ledger).layout() }.is_some_and(|layout| layout.advanced_rows() != 0) {
+                let requested = self.request_legacy(buffer);
+                self.leave_call(token)?;
+                requested?;
+                continue;
+            }
+            // SAFETY: Ownership transfers to the caller until leave_call(token).
+            unsafe {
+                (*ledger).invalidate();
+            }
+            return Ok(token);
+        }
+        Err(Error::Timeout)
+    }
+    /// Nonblocking listener acquisition; a producer never waits for the listener while owning this lock.
+    /// # Errors
+    /// Returns an invalid buffer, call-lock failure, or callback error.
+    pub fn try_legacy_call<T>(
+        &mut self,
+        buffer: u64,
+        action: impl FnOnce(&mut Self, &mut crate::legacy::Ledger) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        self.try_serialize_call(|endpoint| {
+            let ledger = endpoint.ledger(buffer)?;
+            // SAFETY: A successful try acquired the same exclusive call lock as every producer.
+            unsafe { action(endpoint, &mut *ledger) }
+        })
+    }
+    fn ledger(&self, buffer: u64) -> Result<*mut crate::legacy::Ledger, Error> {
+        let index = usize::try_from(buffer.checked_sub(1).ok_or(Error::OperatingSystem(87))?)
+            .map_err(|_| Error::OperatingSystem(87))?;
+        if index >= crate::modes::BUFFER_COUNT {
+            return Err(Error::OperatingSystem(87));
+        }
+        // SAFETY: The mapping owns BUFFER_COUNT initialized ledger slots.
+        Ok(unsafe { self.ledgers.add(index) })
+    }
+    /// Request a native acquisition after releasing the call lock and blocking further native writes in the ledger.
+    /// # Errors
+    /// Returns an explicit backend failure or the bounded request timeout.
+    pub fn acquire_legacy(&mut self, buffer: u64) -> Result<(), Error> {
+        let index = usize::try_from(buffer.checked_sub(1).ok_or(Error::OperatingSystem(87))?)
+            .map_err(|_| Error::OperatingSystem(87))?;
+        if index >= crate::modes::BUFFER_COUNT {
+            return Err(Error::OperatingSystem(87));
+        }
+        // SAFETY: Epoch slots and acquisition flags are initialized mapped atomics.
+        let epoch = unsafe { (*self.epochs.add(index)).load(Ordering::Acquire) };
+        self.send(Self::barrier(crate::protocol::Kind::LegacyAcquire, buffer))?;
+        // SAFETY: The monotonic system clock is available on Windows 7.
+        let started = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+        for _ in 0..257 {
+            // SAFETY: Epoch and failure publication precede the manual-reset event signal.
+            unsafe {
+                let error = (*self.acquisition_error).load(Ordering::Acquire);
+                if error != 0 {
+                    return Err(Error::OperatingSystem(error));
+                }
+                if (*self.epochs.add(index)).load(Ordering::Acquire) != epoch
+                    || (*self.acquisition).load(Ordering::Acquire) == 0
+                {
+                    return Ok(());
+                }
+            }
+            let elapsed =
+                unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
+                    .saturating_sub(started);
+            if elapsed >= 1000 {
+                return Err(Error::Timeout);
+            }
+            self.wait(
+                self.acquisition_event,
+                u32::try_from(1000 - elapsed).unwrap_or(1),
+            )?;
+        }
+        Err(Error::Timeout)
+    }
+    /// Block new producer calls before a credit acquisition. Existing calls finish their bounded prefix.
+    /// # Errors
+    /// Returns an invalid buffer or event error.
+    pub fn request_legacy(&self, buffer: u64) -> Result<(), Error> {
+        let buffer = u32::try_from(buffer).map_err(|_| Error::OperatingSystem(87))?;
+        if buffer == 0 || buffer > u32::try_from(crate::modes::BUFFER_COUNT).unwrap_or(0) {
+            return Err(Error::OperatingSystem(87));
+        }
+        // SAFETY: The flag is a mapped atomic; only its first requester resets the shared wake.
+        unsafe {
+            if (*self.acquisition)
+                .compare_exchange(0, buffer, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+                && ResetEvent(self.acquisition_event) == 0
+            {
+                return Err(os_error());
+            }
+        }
+        Ok(())
+    }
+    #[must_use]
+    pub fn legacy_pending(&self) -> bool {
+        // SAFETY: Acquisition state is a mapped atomic independent of ledger ownership.
+        unsafe { (*self.acquisition).load(Ordering::Acquire) != 0 }
+    }
+    /// Finish an acquisition while the listener owns the call lock. All waiting producers wake together.
+    /// # Errors
+    /// Returns an invalid buffer or event error. A failed acquisition fails subsequent native calls explicitly.
+    pub fn complete_legacy(&self, buffer: u64, error: u32) -> Result<(), Error> {
+        let index = usize::try_from(buffer.checked_sub(1).ok_or(Error::OperatingSystem(87))?)
+            .map_err(|_| Error::OperatingSystem(87))?;
+        if index >= crate::modes::BUFFER_COUNT {
+            return Err(Error::OperatingSystem(87));
+        }
+        // SAFETY: Exclusive acquisition has completed; atomic publication makes its snapshot visible before wake.
+        unsafe {
+            if error == 0 {
+                (*self.epochs.add(index)).fetch_add(1, Ordering::Release);
+                let _ = (*self.acquisition).compare_exchange(
+                    u32::try_from(buffer).unwrap_or(0),
+                    0,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            } else {
+                (*self.acquisition_error).store(error, Ordering::Release);
+            }
+            if SetEvent(self.acquisition_event) == 0 {
+                return Err(os_error());
+            }
+        }
+        Ok(())
     }
 
     /// Send one complete chunk, blocking on capacity rather than yielding or spinning.
@@ -396,22 +1055,45 @@ impl Endpoint {
     /// # Errors
     /// Returns transport failures or an invalid payload-bearing notice kind.
     pub fn notify_notice(&mut self, notice: Notice) -> Result<u64, Error> {
-        self.publish_with(|queue| queue.push_notice(notice))
+        // SAFETY: Shared counters are atomic and bounded; unsupported buffers use the queue.
+        if notice.kind == crate::protocol::Kind::LineFeeds
+            && unsafe { (*self.modes).legacy_notify(notice.buffer, notice.line_feeds) }
+        {
+            // SAFETY: The listener arms before waiting and rechecks both queue and counters.
+            if unsafe { (*self.modes).wake(true, false) } && unsafe { SetEvent(self.data) } == 0 {
+                return Err(os_error());
+            }
+            return Ok(0);
+        }
+        self.publish_with(|queue| queue.push_coalesced_notice(notice))
     }
     fn publish(&mut self, record: &Record) -> Result<u64, Error> {
-        self.publish_with(|queue| queue.push(*record))
+        self.publish_until(None, record.requires_reply(), |queue| queue.push(*record))
     }
     fn publish_with(
         &mut self,
+        push: impl FnMut(&mut SharedQueue) -> Result<u64, ProtocolError>,
+    ) -> Result<u64, Error> {
+        self.publish_until(None, false, push)
+    }
+    fn publish_until(
+        &mut self,
+        deadline: Option<u64>,
+        urgent: bool,
         mut push: impl FnMut(&mut SharedQueue) -> Result<u64, ProtocolError>,
     ) -> Result<u64, Error> {
         let capacity = self.capacity;
         let data = self.data;
+        let modes = self.modes;
         loop {
             let result = self.with_queue(|queue| {
                 // Signal before publication under the mutex: writer death cannot lose a wake.
                 // SAFETY: data is a live event owned by this endpoint.
-                if queue.is_empty() && unsafe { SetEvent(data) } == 0 {
+                let pressure = queue.len().map_err(Error::Protocol)? == (SLOT_COUNT / 2) as u64;
+                // SAFETY: Registry fields are disjoint atomics for the mapped lifetime.
+                if (urgent || unsafe { (*modes).wake(queue.is_empty(), pressure) })
+                    && unsafe { SetEvent(data) } == 0
+                {
                     return Err(os_error());
                 }
                 let result = push(queue).map_err(Error::Protocol);
@@ -425,7 +1107,21 @@ impl Endpoint {
             });
             match result {
                 Ok(sequence) => return Ok(sequence),
-                Err(Error::Protocol(ProtocolError::Full)) => self.wait(self.capacity, INFINITE)?,
+                Err(Error::Protocol(ProtocolError::Full)) => {
+                    let timeout = if let Some(deadline) = deadline {
+                        // SAFETY: Monotonic clock needs no arguments.
+                        let now = unsafe {
+                            windows_sys::Win32::System::SystemInformation::GetTickCount64()
+                        };
+                        if now >= deadline {
+                            return Err(Error::Timeout);
+                        }
+                        u32::try_from(deadline - now).unwrap_or(INFINITE - 1)
+                    } else {
+                        INFINITE
+                    };
+                    self.wait(self.capacity, timeout)?;
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -475,6 +1171,7 @@ impl Drop for Endpoint {
             }
         }
         self.lock = None;
+        self.call_lock = None;
         // SAFETY: Each nonnull resource is owned by this endpoint; no mapping references escape.
         unsafe {
             if !self.queue.is_null() {
@@ -485,8 +1182,10 @@ impl Drop for Endpoint {
             for handle in [
                 self.mapping,
                 self.mutex,
-                self.call_mutex,
                 self.data,
+                self.query,
+                self.acquisition_event,
+                self.run_event,
                 self.capacity,
                 self.listener_process,
             ] {
@@ -536,6 +1235,9 @@ fn check_created(handle: HANDLE) -> Result<(), Error> {
 }
 
 fn call_name(names: &Names<'_>) -> Result<[u16; 256], Error> {
+    derived_name(names, "-call")
+}
+fn derived_name(names: &Names<'_>, suffix: &str) -> Result<[u16; 256], Error> {
     let mut name = [0; 256];
     let body = names
         .mapping
@@ -544,7 +1246,7 @@ fn call_name(names: &Names<'_>) -> Result<[u16; 256], Error> {
     name.get_mut(..body.len())
         .ok_or(Error::InvalidName)?
         .copy_from_slice(body);
-    for (target, source) in name.iter_mut().skip(body.len()).zip("-call".encode_utf16()) {
+    for (target, source) in name.iter_mut().skip(body.len()).zip(suffix.encode_utf16()) {
         *target = source;
     }
     Ok(name)

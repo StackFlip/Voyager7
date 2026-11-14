@@ -104,6 +104,7 @@ fn propagated(
     unsafe {
         let error = GetLastError();
         if let Some(configuration) = configuration {
+            let started = v7_hook::perf::ticks();
             let length = PATH_LENGTH.load(Ordering::Acquire) as usize;
             let path = core::slice::from_raw_parts((*PATH.0.get()).as_ptr(), length);
             match injector::initialize(
@@ -111,7 +112,7 @@ fn propagated(
                 (*information).dwProcessId,
                 path,
                 "v7-hook.dll",
-                *configuration,
+                configuration,
             ) {
                 Ok(injector::Loaded::Acknowledged) => {
                     ATTACHED.fetch_add(1, Ordering::Relaxed);
@@ -123,6 +124,18 @@ fn propagated(
                     FAILED.fetch_add(1, Ordering::Relaxed);
                 }
             }
+            #[cfg(feature = "profiling")]
+            crate::runtime::access(|runtime| {
+                if let Some(endpoint) = &runtime.endpoint {
+                    endpoint.profile_add(
+                        v7_hook::perf::PROPAGATE_TICKS,
+                        v7_hook::perf::ticks().saturating_sub(started),
+                    );
+                    endpoint.profile_add(v7_hook::perf::PROPAGATIONS, 1);
+                }
+            });
+            #[cfg(not(feature = "profiling"))]
+            let _ = started;
         }
         if flags & CREATE_SUSPENDED == 0 {
             ResumeThread((*information).hThread);
@@ -134,6 +147,30 @@ fn propagated(
 fn eligible(flags: u32) -> bool {
     // New/detached consoles belong to a different Surface; debugging must retain its event ordering.
     flags & (0x0000_0003 | 0x0000_0008 | 0x0000_0010 | 0x0004_0000 | 0x0040_0000 | 0x0800_0000) == 0
+}
+unsafe fn prepare_shell<T: Copy + Into<u16> + TryFrom<u16>>(
+    command: *const T,
+    output: &mut [T],
+) -> bool {
+    let integrated = crate::runtime::access(|runtime| {
+        runtime
+            .endpoint
+            .as_ref()
+            .is_some_and(v7_hook::transport::Endpoint::integrated)
+    })
+    .unwrap_or(false);
+    if command.is_null() || !integrated {
+        return false;
+    }
+    for count in 0..4096 {
+        // SAFETY: The caller supplies the same terminated command required by CreateProcess.
+        if unsafe { command.add(count).read() }.into() == 0 {
+            // SAFETY: The preceding bounded scan established this readable prefix.
+            let source = unsafe { core::slice::from_raw_parts(command, count) };
+            return v7_hook::shell::prepare(source, output).is_some();
+        }
+    }
+    false
 }
 pub unsafe extern "system" fn wide(
     application: *const u16,
@@ -163,6 +200,12 @@ pub unsafe extern "system" fn wide(
             flags | CREATE_SUSPENDED
         } else {
             flags
+        };
+        let mut prepared = [0_u16; 4096];
+        let command = if configuration.is_some() && prepare_shell(command, &mut prepared) {
+            prepared.as_mut_ptr()
+        } else {
+            command
         };
         let result = CreateProcessW(
             application,
@@ -210,6 +253,12 @@ pub unsafe extern "system" fn narrow(
             flags | CREATE_SUSPENDED
         } else {
             flags
+        };
+        let mut prepared = [0_u8; 4096];
+        let command = if configuration.is_some() && prepare_shell(command, &mut prepared) {
+            prepared.as_mut_ptr()
+        } else {
+            command
         };
         let result = CreateProcessA(
             application,

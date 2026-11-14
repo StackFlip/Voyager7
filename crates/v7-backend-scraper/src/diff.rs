@@ -53,6 +53,23 @@ impl Diff {
             last_palette: None,
         })
     }
+    #[must_use]
+    pub fn startup_attributes(&self) -> u16 {
+        self.default_attributes
+    }
+    #[must_use]
+    pub fn startup_cursor_size(&self) -> Option<u32> {
+        self.startup_cursor_size
+    }
+    /// Independent projection with the same startup appearance and output cap.
+    /// # Errors
+    /// Returns allocation/configuration errors from creating its bounded scratch.
+    pub fn fork(&self) -> Result<Self, Error> {
+        let mut result = Self::new(self.limit)?;
+        result.set_startup_colors(self.default_attributes, self.startup_palette);
+        result.startup_cursor_size = self.startup_cursor_size;
+        Ok(result)
+    }
     /// Keep the configured cursor until a console client changes its size.
     pub fn set_startup_cursor_size(&mut self, size: u32) {
         self.startup_cursor_size = Some(size);
@@ -106,6 +123,41 @@ impl Diff {
         }
         self.emit_inner(old, new, hints, same_size && same_projection, scroll)
             .map_err(|_| Error::OutputLimit)?;
+        self.last_palette = Some(new.palette);
+        Ok(self.output.as_bytes())
+    }
+    /// Apply only native echo changes over a VT-owned viewport. Unchanged native
+    /// cells do not own the VT text beneath them; scrolling retains that VT text.
+    /// # Errors
+    /// Rejects invalid geometry, resize epochs, excessive scrolling or output overflow.
+    pub fn emit_overlay(
+        &mut self,
+        old: &Snapshot,
+        new: &Snapshot,
+        scroll: i32,
+    ) -> Result<&[u8], Error> {
+        self.output.clear();
+        old.validate()?;
+        new.validate()?;
+        if old.viewport.columns() != new.viewport.columns()
+            || old.viewport.rows() != new.viewport.rows()
+        {
+            return Err(Error::ResizeScroll);
+        }
+        if scroll.unsigned_abs() > u32::from(new.viewport.rows()) {
+            return Err(Error::ScrollLimit);
+        }
+        self.emit_inner(
+            Some(old),
+            new,
+            Hints {
+                dy: Some(scroll),
+                ..Hints::default()
+            },
+            true,
+            scroll,
+        )
+        .map_err(|_| Error::OutputLimit)?;
         self.last_palette = Some(new.palette);
         Ok(self.output.as_bytes())
     }
@@ -167,6 +219,10 @@ impl Diff {
     ) -> fmt::Result {
         self.palette(old, new)?;
         self.write_str("\x1b[0m\x1b[?7l")?;
+        if scroll < 0 && self.replay_ascii(new, hints)? {
+            self.cursor(new)?;
+            return self.write_str("\x1b[0m\x1b[?7h");
+        }
         if scroll < 0 {
             // Preflight history separately in emit before returning any bytes.
             let count = u16::try_from(-scroll).map_err(|_| fmt::Error)?;
@@ -187,6 +243,36 @@ impl Diff {
         }
         self.cursor(new)?;
         self.write_str("\x1b[0m\x1b[?7h")
+    }
+    /// Repaint the departing rows and viewport in chronological order. Starting
+    /// at the top and advancing through both sets scrolls exactly the history
+    /// length, without two absolute cursor commands for every departing row.
+    fn replay_ascii(&mut self, new: &Snapshot, hints: Hints<'_>) -> Result<bool, fmt::Error> {
+        let Some(history) = hints.scrolled_out else {
+            return Ok(false);
+        };
+        let width = usize::from(new.viewport.columns());
+        if !history
+            .chunks_exact(width)
+            .all(|row| ascii_style(row).is_some())
+            || !(0..new.viewport.rows()).all(|y| ascii_style(new.row(y)).is_some())
+        {
+            return Ok(false);
+        }
+        self.write_str("\x1b[1;1H")?;
+        let mut attributes = None;
+        for row in history.chunks_exact(width) {
+            self.ascii_cells(row, ascii_style(row).ok_or(fmt::Error)?, &mut attributes)?;
+            self.write_str("\r\n")?;
+        }
+        for y in 0..new.viewport.rows() {
+            let row = new.row(y);
+            self.ascii_cells(row, ascii_style(row).ok_or(fmt::Error)?, &mut attributes)?;
+            if y + 1 < new.viewport.rows() {
+                self.write_str("\r\n")?;
+            }
+        }
+        Ok(true)
     }
     fn palette(&mut self, old: Option<&Snapshot>, new: &Snapshot) -> fmt::Result {
         for i in 0..16_u16 {
@@ -320,21 +406,25 @@ impl Diff {
         cells: &[Cell],
         attributes: &mut Option<u16>,
     ) -> Result<bool, fmt::Error> {
-        let Some(first) = cells.first() else {
+        if cells.is_empty() {
             return Ok(true);
-        };
-        let style = first.attributes & 0xC0FF;
-        if !cells.iter().all(|c| {
-            (32..=126).contains(&c.character)
-                && c.attributes & 0xC0FF == style
-                && c.attributes & (LEADING | TRAILING) == 0
-        }) {
-            return Ok(false);
         }
+        let Some(style) = ascii_style(cells) else {
+            return Ok(false);
+        };
         if previous.is_some_and(|old| old.iter().zip(cells).any(|(a, b)| a == b)) {
             return Ok(false);
         }
         write!(self, "\x1b[{};1H", y + 1)?;
+        self.ascii_cells(cells, style, attributes)?;
+        Ok(true)
+    }
+    fn ascii_cells(
+        &mut self,
+        cells: &[Cell],
+        style: u16,
+        attributes: &mut Option<u16>,
+    ) -> fmt::Result {
         if *attributes != Some(style) {
             self.sgr(style, *attributes)?;
             *attributes = Some(style);
@@ -345,8 +435,27 @@ impl Diff {
         }
         let text = core::str::from_utf8(bytes.get(..cells.len()).ok_or(fmt::Error)?)
             .map_err(|_| fmt::Error)?;
-        self.write_str(text)?;
-        Ok(true)
+        self.ascii_runs(text)
+    }
+    fn ascii_runs(&mut self, text: &str) -> fmt::Result {
+        let bytes = text.as_bytes();
+        let mut literal = 0;
+        let mut start = 0;
+        while start < bytes.len() {
+            let mut end = start + 1;
+            while end < bytes.len() && bytes.get(end) == bytes.get(start) {
+                end += 1;
+            }
+            if end - start >= 8 {
+                // Each run starts with its own printable ASCII character. REP
+                // then copies that glyph with the same rendition and width.
+                self.write_str(text.get(literal..start + 1).ok_or(fmt::Error)?)?;
+                write!(self, "\x1b[{}b", end - start - 1)?;
+                literal = end;
+            }
+            start = end;
+        }
+        self.write_str(text.get(literal..).ok_or(fmt::Error)?)
     }
     fn sgr(&mut self, attributes: u16, previous: Option<u16>) -> fmt::Result {
         self.write_str("\x1b[")?;
@@ -420,6 +529,17 @@ impl Diff {
             if inside && c.visible { 'h' } else { 'l' }
         )
     }
+}
+fn ascii_style(cells: &[Cell]) -> Option<u16> {
+    let style = cells.first()?.attributes & 0xC0FF;
+    cells
+        .iter()
+        .all(|cell| {
+            (32..=126).contains(&cell.character)
+                && cell.attributes & 0xC0FF == style
+                && cell.attributes & (LEADING | TRAILING) == 0
+        })
+        .then_some(style)
 }
 fn scalar(cells: &[Cell], x: usize) -> char {
     assert!(x < cells.len());

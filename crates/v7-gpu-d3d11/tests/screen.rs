@@ -135,3 +135,23 @@ fn emoji_font_resolution_reassembles_vt_cells() -> Result<(), Box<dyn std::error
     assert!(screen.any_cluster(|c| c == "🇱🇧").map_err(|()| "scan")?);
     Ok(())
 }
+
+#[test]
+fn identical_scrolled_rows_do_not_request_another_paint() {
+    let mut terminal = v7_vt::Terminal::new(8, 3).unwrap();
+    terminal.write(b"same\r\nsame\r\nsame\r\n");
+    let mut state = v7_vt::render::RenderState::new().unwrap();
+    state.update(&mut terminal).unwrap();
+    let mut screen = screen::Screen::capture(&mut state).unwrap();
+    state.clean().unwrap();
+    terminal.write(b"same\r\n");
+    state.update(&mut terminal).unwrap();
+    screen.update(&mut state).unwrap();
+    assert!(screen.dirty.iter().all(|dirty| !dirty));
+    state.clean().unwrap();
+    terminal.write(b"\x1b[1;1H\x1b[31mX");
+    state.update(&mut terminal).unwrap();
+    screen.update(&mut state).unwrap();
+    assert!(screen.dirty[0]);
+    assert_eq!(screen.cells[0].text, "X");
+}

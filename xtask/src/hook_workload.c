@@ -59,7 +59,7 @@ void mainCRTStartup(void) {
     number(report, &length, ns); number(report, &length, loops);
     number(report, &length, notices ? 0 : (unsigned long long)loops * units); number(report, &length, error);
     report[length++] = '\r'; report[length++] = '\n';
-    HANDLE file = CreateFileW(L"C:\\v7\\h8\\sample.csv", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+    HANDLE file = CreateFileW(L"C:\\v7\\b8\\h8\\sample.csv", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
     DWORD written = 0;
     if (file == INVALID_HANDLE_VALUE || !WriteFile(file, report, length, &written, 0) || written != length) ExitProcess(21);
     CloseHandle(file);

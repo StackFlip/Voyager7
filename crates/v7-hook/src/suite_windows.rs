@@ -112,7 +112,12 @@ unsafe extern "system" fn consume(argument: *mut c_void) -> u32 {
                 }
             }
             Ok(None) | Err(Error::Timeout) => {
-                if context.stop.load(Ordering::Acquire) {
+                // The producer can publish after receive's empty check and
+                // before its timed wait returns. Once stop is set all producers
+                // have joined, so recheck the committed queue before exiting.
+                if context.stop.load(Ordering::Acquire)
+                    && unsafe { (&mut *context.endpoint.get()).queued_records() } == Ok(0)
+                {
                     if frame_owner != 0 {
                         context.errors.fetch_add(1, Ordering::Relaxed);
                     }
@@ -132,7 +137,7 @@ impl Report {
         // SAFETY: This file is exclusively our guest directory; share reads for live collection.
         let file = unsafe {
             CreateFileW(
-                windows_sys::w!("C:\\v7\\h8\\results.csv"),
+                windows_sys::w!("C:\\v7\\b8\\h8\\results.csv"),
                 0x4000_0000,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 null(),
@@ -259,14 +264,14 @@ impl Child {
                 cpu_100ns: 0,
             };
             if let Some(configuration) = configuration {
-                let (path, length) = wide::<260>("C:\\v7\\h8\\v7-hook.dll")?;
+                let (path, length) = wide::<260>("C:\\v7\\b8\\h8\\v7-hook.dll")?;
                 let path = path.get(..length).ok_or(2006_u32)?;
                 if injector::initialize(
                     process.hProcess,
                     process.dwProcessId,
                     path,
                     "v7-hook.dll",
-                    *configuration,
+                    configuration,
                 )
                 .is_err()
                 {
@@ -357,7 +362,7 @@ fn sample() -> Result<[u64; 4], u32> {
     // SAFETY: Read only our child workload's completed sample file into bounded storage.
     unsafe {
         let file = CreateFileW(
-            windows_sys::w!("C:\\v7\\h8\\sample.csv"),
+            windows_sys::w!("C:\\v7\\b8\\h8\\sample.csv"),
             0x8000_0000,
             FILE_SHARE_READ,
             null(),
@@ -406,7 +411,11 @@ fn micro(report: &Report, configuration: &Initialization) -> Result<(), u32> {
                 }
                 let mut command = [0_u8; 128];
                 let mut length = 0;
-                append(&mut command, &mut length, b"C:\\v7\\h8\\h8-workload.exe ")?;
+                append(
+                    &mut command,
+                    &mut length,
+                    b"C:\\v7\\b8\\h8\\h8-workload.exe ",
+                )?;
                 append(&mut command, &mut length, metric.as_bytes())?;
                 let text = core::str::from_utf8(command.get(..length).ok_or(2017_u32)?)
                     .map_err(|_| 2018_u32)?;
@@ -426,7 +435,7 @@ fn micro(report: &Report, configuration: &Initialization) -> Result<(), u32> {
 fn soak(report: &Report, configuration: &Initialization, context: &Consumer) -> Result<(), u32> {
     let before = context.feeds.load(Ordering::Acquire);
     for launch in 0..1000 {
-        let child = Child::execute("C:\\v7\\h8\\h8-child.exe", Some(configuration))?;
+        let child = Child::execute("C:\\v7\\b8\\h8\\h8-child.exe", Some(configuration))?;
         report.row("soak", "ring", launch, &[child.elapsed_ns, child.cpu_100ns])?;
     }
     // The final process exit follows committed publication; allow the consumer's bounded drain.
@@ -441,6 +450,10 @@ fn soak(report: &Report, configuration: &Initialization, context: &Consumer) -> 
     Err(2019)
 }
 pub fn run() -> Result<(), u32> {
+    #[cfg(feature = "fault-tests")]
+    if command_contains("--query-") {
+        return query_fault_child();
+    }
     #[cfg(feature = "fault-tests")]
     if command_contains("--vt-death") {
         return vt_death_writer();
@@ -559,7 +572,7 @@ fn write_configuration(configuration: &Initialization) -> Result<(), u32> {
     // SAFETY: Initialization is pointer-free and its layout has explicit integer fields.
     unsafe {
         let file = CreateFileW(
-            windows_sys::w!("C:\\v7\\h8\\configuration.bin"),
+            windows_sys::w!("C:\\v7\\b8\\h8\\configuration.bin"),
             0x4000_0000,
             FILE_SHARE_READ,
             null(),
@@ -590,7 +603,7 @@ fn read_configuration() -> Result<Initialization, u32> {
     // SAFETY: This file contains the fixed-size, initialized argument written by our parent.
     unsafe {
         let file = CreateFileW(
-            windows_sys::w!("C:\\v7\\h8\\configuration.bin"),
+            windows_sys::w!("C:\\v7\\b8\\h8\\configuration.bin"),
             0x8000_0000,
             FILE_SHARE_READ,
             null(),
@@ -672,8 +685,133 @@ fn run_faults(report: &Report) -> Result<(), u32> {
     incompatible_mapping(report)?;
     abandoned_writer(report)?;
     listener_death(report)?;
+    query_failures(report)?;
     resize_race(report)?;
     vt_concurrent(report)
+}
+#[cfg(feature = "fault-tests")]
+fn query_fault_child() -> Result<(), u32> {
+    use windows_sys::Win32::System::{
+        Console::{
+            CONSOLE_SCREEN_BUFFER_INFO, CONSOLE_SCREEN_BUFFER_INFOEX, GetConsoleScreenBufferInfo,
+            GetConsoleScreenBufferInfoEx, GetStdHandle, STD_OUTPUT_HANDLE,
+        },
+        Threading::{OpenEventW, PROCESS_SYNCHRONIZE},
+    };
+    let configuration = read_configuration()?;
+    let name = gate_name(&configuration)?;
+    // SAFETY: The parent owns the gate and this child owns its standard console handle.
+    unsafe {
+        let gate = OpenEventW(PROCESS_SYNCHRONIZE, 0, name.as_ptr());
+        if gate.is_null() {
+            return Err(2180);
+        }
+        let waited = WaitForSingleObject(gate, 5000);
+        CloseHandle(gate);
+        if waited != 0 {
+            return Err(2181);
+        }
+        let expected = if command_contains("--query-closed") {
+            109
+        } else {
+            1460
+        };
+        let output = GetStdHandle(STD_OUTPUT_HANDLE);
+        let mut info: CONSOLE_SCREEN_BUFFER_INFO = zeroed();
+        if GetConsoleScreenBufferInfo(output, &raw mut info) != 0 || GetLastError() != expected {
+            return Err(2182);
+        }
+        let mut extended: CONSOLE_SCREEN_BUFFER_INFOEX = zeroed();
+        extended.cbSize = u32::try_from(size_of::<CONSOLE_SCREEN_BUFFER_INFOEX>()).unwrap_or(0);
+        if GetConsoleScreenBufferInfoEx(output, &raw mut extended) != 0
+            || GetLastError() != expected
+        {
+            return Err(2183);
+        }
+        // Native validation must still win over a failed observer transport.
+        if GetConsoleScreenBufferInfo(INVALID_HANDLE_VALUE, &raw mut info) != 0
+            || GetLastError() != 6
+        {
+            return Err(2184);
+        }
+    }
+    Ok(())
+}
+#[cfg(feature = "fault-tests")]
+fn query_failures(report: &Report) -> Result<(), u32> {
+    for closed in [false, true] {
+        let (listener, names) = Endpoint::listen().map_err(|_| 2185_u32)?;
+        listener.enable_integration();
+        let identity = listener.allocate_buffer().ok_or(2186_u32)?;
+        if !listener.set_active_buffer(identity) || !listener.set_output_mode(identity, true, false)
+        {
+            return Err(2187);
+        }
+        let mut configuration =
+            Initialization::new(unsafe { GetCurrentProcessId() }, names.wire_names());
+        configuration.inherited_modes = [3; 2];
+        configuration.inherited_buffers = [identity; 2];
+        write_configuration(&configuration)?;
+        let name = gate_name(&configuration)?;
+        let security = v7_hook::security::UserSecurity::current().map_err(|_| 2188_u32)?;
+        // SAFETY: The fresh protected gate releases only this fixture's child.
+        let gate = unsafe {
+            windows_sys::Win32::System::Threading::CreateEventW(
+                &security.attributes(),
+                1,
+                0,
+                name.as_ptr(),
+            )
+        };
+        if gate.is_null() {
+            return Err(last_error());
+        }
+        let result = (|| {
+            let command = if closed {
+                "C:\\v7\\b8\\h8\\h8_suite.exe --query-closed"
+            } else {
+                "C:\\v7\\b8\\h8\\h8_suite.exe --query-timeout"
+            };
+            let child = Child::spawn(command, Some(&configuration))?;
+            let started = counter();
+            // Retain a live, unanswered transport for timeout; close it before releasing the other child.
+            let listener = if closed {
+                drop(listener);
+                None
+            } else {
+                Some(listener)
+            };
+            // SAFETY: The gate and process handles remain owned through this bounded wait.
+            unsafe {
+                windows_sys::Win32::System::Threading::SetEvent(gate);
+                if WaitForSingleObject(child.process.hProcess, 5000) != 0 {
+                    return Err(2189);
+                }
+                let mut code = 0;
+                if GetExitCodeProcess(child.process.hProcess, &raw mut code) == 0 || code != 0 {
+                    return Err(2190 + code.min(100));
+                }
+            }
+            let duration = elapsed(counter() - started)?;
+            drop(listener);
+            report.row(
+                if closed {
+                    "query_closed"
+                } else {
+                    "query_timeout"
+                },
+                "pass",
+                0,
+                &[duration],
+            )
+        })();
+        // SAFETY: The fixture no longer uses its gate, including on failure.
+        unsafe {
+            CloseHandle(gate);
+        }
+        result?;
+    }
+    Ok(())
 }
 #[cfg(feature = "fault-tests")]
 fn incompatible_mapping(report: &Report) -> Result<(), u32> {
@@ -697,7 +835,7 @@ fn abandoned_writer(report: &Report) -> Result<(), u32> {
     let (mut listener, names) = Endpoint::listen().map_err(|_| 2110_u32)?;
     let configuration = Initialization::new(unsafe { GetCurrentProcessId() }, names.wire_names());
     write_configuration(&configuration)?;
-    Child::execute("C:\\v7\\h8\\h8_suite.exe --abandon", None)?;
+    Child::execute("C:\\v7\\b8\\h8\\h8_suite.exe --abandon", None)?;
     let mut producer = open_configuration(&configuration)?;
     producer
         .notify_notice(v7_hook::protocol::Notice {
@@ -730,10 +868,10 @@ fn listener_death(report: &Report) -> Result<(), u32> {
     // SAFETY: Remove only the preceding own fixture's configuration before the new owner writes it.
     unsafe {
         windows_sys::Win32::Storage::FileSystem::DeleteFileW(windows_sys::w!(
-            "C:\\v7\\h8\\configuration.bin"
+            "C:\\v7\\b8\\h8\\configuration.bin"
         ));
     }
-    let listener = Child::spawn("C:\\v7\\h8\\h8_suite.exe --listener", None)?;
+    let listener = Child::spawn("C:\\v7\\b8\\h8\\h8_suite.exe --listener", None)?;
     let mut configuration = None;
     for _ in 0..200 {
         if let Ok(value) = read_configuration() {
@@ -746,7 +884,10 @@ fn listener_death(report: &Report) -> Result<(), u32> {
     }
     let configuration = configuration.ok_or(2120_u32)?;
     let mut observer = open_configuration(&configuration)?;
-    let writer = Child::spawn("C:\\v7\\h8\\h8_suite.exe --vt-death", Some(&configuration))?;
+    let writer = Child::spawn(
+        "C:\\v7\\b8\\h8\\h8_suite.exe --vt-death",
+        Some(&configuration),
+    )?;
     let mut full = false;
     for _ in 0..200 {
         if observer.queued_records().map_err(|_| 2121_u32)? == v7_hook::protocol::SLOT_COUNT as u64
@@ -851,7 +992,10 @@ fn resize_race(report: &Report) -> Result<(), u32> {
         return Err(last_error());
     }
     let result: Result<(), u32> = (|| {
-        let child = Child::spawn("C:\\v7\\h8\\h8-child.exe --resize", Some(&configuration))?;
+        let child = Child::spawn(
+            "C:\\v7\\b8\\h8\\h8-child.exe --resize",
+            Some(&configuration),
+        )?;
         let mut reads = 0;
         // SAFETY: Every read uses a 80x32 scratch grid; conhost clips the requested rectangle during a concurrent resize.
         unsafe {
@@ -886,9 +1030,14 @@ fn resize_race(report: &Report) -> Result<(), u32> {
     if context.errors.load(Ordering::Acquire) != 0 {
         return Err(2136);
     }
-    if context.records.load(Ordering::Acquire) != 2001
-        || context.feeds.load(Ordering::Acquire) != 1001
-    {
+    let records = context.records.load(Ordering::Acquire);
+    let feeds = context.feeds.load(Ordering::Acquire);
+    // SAFETY: The consumer thread has joined, so this is the sole endpoint access.
+    let queued =
+        unsafe { (&mut *context.endpoint.get()).queued_records() }.map_err(|_| 2138_u32)?;
+    report.row("resize_records", "detail", 0, &[records, feeds, queued])?;
+    // Each window and buffer mutation separates the 1001 line-feed notices.
+    if records != 3001 || feeds != 1001 || queued != 0 {
         return Err(2137);
     }
     result
@@ -1030,8 +1179,8 @@ fn vt_concurrent(report: &Report) -> Result<(), u32> {
         return Err(last_error());
     }
     let result: Result<(), u32> = (|| {
-        let first = Child::spawn("C:\\v7\\h8\\h8_suite.exe --vt-a", Some(&configuration))?;
-        let second = Child::spawn("C:\\v7\\h8\\h8_suite.exe --vt-b", Some(&configuration))?;
+        let first = Child::spawn("C:\\v7\\b8\\h8\\h8_suite.exe --vt-a", Some(&configuration))?;
+        let second = Child::spawn("C:\\v7\\b8\\h8\\h8_suite.exe --vt-b", Some(&configuration))?;
         // SAFETY: Release only our two fixture writers, then wait for both owned processes.
         unsafe {
             windows_sys::Win32::System::Threading::SetEvent(gate);

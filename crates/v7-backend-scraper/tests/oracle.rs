@@ -555,3 +555,84 @@ fn console_startup_cursor_preserves_config_and_size_changes_override() {
     state.update(&mut terminal).unwrap();
     assert_eq!(state.cursor.shape, 1);
 }
+
+#[test]
+fn native_echo_overlay_preserves_vt_prompt_and_truecolor() {
+    let mut terminal = Terminal::new(16, 4).unwrap();
+    terminal.write(b"\x1b[3;1H\x1b[38;2;12;34;56mPROMPT>\x1b[0m");
+    let mut old = Snapshot::new(16, 8).unwrap();
+    old.viewport.top = 2;
+    old.viewport.bottom = 5;
+    old.cursor.column = 7;
+    old.cursor.row = 4;
+    let mut new = old.clone();
+    new.cells[4 * 16 + 7].character = u16::from(b'x');
+    new.cursor.column = 8;
+    let mut diff = Diff::new(65536).unwrap();
+    terminal.write(diff.emit_overlay(&old, &new, 0).unwrap());
+    let mut state = RenderState::new().unwrap();
+    state.update(&mut terminal).unwrap();
+    while let Some(y) = state.next_dirty_row().unwrap() {
+        if y == 2 {
+            let mut text = [0; 32];
+            let (length, _, style) = state.cell(0, &mut text).unwrap();
+            assert_eq!(&text[..length], b"P");
+            assert_eq!(style.foreground, [12, 34, 56]);
+            let (length, _, _) = state.cell(7, &mut text).unwrap();
+            assert_eq!(&text[..length], b"x");
+        }
+    }
+    assert_eq!(state.cursor.column, 8);
+    assert_eq!(state.cursor.row, 2);
+}
+
+#[test]
+fn native_echo_scroll_preserves_vt_history_instead_of_native_blank_rows() {
+    let mut terminal = Terminal::new(4, 3).unwrap();
+    terminal.write(b"VT1\r\nVT2\r\nVT3");
+    let mut old = Snapshot::new(4, 8).unwrap();
+    old.viewport.top = 2;
+    old.viewport.bottom = 4;
+    old.cursor.column = 3;
+    old.cursor.row = 4;
+    let mut new = old.clone();
+    new.viewport.top = 3;
+    new.viewport.bottom = 5;
+    new.cursor.column = 0;
+    new.cursor.row = 5;
+    let mut diff = Diff::new(65536).unwrap();
+    terminal.write(diff.emit_overlay(&old, &new, -1).unwrap());
+    assert!(terminal.dump().unwrap().contains("scrollback rows=1"));
+    terminal.scroll(Some(-1));
+    let mut state = RenderState::new().unwrap();
+    state.update(&mut terminal).unwrap();
+    while let Some(y) = state.next_dirty_row().unwrap() {
+        if y == 0 {
+            let mut text = [0; 32];
+            let (length, _, _) = state.cell(0, &mut text).unwrap();
+            assert_eq!(&text[..length], b"V");
+        }
+    }
+}
+
+#[test]
+fn repeated_ascii_cells_compress_without_changing_glyphs_or_attributes() {
+    let mut snapshot = Snapshot::new(80, 4).unwrap();
+    snapshot.cells.fill(Cell {
+        character: u16::from(b'x'),
+        attributes: 0x1e,
+    });
+    for cell in &mut snapshot.cells[80..160] {
+        cell.character = u16::from(b' ');
+    }
+    let mut diff = Diff::new(8192).unwrap();
+    let bytes = diff.emit(None, &snapshot, Hints::default()).unwrap();
+    assert!(
+        bytes.len() < 160,
+        "repeated rows should use fewer bytes: {}",
+        bytes.len()
+    );
+    let mut terminal = Terminal::new(80, 4).unwrap();
+    terminal.write(bytes);
+    check(&mut terminal, &snapshot);
+}

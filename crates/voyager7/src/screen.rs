@@ -51,20 +51,25 @@ impl Screen {
             dirty: alloc::vec![true; usize::from(rows)],
         };
         screen.update(state)?;
+        screen.dirty.fill(true);
         Ok(screen)
     }
     pub fn update(&mut self, state: &mut v7_vt::render::RenderState) -> Result<(), ()> {
+        let surface_changed = self.foreground != state.foreground
+            || self.background != state.background
+            || self.alternate != state.alternate;
         self.colors = state.colors.clone();
         self.foreground = state.foreground;
         self.background = state.background;
         self.cursor_color = state.cursor_color;
         self.cursor = state.cursor;
         self.alternate = state.alternate;
-        self.dirty.fill(false);
+        self.dirty.fill(surface_changed);
         while let Some(row) = state.next_dirty_row().map_err(|_| ())? {
-            *self.dirty.get_mut(usize::from(row)).ok_or(())? = true;
-            *self.row_flags.get_mut(usize::from(row)).ok_or(())? =
-                state.row_flags().map_err(|_| ())?;
+            let flags = state.row_flags().map_err(|_| ())?;
+            let previous_flags = self.row_flags.get_mut(usize::from(row)).ok_or(())?;
+            let mut changed = surface_changed || *previous_flags != flags;
+            *previous_flags = flags;
             for column in 0..self.cols {
                 let mut text = [0; 256];
                 let (len, wide, style) = state.cell(column, &mut text).map_err(|_| ())?;
@@ -72,11 +77,15 @@ impl Screen {
                     .cells
                     .get_mut(usize::from(row) * usize::from(self.cols) + usize::from(column))
                     .ok_or(())?;
-                cell.text.clear();
-                cell.text
-                    .push_str(core::str::from_utf8(text.get(..len).ok_or(())?).map_err(|_| ())?);
-                cell.wide = u8::try_from(wide).map_err(|_| ())?;
-                cell.style = style;
+                let text = core::str::from_utf8(text.get(..len).ok_or(())?).map_err(|_| ())?;
+                let wide = u8::try_from(wide).map_err(|_| ())?;
+                if cell.text != text || cell.wide != wide || cell.style != style {
+                    changed = true;
+                    cell.text.clear();
+                    cell.text.push_str(text);
+                    cell.wide = wide;
+                    cell.style = style;
+                }
                 let (fg, bg) = if style.inverse() {
                     (style.background, style.foreground)
                 } else {
@@ -85,6 +94,7 @@ impl Screen {
                 cell.foreground = if style.invisible() { bg } else { fg };
                 cell.background = bg;
             }
+            *self.dirty.get_mut(usize::from(row)).ok_or(())? = changed;
         }
         Ok(())
     }

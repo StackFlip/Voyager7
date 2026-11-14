@@ -313,3 +313,799 @@ Final gate logs have the -final suffix; package-final.txt and tests-final.txt ar
 complete. Both guests remain signed in; B7D tasks, processes and guest directories
 were removed. No owner installation/desktop files, approved goldens or hook source
 were changed by B7D. No commits were made.
+
+## B8: hook integration
+
+Initial inspection: the shell is created running, no Endpoint is opened, and
+reconciliation always supplies `dy=Some(0)`. The adaptive clock enforces a
+16 ms minimum after a sample, followed by Win7 wait quantization. This explains
+an additional frame before VT arrival; GPU presentation remains unmeasured.
+Both guests report an Active owner console session at preflight. Baseline artifact
+sizes are saved in `build/b8/sizes-before.json`. No B8 guest windows exist yet.
+
+The v5 LF record counts accepted LF characters, **not** buffer scrolling. Exact
+history also needs acquisition/writer synchronization: draining a notice does
+not freeze conhost, and queue capacity alone does not prevent 2048 retained rows
+being overwritten. Raw LF counts must never be passed directly as `Hints.dy`.
+
+B8 checkpoint 1: suspended launch/coverage ACK, ring activity in the input wait
+set, root-PID cwd assembly and conservative whole-viewport VT ownership are wired.
+The viewport is conservatively owned because streamed VT can address any row.
+Handoff requires an empty queue and no tracked live writer retaining virtual VT
+mode; it forces a full scraper repaint. Portable tests exercise retained ownership,
+sequence gaps, root/child cwd filtering, malformed/oversized paths and immediate
+clock wake. The first workspace test run and lint pass (`build/b8/tests.txt`,
+`lint.txt`). These are intermediate checks, not final integration acceptance.
+
+Cursor barriers use the agent's libghostty-vt model of the emitted stream, including
+scraper bytes. GetConsoleScreenBufferInfo/Ex retain native access validation and
+use the ordered VT cursor. The added response storage changes the mapping layout
+to protocol **v6** (cwd remains kind 4); v5 mappings are rejected. This needs guest
+stale-cursor and mixed-writer validation before it can be considered complete.
+
+Packaging now adds the DLL to zip/setup. Standalone packaging appends the DLL,
+its SHA-256 and a bounded footer. Extraction uses the Windows LocalAppData known
+folder and a content-addressed directory created with a protected user-only DACL.
+Existing directories are read-only: never repaired or written. File/directory
+handles deny writes/deletion through hash validation and injection. CNG checks
+both embedded and cached bytes. Uninstaller includes the new DLL.
+
+Owner update: the Win7 throughput limit is now **5%**, assessed using paired
+alternating medians and confidence intervals for type 1 MB, dir /s and small lines.
+The original hook-only +7.0/+6.5/+13.1% medians are baselines, not acceptance.
+
+### B8 checkpoint — owner-requested pause, 2026-11-11
+
+**Paused explicitly for laptop shutdown. No commits.** All source edits are saved.
+This is unfinished integration work, not an acceptance or performance result.
+
+Done on disk:
+
+- `scraper.rs::start_shell` creates the shell suspended, calls
+  `scraper_hook.rs::Hook::inject`, then resumes. Injection requires coverage ACK;
+  failure/WOW64 produces one OutputDebugString line and retains scraping.
+- `scraper_wake.rs::Wake::wait` waits on input and ring events. `Clock::dirty`
+  bypasses input frame coalescing; the safety poll/input recheck remain.
+- `scraper_hook.rs::Hook::drain` forwards VT and emits assembled root-shell cwd
+  as OSC 9;9. `cwd.rs::Cwd::observe` has portable fragmentation/filtering tests.
+- `ownership.rs::Ownership::reconcile` defines conservative whole-viewport
+  handoff after the ring is empty and all tracked VT writers leave mode/exit.
+  `Hook::track` retains synchronization handles rather than trusting PID reuse.
+- Query plumbing: `modes.rs::{Modes::answer,Modes::answered}` and
+  `transport.rs::{Endpoint::query,Endpoint::answer}`; DLL
+  `query.rs::{info,extended}` intercept GetConsoleScreenBufferInfo/Ex.
+  Wire layout is now **6**, not the original 5; cwd kind remains 4.
+- `xtask/src/package.rs::ARCHIVES` puts the DLL beside the installed/zipped exe
+  and appends a hash-checked DLL overlay to the packaged exe.
+  `hook_cache.rs::image` extracts into protected LocalAppData storage and locks
+  cached files against replacement during injection. `install.rs::remove` lists
+  the DLL. These cache/installer changes have no guest acceptance yet.
+
+In progress / exact seams requiring review before continuing:
+
+1. `scraper_hook.rs::Hook::drain` merely accumulates `line_feeds`; **it does not
+   yet supply trusted known-dy/history to the diff**. `scraper.rs::reconcile`
+   still uses `Hints { dy: Some(0), .. }`. Exact scrollback is NOT restored.
+   Implement bounded writer/acquisition synchronization before enabling it.
+2. `scraper.rs::Reconciler` has an agent libghostty-vt model of emitted bytes;
+   `reconcile` currently calls Terminal::resize on every acquisition. Restrict
+   this to actual geometry changes (steady-state allocation/performance risk).
+   Initial model dimensions are currently the backing-buffer rows; establish
+   the actual viewport before accepting query barriers or VT. Ensure resize
+   commands update this model even while VT owns the viewport.
+3. `query.rs::position` currently falls back to native metadata on response
+   failure; that is stale during VT ownership. Define explicit failure behavior.
+   `Hook::drain` answers barriers only for VT-mode buffers; ordinary Dirty notices
+   are not acquisition acknowledgments. Do not reuse this as legacy backpressure
+   without implementing the corresponding non-VT acknowledgment path.
+4. `Hook::track`/`drain` and `Ownership` need guest tests for rapid mode changes,
+   exited writers, queued VT and nested shells. Shared mode can change before
+   queued records are consumed. Full repaint after handoff is implemented, but
+   the guest behavior is unverified. `pump` temporarily has a documented
+   too-many-lines allowance; factor the tick state when ordering is settled.
+5. `hook_cache.rs::image`, `open`, `sha256` need guest first-use/reuse, corrupt
+   cache and hostile/preexisting-directory tests. Existing directories are never
+   written; failed validation falls back. Runtime CNG is not yet exercised here.
+6. `crates/voyager7/src/scraper_smoke.rs::run` now uses C:\v7\b8 for its test
+   cwd. `build/b8/seam.py` is a temporary adaptation of B7D's seam driver.
+   Its first launch was stopped at the owner's request; no pass is claimed.
+
+Measurements and gates taken so far (all of them):
+
+- Guest preflight: Win7 and Win10 reported Active owner console sessions. No
+  desktop capture or renderer readback has been taken in B8.
+- `build/b8/portable.txt`: initial scraper portable tests, 10/10 pass.
+- `build/b8/tests.txt`: workspace run, **340 tests pass**, single-threaded;
+  this predates some later source edits. `build/b8/lint.txt`: all lint stages
+  pass, also an intermediate source checkpoint. Earlier lint logs record fixed
+  compile/style errors; they are not remaining gate failures.
+- `build/b8/package-baseline.txt` and `package-integration.txt`, `package-query.txt`,
+  `package-cache.txt`: successful intermediate package/import checks. Latest
+  package-cache checks exe imports and DLL kernel32-only/Win7 imports.
+  No B8 vm-smoke run yet. Existing approved goldens were not edited.
+- **No new latency, throughput, idle-CPU or scrollback metrics were measured.**
+  No alternating trials/CIs exist for B8 yet; no target is claimed met. The
+  earlier B7/H8 measurements elsewhere in this document are historical baselines.
+- Latest packaged artifact sizes versus pre-edit `sizes-before.json`:
+
+| Artifact | Before bytes | Latest packaged bytes | Delta bytes |
+|---|---:|---:|---:|
+| standalone-min exe (overlay included) | 4,315,136 | 4,432,940 | +117,804 |
+| zip | 14,068,356 | 14,146,166 | +77,810 |
+| installer | 14,200,895 | 14,278,856 | +77,961 |
+| no-font installer | 2,763,354 | 2,841,140 | +77,786 |
+| setup stub | 133,120 | 133,120 | 0 |
+| hook DLL | 79,872 | 83,456 | +3,584 |
+
+The linked exe before overlay is 4,349,440 bytes; overlay adds 83,500 bytes.
+Latest packaged standalone SHA-256:
+`05e671c8d52561018fa1d7c2a36bf5aca4280de262147768a1a62c4b6d59577d`.
+The stopped seam used `build/b8/initial.exe`, **an earlier** 4,344,832-byte
+non-overlay build, SHA-256
+`803b80ee4fcbd01726a95bece08860974980d93de5d0fcadf49da17e5a498dc3`.
+Do not mistake it for the latest packaged cache build. No DLL size-reduction
+experiment or hot-path optimization has yet been made.
+
+Resume in this order:
+
+1. Read this checkpoint and `git diff`; confirm both guests are signed in.
+   Cleanup evidence is `build/b8/{win7,win10}-cleanup-pause-final.txt`.
+2. Finish authoritative query/resize ordering, timeout behavior and handoff tests;
+   run the S8 stale-cursor probe and mixed shell sequence on both guests.
+3. Implement trusted legacy scroll acquisition/backpressure; verify ordered
+   3000-line burst, dir scrollback, resize storm and conhost cell oracle.
+4. Validate packaged standalone extraction/hash/cache protections and sidecar
+   installation. Build a fresh binary; do not reuse `initial.exe`.
+5. Run all requested guest seams, including +boo at >=100x41, VT colours,
+   cwd/title, cmd/PS2/nesting, cls/Clear-Host, Ctrl+C, Esc and resize.
+6. Instrument keypress through presented frame for cmd/PowerShell. Establish
+   alternating Win7/Win10/plain/scraper-hook/inbox-ConPTY baselines with n,
+   median/p95 and paired bootstrap CIs before optimizing.
+7. Optimize hook hot path with measured variants: LF scan, cached handles,
+   bounded notice coalescing with exact LF sum and no lost final notice, and
+   shared listener-awake/event signaling. Re-run abandonment, listener death,
+   resize race and 1000-launch soak after changes. Target is now **<=5%** paired
+   alternating median overhead for each Win7 throughput workload, with CIs.
+   Measure percent contributions; do not claim a floor without experiments.
+8. Run final nix lint/workspace/package gates and vm-smoke (46/46 per guest,
+   unchanged goldens); record every artifact delta and DLL-size experiments.
+   Create `build/b8/overview.png` (not created yet), complete the metrics table,
+   clean own tasks/processes, and leave changes uncommitted for review.
+
+Pause cleanup completed: the host seam runner was terminated; Voyager7B8Seam
+is absent from both guests. Win10 PowerShell reports `B8_REMAINING=0`. Win7's
+SYSTEM PowerShell failed to start (exit -2146232797), so a cmd/WMI script
+terminated its B8 executables and checked the full process inventory: no B8
+executable or seam wrapper remained. Evidence: `build/b8/win7-cleanup-wmi.txt`
+and `build/b8/win10-cleanup-pause-final.txt`. Both owner console sessions remain
+Active. Guest directories were retained. No owner installation, windows, desktop
+files or approved goldens were changed. `git diff --check` passes.
+
+## B8 results (in progress; acceptance remains open)
+
+Resumption confirmed both interactive desktops with QEMU captures
+`build/b8/resume-{win7,win10}.png`; no login/reset was performed.
+Authoritative cursor queries now use a distinct protocol-v6 CursorQuery record
+(kind 5), independent of later mode changes. Query response waiting has a single
+one-second deadline; timeout returns FALSE/ERROR_TIMEOUT (1460), broken transport
+returns FALSE/ERROR_BROKEN_PIPE (109), and neither returns stale native coordinates.
+The terminal model starts at viewport size and resizes only on geometry changes,
+including resize commands during VT ownership.
+
+The new `v7-hook` b8_query development helper uses parent/child injected writes
+and checks both GetConsoleScreenBufferInfo and Ex after every ordered write.
+Initial console-helper trials passed on Win7 and Win10 (`win7-query-probe2.log`,
+`win10-query-probe.log`, query exit=0). A GUI-attachment variant reproduced
+ERROR_INVALID_PARAMETER (87) with the pre-fix DLL (`win7-query-gui-red.log`) and
+passed after attachment preservation (`win7-query-attach.log`,
+`win10-query-gui-attach.log`). Successful AttachConsole retains the hook only if
+GetConsoleProcessList contains this session's listener; unrelated transitions
+still disable observation. DLL ACK evidence: `win7-query-attach.agent.hook`.
+
+Win7's native cell oracle passed 24 stages, including PowerShell exit/typing,
+Clear-Host, cls, buffer resize, viewport moves, Ctrl+C, Esc and 100x30 resize;
+`win7-query-v6.snapshot.report` and `.agent` record exit 0. The Win10 native oracle
+fails on the first VT-owned burst (`win10-query-telemetry.snapshot.cursor`): native
+conhost is deliberately not updated by suppressed VT, so this comparison cannot
+validate VT-owned cells. It is not a passing Win10 seam claim.
+
+Visible Win7 startup title is C:\v7\b8 before typing; cd /d C:\Windows changes it
+to C:\Windows. Theme startup pixels are #282c34 and color 1F is #81a2be.
+`win7-report.txt`, `win7-hook-{startup,cwd,colour,exit,clear,cls}.png` contain the
+captures. The first two +boo attempts still reported unsupported VT. The second
+failure exposed DISABLE_NEWLINE_AUTO_RETURN (8) being passed to Win7 even though
+VT bit 4 was virtualized. Both flags are now virtualized together for VT output;
+input flags retain native behavior. Atomic shared publication and portable mode
+coverage were added. This fix still requires the subsequent visible rerun.
+
+Intermediate gates: `lint-helper.txt` and `lint-attach.txt` passed; workspace
+`tests-query-v6.txt` passed. These precede subsequent delayed-wrap edits and are
+not the final gates. No goldens were changed. Legacy trusted acquisition and all
+performance targets remain unfinished; no new latency/throughput/CPU claim is
+made by these correctness probes. All filenames above are under build/b8/.
+
+Subsequent Win7 +boo rerun passes visually at **129x50** (`win7-boo.vt.txt`,
+`size 129 50`, alternate screen 1). `overview.png` is the actual Voyager7 window
+capture with the running animation, not a composite or mockup.
+`win7-boo-wrap.log` records the task and its cleanup. `lint-wrap-final.txt` passes.
+Standalone cache first-use/reuse/corrupt/preexisting/restored trial completed on
+Win7 (`win7-cache.log`, `win7-cache-report.txt`): first/reuse/restored received
+injection ACK; reuse preserved the DLL timestamp; corrupted four-byte DLL was
+rejected with CRC error 23 and left unchanged; an empty preexisting directory
+with a sentinel was rejected with file-not-found 2, with neither sentinel change
+nor DLL creation. The PowerShell 2 Process.ExitCode property was blank in this
+first report; subsequent harness assertions read the helper's explicit query
+result file instead. Reparse-point rejection is being added before the hostile
+junction test; the original extraction code followed such paths.
+
+Both guests pass the strengthened cache suite, including a preexisting junction
+pointing only into our own C:\v7\b8 test tree: hash mismatch => 23, empty existing
+cache => 2, junction => access denied 5; none rewrites existing content or writes
+through the junction. Restoring a freshly created cache succeeds; its DACL is
+protected. Reports: `win7-cache-reparse.log`, `win10-cache-reparse2.log` and the
+corresponding `*-cache-report.txt`. On Win10 the unhooked fallback helper also
+succeeds through native VT, so the failure-path assertion uses injection status,
+not an assumed helper failure. On Win7 fallback helper returns 87 as expected.
+
+The first presented-frame measurements post WM_CHAR into our own Voyager7 window
+and detect the resulting glyph by desktop CopyFromScreen readback. The harness
+hides the cursor using its config and asserts a pixel-identical no-input control
+before every key. No timeBeginPeriod request is made by the harness. Thus the
+measurement ends after displayed pixels change, including capture/detection cost;
+it is not timing GPU submission alone or physical keyboard hardware. WARP, n=21
+per shell. Bootstrap median CIs use 10,000 resamples, seed 811.
+
+|Win7 variant|Shell|Median ms|p95 ms|95% median CI ms|n|
+|---|---|---:|---:|---|---:|
+|Before echo retry|cmd|34.595|43.178|[30.446,36.451]|21|
+|Before echo retry|PowerShell 2|31.941|47.313|[28.797,41.739]|21|
+|Bounded 3 ms echo retry|cmd|31.945|43.410|[30.308,36.149]|21|
+|Bounded 3 ms echo retry|PowerShell 2|15.812|37.760|[13.461,26.598]|21|
+
+Neither variant establishes the whole requested latency target. Baseline raw data,
+script and exact executable: `latency-baseline/`; retry raw data:
+`win7-latency-{cmd,powershell}.csv`, `win7-presented-input-sample-summary.json`.
+
+Full-UI throughput baseline completed 21 alternating plain/hook pairs for each
+workload with equal 80x24 / 2048-row consoles, cursor at the bottom before timing.
+The helper measures CreateProcess through child exit; type is exactly 1,000,000
+bytes, dir /s uses 1000 files in 10 directories, and the small-line workload is
+25,000 WriteFile calls of 30 bytes. Initialization/reset and the 100 ms drain pause
+are outside wall timing. UI/agent CPU deltas include input, setup and drain; CPU
+accounting is quantized in 15.625 ms ticks. CIs resample whole paired blocks.
+
+|Win7 baseline workload|Plain wall median ms|UI/hook wall median ms|Paired median overhead %|95% overhead CI %|Agent CPU median ms|UI CPU median ms|n pairs|
+|---|---:|---:|---:|---|---:|---:|---:|
+|type 1 MB|1717.214|4039.615|138.584|[127.955,143.450]|328.125|718.750|21|
+|dir /s|258.008|648.557|160.350|[145.491,167.588]|46.875|531.250|21|
+|small lines|1139.740|2409.136|110.345|[104.801,113.303]|187.500|187.500|21|
+
+This is a failing baseline, before acquisition/wake coalescing, not acceptance or
+a physical floor. `throughput-baseline/` preserves CSV, scripts, helpers, exact app,
+hashes and bootstrap analysis. `analyse.py` reproduces the tables. The first
+uncontrolled-geometry pilot is excluded. The baseline helper's GetWindowThreadProcessId
+process-output parameter identifies the console proxy/client on Win7; its column
+labelled conhost CPU is therefore invalid and must not be interpreted as conhost
+CPU. Agent CPU is independently sampled from its actual process. The helper is
+corrected for subsequent trials to OpenThread + GetProcessIdOfThread, matching
+the existing scraper diagnostic. No timing trial overlapped host compilation.
+
+Owner clarification during resumption: **test inbox PowerShell 2 on Win7 and inbox
+PowerShell 5.1 on Win10; do not install PS2 on Win10**. Record actual version output
+from each guest. The new mixed-shell probe exposes PSReadLine's requirement for a
+real Return virtual key: a VK=0 Unicode CR is inserted as ^M by PS5.1 instead of
+executing the command. UTF-8 control input is being translated to native Return,
+Esc, Backspace and Tab keys so the seam proves execution, not just cell agreement.
+
+The activity-counter variant completed 21 pairs per Win7 workload:
+
+|Variant|Workload|Paired median overhead %|95% CI %|Agent CPU median ms|UI CPU median ms|
+|---|---|---:|---|---:|---:|
+|Frame/wake coalescing|type|9.242|[6.993,10.585]|0.000|171.875|
+|Frame/wake coalescing|dir|10.907|[2.298,13.288]|0.000|187.500|
+|Frame/wake coalescing|lines|11.636|[10.667,14.999]|15.625|187.500|
+|Atomic legacy activity|type|4.903|[3.194,7.978]|0.000|171.875|
+|Atomic legacy activity|dir|8.111|[6.243,12.858]|0.000|203.125|
+|Atomic legacy activity|lines|7.515|[5.046,9.225]|0.000|187.500|
+
+These still do not meet all throughput targets. Exact app/helper/script/CSV and
+bootstrap summaries are in `throughput-coalescing/` and `throughput-activity/`.
+Known legacy activity now uses a single committed atomic packed tag/LF count with
+a bounded pending count, falling back to the queue on contention/overflow. No
+thread-local final flush is needed. The listener arms/rechecks both counters and
+queue before idle waiting; VT/dirty/cwd/query ordering remains in the ring.
+Adjacent queued LF records merge only for the same buffer/process and never across
+VT/cwd/dirty/query records. This changes the mapped layout: wire version **7** rejects
+the earlier v6 layout instead of silently reinterpreting its shared fields. Cursor
+barriers retain the authoritative model and explicit timeout/error behavior.
+
+Native line-edit echo requires a separate overlay during VT ownership. An ordered
+begin barrier synchronizes its native cursor and captures a baseline; the final
+barrier drains echo before later VT. Two portable Ghostty oracle tests prove that
+unchanged native blanks preserve a truecolor VT prompt and that native echo scrolling
+retains VT history. `echo-overlay-{red,green}.txt` record the regression loop.
+The first Win10 visible run still fails after PS exit; this is not accepted, and
+native cursor/grid APIs plus ownership handoff remain under investigation.
+
+For trusted legacy prediction, `layout-probe.c` uses a disposable hidden native
+console, with no hook. `win7-layout.csv` contains 448 cursor/scroll observations
+across output modes, controls and right-edge/buffer-bottom cases. Native LF resets
+the column; processed TAB wraps independently of ENABLE_WRAP_AT_EOL_OUTPUT. The
+no-wrap modes exhibit call-batch-dependent cursor behavior and are explicitly
+rejected by the trusted predictor. All 224 wrapped-mode cases match the portable
+model; unsupported modes/widths reject prediction. The model is **not yet wired**
+into producer acquisition/backpressure; scrollback acceptance remains open.
+
+#### Native metadata and shell transition follow-up
+
+The owner clarified the shell matrix: Windows 7 inbox PowerShell **2.0** and
+Windows 10 inbox PowerShell **5.1.19041.6456**. No PowerShell 2 installation on
+Windows 10. The interactive probes wrote their versions from inside the nested
+shell (`build/b8/{win7,win10}-powershell-version.txt`).
+
+`controls.exe` (SHA-256
+`43040f3b35cc60dfbe6a73f0c1fbae745c6509523280d13af0c38a12121e7a3a`)
+executes the PowerShell command/version marker, exits to the parent cmd, and
+restores the cursor after typed text followed by Esc on both guests. Raw reports:
+`build/b8/{win7,win10}-controls.snapshot*`. This iteration still leaves stale VT
+text beneath a native `cls`; it is **not** a full seam pass. The earlier probe
+used virtual-key zero for CR and could insert literal `^M` in PSReadLine. Enter,
+Esc, Tab and Backspace now carry their native virtual keys/scans; the older Win10
+shell run cannot establish successful PowerShell command execution.
+
+Native cursor position, cursor visibility/size, and text attributes now enter the
+ordered VT stream. VT-to-native mode transitions copy the model's visible cells,
+cursor and pen into conhost before acknowledging the setter. The mode transition
+and controls extend the query/barrier protocol; the shared layout version is now
+8, rejecting incompatible DLL/listener mappings. Queries return explicit errors
+instead of stale native cursor metadata when the integrated listener fails.
+
+Sources used for our own adapters: Microsoft
+[SetConsoleMode](https://learn.microsoft.com/en-us/windows/console/setconsolemode),
+[SetConsoleCursorPosition](https://learn.microsoft.com/en-us/windows/console/setconsolecursorposition),
+[SetConsoleCursorInfo](https://learn.microsoft.com/en-us/windows/console/setconsolecursorinfo),
+and [SetConsoleTextAttribute](https://learn.microsoft.com/en-us/windows/console/setconsoletextattribute).
+The native Win10 layout probe (`build/b8/layout-vt.c`,
+`build/b8/win10-layout-vt.csv`) also distinguishes LF behavior at mode 7 versus
+15: from column 5, LF ends at column 0 versus 5 respectively. The agent now models
+that output-mode distinction with ANSI newline mode. Native VT mode 7 already
+keeps the cursor at the last column after the final printable at the margin;
+forcing an immediate CRLF there would disagree with the measured inbox conhost.
+
+The explicit fill implementation has a portable test for clearing stale native
+blanks, restoring the logical cursor/wrap/pen, preserving RGB under character-only
+fills and preserving untouched RGB under attribute fills
+(`build/b8/grid-tests.txt`). Guest validation of that next package remains open.
+
+The stricter mixed-shell probe now asserts actual screen rows and cursor-line
+content, waits up to eight seconds for each condition, and verifies a clean parent
+shell exit. `scroll.exe` passes all nine stages on **both** guests:
+`build/b8/{win7,win10}-scroll.snapshot`, `*.snapshot.stage-*.txt` and
+`{win7,win10}-mixed-scroll.log`. The Windows 10 trace proves cmd clears via a
+`ScrollConsoleScreenBufferW` copy/fill (`win10-scroll.hook-trace`, kind 14), with
+source `(0,0)..(80,2048)`, destination `(0,-2048)` and blank/default-attribute fill.
+The adapter follows Microsoft's documented
+[copy, clipping and fill semantics](https://learn.microsoft.com/en-us/windows/console/scrollconsolescreenbuffer).
+Portable tests verify full-buffer clear and clipped in-viewport copies while
+retaining RGB and the logical cursor (`scroll-grid-green.txt`). Cross-viewport
+source copies still need a complete fallback before general acceptance.
+
+The extended two-process query helper now additionally checks mode-7 LF resetting
+column, mode-15 LF preserving column, native cursor setters and native attributes.
+Both guests return query exit 0 with the fast-call package:
+`build/b8/{win7,win10}-query-fast-call.log`, `*-fast-call.snapshot`.
+Its standalone SHA-256 is
+`c5e0c45445bf0ba6fb54210c5a48fe9f81dc60b7b7aed3c418908f54af4bca5b`.
+The shared API-call lock uses the existing independently implemented CAS ownership
+and Windows lifetime-mutex abandonment scheme. This change has not yet been
+measured for overhead. Producer credit/acquisition integration remains open.
+
+Native acquisition no longer unconditionally scans all 2048 backing-buffer rows
+merely because the viewport reaches the end. It reads the explicit retained range;
+full oracle snapshots still request row zero. Viewport projection is normalized
+into preallocated screen-sized frames, keeping window origin independent of the
+geometry epoch. The projection test checks nonzero native origins, cursor mapping,
+invisibility outside the viewport, and wrong target dimensions
+(`projection-green2.txt`). This latest acquisition refactor has not yet been guest
+validated; earlier guest passes apply to the exact binaries listed above.
+
+#### Abrupt-restart recovery verification
+
+Fresh recovery gates pass: `lint-resumption.txt`, `tests-resumption.txt`, and
+`package-resumption.txt`. No old package process survived. Fresh standalone is
+4,555,308 bytes, SHA-256
+`ef646e949f588035b223f9cf6b8adafced97b3543ed232705880d4a9d982c222`;
+DLL is 156,160 bytes. The interrupted query edit compiles. Both guests report
+Active sessions; captures are `resumption-{win7,win10}.ppm` (PNG contents).
+Fresh Win7 two-process query and nine-stage cmd/PS/exit/typing/Esc/cls pass:
+`win7-query-resumption.log`, `win7-mixed-resumption.log` and
+`win7-resumption{,-mixed}.*`. Fresh Win10 fails initial agent acquisition with
+error 87 before its first frame (`win10-query-resumption.log`,
+`win10-mixed-resumption.log`); investigation ongoing. These are correctness
+results, not new performance acceptance. All evidence filenames are under build/b8.
+
+
+#### B8 takeover handoff — latest verified state
+
+Owner requested handoff to another agent. Work remains incomplete; full acceptance
+is not claimed. Detailed resume report: `build/b8/B8-HANDOFF.md`. All changes remain
+uncommitted in the main checkout.
+
+The current `credit.exe` (standalone SHA-256
+`ef646e949f588035b223f9cf6b8adafced97b3543ed232705880d4a9d982c222`)
+passes the real Win7 ordered burst: **3000/3000 unique lines in order, zero missing**.
+Evidence: `win7-credit-burst-analysis.json`, `win7-credit.snapshot.burst`,
+`win7-burst-credit.log`; DLL ACK in `win7-credit.agent.hook`. The headless input
+probe median is **1.447ms,n=21 to VT bytes**, not presented frames.
+
+Current lint, workspace tests (**364 passed,0 failed**) and package/import checks
+pass (`lint-credit-enabled.txt`, `tests-credit.txt`, `package-credit.txt`). B8
+vm-smoke has not run. Current sizes: DLL156160, standalone4555308, zip14224789,
+installer14356019 bytes. The full conhost oracle, dir/resize losslessness, current
+presented-frame latency/throughput, idle CPU, installer guest validation, Win10
+ConPTY comparison and final seam/fault/soak matrix remain open.
+
+Recovery follow-up: error87 on Win10 was its native 80x9001 startup buffer,
+rejected by Snapshot's old4096-row bound although within the1048576-cell cap.
+The row bound now follows signed Console API coordinates (32767); the cell cap
+remains. A projection regression covers80x9001 and rejects over-budget buffers.
+`rowlimit.exe` passes Win10 two-process queries and all nine strict mixed-shell
+stages (`win10-query-rowlimit.log`, `win10-mixed-rowlimit.log`). Win7's fresh
+credit-equivalent full native-cell oracle passes24 stages including Clear-Host,
+PowerShell exit/typing, buffer/window movement, Ctrl+C, Esc,100x30 resize and
+exit0 (`win7-resumption-seam.snapshot.report`). Temporary acquisition diagnostics
+identified the native dimensions and have been removed from source. VERSION11
+and the authoritative B8-HANDOFF.md were confirmed.
+
+Current clean row-limit package (standalone SHA256
+`f67d63dc1f12877a8baaddffbcf32d006b77722e43b7b02db5f3b429daaa4b2e`)
+was measured in21 alternating Win7 pairs per workload, without host compilation.
+The trusted credit build regresses throughput: type +17.044% CI[15.470,19.321],
+dir +23.430% [14.089,32.085], small lines +130.298% [118.525,142.133]. Agent CPU
+median0 recorded ms (coarse accounting); UI78.125/62.500/156.250ms respectively.
+Raw CSV/script/executable: `win7-recovery-bench.csv`, `bench-recovery.*`,
+`recovery.exe`; bootstrap outputs `win7-recovery-summary.{json,md}`. These fail
+acceptance and are an optimization baseline. `win7-rowlimit-burst-analysis.json`
+independently verifies3000/3000 unique ordered lines with zero missing.
+
+Current row-limit presented-frame measurements (same no-input-control pixel
+harness,21 trials/shell): cmd18.6234ms CI[14.3442,23.5462]; PowerShell2
+20.0967ms [14.4707,31.8993]. Both median targets fail; raw files are
+`win7-recovery-latency-*.csv`, summary `win7-recovery-latency-summary.json`.
+The next variant removes forced producer blocking on ordinary poll contention;
+credit exhaustion still stops writers before retained rows can be overwritten.
+Off-viewport native scroll copies now publish bounded row patches, while
+in-viewport copies retain model RGB. Native control fills normalize to blanks,
+matching the scraper's CHAR_INFO conversion. Layout VERSION12 adds NativeCells16;
+query5 retains v6 ordering/failure semantics. Portable patch/control tests pass;
+guest validation and performance are pending for this variant.
+
+Native offscreen-source smoke on Win7 now proves literal PATCH copied from
+native row100 into terminal row10, with query exit0 and ordered records14/16
+(`win7-query-nativecopy2.log`, `win7-nativecopy.hook-trace`,
+`win7-nativecopy.snapshot`). The clip-null test uses the complete native buffer;
+a prior source-outside-clip test returned blanks natively and was unsuitable for
+the intended copy assertion. The history trace narrowed error13 to shrink during
+the resize storm, after the dir oracle: native cursor54 was left below the
+shrunk viewport25..48. The next output moved the window23 rows after17 actual row
+advances. Resize now keeps a previously visible cursor inside its new viewport;
+manual window views with an already-outside cursor are preserved. Portable
+`shrinking_viewport` test and lint pass; new guest storm rerun pending.
+
+#### Owner-action blocker — Win10 antivirus quarantine
+
+Further Win10 validation is blocked by Defender. Events1116/1117 report
+`Behavior:Win32/DefenseEvasion.A!ml`, real-time protection, successful Quarantine
+(error0x00000000) of `C:\v7\b8\nativecopy.exe`, detection2026-11-11T17:53:33Z.
+The reported initiating process is QEMU guest agent running as SYSTEM. Repeated
+transfers produce quarantine; subsequent certutil/CLI checks confirm the file is
+absent. Evidence: `win10-defender-check.txt`, `win10-quarantine-summary.json`,
+`win10-nativecopy-{version,hash}.txt`. No antivirus policy, exclusions or quarantine
+state was changed. Owner must resolve the quarantine before further Win10 work;
+no alternate transfer route or renamed executable was attempted after confirmation.
+
+The Win7 resize-origin correction passes the visible native-cell oracles for
+`dir /s` and30 resizes, exit0 (`win7-history-resizefix.log`,
+`win7-resizefix.snapshot.report`). Dir history contains all1000 file entries,
+each of100 basenames10 times (`win7-resizefix-dir-analysis.json`). However the
+resize storm preserves3000 unique numbered lines with **213 duplicates** (3213
+total), so lossless resize acceptance still FAILS. Raw dump and independent
+analysis: `win7-resizefix.snapshot.storm`, `win7-resizefix-storm-analysis.json`.
+The ordinary3000-line burst without resizing remains exactly ordered and unique.
+The next investigation must distinguish Ghostty shrink/reflow scrollback effects
+from native viewport history emitted after a geometry epoch; no floor is claimed.
+The opportunistic-poll performance variant is implemented but UNMEASURED.
+
+Recovery stopping gates: `lint-blocker-final.txt` PASS; `tests-blocker-final.txt`
+**367 passed,0 failed**; `package-blocker-final.txt` PASS (including Win7 import
+and kernel32-only DLL gates). vm-smoke is NOT RUN: Win10 quarantine prevents a
+complete acceptance run; approved goldens are unchanged. Fresh final package:
+standalone4,562,476bytes (SHA256
+`cba75ebef6141bdcdaaf6c2bb71cc09b4dd083e0146cb938f56d25aea0a909a5`),
+DLL158,208, zip14,230,485, installer14,362,196bytes. Full artifact sizes/deltas/
+hashes: `recovery-final-sizes.json`. This final package has not been performance
+measured. Guest cleanup confirms **zero B8-owned processes on both guests** and
+Active owner sessions (`recovery-cleanup.json`, `.log`). No source commits,
+branches, pushes, owner installation changes or golden approvals were made.
+
+Complete recovery handoff with per-target verdicts, precise binaries, script
+cautions and next steps: `build/b8/B8-RECOVERY-HANDOFF.md`. Work remains blocked
+on owner resolution of Win10 Defender quarantine, not complete or performance
+accepted. No host builds or guest drivers remain running.
+
+#### Continued Win7 work while Win10 security review is pending
+
+Coordinator clarified that only Win10 tasks are deferred. Win7 work resumes with
+an n=21 alternating sweep of the opportunistic-poll package (standalone SHA256
+`cba75ebef6141bdcdaaf6c2bb71cc09b4dd083e0146cb938f56d25aea0a909a5`).
+Evidence will be retained in `build/b8/perf-opportunistic/`.
+
+Correction to the Defender description: **nativecopy.exe is the full packaged
+Voyager7 standalone under a test filename**, not the small b8_query.exe helper.
+Its SHA256 `0e3a4ade5c169e0a99807e91df4b1ba0b0dc2fe03d33fd1e2bc17ea1b98332c9`
+matches that package. Detection events attribute it to QEMU-ga as SYSTEM with
+execution state Suspended; there was no nativecopy agent log on the failed
+Win10 runs. This supports transfer/pre-launch detection, but does **not** prove
+that injection caused it. The same package previously passed Win10 as
+opportunistic.exe. Earlier saved events also identify full test app echo.exe
+as Behavior/Trojan detection during execution. No new Win10 execution or
+security-policy change is made pending coordinator/owner resolution.
+
+Opportunistic-poll Win7 sweep complete:21 alternating pairs per workload,
+no host compilation during timing. Paired median overhead: type **+15.175%**
+CI[12.630,17.069], dir **+28.268%** [21.780,36.709], small lines **+50.986%**
+[39.289,55.756]. Wall medians plain/hook:1905.717/2196.040ms,
+274.971/360.180ms,1284.064/1924.787ms respectively. Agent CPU median0 recordedms;
+UI78.125/62.500/109.375ms. The small-line regression is reduced, but all three
+still fail5%. Raw CSV, logs and bootstrap output: `perf-opportunistic/`.
+Opt-in per-session profiling is being added for native-call counts/time,
+planning/commit time, call-lock contention/time, credit waits and acquisition;
+normal builds compile recording out. Shared wire layout advances to13 for the
+added bounded counter block; query semantics remain unchanged.
+
+The profiling build uses shared relaxed-atomic counters (20 slots) and QPC timing
+only behind Cargo feature `v7-hook/profiling`. It will measure7 diagnostic pairs
+before another uninstrumented21-pair acceptance sweep. Counts include original
+legacy API invocations, actual native calls/units, local and shared lock
+contention, credit exhaustion, untrusted layouts, and agent acquisitions. Timed
+components overlap (agent acquisition and producer waiting), so they must not
+be summed as independent wall-time contributions.
+
+Seven-pair profiling baseline (`perf-profile/profile-summary.json`): small lines
+make25000 API calls/25017 native writes, with median352.587ms in17 credit waits,
+49.649ms acquiring the call lock and100.859ms inside44 agent acquisitions.
+Type makes13672 short native writes (1MB total), with zero median credit
+exhaustions: the4096-unit chunk limit is not its dominant cost. Dir has2 credit/
+initialization waits totaling47.186ms, versus110.604ms in native writes. These
+are instrumented diagnostic timings, not acceptance numbers. The profile exposed
+coalesced wakeups for blocking records: the new variant always signals for
+CursorQuery/Echo/OutputMode/LegacyAcquire, while ordinary output stays coalesced.
+A portable test covers which record kinds require that wake. Before/after
+profiling is in progress, with no concurrent host compilation during VM timing.
+
+Coordinator reports owner-approved Win10 exclusion C:\v7 is now installed,
+RealTimeProtectionEnabled remains true. Win10 tests are unblocked. Keep all
+ordinary test binaries under C:\v7\b8 and re-push quarantined files. Owner also
+explicitly authorizes one packaged-executable injection check outside that
+exclusion, under the test user's TEMP\v7-defcheck, with cleanup afterward.
+No security setting changes are authorized or needed from this implementation.
+
+Urgent-wake profiling confirms the timer-wait diagnosis (7 pairs per workload):
+median credit wait time falls type47.166->1.143ms, dir47.186->1.040ms,
+small lines352.587->58.393ms. Small-line acquisitions36, shared lock contention21
+and native calls25015 for25000 writes remain. Raw before/after counters:
+`perf-profile/` and `perf-urgent/`; these instrumented numbers are not throughput
+acceptance. A normal package/21-pair sweep is next.
+
+Outside-exclusion packaged-exe check completed on Win10 using packaged SHA256
+`cba75ebef6141bdcdaaf6c2bb71cc09b4dd083e0146cb938f56d25aea0a909a5`.
+The copied `%TEMP%\v7-defcheck-b8-<GUID>\voyager7.exe` remained present before
+and after execution. Both the two-process query check and a second run launching
+normal cmd.exe and PowerShell.exe passed (all9 mixed-shell assertions), with
+injection ACK and exit0. Temporary directories were removed. No matching new
+Defender events were returned by the timed query. Evidence: `defcheck-outside/`
+and `defcheck-shell/`. This does not guarantee future Defender classifications;
+it distinguishes the earlier QEMU-ga-associated quarantine from these successful
+user-session copy/execution/injection runs without changing security settings.
+
+While the urgent21-pair sweep runs, resize inspection found that Ghostty uses
+wrap mode to enable primary-screen reflow. Scraper-painted fixed native rows
+must not be reflowed again on width changes. A wrapper flag and a regression
+covering repeated100/80-column repaints are staged, not yet compiled/guest
+validated. ConPTY/ordinary terminal behavior keeps its default reflow policy.
+
+Urgent-wakeup normal sweep (21 pairs): type+16.095% CI[12.223,18.185],
+dir+16.552% [9.241,20.820], lines+20.475% [17.487,21.193]. Still FAIL.
+Small-line UI CPU is390.625ms median, agent62.5ms. Evidence:
+`perf-urgent-normal/`. A real repeated-row rendering regression test failed on
+the prior Screen adapter, which repainted every VT-dirty row even when its final
+cells were identical. The adapter now compares final text/style/width/rowflags;
+initial capture and global color/screen changes still invalidate the surface.
+All7 typed-screen tests pass (`identical-rows-{red,green}.txt`).
+The native-grid resize regression also fails with reflow enabled and passes
+with reflow disabled (`resize-grid-{red,green}.txt`). Guest validation is next;
+no claim yet that the213 duplicate storm lines are fixed.
+
+Win7 fixed-grid resize now passes the strict history assertion: **3000/3000
+unique lines in exact order,0 duplicates,0 missing**, across30 alternating
+100x30/80x24 resizes. `dir /s` preserves1000 file entries; both visible native
+cell oracles pass and shell exits0. Evidence: `win7-history-painted.log`,
+`win7-painted.snapshot.{dir,storm,report}`, `win7-painted.history-analysis.json`.
+This supersedes the earlier213-duplicate resize result. Current package SHA256
+`e9c24ef2ac8fefd4740ad256c1bebbfbc608b14d0829714ea58c10c981239dfe`.
+All370 workspace tests pass (`tests-painted.txt`); lint passes
+(`lint-painted-rows3.txt`). The Win10 version stops at a native-oracle mismatch
+(expected blank vs model '1'); investigate VT ownership before interpreting
+that oracle. It is not a passing Win10 history claim.
+The no-redundant-paint throughput sweep is now running under `perf-painted/`.
+
+Next acquisition candidate is staged while the painted-row sweep runs: bounded
+row credit2047 (still clamped to backingRows-1) and64ms acquisition batching only
+after a trusted batch advances at least one viewport. Small updates keep16ms;
+input restores the short deadline and retains immediate echo sampling. VT stream
+forwarding is unaffected. This is unmeasured and not yet selected as final policy.
+The aim is to remove repeated native snapshot/renderer interference during bulk
+output without losing history or delaying typed input.
+
+Painted-row normal21-pair sweep is still above target: type+18.689%
+CI[16.190,22.497],dir+14.850%[9.903,21.356],lines+20.963%[20.026,23.211].
+UI CPU93.750/109.375/375.000ms,agent0/0/78.125ms. `perf-painted/` preserves
+exact CSVs and bootstrap output. The next bulk variant includes64ms acquisition
+batching for trusted bursts,2047-row bounded credit, ASCII REP compression,
+and skipping irrelevant emoji-resolution scans. Lint and portable suites pass
+(`lint-bulk.txt`, `tests-bulk.txt`); no guest/performance result claimed yet.
+
+The bulk candidate (`e562b42061ea852947941c6976b25b0a3f52de3d6f7d8b0b09927b087cd6ed60`)
+passes the Win7 ordered burst (3000 unique lines) and both native visible-cell
+oracles. Its resize history has **3001 lines: line 1 appears twice**, with all
+3000 unique values present. This supersedes any suggestion that the resize
+problem is fully closed; the strict assertion remains a failure. Evidence:
+`win7-bulk.history-analysis.json`, `win7-bulk.snapshot.{dir,storm,report}`.
+The exact candidate's n=21 paired throughput sweep is running in `perf-bulk/`.
+No host compilation or other guest work runs alongside the timed trials.
+
+Staged source changes after this candidate: directory records can mark the
+foreground console reader, allowing nested shells to take the tab cwd and the
+parent to restore it on its next read; background directory changes remain
+ignored. Protocol version 14 distinguishes that new flag. Shared lock entry and
+exit are factored out of generic callbacks to reduce repeated DLL machine code.
+These changes are not yet built or accepted by guest tests.
+
+Bulk-candidate paired n=21 results: type +7.214% (95% bootstrap CI
+[2.569,13.197]), dir +13.853% [9.964,26.861], small lines +17.412%
+[12.860,23.194]. All remain above the 5% target. Agent CPU medians are
+0/0/62.500ms, UI CPU 93.750/109.375/234.375ms. Raw trials, archived bytes,
+and analysis are in `perf-bulk/`. The next profile adds process-injection time:
+the throughput supervisor's wall interval includes creating/injecting the
+workload child, so that cost must be measured rather than attributed to output.
+
+Updated presented-frame harness (preallocated capture buffers, same full ROI and
+stable no-input control) measures the bulk package at cmd **12.398ms** median,
+95% CI [11.203,14.863], and Win7 PowerShell 2 **11.078ms**, CI [10.383,11.365],
+n=21 each. Both medians meet 16.7ms. PowerShell trial 0 took 1142.612ms; this
+first-input outlier needs a readiness-controlled rerun, not deletion from data.
+`win7-clean-latency-{cmd,powershell}.csv`, `latency-clean-summary.json`.
+The diagnostic stage run has 21 matched agent/UI samples per shell. Initial
+breakdown uses an assumed 10MHz QPC frequency and is provisional until the next
+harness records frequency explicitly. UI pipe stamps were absent on the scraper
+branch; that instrumentation gap is now fixed in source.
+
+Host regression reproduces the remaining height-shrink duplication: literal
+styled blank rows count as text during VT shrink, although conhost removes them
+below its new viewport. The native-grid resize path now erases only those
+retiring rows before shrinking. `resize-height-red.txt` fails, and
+`resize-height-green.txt` passes. A trace-enabled rerun of the unpatched bulk
+binary happened to pass, confirming the single-line defect is timing-dependent.
+
+Current source also gives the agent a viewport-only projection, leaving the full
+chronological history stream for the UI; the 3000-line portable test compares
+its final visible state and verifies its internal history remains empty. All
+**375 workspace tests pass** (`tests-lean-workspace.txt`), lint passes
+(`lint-lean2.txt`). The new package is building. Its hook DLL is **126464 bytes**,
+down from 158208 (31744 bytes / 20.1%) after sharing lock entry/exit code.
+Guest correctness and performance of these new bytes remain unverified.
+
+The first lean guest run rejected the new foreground-cwd bit at the queue
+validator and exited early (232); it is not a correctness/performance pass.
+Both queue admission and consumption now validate the cwd-only bit, with a
+round-trip test. Corrected package `68346cbb09770aba53d75314ed05651321c5e2769df1e62fa28a3dd6b8856830`
+passes Win7 strict resize history: 3000 ordered, unique, zero missing/duplicates;
+dir has all 1000 entries and both visible native oracles pass
+(`win7-lean2-history.*`). DLL is 125952 bytes.
+
+The explicit nested-cwd probe passes startup, root cmd cd, nested cmd, and
+nested cmd cd. PowerShell 2 then displays `PS C:\Windows>` after cd while
+its Win32 current directory and cwd notice remain `C:\v7\b8`; this is a real
+virtual-PowerShell-directory seam (`win7-lean2-cwd.snapshot{,.terminal}`). A
+bounded, in-process prompt setup is now staged for recognized interactive
+PowerShell launches, including nested launches; command/script invocations
+are left as supplied. It synchronizes the OS directory after the original
+prompt, allowing the existing hook notice to carry the directory. No user
+profile file is modified. This new setup is not compiled/tested yet.
+
+An extended n=7 diagnostic profile is running in `perf-lean-profile/`, including
+shared process-injection time/counts as well as per-call and acquisition stages.
+No build or other guest workload runs alongside it. `vm-smoke` scratch paths
+are moved under `C:\v7\b8\w15` to meet the Win10 exclusion/test-path rule;
+no golden fixture is changed.
+
+Combined initialization (load + GetProcAddress + initialize in one remote
+ThreadProc) passes the Win7 mixed-writer test and the nine-stage nested-cwd
+probe. Its own 46-byte x64 routine is saved/disassembled in
+`initialize-code{.bin,-disassembly.txt}`. Shared layout is now version 15 for
+a cached reader-ownership field; raw ReadConsoleInput callers are covered so
+Win10 PSReadLine can claim cwd ownership without publishing on every keystroke.
+This latest reader change still requires guest verification.
+
+The extended n=7 profile measures child injection at 18.272ms for type,
+17.572ms for dir, and 12.175ms for small lines. Acquisition totals are
+37.335/4.596/56.781ms, with 33/6/18 acquisitions. These instrumented timings are
+diagnostic, not acceptance throughput. Counter CSVs explicitly record a
+10,000,000Hz QPC frequency on Win7, confirming the stage-trace time conversion.
+
+Source inspection found linear export-name lookup issuing individual
+ReadProcessMemory calls per character. It now binary-searches the sorted PE
+export name pointer table and compares bounded blocks. The table ordering is
+specified by [Microsoft's PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format).
+The remote-thread ordering follows the documented
+[CreateRemoteThread initialization rules](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createremotethread).
+The search build (`b409bb609aa4e752f7ae5c1ccdefffe51e29e192fbcce591af2b85d813f9f7a7`)
+passes another strict Win7 history run (3000 ordered unique, 1000 directory
+entries, both native visible oracles). No throughput claim yet.
+
+Fast-profile n=7 after binary export lookup and combined initialization:
+injection medians type 12.478ms, dir 13.347ms, lines 7.303ms. This improves
+startup but is not a physical floor. Acquisition totals 34.048/4.117/48.339ms;
+credit waits 1.082/1.153/26.277ms. Evidence `perf-fast-profile/`.
+The normal fast binary (`27776e09686f14183c7a9e26123633d8e33e347dfb265127310ea128316ac0d3`,
+DLL 135168 bytes) passes Win7 strict history and all nine nested cwd stages
+on Win10, including the inbox PowerShell raw-input path. All 377 workspace
+tests pass (`tests-fast.txt`), lint passes (`lint-reader.txt`). Its normal
+n=21 paired throughput run is now in progress in `perf-fast/`, without
+concurrent builds or other guest work.
+
+Post-fast source changes staged during the frozen n=21 run (not yet compiled):
+- Native acquisition now resets credit after copying the protected snapshot,
+  releases the writer lock, then converts/sends VT from owned cells. Every
+  acquisition caller drains that pending snapshot before proceeding.
+- Diagnostic snapshots are taken after the producer pause, and the history
+  probe checks all 30 intermediate 100x30/80x24 native grids.
+- Queue and native-control lock entry/exit are shared non-generic functions.
+- Optional injection profiling separates loader startup, export lookup,
+  allocation/setup, initialization-thread wait, and readback; this uses local
+  counters and does not change the shared wire layout.
+- H8 guest scratch paths are under C:\v7\b8\h8; no fixtures/goldens were edited.
+Next: finish `bench-fast.py` (currently running), analyze `perf-fast/`, then
+compile/lint/test these staged changes before another guest run. Raw-width
+oracle source `layout-widths.c` and its build script are prepared but not run.
+
+The normal fast n=21 run still fails: type +9.308% CI[5.615,12.130],
+dir +9.938% [5.905,17.016], lines +11.323% [8.896,15.350]. Agent CPU
+medians 0/0/15.625ms; UI 109.375/93.750/250.000ms. `perf-fast/`.
+
+Assembly inspection found a material per-call cost: legacy output took the
+5128-byte Endpoint out of Runtime and restored it, causing three large memcpy
+calls per WriteFile/WriteConsole call. It now borrows the endpoint in place;
+query/fill/scroll/cursor/control interception does likewise. The byte-write
+stack frame shrank from 10536 to 312 bytes and its memcpy count from 3 to 0
+(`endpoint-copy-before.asm`, `endpoint-copy-after.asm`). This is not yet a
+measured throughput result. Current candidate `borrowed` is building.
+
+The expanded Win7 native layout probe captured 3584 mode/case/position tests at
+40,79,80,81,100,128,256,512 columns. All 1792 wrapped-mode cases match the Rust
+layout predictor. Six narrower requested buffer widths (2,3,4,7,8,9) returned
+native error87 in this guest setup. No-wrap remains deliberately untrusted:
+its native cursor result is call-batch dependent (e.g. 40 chars at width40
+leave the starting column, while a one-character call at the last column
+stays there), so per-character prediction is not sound. Added the captured
+fixture and a Rust regression; raw probe/source is `layout-widths.*`.
+
+Borrowed-endpoint normal n=21 throughput: type +3.772% CI[0.773,6.778], dir +6.240% [2.364,14.214], lines +7.425% [5.681,13.233]. Agent CPU medians 0/0/15.625ms. Type median meets 5%; dir and lines remain open. Exact bytes/results: `build/b8/perf-borrowed/`. The H8 fault suite exposed a pre-existing local VT-mode reset bug after listener disconnect; successful native SetConsoleMode now also clears the retained local virtual mode. Explicit query-timeout/closed-listener fault tests added; guest verification in progress.
+
+Borrowed profiling (7 pairs, instrumented timing rather than acceptance): small-lines credit wait median13.787ms, native transactions1674.258ms, 18 acquisitions33.918ms, no local-lock contention and 12 call-lock contentions. Directory child injection15.149ms (loader4.730ms, remote init9.301ms). Full counters `perf-borrowed-profile/summary.json`. Both info APIs reject missing responses with1460 (~1s each), closed transport109 (~2ms total), and invalid handle6 wins over transport failure. Win7 listener recovery passes after local-mode reset fix. Resize fault harness sees990/1001 LF notices despite full native accept counts; investigating, not weakening the count requirement. Streaming ASCII history encoder under local/guest validation.
+
+Streaming ASCII history passes all30 intermediate Win7 native cell/cursor oracles, final3000/3000 ordered lines with no gaps/duplicates, and1000 directory entries (`win7-replay.snapshot.report`, `win7-replay.history-analysis.json`). Replaced per-departing-row top/bottom absolute cursor commands with chronological history+viewport replay; nonuniform/non-ASCII rows retain the existing path. IAT installation now holds the existing patch mutex across each module and restores each native page protection once after all adjacent slots, with per-slot CAS and full failure reporting. Microsoft contracts: [VirtualProtect](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualprotect), [SYSTEM_INFO](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-system_info). The H8 missing notices were32 committed records left at shutdown: its consumer checked stop after a timed wait without rechecking the queue. Fixed the drain and restored exact3001records/1001LF/emptyqueue assertions.
+
+IAT batching/streamed candidate: standalone4,547,116B SHA256350c119d9ab532b93eab8fef462b242d7715d093f0a4a6621a51a540c472fe2a; DLL123,904B SHA2561bffce3e77e97c96f2f0ab42839d2ef67f00f3515da3a711bc87ed7926e43abe. Both guests now pass the complete H8 fault suite: explicit query1460/109/native6, listener death recovery, resize3001records/1001LF/zeroqueued, concurrentVT4000records/8,194,000bytes/noerrors. Raw `win7-paged-fault.csv`, `win10-paged-fault.csv`. `lint-paged2.txt` passes; full workspace tests in progress before isolated n21 measurements. No goldens changed.
+
+Current source gates: lint `lint-paged2.txt` PASS; workspace `tests-streamed.txt`378 tests PASS. Streamed candidate Win7 history all30 native resize/cursor oracles and3000 ordered rows/1000 directory entries PASS; fresh two-writer basic/Ex query probe PASS (`query-streamed-driver.log`, query exit0). Isolated normal n21 paired run `bench-streamed.py` currently running; no builds/other VM work during it. Prepared readiness-controlled latency, idle, ConPTY comparison (with native geometry assertion), and private SYSTEM-account installer payload/hash test. Final package/cache/overview/seam matrix/vm-smoke still pending.

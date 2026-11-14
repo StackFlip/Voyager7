@@ -2,7 +2,7 @@
 //! A writer publishes only after copying its record; abandoned writes leave head intact.
 
 /// Version of the shared-memory layout; mismatches must fall back to scraping.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 15;
 /// One MiB of queued data bounds latency and per-session committed memory.
 pub const SLOT_COUNT: usize = 256;
 /// UTF-8 payload limit. Chunk flags preserve API-call boundaries.
@@ -20,6 +20,22 @@ pub enum Kind {
     Dirty = 3,
     /// Absolute current directory, UTF-16LE without a NUL, split on scalar-safe boundaries.
     CurrentDirectory = 4,
+    /// Ordered cursor barrier; never an ordinary grid-dirty notification.
+    CursorQuery = 5,
+    /// Native `ReadConsole` echo starts after an ordered cursor synchronization.
+    EchoBegin = 6,
+    /// Acquire the final native echo before accepting subsequent VT.
+    EchoEnd = 7,
+    NativeGrid = 8,
+    NativeCursor = 9,
+    NativeCursorStyle = 10,
+    NativeAttributes = 11,
+    NativePalette = 12,
+    OutputMode = 13,
+    NativeScroll = 14,
+    LegacyAcquire = 15,
+    /// Native cells copied from outside the terminal viewport, in row order.
+    NativeCells = 16,
 }
 
 /// Payload-free activity header. No 4096-byte scratch or stack copy is needed to publish it.
@@ -42,6 +58,7 @@ pub struct Record {
     pub line_feeds: u32,
     pub length: u32,
     /// Bit 0: first chunk; bit 1: last chunk of this API call.
+    /// For `CurrentDirectory` only, bit 2 on the first chunk claims console-reader ownership.
     pub boundaries: u32,
     /// Must be zero; also makes all bytes of the mapped record explicit.
     pub reserved: u32,
@@ -49,6 +66,15 @@ pub struct Record {
 }
 
 impl Record {
+    fn valid_boundaries(&self) -> bool {
+        self.boundaries <= 3
+            || (self.kind == Kind::CurrentDirectory as u32 && matches!(self.boundaries, 5 | 7))
+    }
+    /// Round trips and exhausted credit must wake a coalescing listener immediately.
+    #[must_use]
+    pub const fn requires_reply(&self) -> bool {
+        matches!(self.kind, 5 | 6 | 7 | 13 | 15)
+    }
     #[must_use]
     pub const fn empty(kind: Kind) -> Self {
         Self {
@@ -179,7 +205,7 @@ impl<const N: usize> Queue<N> {
         if record.length as usize > PAYLOAD_BYTES {
             return Err(Error::Oversized);
         }
-        if !(1..=4).contains(&record.kind) || record.boundaries > 3 || record.reserved != 0 {
+        if !(1..=16).contains(&record.kind) || !record.valid_boundaries() || record.reserved != 0 {
             return Err(Error::Corrupt);
         }
         validate_directory(&record)?;
@@ -207,6 +233,36 @@ impl<const N: usize> Queue<N> {
         record.boundaries = 3;
         record.reserved = 0;
         Ok(self.commit())
+    }
+
+    /// Merge adjacent legacy activity from one producer without crossing any VT,
+    /// cwd, dirty or query barrier. The committed tail retains the exact LF sum;
+    /// the listener can consume the final notice even if no subsequent write occurs.
+    /// # Errors
+    /// Returns the same bounded queue failures as `push_notice`.
+    pub fn push_coalesced_notice(&mut self, notice: Notice) -> Result<u64, Error> {
+        self.validate()?;
+        if self.listener_alive == 0 {
+            return Err(Error::ListenerGone);
+        }
+        if self.head == u64::MAX {
+            return Err(Error::Exhausted);
+        }
+        if notice.kind == Kind::LineFeeds && self.head != self.tail {
+            let slot = usize::try_from((self.head - 1) % N as u64).map_err(|_| Error::Corrupt)?;
+            let last = self.records.get_mut(slot).ok_or(Error::Corrupt)?;
+            if last.kind == Kind::LineFeeds as u32
+                && last.buffer == notice.buffer
+                && last.process == notice.process
+                && last.length == 0
+                && last.boundaries == 3
+                && let Some(sum) = last.line_feeds.checked_add(notice.line_feeds)
+            {
+                last.line_feeds = sum;
+                return Ok(last.sequence);
+            }
+        }
+        self.push_notice(notice)
     }
 
     fn available_slot(&self) -> Result<usize, Error> {
@@ -245,8 +301,8 @@ impl<const N: usize> Queue<N> {
             return Err(Error::Corrupt);
         }
         if record.length as usize > PAYLOAD_BYTES
-            || !(1..=4).contains(&record.kind)
-            || record.boundaries > 3
+            || !(1..=16).contains(&record.kind)
+            || !record.valid_boundaries()
             || record.reserved != 0
         {
             return Err(Error::Corrupt);
@@ -302,6 +358,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn coalesced_legacy_notices_preserve_sum_and_final_notice() {
+        let mut queue = Queue::<8>::new();
+        let mut expected = 0_u64;
+        let mut received = 0_u64;
+        for index in 0..1000 {
+            let count = index % 5;
+            expected += u64::from(count);
+            queue
+                .push_coalesced_notice(Notice {
+                    kind: Kind::LineFeeds,
+                    buffer: 7,
+                    process: 42,
+                    line_feeds: count,
+                })
+                .unwrap();
+            if index % 7 == 0 {
+                while let Some(record) = queue.pop().unwrap() {
+                    received += u64::from(record.line_feeds);
+                }
+            }
+        }
+        while let Some(record) = queue.pop().unwrap() {
+            received += u64::from(record.line_feeds);
+        }
+        assert_eq!(received, expected);
+        assert_eq!(queue.pop(), Ok(None));
+    }
+    #[test]
+    fn legacy_coalescing_never_crosses_writer_or_query_barriers() {
+        let mut queue = Queue::<8>::new();
+        let notice = Notice {
+            kind: Kind::LineFeeds,
+            buffer: 7,
+            process: 42,
+            line_feeds: 3,
+        };
+        assert_eq!(queue.push_coalesced_notice(notice), Ok(1));
+        assert_eq!(queue.push_coalesced_notice(notice), Ok(1));
+        assert_eq!(
+            queue.push_coalesced_notice(Notice {
+                process: 43,
+                ..notice
+            }),
+            Ok(2)
+        );
+        assert_eq!(queue.push(Record::empty(Kind::CursorQuery)), Ok(3));
+        assert_eq!(queue.push_coalesced_notice(notice), Ok(4));
+        assert_eq!(queue.pop().unwrap().unwrap().line_feeds, 6);
+        assert_eq!(queue.pop().unwrap().unwrap().process, 43);
+        assert_eq!(queue.pop().unwrap().unwrap().kind, Kind::CursorQuery as u32);
+        assert_eq!(queue.pop().unwrap().unwrap().line_feeds, 3);
+    }
+    #[test]
     fn compact_notice_overwrites_header_without_exposing_prior_payload() {
         let mut queue = Queue::<1>::new();
         let mut data = Record::empty(Kind::Vt);
@@ -354,8 +463,12 @@ mod tests {
             .get_mut(..6)
             .unwrap()
             .copy_from_slice(b"C\0:\0\\\0");
+        record.boundaries = 6;
+        assert_eq!(queue.push(record), Err(Error::Corrupt));
+        record.boundaries = 7;
         assert_eq!(queue.push(record), Ok(1));
         let path = queue.pop().unwrap().unwrap();
+        assert_eq!(path.boundaries, 7);
         assert_eq!(path.kind, Kind::CurrentDirectory as u32);
         assert_eq!(path.data.get(..6), Some(&b"C\0:\0\\\0"[..]));
     }
@@ -424,5 +537,30 @@ mod tests {
         assert_eq!(queue.pop(), Err(Error::Corrupt));
         queue.tail = 2;
         assert_eq!(queue.validate(), Err(Error::Corrupt));
+    }
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::{Kind, Record};
+    #[test]
+    fn blocking_records_bypass_activity_coalescing() {
+        for kind in [
+            Kind::CursorQuery,
+            Kind::EchoBegin,
+            Kind::EchoEnd,
+            Kind::OutputMode,
+            Kind::LegacyAcquire,
+        ] {
+            assert!(Record::empty(kind).requires_reply());
+        }
+        for kind in [
+            Kind::Vt,
+            Kind::LineFeeds,
+            Kind::Dirty,
+            Kind::CurrentDirectory,
+        ] {
+            assert!(!Record::empty(kind).requires_reply());
+        }
     }
 }

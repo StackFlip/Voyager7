@@ -318,6 +318,7 @@ fn remove(options: &Options) -> Result<(), u32> {
         "voyager7.exe",
         "voyager7.com",
         "conpty.dll",
+        "v7-hook.dll",
         "OpenConsole.exe",
         "Microsoft-ConPTY-MIT.txt",
         "LICENSE",

@@ -72,30 +72,30 @@ pub fn probe(domain: &str) -> TaskResult {
     if !String::from_utf8_lossy(&session.stdout).contains("Active") {
         return Err("guest has no active owner session; stopping VM work".into());
     }
-    run(vm_command(domain).args(["exec", r"if not exist C:\v7\h8 mkdir C:\v7\h8"]))?;
-    run(vm_command(domain).args(["push", executable, r"C:\v7\h8\h8_probe.exe"]))?;
-    run(vm_command(domain).args(["push", "build/h8/v7-hook.dll", r"C:\v7\h8\v7-hook.dll"]))?;
+    run(vm_command(domain).args(["exec", r"if not exist C:\v7\b8\h8 mkdir C:\v7\b8\h8"]))?;
+    run(vm_command(domain).args(["push", executable, r"C:\v7\b8\h8\h8_probe.exe"]))?;
+    run(vm_command(domain).args(["push", "build/h8/v7-hook.dll", r"C:\v7\b8\h8\v7-hook.dll"]))?;
     run(vm_command(domain).args([
         "push",
         "build/h8/late-writer.dll",
-        r"C:\v7\h8\late-writer.dll",
+        r"C:\v7\b8\h8\late-writer.dll",
     ]))?;
     run(vm_command(domain).args([
         "exec",
-        r"if exist C:\v7\h8\probe.csv del C:\v7\h8\probe.csv",
+        r"if exist C:\v7\b8\h8\probe.csv del C:\v7\b8\h8\probe.csv",
     ]))?;
-    run(vm_command(domain).args(["push", "build/h8/h8-child.exe", r"C:\v7\h8\h8-child.exe"]))?;
-    run(vm_command(domain).args(["push", "build/h8/h8-wow64.exe", r"C:\v7\h8\h8-wow64.exe"]))?;
-    let xml = r#"<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal id="Author"><UserId>Sal</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><ExecutionTimeLimit>PT1M</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>C:\v7\h8\h8_probe.exe</Command></Exec></Actions></Task>"#;
+    run(vm_command(domain).args(["push", "build/h8/h8-child.exe", r"C:\v7\b8\h8\h8-child.exe"]))?;
+    run(vm_command(domain).args(["push", "build/h8/h8-wow64.exe", r"C:\v7\b8\h8\h8-wow64.exe"]))?;
+    let xml = r#"<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal id="Author"><UserId>Sal</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><ExecutionTimeLimit>PT1M</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>C:\v7\b8\h8\h8_probe.exe</Command></Exec></Actions></Task>"#;
     let mut encoded = vec![0xff, 0xfe];
     for unit in xml.encode_utf16() {
         encoded.extend_from_slice(&unit.to_le_bytes());
     }
     fs::write("build/h8/task.xml", encoded)?;
-    run(vm_command(domain).args(["push", "build/h8/task.xml", r"C:\v7\h8\task.xml"]))?;
+    run(vm_command(domain).args(["push", "build/h8/task.xml", r"C:\v7\b8\h8\task.xml"]))?;
     run(vm_command(domain).args([
         "exec",
-        r"schtasks /create /tn Voyager7H8Probe /xml C:\v7\h8\task.xml /f",
+        r"schtasks /create /tn Voyager7H8Probe /xml C:\v7\b8\h8\task.xml /f",
     ]))?;
     run(vm_command(domain).args(["exec", r"schtasks /run /tn Voyager7H8Probe"]))?;
     let result = collect_probe(domain);
@@ -109,7 +109,7 @@ pub fn probe(domain: &str) -> TaskResult {
     wait_finished(domain, "Voyager7H8Probe")?;
     let cleanup =
         run(vm_command(domain).args(["exec", r"schtasks /delete /tn Voyager7H8Probe /f"]));
-    let removed = run(vm_command(domain).args(["exec", r"rmdir /s /q C:\v7\h8"]));
+    let removed = run(vm_command(domain).args(["exec", r"rmdir /s /q C:\v7\b8\h8"]));
     result?;
     cleanup?;
     removed
@@ -144,31 +144,31 @@ pub fn suite(domain: &str, mode: &str) -> TaskResult {
     if !String::from_utf8_lossy(&session.stdout).contains("Active") {
         return Err("guest is not in an active owner session".into());
     }
-    run(vm_command(domain).args(["exec", r"if not exist C:\v7\h8 mkdir C:\v7\h8"]))?;
+    run(vm_command(domain).args(["exec", r"if not exist C:\v7\b8\h8 mkdir C:\v7\b8\h8"]))?;
     for (host, guest) in [
         (executable, "h8_suite.exe"),
         ("build/h8/v7-hook.dll", "v7-hook.dll"),
         ("build/h8/h8-child.exe", "h8-child.exe"),
         ("build/h8/h8-workload.exe", "h8-workload.exe"),
     ] {
-        run(vm_command(domain).args(["push", host, &format!(r"C:\v7\h8\{guest}")]))?;
+        run(vm_command(domain).args(["push", host, &format!(r"C:\v7\b8\h8\{guest}")]))?;
     }
     let xml = format!(
-        r#"<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal id="Author"><UserId>Sal</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><ExecutionTimeLimit>PT40M</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>C:\v7\h8\h8_suite.exe</Command><Arguments>{mode}</Arguments></Exec></Actions></Task>"#
+        r#"<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal id="Author"><UserId>Sal</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><ExecutionTimeLimit>PT40M</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>C:\v7\b8\h8\h8_suite.exe</Command><Arguments>{mode}</Arguments></Exec></Actions></Task>"#
     );
     let mut encoded = vec![0xff, 0xfe];
     for unit in xml.encode_utf16() {
         encoded.extend_from_slice(&unit.to_le_bytes());
     }
     fs::write("build/h8/suite.xml", encoded)?;
-    run(vm_command(domain).args(["push", "build/h8/suite.xml", r"C:\v7\h8\suite.xml"]))?;
+    run(vm_command(domain).args(["push", "build/h8/suite.xml", r"C:\v7\b8\h8\suite.xml"]))?;
     run(vm_command(domain).args([
         "exec",
-        r"schtasks /create /tn Voyager7H8Suite /xml C:\v7\h8\suite.xml /f",
+        r"schtasks /create /tn Voyager7H8Suite /xml C:\v7\b8\h8\suite.xml /f",
     ]))?;
     run(vm_command(domain).args([
         "exec",
-        r"if exist C:\v7\h8\results.csv del C:\v7\h8\results.csv",
+        r"if exist C:\v7\b8\h8\results.csv del C:\v7\b8\h8\results.csv",
     ]))?;
     run(vm_command(domain).args(["exec", r"schtasks /run /tn Voyager7H8Suite"]))?;
     let result = collect_suite(domain, mode);
@@ -187,7 +187,7 @@ pub fn suite(domain: &str, mode: &str) -> TaskResult {
 fn cleanup_suite(domain: &str) -> TaskResult {
     let deleted =
         run(crate::vm_command(domain).args(["exec", r"schtasks /delete /tn Voyager7H8Suite /f"]));
-    let removed = run(crate::vm_command(domain).args(["exec", r"rmdir /s /q C:\v7\h8"]));
+    let removed = run(crate::vm_command(domain).args(["exec", r"rmdir /s /q C:\v7\b8\h8"]));
     deleted?;
     removed
 }
@@ -204,7 +204,7 @@ fn collect_suite(domain: &str, mode: &str) -> TaskResult {
         let output = crate::vm_command(domain)
             .args([
                 "exec",
-                r"if exist C:\v7\h8\results.csv type C:\v7\h8\results.csv",
+                r"if exist C:\v7\b8\h8\results.csv type C:\v7\b8\h8\results.csv",
             ])
             .output()?;
         let text = String::from_utf8_lossy(&output.stdout);
@@ -307,7 +307,7 @@ fn collect_probe(domain: &str) -> TaskResult {
         let output = crate::vm_command(domain)
             .args([
                 "exec",
-                r"if exist C:\v7\h8\probe.csv type C:\v7\h8\probe.csv",
+                r"if exist C:\v7\b8\h8\probe.csv type C:\v7\b8\h8\probe.csv",
             ])
             .output()?;
         let text = String::from_utf8_lossy(&output.stdout);

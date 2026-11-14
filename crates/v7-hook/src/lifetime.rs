@@ -44,8 +44,21 @@ pub unsafe extern "system" fn free() -> i32 {
 pub unsafe extern "system" fn attach(process: u32) -> i32 {
     // SAFETY: OS validates the target process and attachment eligibility.
     unsafe {
-        runtime::access(|runtime| transitioned(runtime, AttachConsole(process)))
-            .unwrap_or_else(|| AttachConsole(process))
+        runtime::access(|runtime| {
+            let result = AttachConsole(process);
+            let error = GetLastError();
+            if result != 0 && same_console(runtime.configuration.listener_pid) {
+                // GUI children begin detached. Attaching to this session's listener
+                // changes local handles, but does not change the console identity.
+                runtime.invalidate_all();
+                runtime.inherit();
+                SetLastError(error);
+                return result;
+            }
+            SetLastError(error);
+            transitioned(runtime, result)
+        })
+        .unwrap_or_else(|| AttachConsole(process))
     }
 }
 pub unsafe extern "system" fn allocate() -> i32 {
@@ -137,4 +150,16 @@ unsafe fn transitioned(runtime: &mut crate::runtime::Runtime, result: i32) -> i3
         SetLastError(error);
         result
     }
+}
+
+fn same_console(listener: u32) -> bool {
+    let mut processes = [0_u32; 256];
+    // SAFETY: The API writes at most the supplied capacity, and reports required capacity on overflow.
+    let count = unsafe {
+        windows_sys::Win32::System::Console::GetConsoleProcessList(processes.as_mut_ptr(), 256)
+    };
+    count != 0
+        && processes
+            .get(..count as usize)
+            .is_some_and(|ids| ids.contains(&listener))
 }

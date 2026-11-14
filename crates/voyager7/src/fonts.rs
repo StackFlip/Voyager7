@@ -212,6 +212,10 @@ fn emoji_probe(screen: &Screen) {
 
 /// Resolve newly arriving emoji only when their presentation has not been bound.
 pub fn refresh_emoji(screen: &Screen, engine: &mut Engine) -> Result<bool, ()> {
+    // ASCII alone cannot request emoji presentation or a variation selector.
+    if screen.cells.iter().all(|cell| cell.text.is_ascii()) {
+        return Ok(false);
+    }
     if screen
         .any_cluster(|c| v7_text::discovery::emoji_symbol(c) && !engine.has_cluster_family(c))?
     {

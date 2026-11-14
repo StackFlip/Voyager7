@@ -25,12 +25,16 @@ pub struct Handle {
 #[derive(Clone, Copy)]
 enum Access {
     Other,
+    Input,
     ReadOnlyOutput,
     WritableOutput,
 }
 impl Handle {
     pub fn output(self) -> bool {
-        !matches!(self.access, Access::Other)
+        matches!(self.access, Access::ReadOnlyOutput | Access::WritableOutput)
+    }
+    pub fn input(self) -> bool {
+        matches!(self.access, Access::Input)
     }
     pub fn writable(self) -> bool {
         matches!(self.access, Access::WritableOutput)
@@ -46,6 +50,7 @@ const EMPTY: Handle = Handle {
 pub struct Runtime {
     pub endpoint: Option<Endpoint>,
     pub active: bool,
+    pub reader_claimed: bool,
     pub configuration: Initialization,
     pub handles: [Handle; HANDLES],
     modes: v7_hook::state::State<HANDLES>,
@@ -110,6 +115,7 @@ pub unsafe fn install(
         *SHARED.0.get() = Some(Runtime {
             endpoint: Some(endpoint),
             active: false,
+            reader_claimed: false,
             configuration: *configuration,
             handles: [EMPTY; HANDLES],
             modes: v7_hook::state::State::new(),
@@ -119,14 +125,28 @@ pub unsafe fn install(
     Ok(())
 }
 pub fn access<T>(action: impl FnOnce(&mut Runtime) -> T) -> Option<T> {
+    let (lock, token) = enter()?;
+    // SAFETY: enter() owns the process-local token until leave() releases it.
+    let result = unsafe { (&mut *SHARED.0.get()).as_mut().map(action) };
+    leave(lock, token);
+    result
+}
+// Keep the synchronization transaction shared by every intercepted API. Inlining
+// it into each closure inflated the injected image without accelerating the OS calls.
+#[inline(never)]
+fn enter() -> Option<(&'static crate::local_lock::SharedLock, u64)> {
     if DISABLED.load(Ordering::Acquire) {
         return None;
     }
-    // SAFETY: LOCK is immutable after initialization and internally synchronizes registration/ownership.
+    // SAFETY: LOCK is immutable after initialization and internally synchronized.
     let lock = unsafe { (&*LOCK.0.get()).as_ref()? };
-    // SAFETY: Preserve API error state across our own synchronization operations.
+    // SAFETY: Preserve caller error state across synchronization operations.
     let saved = unsafe { GetLastError() };
-    let Ok(token) = lock.acquire() else {
+    let contentions = lock.contentions();
+    let Ok(token) = lock
+        .try_acquire()
+        .and_then(|ready| ready.map_or_else(|| lock.acquire(), Ok))
+    else {
         unsafe {
             SetLastError(saved);
         }
@@ -134,8 +154,8 @@ pub fn access<T>(action: impl FnOnce(&mut Runtime) -> T) -> Option<T> {
     };
     let recoveries = lock.recoveries();
     if DISABLED.load(Ordering::Acquire) || recoveries != RECOVERED.load(Ordering::Relaxed) {
-        // A killed local owner could interrupt any mutation. Do not inspect/drop its possibly
-        // interrupted Rust state. Disable this process's observer and let the scraper reconcile.
+        // A killed owner may have interrupted a Rust mutation. Never inspect or
+        // drop that state; disable observation and let the scraper reconcile.
         RECOVERED.store(recoveries, Ordering::Relaxed);
         DISABLED.store(true, Ordering::Release);
         let _ = lock.release(token);
@@ -144,16 +164,29 @@ pub fn access<T>(action: impl FnOnce(&mut Runtime) -> T) -> Option<T> {
         }
         return None;
     }
-    // SAFETY: The process-local ownership token exclusively protects all references into SHARED.
+    // SAFETY: The token exclusively protects every reference into SHARED.
     unsafe {
-        SetLastError(saved);
-        let result = (&mut *SHARED.0.get()).as_mut().map(action);
-        let error = GetLastError();
-        if lock.release(token).is_err() {
-            DISABLED.store(true, Ordering::Release);
+        if let Some(runtime) = (&*SHARED.0.get()).as_ref()
+            && let Some(endpoint) = runtime.endpoint.as_ref()
+        {
+            endpoint.profile_add(
+                v7_hook::perf::LOCAL_CONTENTIONS,
+                lock.contentions().saturating_sub(contentions),
+            );
         }
+        SetLastError(saved);
+    }
+    Some((lock, token))
+}
+#[inline(never)]
+fn leave(lock: &crate::local_lock::SharedLock, token: u64) {
+    // SAFETY: LastError belongs to this thread, including the intercepted call's result.
+    let error = unsafe { GetLastError() };
+    if lock.release(token).is_err() {
+        DISABLED.store(true, Ordering::Release);
+    }
+    unsafe {
         SetLastError(error);
-        result
     }
 }
 
@@ -214,12 +247,21 @@ impl Runtime {
         );
         // SAFETY: Native zero-length WriteConsole validates write access without changing the grid.
         // All probes preserve the caller's error state; they run only on a classification miss.
-        let (output, writable) = unsafe {
+        let (output, writable, input) = unsafe {
             let error = GetLastError();
             let mut mode = 0;
             let mut info: CONSOLE_SCREEN_BUFFER_INFO = core::mem::zeroed();
-            let readable_output = GetConsoleMode(handle, &raw mut mode) != 0
-                && GetConsoleScreenBufferInfo(handle, &raw mut info) != 0;
+            let console_mode = GetConsoleMode(handle, &raw mut mode) != 0;
+            let readable_output =
+                console_mode && GetConsoleScreenBufferInfo(handle, &raw mut info) != 0;
+            let mut events = 0;
+            let input = console_mode
+                && !known
+                && !readable_output
+                && windows_sys::Win32::System::Console::GetNumberOfConsoleInputEvents(
+                    handle,
+                    &raw mut events,
+                ) != 0;
             let mut accepted = 0;
             let empty = 0_u16;
             let writable = (known || readable_output)
@@ -231,7 +273,7 @@ impl Runtime {
                     core::ptr::null(),
                 ) != 0;
             SetLastError(error);
-            (readable_output || known && writable, writable)
+            (readable_output || known && writable, writable, input)
         };
         let target = match self.modes.target(0, handle as u64) {
             Ok(target) => target,
@@ -251,6 +293,8 @@ impl Runtime {
                 Access::WritableOutput
             } else if output {
                 Access::ReadOnlyOutput
+            } else if input {
+                Access::Input
             } else {
                 Access::Other
             },
@@ -306,11 +350,11 @@ impl Runtime {
         self.modes = v7_hook::state::State::new();
     }
 
-    pub fn mode(&mut self, handle: HANDLE, enabled: bool) {
+    pub fn mode(&mut self, handle: HANDLE, enabled: bool, no_return: bool) {
         if let Some(entry) = self.handle(handle)
             && let Some(endpoint) = &self.endpoint
         {
-            let _ = endpoint.set_buffer_mode(entry.buffer, enabled);
+            let _ = endpoint.set_output_mode(entry.buffer, enabled, no_return);
         }
         let _ = self
             .modes
@@ -361,4 +405,44 @@ impl Runtime {
 #[unsafe(no_mangle)]
 pub extern "system" fn Voyager7BenchNotice() -> i32 {
     access(|runtime| i32::from(runtime.send(Kind::LineFeeds, 0, 0))).unwrap_or(0)
+}
+
+/// Snapshot the session's opt-in performance counters for the benchmark supervisor.
+/// # Safety
+/// `output` must reference at least `count` writable u64 values.
+#[cfg(feature = "profiling")]
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Voyager7ProfileSnapshot(output: *mut u64, count: usize) -> i32 {
+    if output.is_null() || count < v7_hook::perf::COUNT {
+        return 0;
+    }
+    access(|runtime| {
+        let Some(endpoint) = runtime.endpoint.as_ref() else {
+            return 0;
+        };
+        let values = endpoint.profile_snapshot();
+        // SAFETY: The caller provides the stated writable output extent.
+        unsafe {
+            core::ptr::copy_nonoverlapping(values.as_ptr(), output, values.len());
+        }
+        1
+    })
+    .unwrap_or(0)
+}
+
+/// Read process-local injection stages without adding a wire-layout dependency.
+/// # Safety
+/// `output` must reference at least `count` writable u64 values.
+#[cfg(feature = "profiling")]
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Voyager7InjectionProfile(output: *mut u64, count: usize) -> i32 {
+    if output.is_null() || count < v7_hook::perf::INJECTION_STAGES {
+        return 0;
+    }
+    let values = v7_hook::perf::injection_snapshot();
+    // SAFETY: The caller supplies the verified writable extent.
+    unsafe {
+        core::ptr::copy_nonoverlapping(values.as_ptr(), output, values.len());
+    }
+    1
 }

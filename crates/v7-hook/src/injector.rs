@@ -1,7 +1,7 @@
 //! Suspended x64 process injection. The caller retains ownership and suspension policy.
 use core::{
     ffi::c_void,
-    mem::{size_of, zeroed},
+    mem::{size_of, size_of_val, zeroed},
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
@@ -57,15 +57,7 @@ pub enum Error {
 /// Returns OS/PE/timeout errors. On timeout remote memory is deliberately retained
 /// because a live thread can still reference it; process teardown reclaims it.
 pub unsafe fn load(process: HANDLE, process_id: u32, path: &[u16]) -> Result<Loaded, Error> {
-    if path.last() != Some(&0) || path.len() > 32768 || path.len() < 4 {
-        return Err(Error::InvalidPath);
-    }
-    let body = path.get(..path.len() - 1).ok_or(Error::InvalidPath)?;
-    let drive = path.get(1) == Some(&u16::from(b':')) && path.get(2) == Some(&u16::from(b'\\'));
-    let unc = path.first() == Some(&u16::from(b'\\')) && path.get(1) == Some(&u16::from(b'\\'));
-    if body.contains(&0) || !(drive || unc) {
-        return Err(Error::InvalidPath);
-    }
+    validate_path(path)?;
     let mut wow = 0;
     // SAFETY: Caller supplies a query-capable live process handle.
     if unsafe { IsWow64Process(process, &raw mut wow) } == 0 {
@@ -76,7 +68,9 @@ pub unsafe fn load(process: HANDLE, process_id: u32, path: &[u16]) -> Result<Loa
     }
     // SAFETY: The helper runs only in the caller-owned suspended target.
     unsafe {
+        let loader_started = crate::perf::ticks();
         initialize_loader(process)?;
+        crate::perf::injection(0, crate::perf::ticks().saturating_sub(loader_started));
     }
     // SAFETY: Snapshot and reads refer to that same target.
     let address =
@@ -93,6 +87,19 @@ pub unsafe fn load(process: HANDLE, process_id: u32, path: &[u16]) -> Result<Loa
         }
     }
     result.map(|()| Loaded::AwaitingAcknowledgment)
+}
+
+fn validate_path(path: &[u16]) -> Result<(), Error> {
+    if path.last() != Some(&0) || path.len() > 32768 || path.len() < 4 {
+        return Err(Error::InvalidPath);
+    }
+    let body = path.get(..path.len() - 1).ok_or(Error::InvalidPath)?;
+    let drive = path.get(1) == Some(&u16::from(b':')) && path.get(2) == Some(&u16::from(b'\\'));
+    let unc = path.first() == Some(&u16::from(b'\\')) && path.get(1) == Some(&u16::from(b'\\'));
+    if body.contains(&0) || !(drive || unc) {
+        return Err(Error::InvalidPath);
+    }
+    Ok(())
 }
 
 fn os_error() -> Error {
@@ -142,8 +149,10 @@ unsafe fn remote_copy(
     let valid = unsafe {
         WriteProcessMemory(process, allocation, source, bytes, &raw mut written) != 0
             && written == bytes
-            && VirtualProtectEx(process, allocation, bytes, protection, &raw mut previous) != 0
-            && FlushInstructionCache(process, allocation, bytes) != 0
+            && (protection == PAGE_READWRITE
+                || (VirtualProtectEx(process, allocation, bytes, protection, &raw mut previous)
+                    != 0
+                    && FlushInstructionCache(process, allocation, bytes) != 0))
     };
     if !valid {
         let error = os_error();
@@ -267,20 +276,43 @@ unsafe fn remote_export(
         if read::<4>(process, pe)? != *b"PE\0\0" || read::<2>(process, pe + 24)? != [0x0b, 0x02] {
             return Err(Error::InvalidImage);
         }
+        let image_end = base
+            .checked_add(number(process, pe + 24 + 56)?)
+            .ok_or(Error::InvalidImage)?;
         let rva = number(process, pe + 24 + 112)?;
         let size = number(process, pe + 24 + 116)?;
         if rva == 0 {
             return Err(Error::MissingExport);
         }
         let export = base + rva;
-        let count = number(process, export + 24)?.min(65536);
+        let count = number(process, export + 24)?;
+        if count > 65536 {
+            return Err(Error::InvalidImage);
+        }
         let functions = base + number(process, export + 28)?;
         let names = base + number(process, export + 32)?;
         let ordinals = base + number(process, export + 36)?;
-        for index in 0..count {
-            let string = base + number(process, names + index * 4)?;
-            if !remote_name(process, string, name)? {
-                continue;
+        // The PE specification sorts export-name pointers lexically. A bounded
+        // binary search avoids thousands of cross-process reads at every launch.
+        let (mut lower, mut upper) = (0, count);
+        for _ in 0..17 {
+            if lower >= upper {
+                break;
+            }
+            let index = lower + (upper - lower) / 2;
+            let string = base
+                .checked_add(number(process, names + index * 4)?)
+                .ok_or(Error::InvalidImage)?;
+            match remote_compare(process, string, name, image_end)? {
+                core::cmp::Ordering::Less => {
+                    lower = index + 1;
+                    continue;
+                }
+                core::cmp::Ordering::Greater => {
+                    upper = index;
+                    continue;
+                }
+                core::cmp::Ordering::Equal => {}
             }
             let ordinal = u16::from_le_bytes(read(process, ordinals + index * 2)?) as usize;
             if ordinal >= number(process, export + 20)? {
@@ -296,14 +328,44 @@ unsafe fn remote_export(
     Err(Error::MissingExport)
 }
 
-unsafe fn remote_name(process: HANDLE, address: usize, expected: &[u8]) -> Result<bool, Error> {
-    for (index, &byte) in expected.iter().chain(core::iter::once(&0)).enumerate() {
-        // SAFETY: Remote reads are individually checked.
-        if unsafe { read::<1>(process, address + index)? } != [byte] {
-            return Ok(false);
+unsafe fn remote_compare(
+    process: HANDLE,
+    address: usize,
+    expected: &[u8],
+    image_end: usize,
+) -> Result<core::cmp::Ordering, Error> {
+    let length =
+        (expected.len() + 1).min(image_end.checked_sub(address).ok_or(Error::InvalidImage)?);
+    let mut bytes = [0; 256];
+    let output = bytes.get_mut(..length).ok_or(Error::InvalidImage)?;
+    let mut count = 0;
+    // SAFETY: The destination is bounded scratch and the source range stays inside the mapped image.
+    if unsafe {
+        ReadProcessMemory(
+            process,
+            address as *const c_void,
+            output.as_mut_ptr().cast(),
+            length,
+            &raw mut count,
+        )
+    } == 0
+        || count != length
+    {
+        return Err(os_error());
+    }
+    for (index, &byte) in expected.iter().enumerate() {
+        match output.get(index).ok_or(Error::InvalidImage)?.cmp(&byte) {
+            core::cmp::Ordering::Equal => {}
+            result => return Ok(result),
         }
     }
-    Ok(true)
+    Ok(
+        if *output.get(expected.len()).ok_or(Error::InvalidImage)? == 0 {
+            core::cmp::Ordering::Equal
+        } else {
+            core::cmp::Ordering::Greater
+        },
+    )
 }
 
 unsafe fn forwarder(process: HANDLE, pid: u32, address: usize, depth: u32) -> Result<usize, Error> {
@@ -354,47 +416,23 @@ pub unsafe fn initialize(
     process: HANDLE,
     process_id: u32,
     path: &[u16],
-    module_name: &str,
-    configuration: crate::initialization::Initialization,
+    _module_name: &str,
+    configuration: &crate::initialization::Initialization,
 ) -> Result<Loaded, Error> {
-    // SAFETY: The caller supplies the same suspended target throughout initialization.
+    validate_path(path)?;
+    let mut wow = 0;
+    // SAFETY: Caller retains the query-capable suspended target through this call.
     unsafe {
-        if load(process, process_id, path)? == Loaded::Wow64Skipped {
+        if IsWow64Process(process, &raw mut wow) == 0 {
+            return Err(os_error());
+        }
+        if wow != 0 {
             return Ok(Loaded::Wow64Skipped);
         }
-        let entry = remote_export(
-            process,
-            process_id,
-            module_name,
-            b"Voyager7HookInitialize",
-            0,
-        )?;
-        let bytes = size_of::<crate::initialization::Initialization>();
-        let remote = remote_copy(
-            process,
-            (&raw const configuration).cast(),
-            bytes,
-            PAGE_READWRITE,
-        )?;
-        let called = run_thread(process, entry, remote);
-        if called == Err(Error::Timeout) {
-            return called.map(|()| Loaded::AwaitingAcknowledgment);
-        }
-        let mut report = configuration;
-        let mut read = 0;
-        let copied = ReadProcessMemory(
-            process,
-            remote,
-            (&raw mut report).cast(),
-            bytes,
-            &raw mut read,
-        );
-        let error = os_error();
-        VirtualFreeEx(process, remote, 0, MEM_RELEASE);
-        called?;
-        if copied == 0 || read != bytes {
-            return Err(error);
-        }
+        let loader_started = crate::perf::ticks();
+        initialize_loader(process)?;
+        crate::perf::injection(0, crate::perf::ticks().saturating_sub(loader_started));
+        let report = initialize_combined(process, process_id, path, configuration)?;
         if !report.ready() {
             return Err(Error::Coverage {
                 modules: report.modules,
@@ -405,4 +443,126 @@ pub unsafe fn initialize(
         }
         Ok(Loaded::Acknowledged)
     }
+}
+
+// Original x64 ThreadProc: retain the argument in RBX, reserve shadow space,
+// LoadLibraryW(path), GetProcAddress(module, name), initialize(configuration).
+// Both null results return without calling through an invalid address. The
+// caller independently requires the complete coverage report after completion.
+const INITIALIZE_CODE: [u8; 46] = [
+    0x53, // push rbx
+    0x48, 0x83, 0xec, 0x20, // sub rsp, 32
+    0x48, 0x89, 0xcb, // mov rbx, rcx
+    0x48, 0x8b, 0x4b, 0x10, // mov rcx, [rbx+16] (path)
+    0xff, 0x13, // call [rbx] (LoadLibraryW)
+    0x48, 0x85, 0xc0, // test rax, rax
+    0x74, 0x15, // jz cleanup
+    0x48, 0x89, 0xc1, // mov rcx, rax (module)
+    0x48, 0x8b, 0x53, 0x18, // mov rdx, [rbx+24] (export name)
+    0xff, 0x53, 0x08, // call [rbx+8] (GetProcAddress)
+    0x48, 0x85, 0xc0, // test rax, rax
+    0x74, 0x06, // jz cleanup
+    0x48, 0x8b, 0x4b, 0x20, // mov rcx, [rbx+32] (configuration)
+    0xff, 0xd0, // call rax
+    0x48, 0x83, 0xc4, 0x20, // add rsp, 32
+    0x5b, // pop rbx
+    0xc3, // ret
+];
+unsafe fn initialize_combined(
+    process: HANDLE,
+    process_id: u32,
+    path: &[u16],
+    configuration: &crate::initialization::Initialization,
+) -> Result<crate::initialization::Initialization, Error> {
+    let mut allocations = [null_mut(); 5];
+    let [path_slot, name_slot, config_slot, arguments_slot, code_slot] = &mut allocations;
+    // SAFETY: All addresses come from this initialized suspended target. These
+    // private allocations remain mapped until the remote thread completes.
+    let result = unsafe {
+        (|| {
+            let exports_started = crate::perf::ticks();
+            let load = remote_export(process, process_id, "kernel32.dll", b"LoadLibraryW", 0)?;
+            let get = remote_export(process, process_id, "kernel32.dll", b"GetProcAddress", 0)?;
+            crate::perf::injection(1, crate::perf::ticks().saturating_sub(exports_started));
+            let setup_started = crate::perf::ticks();
+            *path_slot = remote_copy(
+                process,
+                path.as_ptr().cast(),
+                path.len() * 2,
+                PAGE_READWRITE,
+            )?;
+            let name = b"Voyager7HookInitialize\0";
+            *name_slot = remote_copy(process, name.as_ptr().cast(), name.len(), PAGE_READWRITE)?;
+            let bytes = size_of::<crate::initialization::Initialization>();
+            *config_slot = remote_copy(
+                process,
+                core::ptr::from_ref(configuration).cast(),
+                bytes,
+                PAGE_READWRITE,
+            )?;
+            let arguments = [
+                load,
+                get,
+                *path_slot as usize,
+                *name_slot as usize,
+                *config_slot as usize,
+            ];
+            *arguments_slot = remote_copy(
+                process,
+                arguments.as_ptr().cast(),
+                size_of_val(&arguments),
+                PAGE_READWRITE,
+            )?;
+            *code_slot = remote_copy(
+                process,
+                INITIALIZE_CODE.as_ptr().cast(),
+                INITIALIZE_CODE.len(),
+                PAGE_EXECUTE_READ,
+            )?;
+            crate::perf::injection(2, crate::perf::ticks().saturating_sub(setup_started));
+            let thread_started = crate::perf::ticks();
+            run_thread(process, *code_slot as usize, *arguments_slot)?;
+            crate::perf::injection(3, crate::perf::ticks().saturating_sub(thread_started));
+            let readback_started = crate::perf::ticks();
+            let report = read_initialization(process, *config_slot)?;
+            crate::perf::injection(4, crate::perf::ticks().saturating_sub(readback_started));
+            Ok(report)
+        })()
+    };
+    if result != Err(Error::Timeout) {
+        for allocation in allocations {
+            if !allocation.is_null() {
+                // SAFETY: No live remote thread can access these private allocations.
+                unsafe {
+                    VirtualFreeEx(process, allocation, 0, MEM_RELEASE);
+                }
+            }
+        }
+    }
+    result
+}
+
+unsafe fn read_initialization(
+    process: HANDLE,
+    remote: *const c_void,
+) -> Result<crate::initialization::Initialization, Error> {
+    // SAFETY: Initialization contains integer fields and fixed integer arrays only.
+    let mut report: crate::initialization::Initialization = unsafe { zeroed() };
+    let mut read = 0;
+    let bytes = size_of_val(&report);
+    // SAFETY: The local destination has the stated size; the OS checks the remote range.
+    if unsafe {
+        ReadProcessMemory(
+            process,
+            remote,
+            (&raw mut report).cast(),
+            bytes,
+            &raw mut read,
+        )
+    } == 0
+        || read != bytes
+    {
+        return Err(os_error());
+    }
+    Ok(report)
 }

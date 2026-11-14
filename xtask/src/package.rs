@@ -39,10 +39,13 @@ def pe(data):
     offset = struct.unpack_from('<I', data, 60)[0]
     data[offset + 8:offset + 12] = bytes(4)
     return bytes(data)
-files = [('voyager7.exe', 0, pe((release / 'voyager7.exe').read_bytes())),
+hook = (root / 'build/h8/v7-hook.dll').read_bytes()
+app = pe((release / 'voyager7.exe').read_bytes()) + hook + hashlib.sha256(hook).digest() + struct.pack('<I', len(hook)) + b'V7HOOK01'
+files = [('voyager7.exe', 0, app),
          ('voyager7.com', 0, pe((release / 'voyager7-console.exe').read_bytes())),
          ('LICENSE', 0, (root / 'licenses/Distribution.txt').read_bytes()),
          ('NOTICE', 0, (root / 'licenses/Ghostty-MIT.txt').read_bytes())]
+files.append(('v7-hook.dll', 0, (root / 'build/h8/v7-hook.dll').read_bytes()))
 conpty = root / 'build/sidecar/conpty'
 for name, expected in [('conpty.dll', 'feeef341d891643c62d30b6b07800bc70f0bc148f44cb8c3bee84aa557ae805a'), ('OpenConsole.exe', '3d66b23d0a71bb8eed2b77edc8b9df9bf54ce6c8fb74c863a30e760997f80586')]:
     data = (conpty / name).read_bytes()

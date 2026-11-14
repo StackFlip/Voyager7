@@ -6,6 +6,7 @@ type Raw = *mut c_void;
 unsafe extern "C" {
     fn ghostty_render_state_new(allocator: *const ffi::Allocator, out: *mut Raw) -> i32;
     fn ghostty_render_state_free(state: Raw);
+    fn ghostty_render_state_set(state: Raw, option: u32, value: *const c_void) -> i32;
     fn ghostty_render_state_update(state: Raw, terminal: Raw) -> i32;
     fn ghostty_render_state_clean(state: Raw) -> i32;
     fn ghostty_render_state_get(state: Raw, key: u32, out: *mut c_void) -> i32;
@@ -14,6 +15,7 @@ unsafe extern "C" {
         out: *mut Raw,
     ) -> i32;
     fn ghostty_render_state_row_iterator_free(rows: Raw);
+    fn ghostty_render_state_row_iterator_next(rows: Raw) -> bool;
     fn ghostty_render_state_row_iterator_next_dirty(rows: Raw, y: *mut u16) -> bool;
     fn ghostty_render_state_row_get(rows: Raw, key: u32, out: *mut c_void) -> i32;
     fn ghostty_render_state_row_cells_new(allocator: *const ffi::Allocator, out: *mut Raw) -> i32;
@@ -144,6 +146,40 @@ impl RenderState {
             query(self.raw, 4, &mut self.rows, ghostty_render_state_get)
         }
     }
+    /// Visit every captured row for an explicit native grid mutation.
+    /// # Errors
+    /// Returns a public render-state option error.
+    pub fn visit_all(&mut self) -> Result<(), Error> {
+        let full = 2_u32;
+        // SAFETY: Public render.h option 0 accepts GhosttyRenderStateDirty.
+        unsafe {
+            check(ghostty_render_state_set(
+                self.raw,
+                0,
+                ptr::from_ref(&full).cast(),
+            ))
+        }
+    }
+    /// Read the complete pen of a cell on the selected row, preserving indexed colours.
+    /// # Errors
+    /// Returns an invalid cell or style error.
+    pub fn cell_rendition(&mut self, column: u16) -> Result<crate::rendition::Rendition, Error> {
+        let mut style = ffi::Style {
+            size: size_of::<ffi::Style>(),
+            ..ffi::Style::default()
+        };
+        // SAFETY: The selected row is live and public key 2 accepts a sized GhosttyStyle.
+        unsafe {
+            check(ghostty_render_state_row_cells_select(self.cells, column))?;
+            query(
+                self.cells,
+                2,
+                &mut style,
+                ghostty_render_state_row_cells_get,
+            )?;
+        }
+        crate::rendition::Rendition::from_native(&style)
+    }
     /// Advance to the next dirty row; clean rows are skipped by Ghostty.
     /// # Errors
     /// Returns a row query error.
@@ -157,6 +193,24 @@ impl RenderState {
             query(self.rows, 3, &mut self.cells, ghostty_render_state_row_get)?;
         }
         Ok(Some(row))
+    }
+    /// Select any captured viewport row for a cold native grid operation.
+    /// # Errors
+    /// Returns an invalid row or public iterator error.
+    pub fn select_row(&mut self, index: u16) -> Result<(), Error> {
+        if index >= self.row_count {
+            return Err(Error(-1));
+        }
+        // SAFETY: Public getter rewinds the owned iterator; all reads use this stable snapshot.
+        unsafe {
+            query(self.raw, 4, &mut self.rows, ghostty_render_state_get)?;
+            for _ in 0..=index {
+                if !ghostty_render_state_row_iterator_next(self.rows) {
+                    return Err(Error(-1));
+                }
+            }
+            query(self.rows, 3, &mut self.cells, ghostty_render_state_row_get)
+        }
     }
     /// Flags for the selected dirty row: wrap=1, continuation=2, prompt=4.
     /// # Errors

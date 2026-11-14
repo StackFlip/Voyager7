@@ -45,6 +45,8 @@ struct Anchor {
 }
 #[derive(Debug)]
 pub(crate) struct SharedLock {
+    #[cfg(feature = "profiling")]
+    contentions: core::sync::atomic::AtomicU64,
     metadata: *const Metadata,
     listener: HANDLE,
     wake: HANDLE,
@@ -71,6 +73,8 @@ impl SharedLock {
         }
         let security = UserSecurity::current().map_err(Error::OperatingSystem)?;
         let mut result = Self {
+            #[cfg(feature = "profiling")]
+            contentions: core::sync::atomic::AtomicU64::new(0),
             metadata,
             listener,
             wake: null_mut(),
@@ -222,7 +226,9 @@ impl SharedLock {
     }
     pub fn acquire(&self) -> Result<u64, Error> {
         let token = self.token()?;
-        for _ in 0..256 {
+        for attempt in 0..256 {
+            #[cfg(not(feature = "profiling"))]
+            let _ = attempt;
             if self
                 .metadata()
                 .owner
@@ -231,6 +237,10 @@ impl SharedLock {
             {
                 return Ok(token);
             }
+            #[cfg(feature = "profiling")]
+            if attempt == 0 {
+                self.contentions.fetch_add(1, Ordering::Relaxed);
+            }
             core::hint::spin_loop();
         }
         // At most one wait per registered token; stale dead waiters cannot exceed the non-wrapping token counter.
@@ -238,6 +248,27 @@ impl SharedLock {
         let result = self.acquire_slow(token);
         self.metadata().waiters.fetch_sub(1, Ordering::AcqRel);
         result
+    }
+    pub fn try_acquire(&self) -> Result<Option<u64>, Error> {
+        let token = self.token()?;
+        if self
+            .metadata()
+            .owner
+            .compare_exchange(0, token, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+        {
+            return Ok(Some(token));
+        }
+        let owner = self.metadata().owner.load(Ordering::Acquire);
+        if owner != 0 && owner != token && self.wait_owner_ms(owner, 0)? {
+            self.recover(owner);
+        }
+        Ok(self
+            .metadata()
+            .owner
+            .compare_exchange(0, token, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+            .then_some(token))
     }
     fn acquire_slow(&self, token: u64) -> Result<u64, Error> {
         for _ in 0..1000 {
@@ -278,6 +309,9 @@ impl SharedLock {
         }
     }
     fn wait_owner(&self, owner: u64) -> Result<bool, Error> {
+        self.wait_owner_ms(owner, 10)
+    }
+    fn wait_owner_ms(&self, owner: u64, timeout: u32) -> Result<bool, Error> {
         let name = self.name(Some(owner))?;
         // SAFETY: A lifetime mutex is never released by its live registered thread. No PID/TID lookup is needed.
         unsafe {
@@ -289,7 +323,7 @@ impl SharedLock {
                 return Err(os_error());
             }
             let handles = [self.listener, self.wake, life];
-            let waited = WaitForMultipleObjects(3, handles.as_ptr(), 0, 10);
+            let waited = WaitForMultipleObjects(3, handles.as_ptr(), 0, timeout);
             let dead = waited == WAIT_OBJECT_0 + 2 || waited == WAIT_ABANDONED_0 + 2;
             if dead {
                 ReleaseMutex(life);
@@ -320,6 +354,17 @@ impl SharedLock {
             }
         }
         Ok(())
+    }
+    pub fn contentions(&self) -> u64 {
+        #[cfg(feature = "profiling")]
+        {
+            self.contentions.load(Ordering::Relaxed)
+        }
+        #[cfg(not(feature = "profiling"))]
+        {
+            let _ = self;
+            0
+        }
     }
     pub fn recoveries(&self) -> u64 {
         self.metadata().recovered.load(Ordering::Acquire)

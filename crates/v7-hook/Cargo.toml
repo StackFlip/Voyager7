@@ -15,6 +15,7 @@ crate-type = ["rlib"]
 dll = []
 loader-experiment = []
 fault-tests = []
+profiling = []
 
 [[example]]
 name = "v7_hook_dll"
@@ -37,6 +38,13 @@ bench = false
 [[example]]
 name = "h8_suite"
 path = "src/suite.rs"
+required-features = ["dll"]
+test = false
+bench = false
+
+[[example]]
+name = "b8_query"
+path = "src/b8_query.rs"
 required-features = ["dll"]
 test = false
 bench = false
