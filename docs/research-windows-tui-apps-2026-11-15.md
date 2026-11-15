@@ -71,7 +71,7 @@ Bands: **A** ubiquitous/system/common Windows workflow; **B** substantial cross-
 | 21 | tmux | B; [50,314](https://github.com/tmux/tmux) | U/P | U | M | Nested terminal |
 | 22 | Helix | B; [46,896](https://github.com/helix-editor/helix) | ? | Y | S | KBD/BP/cursor |
 | 23 | Yazi | B; [43,408](https://github.com/sxyazi/yazi) | ? | Y | M | Preview/IMG fallback |
-| 24 | Nushell | B; [41,017](https://github.com/nushell/nushell) | N | Y | M | Reedline/tables |
+| 24 | Nushell | B; [41,017](https://github.com/nushell/nushell) | N (upstream); Y via [owner fork](https://github.com/MrPancakes39/nushell) | Y | M | Reedline/tables |
 | 25 | Zellij | B; [36,071](https://github.com/zellij-org/zellij) | N | Y/U | S | Native and WSL panes |
 | 26 | btop | B; [35,405](https://github.com/aristocratos/btop) | U/? | U | M (WSL) | SYNC/live graphs |
 | 27 | delta | B; [32,736](https://github.com/dandavison/delta) | ? | Y | S | RGB/OSC 8/pager |
@@ -246,7 +246,7 @@ xychart-beta
 
 ### 3.12 Nushell (required)
 
-**OS/install:** Win10/11 ZIP/MSI, `winget install Nushell.Nushell` or `scoop install nu`. **Win7: no supported release identified**. Older translated docs explicitly exclude Win7/8.1; do not infer an old compatible build. [Install](https://www.nushell.sh/book/installation.html), [OS note](https://www.nushell.sh/de/book/installation.html), [Reedline](https://github.com/nushell/reedline).
+**OS/install:** Win10/11 ZIP/MSI, `winget install Nushell.Nushell` or `scoop install nu`. **Win7: no supported release identified**. Older translated docs explicitly exclude Win7/8.1; do not infer an old compatible build. **Win7 lane (owner decision 2026-11-15): test the owner's Win7 fork, [MrPancakes39/nushell](https://github.com/MrPancakes39/nushell), with the same scenarios below; record the fork commit and build hash. Win10/11 keep testing upstream Nushell.** [Install](https://www.nushell.sh/book/installation.html), [OS note](https://www.nushell.sh/de/book/installation.html), [Reedline](https://github.com/nushell/reedline).
 
 **Stress:** Reedline raw input/BP, completion, Unicode tables, C/U/R, multiline prompt/hooks.
 
@@ -819,7 +819,7 @@ Must-pass combines exposure and unique-feature coverage. Unsupported executables
 
 | Tier | Win7 scraper/hook | Win10/11 ConPTY |
 |---|---|---|
-| **Must-pass** | cmd x86/x64; WinPS 2/3/4/5.0/5.1 in separately provisioned lanes; applicable PSReadLine; Far 3 panels/editor/command line plus legacy Far; native Vim; Clink; Git Bash 2.46.2; Cygwin 3.4.10 Bash; frozen MSYS2 Bash; bundled less; fzf 0.65.2; compatible OpenSSH/Plink; NTop compatible candidate; bottom 0.15.0 candidate; Win32 API game/tool; independent API/VT/ConEmu/Unicode probes; vttest through compatible Unix route | cmd x86/x64; WinPS 5.1/PSReadLine; current PS 7; Git Bash/MSYS2/Cygwin; Far/Vim/Neovim; **Nushell**; Clink/OhMyPosh/Starship; less/fzf/rg/bat; lazygit; Yazi basic/graphics negotiation; bottom/NTop; OpenSSH/Plink; **Claude Code/Codex/Gemini CLI native and WSL**; WSL TUIs/**tmux/btop**; independent API/VT/protocol/ConEmu/Microsoft probes |
+| **Must-pass** | cmd x86/x64; WinPS 2/3/4/5.0/5.1 in separately provisioned lanes; applicable PSReadLine; Far 3 panels/editor/command line plus legacy Far; native Vim; Clink; Git Bash 2.46.2; Cygwin 3.4.10 Bash; frozen MSYS2 Bash; bundled less; fzf 0.65.2; compatible OpenSSH/Plink; NTop compatible candidate; bottom 0.15.0 candidate; Win32 API game/tool; **Nushell via the owner's Win7 fork (MrPancakes39/nushell)**; independent API/VT/ConEmu/Unicode probes; vttest through compatible Unix route | cmd x86/x64; WinPS 5.1/PSReadLine; current PS 7; Git Bash/MSYS2/Cygwin; Far/Vim/Neovim; **Nushell**; Clink/OhMyPosh/Starship; less/fzf/rg/bat; lazygit; Yazi basic/graphics negotiation; bottom/NTop; OpenSSH/Plink; **Claude Code/Codex/Gemini CLI native and WSL**; WSL TUIs/**tmux/btop**; independent API/VT/protocol/ConEmu/Microsoft probes |
 | **Should-pass** | pwsh 7.0.x/Neovim 0.5.0 candidates; Emacs/nano/MC/tig via frozen runtime; Telnet; micro/lazygit/lf/glow/prompts if compatible artifacts established | Helix/micro/Emacs/nano/MC/broot/lf/gitui/tig/delta/eza/glow/htop; **Zellij native+WSL**; mosh/Telnet/modern Microsoft Edit; posh-git/Cmder/dev prompt/Chocolatey read-only output; tmux MSYS2/Cygwin |
 | **Nice-to-have** | Legacy nnn/mosh/Elvish/xonsh builds; Hiew/TCC/Aurora/Tunnelier/Erlang; 16-bit DOS only on separately available x86 NTVDM; optional Far plugins | nnn/Elvish/xonsh; TCC/Hiew/historical problem apps; optional Far plugins; extra WSL shells/distributions |
 
