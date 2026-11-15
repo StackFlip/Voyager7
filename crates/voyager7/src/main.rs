@@ -255,64 +255,26 @@ fn replay_options(input: &str) -> Result<Options, ()> {
 }
 
 fn scraper_diagnostic(arguments: &[String]) -> Option<u32> {
-    if let Some(i) = arguments.iter().position(|a| a == "--scraper-cwd") {
-        return Some(match arguments.get(i + 1).map(|p| scraper_smoke::cwd(p)) {
-            Some(Ok(())) => 0,
-            Some(Err(e)) => e,
-            None => 87,
-        });
-    }
-    if let Some(i) = arguments.iter().position(|a| a == "--scraper-history") {
-        return Some(
-            match arguments.get(i + 1).map(|p| scraper_smoke::history(p)) {
+    type Oracle = fn(&str) -> Result<(), u32>;
+    let oracles: [(&str, Oracle); 9] = [
+        ("--scraper-cwd", scraper_smoke::cwd),
+        ("--scraper-history", scraper_smoke::history),
+        ("--scraper-mixed", scraper_smoke::mixed),
+        ("--scraper-probe", v7_backend_conpty::probe),
+        ("--scraper-metrics", scraper_smoke::metrics),
+        ("--scraper-query", scraper_smoke::query),
+        ("--scraper-seam", scraper_smoke::run),
+        ("--scraper-boo", scraper_smoke::boo),
+        ("--scraper-large", scraper_smoke::large),
+    ];
+    for (flag, oracle) in oracles {
+        if let Some(i) = arguments.iter().position(|a| a == flag) {
+            return Some(match arguments.get(i + 1).map(|p| oracle(p)) {
                 Some(Ok(())) => 0,
                 Some(Err(e)) => e,
                 None => 87,
-            },
-        );
-    }
-    if let Some(i) = arguments.iter().position(|a| a == "--scraper-mixed") {
-        return Some(
-            match arguments.get(i + 1).map(|p| scraper_smoke::mixed(p)) {
-                Some(Ok(())) => 0,
-                Some(Err(e)) => e,
-                None => 87,
-            },
-        );
-    }
-    if let Some(i) = arguments.iter().position(|a| a == "--scraper-probe") {
-        return Some(
-            match arguments.get(i + 1).map(|p| v7_backend_conpty::probe(p)) {
-                Some(Ok(())) => 0,
-                Some(Err(e)) => e,
-                None => 87,
-            },
-        );
-    }
-    if let Some(i) = arguments.iter().position(|a| a == "--scraper-metrics") {
-        return Some(
-            match arguments.get(i + 1).map(|p| scraper_smoke::metrics(p)) {
-                Some(Ok(())) => 0,
-                Some(Err(e)) => e,
-                None => 87,
-            },
-        );
-    }
-    if let Some(i) = arguments.iter().position(|a| a == "--scraper-query") {
-        return Some(
-            match arguments.get(i + 1).map(|p| scraper_smoke::query(p)) {
-                Some(Ok(())) => 0,
-                Some(Err(e)) => e,
-                None => 87,
-            },
-        );
-    }
-    if let Some(i) = arguments.iter().position(|a| a == "--scraper-seam") {
-        return Some(match arguments.get(i + 1).map(|p| scraper_smoke::run(p)) {
-            Some(Ok(())) => 0,
-            Some(Err(e)) => e,
-            None => 87,
-        });
+            });
+        }
     }
     None
 }

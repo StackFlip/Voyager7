@@ -6,6 +6,7 @@ pub struct Clock {
     interval_ms: u64,
     last_ms: u64,
     frame_ms: u64,
+    bulk_ms: u64,
 }
 impl Default for Clock {
     fn default() -> Self {
@@ -14,10 +15,15 @@ impl Default for Clock {
             interval_ms: 16,
             last_ms: 0,
             frame_ms: 16,
+            bulk_ms: 64,
         }
     }
 }
 impl Clock {
+    /// Frame interval while output arrives a screenful at a time or faster.
+    pub fn set_bulk_ms(&mut self, bulk_ms: u64) {
+        self.bulk_ms = bulk_ms.clamp(16, 1000);
+    }
     #[must_use]
     pub fn wait_ms(&self, now_ms: u64) -> u32 {
         u32::try_from(self.deadline_ms.saturating_sub(now_ms))
@@ -51,7 +57,7 @@ impl Clock {
     /// Large legacy bursts batch acquisition; input always restores the short deadline.
     pub fn sampled_output(&mut self, now_ms: u64, changed: bool, bulk: bool) {
         self.last_ms = now_ms;
-        self.frame_ms = if changed && bulk { 64 } else { 16 };
+        self.frame_ms = if changed && bulk { self.bulk_ms } else { 16 };
         self.interval_ms = if changed {
             self.frame_ms
         } else {

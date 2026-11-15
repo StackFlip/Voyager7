@@ -51,14 +51,38 @@ pub struct Runtime {
     pub endpoint: Option<Endpoint>,
     pub active: bool,
     pub reader_claimed: bool,
+    /// This process is a shell whose directory names the tab; resolved at the first claim.
+    pub shell: Option<bool>,
     pub configuration: Initialization,
     pub handles: [Handle; HANDLES],
     modes: v7_hook::state::State<HANDLES>,
 }
-struct Shared(UnsafeCell<Option<Runtime>>);
+/// The runtime and whether it has been written. An `Option<Runtime>` static would
+/// encode `None` in a non-zero niche and ship all of its bytes as initialised image
+/// data; uninitialised storage and a flag are zero-fill pages the loader never reads.
+struct Shared {
+    ready: AtomicBool,
+    runtime: UnsafeCell<core::mem::MaybeUninit<Runtime>>,
+}
 // SAFETY: Access is exclusive under LOCK, including abandonment recovery.
 unsafe impl Sync for Shared {}
-static SHARED: Shared = Shared(UnsafeCell::new(None));
+impl Shared {
+    /// # Safety
+    /// The caller holds the runtime lock token, or is the single-use installer.
+    #[allow(clippy::mut_from_ref)] // The lock token is the exclusivity proof.
+    unsafe fn get(&self) -> Option<&mut Runtime> {
+        if self.ready.load(Ordering::Acquire) {
+            // SAFETY: `ready` is set only after the value is written; see the contract.
+            Some(unsafe { (*self.runtime.get()).assume_init_mut() })
+        } else {
+            None
+        }
+    }
+}
+static SHARED: Shared = Shared {
+    ready: AtomicBool::new(false),
+    runtime: UnsafeCell::new(core::mem::MaybeUninit::uninit()),
+};
 struct Local(UnsafeCell<Option<crate::local_lock::SharedLock>>);
 // SAFETY: Initialization precedes IAT publication; later lock fields are immutable or synchronized internally.
 unsafe impl Sync for Local {}
@@ -112,22 +136,38 @@ pub unsafe fn install(
     )?;
     // SAFETY: Initialization is single-use, before any patched function is published.
     unsafe {
-        *SHARED.0.get() = Some(Runtime {
+        (*SHARED.runtime.get()).write(Runtime {
             endpoint: Some(endpoint),
             active: false,
             reader_claimed: false,
+            shell: None,
             configuration: *configuration,
             handles: [EMPTY; HANDLES],
             modes: v7_hook::state::State::new(),
         });
+        SHARED.ready.store(true, Ordering::Release);
         *LOCK.0.get() = Some(lock);
     }
     Ok(())
 }
 pub fn access<T>(action: impl FnOnce(&mut Runtime) -> T) -> Option<T> {
+    let started = v7_hook::perf::ticks();
     let (lock, token) = enter()?;
     // SAFETY: enter() owns the process-local token until leave() releases it.
-    let result = unsafe { (&mut *SHARED.0.get()).as_mut().map(action) };
+    let result = unsafe { SHARED.get().map(action) };
+    #[cfg(feature = "profiling")]
+    // SAFETY: The token still protects SHARED; counters are mapped atomics.
+    unsafe {
+        if let Some(endpoint) = SHARED.get().and_then(|r| r.endpoint.as_ref()) {
+            endpoint.profile_add(v7_hook::perf::ACCESS_CALLS, 1);
+            endpoint.profile_add(
+                v7_hook::perf::ACCESS_TICKS,
+                v7_hook::perf::ticks().saturating_sub(started),
+            );
+        }
+    }
+    #[cfg(not(feature = "profiling"))]
+    let _ = started;
     leave(lock, token);
     result
 }
@@ -166,7 +206,7 @@ fn enter() -> Option<(&'static crate::local_lock::SharedLock, u64)> {
     }
     // SAFETY: The token exclusively protects every reference into SHARED.
     unsafe {
-        if let Some(runtime) = (&*SHARED.0.get()).as_ref()
+        if let Some(runtime) = SHARED.get()
             && let Some(endpoint) = runtime.endpoint.as_ref()
         {
             endpoint.profile_add(

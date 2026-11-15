@@ -44,8 +44,29 @@ pub(super) fn publish_reader(runtime: &mut crate::runtime::Runtime) {
         .is_some_and(|e| e.claim_reader(process));
     if changed || !runtime.reader_claimed {
         runtime.reader_claimed = true;
+        if runtime.shell.is_none() {
+            runtime.shell = Some(shell_image());
+        }
         publish_current(runtime, true);
     }
+}
+/// Whether this process's own image is an interactive shell.
+fn shell_image() -> bool {
+    let mut path = [0_u16; 520];
+    // SAFETY: Writable buffer of the stated length; a null module names this process's image.
+    let count = unsafe {
+        windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW(
+            core::ptr::null_mut(),
+            path.as_mut_ptr(),
+            520,
+        )
+    };
+    // A truncated path still ends in the image's name only if it fitted.
+    count > 0
+        && count < 520
+        && path
+            .get(..count as usize)
+            .is_some_and(v7_hook::shell::interactive_image)
 }
 fn publish_current(runtime: &mut crate::runtime::Runtime, foreground: bool) {
     // SAFETY: The caller holds the runtime lock; no other directory publication can borrow this scratch.
@@ -57,7 +78,14 @@ fn publish_current(runtime: &mut crate::runtime::Runtime, foreground: bool) {
         && let Some(path) = directory.get(..count as usize)
         && let Some(endpoint) = runtime.endpoint.as_mut()
     {
-        let sent = endpoint.serialize_call(|endpoint| send_directory(endpoint, path, foreground));
+        let claim = if !foreground {
+            0
+        } else if runtime.shell == Some(true) {
+            12
+        } else {
+            4
+        };
+        let sent = endpoint.serialize_call(|endpoint| send_directory(endpoint, path, claim));
         if sent.is_err() {
             runtime.disconnect();
         }
@@ -66,7 +94,7 @@ fn publish_current(runtime: &mut crate::runtime::Runtime, foreground: bool) {
 fn send_directory(
     endpoint: &mut v7_hook::transport::Endpoint,
     path: &[u16],
-    foreground: bool,
+    claim: u32,
 ) -> Result<(), v7_hook::transport::Error> {
     let mut consumed = 0;
     // The fixed Windows path cap bounds publication to at most seventeen records.
@@ -85,7 +113,7 @@ fn send_directory(
         record.length = u32::try_from(units * 2).unwrap_or(0);
         record.boundaries = u32::from(consumed == 0)
             | if consumed + units == path.len() { 2 } else { 0 }
-            | if consumed == 0 && foreground { 4 } else { 0 };
+            | if consumed == 0 { claim } else { 0 };
         // SAFETY: GetCurrentProcessId has no preconditions.
         record.process = unsafe { GetCurrentProcessId() };
         endpoint.send(record)?;

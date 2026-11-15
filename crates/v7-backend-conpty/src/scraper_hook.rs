@@ -16,6 +16,7 @@ pub(super) struct Barrier {
     pub(super) sequence: u64,
     pub(super) value: u64,
 }
+#[allow(clippy::struct_excessive_bools)] // Independent facts about the last drain.
 pub(super) struct Hook {
     endpoint: Endpoint,
     trace: crate::scraper_trace::Trace,
@@ -31,6 +32,20 @@ pub(super) struct Hook {
     pub(super) barrier: Option<Barrier>,
     pub(super) handoff: bool,
     pub(super) line_feeds: u64,
+    text: Vec<u8>,
+    /// Replayed text as VT, forwarded only after the call lock is released.
+    replayed: Vec<u8>,
+    /// Published text arrived with no open stream; the viewport must be repainted from native cells.
+    resync: bool,
+    /// The last drain left the record queue empty.
+    empty: bool,
+    /// This hook owns the call lock; replayed text waits for its release.
+    holding: bool,
+}
+/// Proof that the call lock is held and everything published under it was handed over.
+pub(super) struct Held {
+    token: u64,
+    buffer: u64,
 }
 impl Hook {
     pub(super) fn inject(process: HANDLE, pid: u32, defaults: (u16, Option<u32>)) -> Option<Self> {
@@ -103,6 +118,11 @@ impl Hook {
             barrier: None,
             handoff: false,
             line_feeds: 0,
+            text: alloc::vec![0; crate::scraper_acquire::TEXT_CHUNK],
+            replayed: Vec::with_capacity(4 * crate::scraper_acquire::TEXT_CHUNK),
+            resync: false,
+            empty: true,
+            holding: false,
         })
     }
     pub(super) fn credit(&self) -> bool {
@@ -111,55 +131,103 @@ impl Hook {
     pub(super) fn pending_acquisition(&self) -> bool {
         self.endpoint.legacy_pending()
     }
-    pub(super) fn acquire_native(
+    /// Take the call lock without waiting and hand over everything producers
+    /// published under it, so the native capture that follows is never older than
+    /// replayed text. None: a producer owns the lock, or a barrier comes first.
+    pub(super) fn hold_drained(
         &mut self,
-        action: impl FnOnce(&mut v7_hook::legacy::Ledger) -> Result<bool, u32>,
-    ) -> Result<Option<bool>, u32> {
+        output: HANDLE,
+        terminal: &mut v7_vt::Terminal,
+        frames: &mut crate::scraper_acquire::Frames,
+    ) -> Result<Option<Held>, u32> {
         let buffer = self.endpoint.active_buffer().ok_or(87_u32)?;
-        let vt = self.ownership.vt();
-        let result = self
-            .endpoint
-            .try_legacy_call(buffer, |endpoint, ledger| {
-                match if vt {
-                    ledger.invalidate();
-                    Ok(false)
-                } else {
-                    let started = v7_hook::perf::ticks();
-                    let result = action(ledger);
-                    endpoint.profile_add(
-                        v7_hook::perf::ACQUIRE_TICKS,
-                        v7_hook::perf::ticks().saturating_sub(started),
-                    );
-                    endpoint.profile_add(v7_hook::perf::ACQUISITIONS, 1);
-                    result
-                } {
-                    Ok(changed) => {
-                        endpoint.complete_legacy(buffer, 0)?;
-                        Ok(Some(changed))
-                    }
-                    Err(1237) => {
-                        endpoint.request_legacy(buffer)?;
-                        Ok(None)
-                    }
-                    Err(error) => {
-                        endpoint.complete_legacy(buffer, error)?;
-                        Err(Error::OperatingSystem(error))
-                    }
-                }
-            })
-            .map_err(|error| match error {
-                Error::OperatingSystem(code) => code,
-                Error::Timeout => 1460,
-                _ => 109,
-            })?;
-        if let Some(result) = result {
-            Ok(result)
-        } else {
+        // SAFETY: Every path below releases this token or passes it on in Held.
+        let Some(token) = (unsafe { self.endpoint.try_hold_call() }).map_err(|_| 109_u32)? else {
             self.endpoint.profile_add(v7_hook::perf::ACQUIRE_BUSY, 1);
             // Ordinary polling must not force a synchronous producer stop on lock contention.
             // Exhausted credit already blocks producers until this acquisition succeeds.
-            Ok(None)
+            return Ok(None);
+        };
+        let mut drained = Ok(false);
+        self.holding = true;
+        for _ in 0..64 {
+            drained = self.drain(output, terminal, frames, true).map(|_| {
+                self.barrier.is_none()
+                    && !self.handoff
+                    && self.empty
+                    && !self.endpoint.text_pending()
+            });
+            if drained != Ok(false) || self.barrier.is_some() || self.handoff {
+                break;
+            }
         }
+        if drained == Ok(true) {
+            return Ok(Some(Held { token, buffer }));
+        }
+        self.holding = false;
+        // SAFETY: This is the unique unreleased token acquired above.
+        unsafe { self.endpoint.release_held_call(token) }.map_err(|_| 109_u32)?;
+        self.forward(output)?;
+        drained.map(|_| None)
+    }
+    /// Capture under the held lock, publish the outcome to waiting producers, release.
+    #[allow(clippy::needless_pass_by_value)] // Consuming the proof rules out a second release.
+    pub(super) fn capture(
+        &mut self,
+        held: Held,
+        action: impl FnOnce(&mut v7_hook::legacy::Ledger) -> Result<bool, u32>,
+    ) -> Result<Option<bool>, u32> {
+        let code = |error| match error {
+            Error::OperatingSystem(code) => code,
+            Error::Timeout => 1460,
+            _ => 109,
+        };
+        let vt = self.ownership.vt();
+        let started = v7_hook::perf::ticks();
+        // SAFETY: Held proves this hook owns the call token until the release below.
+        let outcome = unsafe {
+            self.endpoint.held_legacy(held.buffer, |ledger| {
+                Ok(if vt {
+                    ledger.invalidate();
+                    Ok(false)
+                } else {
+                    action(ledger)
+                })
+            })
+        };
+        if !vt {
+            self.endpoint.profile_add(
+                v7_hook::perf::ACQUIRE_TICKS,
+                v7_hook::perf::ticks().saturating_sub(started),
+            );
+            self.endpoint.profile_add(v7_hook::perf::ACQUISITIONS, 1);
+        }
+        let result = match outcome {
+            Ok(Ok(changed)) => self
+                .endpoint
+                .complete_legacy(held.buffer, 0)
+                .map(|()| Some(changed))
+                .map_err(code),
+            // The console moved during the read: keep producers stopped and read again.
+            Ok(Err(1237)) => self
+                .endpoint
+                .request_legacy(held.buffer)
+                .map(|()| None)
+                .map_err(code),
+            Ok(Err(error)) => {
+                let _ = self.endpoint.complete_legacy(held.buffer, error);
+                Err(error)
+            }
+            Err(error) => Err(code(error)),
+        };
+        // SAFETY: Held carried the unique unreleased token from hold_drained.
+        let released = unsafe { self.endpoint.release_held_call(held.token) }.map_err(|_| 109_u32);
+        self.holding = false;
+        result.and_then(|value| released.map(|()| value))
+    }
+    /// True once after published text had to be dropped.
+    pub(super) fn take_resync(&mut self) -> bool {
+        core::mem::take(&mut self.resync)
     }
     pub(super) fn pause(&self, paused: bool) -> Result<(), u32> {
         self.endpoint.pause_producers(paused).map_err(|_| 109_u32)
@@ -207,10 +275,37 @@ impl Hook {
         }
         Ok(())
     }
+    /// Replay published console text onto the viewport frame, keeping its VT form
+    /// until `forward`: a full pipe must never stall a producer behind the call lock.
+    fn replay(&mut self, frames: &mut crate::scraper_acquire::Frames) -> Result<(), u32> {
+        for _ in 0..=v7_hook::transport::TEXT_BYTES / crate::scraper_acquire::TEXT_CHUNK {
+            let count = self.endpoint.take_text(&mut self.text);
+            if count == 0 {
+                break;
+            }
+            match frames.replay(self.text.get(..count).ok_or(87_u32)?) {
+                Some(vt) => self.replayed.extend_from_slice(vt.as_bytes()),
+                None => self.resync = true,
+            }
+        }
+        Ok(())
+    }
+    /// Send replayed text to the UI. Call with the call lock released, before any later frame.
+    pub(super) fn forward(&mut self, output: HANDLE) -> Result<(), u32> {
+        if !self.replayed.is_empty() {
+            crate::scraper::send(output, 0, &self.replayed)?;
+            self.replayed.clear();
+        }
+        Ok(())
+    }
+    /// Consume queued records. Text is replayed when `flush` is set, and always
+    /// before a record whose effect is ordered after earlier console output.
     pub(super) fn drain(
         &mut self,
         output: HANDLE,
         terminal: &mut v7_vt::Terminal,
+        frames: &mut crate::scraper_acquire::Frames,
+        flush: bool,
     ) -> Result<bool, u32> {
         if self.barrier.is_some() {
             return Ok(true);
@@ -218,6 +313,7 @@ impl Hook {
         let (mut dirty, line_feeds) = self.endpoint.take_legacy_activity();
         self.line_feeds = self.line_feeds.saturating_add(line_feeds);
         let mut empty = false;
+        let mut replayed = false;
         for _ in 0..256 {
             let record = match self.endpoint.receive(0) {
                 Ok(Some(record)) => record,
@@ -227,11 +323,26 @@ impl Hook {
                 }
                 Err(_) => return Err(109),
             };
+            if !replayed && !matches!(record.kind, 2..=4 | 15) {
+                self.replay(frames)?;
+                if !self.holding {
+                    self.forward(output)?;
+                }
+                replayed = true;
+            }
             dirty |= self.consume(&record, output, terminal)?;
             if self.barrier.is_some() {
                 break;
             }
         }
+        if flush && !replayed {
+            self.replay(frames)?;
+        }
+        if !self.holding {
+            self.forward(output)?;
+        }
+        dirty |= self.endpoint.text_pending();
+        self.empty = empty;
         self.flush_vt(output, terminal)?;
         self.owners.retain(|(_, buffer, process)| {
             // SAFETY: Each synchronization handle is owned until removed from this vector.
@@ -246,6 +357,10 @@ impl Hook {
         });
         self.handoff |= self.ownership.reconcile(empty, !self.owners.is_empty());
         Ok(dirty || self.handoff)
+    }
+    /// Foreground console-reader claims seen so far and whether the latest is a shell.
+    pub(super) fn foreground(&self) -> (u64, bool) {
+        self.cwd.foreground()
     }
     fn consume(
         &mut self,

@@ -205,7 +205,7 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
     diagnostic_host();
     let console = console_file(w!("CONOUT$"))?;
     let keyboard = console_file(w!("CONIN$"))?;
-    resize(console.0, cols, rows)?;
+    resize(console.0, cols, rows, true)?;
     // SAFETY: Retain the pipes privately; descendants receive console handles only.
     unsafe {
         SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0);
@@ -337,7 +337,38 @@ fn console_file(name: *const u16) -> Result<Handle, u32> {
     }
     Ok(Handle(handle))
 }
-fn resize(console: HANDLE, cols: u16, rows: u16) -> Result<(), u32> {
+/// Buffer height for a window of `height` rows: at least 2048, never shrunk once
+/// programs have written to it, and extended at the buffer end.
+fn buffer_rows(
+    info: &CONSOLE_SCREEN_BUFFER_INFOEX,
+    cols: u16,
+    height: i16,
+    fresh: bool,
+) -> Result<i16, u32> {
+    let mut buffer_rows = if fresh {
+        2048.max(height)
+    } else {
+        info.dwSize.Y.max(2048).max(height)
+    };
+    // At the end of its buffer conhost can only enlarge the window upward, over rows
+    // the terminal already keeps as history, and they would then exist twice. Give
+    // the buffer the missing rows instead: the window grows downward into blanks,
+    // exactly as the terminal's own grid does.
+    let below = i32::from(info.srWindow.Top.max(0)) + i32::from(height);
+    if below > i32::from(buffer_rows)
+        && below <= 32_766
+        && usize::try_from(below).map_err(|_| 87_u32)? * usize::from(cols)
+            <= v7_backend_scraper::CELLS_MAX
+    {
+        buffer_rows = i16::try_from(below).map_err(|_| 87_u32)?;
+    }
+    Ok(buffer_rows)
+}
+/// Give the console a `cols` by `rows` window. `fresh` is the console the agent has
+/// just allocated, before any program wrote to it: its buffer is then set to the
+/// 2048 rows every supported width fits the snapshot bound with, whatever height
+/// the system's defaults gave it (Windows 10 starts with 9001 rows).
+fn resize(console: HANDLE, cols: u16, rows: u16, fresh: bool) -> Result<(), u32> {
     if !(2..=512).contains(&cols) || !(2..=200).contains(&rows) {
         return Err(87);
     }
@@ -352,12 +383,14 @@ fn resize(console: HANDLE, cols: u16, rows: u16) -> Result<(), u32> {
     }
     if info.dwSize.X == width
         && info.dwSize.Y >= 2048
+        && (!fresh || info.dwSize.Y == 2048)
         && info.srWindow.Right - info.srWindow.Left + 1 == width
         && info.srWindow.Bottom - info.srWindow.Top + 1 == height
     {
         return Ok(());
     }
-    let buffer_rows = info.dwSize.Y.max(2048).max(height);
+    crate::scraper_fit::window(console, width, height)?;
+    let buffer_rows = buffer_rows(&info, cols, height, fresh)?;
     let top = i16::try_from(crate::scraper_acquire::resized_top(
         u16::try_from(info.srWindow.Top.max(0)).map_err(|_| 87_u32)?,
         u16::try_from(info.srWindow.Bottom.max(0)).map_err(|_| 87_u32)?,
@@ -440,16 +473,30 @@ fn pump(
     let mut pending_output = false;
     let mut echo = None;
     let mut clock = v7_backend_scraper::clock::Clock::default();
+    if v7_hook::perf::ENABLED
+        && let Ok(bulk) = v7_platform_windows::fonts::environment("V7_PROFILE_FRAME_MS").parse()
+    {
+        // Measurement builds only: the frame cadence of sustained output.
+        clock.set_bulk_ms(bulk);
+    }
     let wake = crate::scraper_wake::Wake::new(input)?;
     // Intentional process lifetime loop: one bounded command batch and snapshot per frame.
     loop {
         assert!(old.cells.len() <= v7_backend_scraper::CELLS_MAX);
-        if let Some(hook) = &mut hook
-            && hook.drain(output, &mut diff.terminal)?
-        {
+        if let Some(hook) = &mut hook {
             // SAFETY: The system clock is always available.
-            pending_output = true;
-            clock.output(unsafe { GetTickCount64() });
+            let now = unsafe { GetTickCount64() };
+            if hook.drain(output, &mut diff.terminal, &mut diff.frames, false)? {
+                pending_output = true;
+                clock.output(now);
+            }
+            // Replayed text reaches the UI once per frame, like an acquisition.
+            if clock.due(now) {
+                hook.drain(output, &mut diff.terminal, &mut diff.frames, true)?;
+            }
+            if hook.take_resync() {
+                diff.native_seeded = false;
+            }
         }
         if let Some(hook) = &mut hook
             && let Some(barrier) = hook.barrier.take()
@@ -478,11 +525,7 @@ fn pump(
         }
         if let Some(hook) = &mut hook
             && hook.pending_acquisition()
-            && hook
-                .acquire_native(|ledger| {
-                    capture_native(console, &mut old, &mut new, &mut diff, ledger, first)
-                })?
-                .is_some()
+            && acquire_hook(console, output, &mut old, &mut new, &mut diff, first, hook)?.is_some()
         {
             first = false;
         }
@@ -558,13 +601,18 @@ fn pump(
             }
         }
         if !paused && clock.due(now) {
-            metadata.refresh(output)?;
+            metadata.refresh(
+                output,
+                hook.as_ref()
+                    .map_or((0, false), crate::scraper_hook::Hook::foreground),
+            )?;
             if let Some((c, r)) = resized {
-                resize(console, c, r)?;
+                resize(console, c, r, false)?;
                 diff.resize(c, r)?;
                 old = blank_snapshot(c, r)?;
                 new = blank_snapshot(c, r)?;
                 first = true;
+                rebase_echo(console, &mut old, echo.is_some())?;
             }
             let changed = if echo.is_some() {
                 reconcile_echo(console, output, &mut old, &mut new, &mut diff)?
@@ -588,27 +636,28 @@ fn pump(
             {
                 first = false;
             }
+            let streamed = diff.frames.take_streamed_rows();
+            let rows = u32::from(diff.geometry.1);
             clock.sampled_output(
                 now,
-                changed || active,
-                !active && diff.acquired_rows >= u32::from(diff.geometry.1),
+                changed || active || streamed != 0,
+                !active && (diff.acquired_rows >= rows || streamed >= rows),
             );
             pending_output = false;
         } else if resized.is_some() {
             // Resize commands are rare reconfiguration; do not drop them during coalescing.
             let (c, r) = resized.ok_or(87_u32)?;
-            resize(console, c, r)?;
+            resize(console, c, r, false)?;
             diff.resize(c, r)?;
             old = blank_snapshot(c, r)?;
             new = blank_snapshot(c, r)?;
             first = true;
+            rebase_echo(console, &mut old, echo.is_some())?;
         }
         if resume_producers && let Some(hook) = &mut hook {
             if resized.is_some() && !vt_owned {
-                hook.acquire_native(|ledger| {
-                    capture_native(console, &mut old, &mut new, &mut diff, ledger, first)
-                })?
-                .ok_or(1460_u32)?;
+                acquire_hook(console, output, &mut old, &mut new, &mut diff, first, hook)?
+                    .ok_or(1460_u32)?;
                 first = false;
                 finish_capture(output, &mut old, &mut new, &mut diff)?;
             }
@@ -621,7 +670,7 @@ fn pump(
         unsafe {
             if WaitForSingleObject(child.0, 0) == WAIT_OBJECT_0 {
                 if let Some(hook) = &mut hook {
-                    hook.drain(output, &mut diff.terminal)?;
+                    hook.drain(output, &mut diff.terminal, &mut diff.frames, true)?;
                 }
                 if !vt_owned {
                     acquire(
@@ -669,9 +718,12 @@ fn pause(
         return Ok(false);
     };
     let result: Result<bool, u32> = (|| {
-        hook.drain(output, &mut diff.terminal)?;
+        hook.drain(output, &mut diff.terminal, &mut diff.frames, true)?;
         if hook.barrier.is_some() {
             return Ok(false);
+        }
+        if hook.take_resync() {
+            diff.native_seeded = false;
         }
         if hook.handoff {
             diff.mirror
@@ -802,6 +854,15 @@ fn echo_barrier(
     }
     Ok(())
 }
+/// A resize inside an echo epoch must not compare the next native read against a
+/// blank screen: every cell conhost echoed earlier would be overlaid again, on top
+/// of text the terminal received as VT. Only echo after this point is new.
+fn rebase_echo(console: HANDLE, old: &mut Snapshot, echoing: bool) -> Result<(), u32> {
+    if echoing {
+        read_steady(console, old, 0)?;
+    }
+    Ok(())
+}
 fn read_steady(console: HANDLE, snapshot: &mut Snapshot, previous_top: u16) -> Result<(), u32> {
     for _ in 0..4 {
         match read(console, snapshot, previous_top) {
@@ -868,11 +929,17 @@ struct Reconciler {
     geometry: (u16, u16),
     native_seeded: bool,
     pending_capture: Option<NativeCapture>,
+    /// Pen of the stream opened by the latest capture, if the hook may publish text.
+    stream: Option<u16>,
+    /// Last buffer row known blank below the viewport, with the pen it was verified against.
+    fresh: Option<(u16, u16)>,
     acquired_rows: u32,
     stages: crate::scraper_trace::Stages,
     frames: crate::scraper_acquire::Frames,
     rendition: alloc::string::String,
     mirror: crate::scraper_mirror::Mirror,
+    /// Instrumented builds only: 1 skips the native read, 2 reads but publishes nothing.
+    skip: u8,
 }
 impl Reconciler {
     fn resize(&mut self, cols: u16, rows: u16) -> Result<(), u32> {
@@ -882,6 +949,8 @@ impl Reconciler {
             self.frames.resize(cols, rows)?;
             self.native_seeded = false;
             self.acquired_rows = 0;
+            self.stream = None;
+            self.fresh = None;
         }
         Ok(())
     }
@@ -894,11 +963,20 @@ impl Reconciler {
             geometry: (cols, rows),
             native_seeded: false,
             pending_capture: None,
+            stream: None,
+            fresh: None,
             acquired_rows: 0,
             stages: crate::scraper_trace::Stages::new(),
             frames: crate::scraper_acquire::Frames::new(cols, rows)?,
             rendition: alloc::string::String::with_capacity(256),
             mirror: crate::scraper_mirror::Mirror::new()?,
+            skip: if v7_hook::perf::ENABLED {
+                v7_platform_windows::fonts::environment("V7_PROFILE_SKIP")
+                    .parse()
+                    .unwrap_or(0)
+            } else {
+                0
+            },
             diff,
             trace: v7_platform_windows::fonts::environment("V7_SCRAPER_TRACE"),
         })
@@ -916,14 +994,36 @@ fn acquire(
     if let Some(hook) = hook
         && hook.credit()
     {
-        let changed = hook
-            .acquire_native(|ledger| capture_native(console, old, new, diff, ledger, first))?
-            .unwrap_or(false);
+        let changed = acquire_hook(console, output, old, new, diff, first, hook)?.unwrap_or(false);
         finish_capture(output, old, new, diff)?;
         return Ok(changed);
     }
     reconcile(console, output, old, new, diff, first)
 }
+/// One native acquisition: nothing a producer published before it may remain unreplayed.
+fn acquire_hook(
+    console: HANDLE,
+    output: HANDLE,
+    old: &mut Snapshot,
+    new: &mut Snapshot,
+    diff: &mut Reconciler,
+    first: bool,
+    hook: &mut crate::scraper_hook::Hook,
+) -> Result<Option<bool>, u32> {
+    let Some(held) = hook.hold_drained(output, &mut diff.terminal, &mut diff.frames)? else {
+        return Ok(None);
+    };
+    if hook.take_resync() {
+        diff.native_seeded = false;
+    }
+    let captured = hook.capture(held, |ledger| {
+        capture_native(console, old, new, diff, ledger, first)
+    });
+    // Text replayed under the lock precedes the frame this capture will emit.
+    hook.forward(output)?;
+    captured
+}
+#[allow(clippy::too_many_lines)] // One capture transaction: read, verify, project, renew credit.
 fn capture_native(
     console: HANDLE,
     old: &mut Snapshot,
@@ -935,12 +1035,31 @@ fn capture_native(
     diff.stages.mark(2);
     let first = first || !diff.native_seeded;
     let layout = ledger.layout();
-    diff.acquired_rows = layout.map_or(0, v7_hook::legacy::Layout::advanced_rows);
-    let retained = layout.map_or(old.viewport.top, |layout| {
-        old.viewport
-            .top
-            .saturating_sub(u16::try_from(layout.scrolled()).unwrap_or(u16::MAX))
-    });
+    if diff.skip == 1
+        && !first
+        && let Some(layout) = layout
+    {
+        let ((columns, rows), (column, row)) = (layout.geometry(), layout.cursor());
+        let mode = ledger.mode();
+        let _ = ledger.reset(columns, rows, column, row, mode);
+        return Ok(false);
+    }
+    // A streamed epoch was already replayed row by row: only the viewport is read.
+    let streamed = ledger.streamed();
+    diff.acquired_rows = if streamed {
+        0
+    } else {
+        layout.map_or(0, v7_hook::legacy::Layout::advanced_rows)
+    };
+    let retained = if streamed {
+        u16::MAX
+    } else {
+        layout.map_or(old.viewport.top, |layout| {
+            old.viewport
+                .top
+                .saturating_sub(u16::try_from(layout.scrolled()).unwrap_or(u16::MAX))
+        })
+    };
     read_steady(console, new, retained)?;
     diff.stages.mark(3);
     if !first && (new.viewport.columns(), new.viewport.rows()) != diff.geometry {
@@ -952,12 +1071,17 @@ fn capture_native(
     if unsafe { windows_sys::Win32::System::Console::GetConsoleMode(console, &raw mut mode) } == 0 {
         return Err(unsafe { GetLastError() });
     }
-    if layout.is_some_and(|layout| layout.advanced_rows() != 0) && ledger.mode() != mode {
+    let advanced = layout.is_some_and(|layout| layout.advanced_rows() != 0);
+    if advanced && ledger.mode() != mode {
         return Err(13);
+    }
+    if layout.is_none() || (old.columns, old.rows) != (new.columns, new.rows) {
+        diff.fresh = None;
     }
     diff.resize(new.viewport.columns(), new.viewport.rows())?;
     let changed = first
-        || layout.is_some_and(|layout| layout.advanced_rows() != 0)
+        || advanced
+        || streamed
         || old.columns != new.columns
         || old.rows != new.rows
         || old.viewport != new.viewport
@@ -966,16 +1090,97 @@ fn capture_native(
         || (0..new.viewport.rows()).any(|row| new.row(row) != old.row(row));
     assert!(diff.pending_capture.is_none());
     if changed {
-        diff.pending_capture = Some(NativeCapture { layout, first });
+        diff.pending_capture = Some(NativeCapture {
+            layout: layout.filter(|_| !streamed),
+            first,
+        });
     }
-    let _ = ledger.reset(
+    let reset = ledger.reset(
         new.columns,
         new.rows,
         new.cursor.column,
         new.cursor.row,
         mode,
     );
+    diff.stream = None;
+    if reset
+        && diff.skip == 0
+        && let Some(limit) = stream_limit(console, new, diff, mode)?
+    {
+        ledger.allow_stream(limit);
+        diff.stream = Some(new.attributes);
+    }
+    if !changed {
+        // The frame already equals this capture; a changed one is opened once emitted.
+        open_stream(diff);
+    }
     Ok(changed)
+}
+fn open_stream(diff: &mut Reconciler) {
+    match diff.stream {
+        Some(attributes) => diff
+            .frames
+            .begin_stream(attributes, diff.diff.startup_attributes()),
+        None => diff.frames.end_stream(),
+    }
+}
+/// Rows examined below the viewport per acquisition before text may scroll them into view.
+const FRESH_ROWS: u16 = 256;
+/// The last buffer row the hook may advance to while publishing text instead of
+/// stopping for a read-back, or None when this console state cannot be replayed.
+/// Replay assumes each row scrolled into the viewport arrives blank in the current
+/// pen. That is how conhost creates rows at the end of its buffer; rows that
+/// already exist below the viewport are read here once and then remembered.
+fn stream_limit(
+    console: HANDLE,
+    new: &mut Snapshot,
+    diff: &mut Reconciler,
+    mode: u32,
+) -> Result<Option<u16>, u32> {
+    let viewport = new.viewport;
+    // Reverse video and underline also style the blank cells of a scrolled-in row.
+    if mode & 0x000f != 3
+        || new.attributes & 0xff00 != 0
+        || viewport.left != 0
+        || viewport.right + 1 != new.columns
+        || new.cursor.row < viewport.top
+        || new.cursor.row > viewport.bottom
+        || (viewport.columns(), viewport.rows()) != diff.geometry
+    {
+        diff.fresh = None;
+        return Ok(None);
+    }
+    let last = new.rows - 1;
+    if viewport.bottom == last {
+        return Ok(Some(last));
+    }
+    let mut through = match diff.fresh {
+        Some((through, attributes))
+            if attributes == new.attributes && through >= viewport.bottom =>
+        {
+            through
+        }
+        _ => viewport.bottom,
+    };
+    if through < last && through - viewport.bottom < FRESH_ROWS / 2 {
+        let bottom = last.min(through + FRESH_ROWS);
+        read_rows(console, new, through + 1, bottom)?;
+        let width = usize::from(new.columns);
+        for row in through + 1..=bottom {
+            let start = usize::from(row) * width;
+            let blank = new.cells.get(start..start + width).is_some_and(|cells| {
+                cells
+                    .iter()
+                    .all(|cell| cell.character == 32 && cell.attributes == new.attributes)
+            });
+            if !blank {
+                break;
+            }
+            through = row;
+        }
+    }
+    diff.fresh = Some((through, new.attributes));
+    Ok(Some(through))
 }
 // Snapshot ownership is local now. Release the native writer lock before VT
 // conversion or pipe backpressure; the next credit epoch cannot overwrite it.
@@ -995,11 +1200,14 @@ fn finish_capture(
         }
     })?;
     diff.stages.mark(4);
-    send(output, 0, bytes)?;
+    if diff.skip != 2 || first {
+        send(output, 0, bytes)?;
+    }
     diff.terminal
         .write(diff.frames.emit_model(&mut diff.model, first)?);
     diff.stages.emitted();
     diff.native_seeded = true;
+    open_stream(diff);
     core::mem::swap(old, new);
     Ok(())
 }
@@ -1149,6 +1357,7 @@ fn read(console: HANDLE, snapshot: &mut Snapshot, previous_top: u16) -> Result<(
         };
         read_cells(console, snapshot, previous_top, info.dwSize.X)?;
         validate_sample(console, &info)?;
+        snapshot.attributes = info.wAttributes;
         snapshot.cursor.column =
             u16::try_from(info.dwCursorPosition.X.max(0)).map_err(|_| 87_u32)?;
         snapshot.cursor.row = u16::try_from(info.dwCursorPosition.Y.max(0)).map_err(|_| 87_u32)?;
@@ -1342,16 +1551,26 @@ fn read_cells(
     console: HANDLE,
     snapshot: &mut Snapshot,
     previous_top: u16,
-    width: i16,
+    _width: i16,
 ) -> Result<(), u32> {
+    let top = previous_top.min(snapshot.viewport.top);
+    let bottom = snapshot.viewport.bottom;
+    read_rows(console, snapshot, top, bottom)
+}
+/// Read whole buffer rows `first..=last` into the snapshot's own storage.
+fn read_rows(console: HANDLE, snapshot: &mut Snapshot, first: u16, last: u16) -> Result<(), u32> {
+    let width = i16::try_from(snapshot.columns).map_err(|_| 87_u32)?;
+    if last >= snapshot.rows {
+        return Err(87);
+    }
     // SAFETY: Each destination slice covers exactly the clamped rectangle.
     unsafe {
         // At most 32 KiB per read: below Win7's observed ~52 KiB failure boundary.
         let chunk_rows =
             u16::try_from((8192 / u32::from(snapshot.columns)).max(1)).map_err(|_| 87_u32)?;
-        let mut top = previous_top.min(snapshot.viewport.top);
-        while top <= snapshot.viewport.bottom {
-            let bottom = (top + chunk_rows - 1).min(snapshot.viewport.bottom);
+        let mut top = first;
+        while top <= last {
+            let bottom = (top + chunk_rows - 1).min(last);
             let start = usize::from(top) * usize::from(snapshot.columns);
             let end = usize::from(bottom + 1) * usize::from(snapshot.columns);
             let cells = snapshot.cells.get_mut(start..end).ok_or(87_u32)?;

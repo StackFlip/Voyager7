@@ -73,6 +73,19 @@ pub fn prepare<T: Copy + Into<u16> + TryFrom<u16>>(
     append(output, &mut used, &[0])?;
     Some(used)
 }
+/// True when an image path names a shell that sits at a prompt and tracks a
+/// working directory for the user: its directory, not its command line, names the tab.
+#[must_use]
+pub fn interactive_image<T: Copy + Into<u16>>(path: &[T]) -> bool {
+    let basename = path
+        .iter()
+        .rposition(|&unit| matches!(unit.into(), 47 | 92))
+        .map_or(0, |p| p + 1);
+    let name = path.get(basename..).unwrap_or_default();
+    [b"cmd.exe".as_slice(), b"powershell.exe", b"pwsh.exe"]
+        .iter()
+        .any(|shell| ascii_eq(name, shell))
+}
 fn append_prompt<T: TryFrom<u16>>(output: &mut [T], used: &mut usize) -> Option<()> {
     assert!(PROMPT.is_ascii());
     // PowerShell EncodedCommand is base64 of UTF-16LE. The source hook is ASCII,
@@ -146,6 +159,21 @@ mod tests {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
             );
+        }
+    }
+    #[test]
+    fn only_shell_images_name_the_tab_by_directory() {
+        use super::interactive_image;
+        for path in [
+            r"C:\Windows\System32\cmd.exe",
+            "CMD.EXE",
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            "C:/Program Files/PowerShell/7/pwsh.exe",
+        ] {
+            assert!(interactive_image(path.as_bytes()), "{path}");
+        }
+        for path in ["python.exe", r"C:\cmd.exe\vim.exe", "cmd", "xcmd.exe", ""] {
+            assert!(!interactive_image(path.as_bytes()), "{path}");
         }
     }
     #[test]

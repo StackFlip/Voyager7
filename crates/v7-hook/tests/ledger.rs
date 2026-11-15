@@ -55,3 +55,62 @@ fn planned_commit_preserves_original_until_native_acceptance() {
     assert_eq!(ledger.layout().unwrap().scrolled(), 1);
     assert_eq!(ledger.plan(b"").0, Prefix::Write(0));
 }
+#[test]
+fn replayable_text_streams_until_the_verified_row_and_never_mixes_with_credit() {
+    use v7_hook::legacy::Plan;
+    let mut ledger = Ledger::new();
+    assert!(ledger.reset(4, 8, 0, 2, 3));
+    // Without the listener's permission every trusted write spends credit.
+    assert_eq!(ledger.route(b"ab").0, Plan::Credit(2));
+    ledger.allow_stream(4);
+    let (plan, predicted) = ledger.route(b"ab\r\ncd\r\nef\r\ngh");
+    // Rows 3 and 4 are verified; the third line feed would enter row 5.
+    assert_eq!(plan, Plan::Stream(11));
+    assert!(!ledger.streamed());
+    ledger = predicted;
+    assert!(ledger.streamed() && ledger.pending());
+    assert_eq!(ledger.layout().unwrap().cursor(), (0, 4));
+    // The listener must take over before the cursor leaves the verified rows.
+    assert_eq!(ledger.route(b"\ngh").0, Plan::Acquire);
+    // A unit that cannot be replayed ends the streamed epoch first...
+    assert_eq!(ledger.route(b"\tx").0, Plan::Acquire);
+    assert_eq!(ledger.route(&[0xff]).0, Plan::Acquire);
+    // ...and a fresh epoch then credits it, staying credited until the next acquisition.
+    assert!(ledger.reset(4, 8, 0, 4, 3));
+    ledger.allow_stream(4);
+    let (plan, predicted) = ledger.route(b"\tx\r\n");
+    assert_eq!(plan, Plan::Credit(4));
+    ledger = predicted;
+    assert!(!ledger.streamed() && ledger.pending());
+    assert_eq!(ledger.route(b"plain").0, Plan::Credit(5));
+    // Unpredictable text first hands over the rows already credited.
+    assert_eq!(ledger.route(&[0xff]).0, Plan::Acquire);
+    assert!(ledger.reset(4, 8, 0, 7, 3));
+    assert_eq!(ledger.route(&[0xff]).0, Plan::Untrusted);
+}
+#[test]
+fn the_last_buffer_row_lifts_the_stream_limit_and_other_modes_never_stream() {
+    use v7_hook::legacy::Plan;
+    let mut ledger = Ledger::new();
+    assert!(ledger.reset(4, 8, 0, 7, 3));
+    ledger.allow_stream(7);
+    let source = [b'\n'; 4096];
+    let (plan, predicted) = ledger.route(&source);
+    assert_eq!(plan, Plan::Stream(4096));
+    assert_eq!(predicted.layout().unwrap().scrolled(), 4096);
+    // No verified row below the cursor: a fresh epoch falls back to credit instead of stalling.
+    assert!(ledger.reset(4, 8, 0, 3, 3));
+    ledger.allow_stream(3);
+    assert_eq!(ledger.route(b"x").0, Plan::Stream(1));
+    assert_eq!(ledger.route(b"\nx").0, Plan::Credit(2));
+    // Wrap without processed output prints control glyphs the listener cannot replay.
+    assert!(ledger.reset(4, 8, 0, 7, 2));
+    ledger.allow_stream(7);
+    assert_eq!(ledger.route(b"x").0, Plan::Credit(1));
+    let mut partial = Ledger::new();
+    assert!(partial.reset(4, 8, 0, 7, 3));
+    partial.allow_stream(7);
+    assert!(partial.streamed_units(b"ab\n".iter().map(|byte| u16::from(*byte))));
+    assert!(partial.streamed());
+    assert_eq!(partial.layout().unwrap().scrolled(), 1);
+}

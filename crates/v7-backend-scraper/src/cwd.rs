@@ -6,6 +6,8 @@ const PATH_BYTES_MAX: usize = 65534;
 #[derive(Debug)]
 pub struct Cwd {
     process: u32,
+    claims: u64,
+    shell: bool,
     sequence: u64,
     assembling: bool,
     bytes: Vec<u8>,
@@ -17,12 +19,20 @@ impl Cwd {
     pub fn new(process: u32) -> Self {
         Self {
             process,
+            claims: 0,
+            shell: false,
             sequence: 0,
             assembling: false,
             bytes: Vec::with_capacity(PATH_BYTES_MAX),
             text: String::with_capacity(PATH_BYTES_MAX * 2),
             output: String::with_capacity(PATH_BYTES_MAX * 2 + 16),
         }
+    }
+    /// How many times a console reader took the foreground, and whether the
+    /// latest one said it is an interactive shell.
+    #[must_use]
+    pub fn foreground(&self) -> (u64, bool) {
+        (self.claims, self.shell)
     }
     /// Feed every ring record so sequence gaps cannot join unrelated path fragments.
     /// Returns a complete, validated OSC, borrowing startup-allocated scratch.
@@ -44,7 +54,10 @@ impl Cwd {
         // Bit 2 marks a console reader taking foreground ownership. A nested
         // shell publishes this before reading, and its parent does so again
         // when it resumes. Background directory changes cannot steal the tab.
+        // Bit 3 beside it marks that reader as an interactive shell.
         if boundaries & 5 == 5 {
+            self.claims += 1;
+            self.shell = boundaries & 8 != 0;
             self.process = process;
             self.assembling = false;
         }
@@ -58,7 +71,8 @@ impl Cwd {
         if !self.assembling {
             return None;
         }
-        if boundaries & !7 != 0
+        if boundaries & !15 != 0
+            || (boundaries & 8 != 0 && boundaries & 5 != 5)
             || !payload.len().is_multiple_of(2)
             || payload.len() > 4096
             || payload.len() > PATH_BYTES_MAX - self.bytes.len()
@@ -105,6 +119,21 @@ mod tests {
         assert!(cwd.observe(7, 7, 4, 2, &bytes("lost")).is_none());
         assert!(cwd.observe(8, 7, 4, 3, &bytes("C:\\x\x1b")).is_none());
         assert!(cwd.observe(9, 7, 4, 3, &[0, 0xd8]).is_none());
+    }
+    #[test]
+    fn claims_count_foreground_readers_and_remember_shells() {
+        let mut cwd = Cwd::new(7);
+        assert_eq!(cwd.foreground(), (0, false));
+        assert!(cwd.observe(1, 9, 4, 15, &bytes("C:\\a")).is_some());
+        assert_eq!(cwd.foreground(), (1, true));
+        // A directory change by the same shell is not a new claim.
+        assert!(cwd.observe(2, 9, 4, 3, &bytes("C:\\b")).is_some());
+        assert_eq!(cwd.foreground(), (1, true));
+        assert!(cwd.observe(3, 11, 4, 7, &bytes("C:\\c")).is_some());
+        assert_eq!(cwd.foreground(), (2, false));
+        // The shell bit without a claim is rejected.
+        assert!(cwd.observe(4, 11, 4, 11, &bytes("C:\\d")).is_none());
+        assert_eq!(cwd.foreground(), (2, false));
     }
     #[test]
     fn oversize_assembly_is_discarded_until_a_new_start() {

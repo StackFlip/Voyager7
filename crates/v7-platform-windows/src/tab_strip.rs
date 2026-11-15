@@ -63,6 +63,10 @@ impl Strip {
             .as_ref()
             .is_some_and(|r| r.software_notice.replace(false))
     }
+    /// The strip's device was lost at some point, rather than never being hardware.
+    pub fn software_reset(&self) -> bool {
+        self.renderer.as_ref().is_some_and(|r| r.reset.get())
+    }
     pub fn recovering(&self) -> bool {
         self.renderer
             .as_ref()

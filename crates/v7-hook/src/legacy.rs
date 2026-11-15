@@ -131,6 +131,22 @@ pub enum Prefix {
     Acquire,
     Untrusted,
 }
+/// How the next accepted prefix reaches the listener.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// Publish the written text itself; the listener replays it and reads nothing back.
+    Stream(usize),
+    /// Spend row credit; the listener reads the departing rows at its next acquisition.
+    Credit(usize),
+    Acquire,
+    Untrusted,
+}
+/// Text the listener can replay exactly: printable ASCII and the cursor controls
+/// whose native effect the layout predictor already matches cell for cell.
+#[must_use]
+pub const fn replayable(unit: u16) -> bool {
+    matches!(unit, 7 | 8 | 10 | 13 | 32..=126)
+}
 /// Accessed only under the session call lock. A zero-filled mapping starts invalid.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -139,6 +155,10 @@ pub struct Ledger {
     mode: u32,
     valid: u32,
     initialized: u32,
+    /// One past the last buffer row the cursor may reach while streaming; zero forbids streaming.
+    stream_limit: u32,
+    /// Text has been published since the listener last acquired this buffer.
+    streamed: u32,
 }
 impl Default for Ledger {
     fn default() -> Self {
@@ -160,11 +180,30 @@ impl Ledger {
             mode: 0,
             valid: 0,
             initialized: 0,
+            stream_limit: 0,
+            streamed: 0,
         }
     }
     pub fn invalidate(&mut self) {
         self.valid = 0;
         self.initialized = 0;
+    }
+    /// The listener verified that every row from its viewport through `limit_row`
+    /// holds only what it already knows, and can replay processed wrapped text.
+    /// Reaching the last buffer row lifts the limit: later rows are created blank.
+    pub fn allow_stream(&mut self, limit_row: u16) {
+        if self.valid == 1 && self.mode & 0x000f == 3 {
+            self.stream_limit = u32::from(limit_row) + 1;
+        }
+    }
+    #[must_use]
+    pub fn streamed(&self) -> bool {
+        self.streamed == 1
+    }
+    /// Rows still waiting for the listener, by either route.
+    #[must_use]
+    pub fn pending(&self) -> bool {
+        self.valid == 1 && (self.streamed == 1 || self.layout.advanced_rows != 0)
     }
     #[must_use]
     pub fn initialized(&self) -> bool {
@@ -181,6 +220,8 @@ impl Ledger {
     pub fn reset(&mut self, columns: u16, rows: u16, column: u16, row: u16, mode: u32) -> bool {
         self.invalidate();
         self.initialized = 1;
+        self.stream_limit = 0;
+        self.streamed = 0;
         let Some(layout) = Layout::new(columns, rows, column, row) else {
             return false;
         };
@@ -238,6 +279,78 @@ impl Ledger {
             },
             predicted,
         )
+    }
+    /// Choose the route for the next prefix. An epoch is wholly streamed or wholly
+    /// credited, so the listener never has to merge replayed and read-back rows.
+    #[must_use]
+    pub fn route(&self, source: &[u8]) -> (Plan, Self) {
+        self.route_units(source.iter().copied().map(u16::from))
+    }
+    #[must_use]
+    pub fn route_wide(&self, source: &[u16]) -> (Plan, Self) {
+        self.route_units(source.iter().copied())
+    }
+    fn route_units(&self, source: impl Iterator<Item = u16> + Clone) -> (Plan, Self) {
+        let Some(mut layout) = self.layout() else {
+            return (Plan::Untrusted, *self);
+        };
+        let fresh = layout.advanced_rows == 0 && self.streamed == 0;
+        let mut predicted = *self;
+        if self.stream_limit != 0 && (fresh || self.streamed == 1) {
+            let mut accepted = 0;
+            for unit in source.clone().take(CHUNK_UNITS) {
+                if !replayable(unit) {
+                    break;
+                }
+                let Some(next) = layout.advanced_wide(&[unit], self.mode) else {
+                    break;
+                };
+                if u32::from(next.row) >= self.stream_limit {
+                    break;
+                }
+                layout = next;
+                accepted += 1;
+            }
+            if accepted != 0 {
+                predicted.layout = layout;
+                predicted.streamed = 1;
+                return (Plan::Stream(accepted), predicted);
+            }
+            if source.clone().next().is_none() {
+                return (Plan::Credit(0), *self);
+            }
+            if !fresh {
+                // Hand over what was streamed before changing route or renewing the limit.
+                return (Plan::Acquire, *self);
+            }
+            // Not replayable, or no verified row to advance into: credit this epoch.
+            predicted.stream_limit = 0;
+        }
+        let (prefix, credited) = predicted.plan_units(source);
+        match prefix {
+            Prefix::Write(count) => (Plan::Credit(count), credited),
+            Prefix::Acquire => (Plan::Acquire, *self),
+            // Rows already credited would be lost with the layout: acquire them first.
+            Prefix::Untrusted if layout.advanced_rows != 0 => (Plan::Acquire, *self),
+            Prefix::Untrusted => (Plan::Untrusted, *self),
+        }
+    }
+    /// Commit a prefix shorter than the one planned for a streamed write.
+    pub fn streamed_units(&mut self, source: impl Iterator<Item = u16>) -> bool {
+        let mut layout = self.layout;
+        for unit in source {
+            let Some(next) = layout.advanced_wide(&[unit], self.mode) else {
+                self.invalidate();
+                return false;
+            };
+            layout = next;
+        }
+        if self.valid != 1 {
+            return false;
+        }
+        self.layout = layout;
+        self.streamed = 1;
+        true
     }
     pub fn accepted(&mut self, source: &[u8]) -> bool {
         self.commit(self.layout.advanced(source, self.mode))

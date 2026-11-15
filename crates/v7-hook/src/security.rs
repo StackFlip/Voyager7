@@ -1,8 +1,10 @@
 //! User-only security descriptors for named session objects.
 use core::{
+    cell::UnsafeCell,
     ffi::c_void,
     mem::{size_of, transmute},
     ptr::null_mut,
+    sync::atomic::{AtomicU32, Ordering},
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, FreeLibrary, GetLastError, HANDLE},
@@ -17,12 +19,77 @@ pub struct UserSecurity {
     descriptor: [u8; 128],
 }
 
+/// Pointer-free copy of the descriptor carried in the initialization argument.
+pub type Wire = [u64; 16];
+struct Cache(UnsafeCell<[u8; 128]>);
+// SAFETY: Written once while STATE is 1 and only read after STATE publishes 2.
+unsafe impl Sync for Cache {}
+static CACHE: Cache = Cache(UnsafeCell::new([0; 128]));
+static STATE: AtomicU32 = AtomicU32::new(0);
+
 impl UserSecurity {
     /// Read the current process token and construct its user-only DACL.
     /// Security API functions are dynamically resolved; the DLL import table stays kernel32-only.
+    /// The process user never changes, so the first descriptor serves every later caller.
     /// # Errors
     /// Returns a Windows error code if the token cannot be queried or validated.
     pub fn current() -> Result<Self, u32> {
+        if STATE.load(Ordering::Acquire) == 2 {
+            // SAFETY: State 2 is published only after the single writer finished.
+            return Ok(Self {
+                descriptor: unsafe { *CACHE.0.get() },
+            });
+        }
+        let result = Self::query()?;
+        result.remember();
+        Ok(result)
+    }
+    fn remember(&self) {
+        if STATE
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            // SAFETY: The exchange above elected this thread as the only writer.
+            unsafe {
+                *CACHE.0.get() = self.descriptor;
+            }
+            STATE.store(2, Ordering::Release);
+        }
+    }
+    /// Descriptor for a same-user child, which then needs no token query or advapi32 load.
+    #[must_use]
+    pub fn wire(&self) -> Wire {
+        let mut wire = [0; 16];
+        for (word, bytes) in wire.iter_mut().zip(self.descriptor.chunks_exact(8)) {
+            *word = u64::from_le_bytes(bytes.try_into().unwrap_or([0; 8]));
+        }
+        wire
+    }
+    /// Accept the injecting parent's descriptor if it is exactly the layout `descriptor` writes.
+    /// A child of another user cannot open the session mapping, so the users are the same.
+    /// Returns false, leaving the token query in place, for anything else.
+    #[must_use]
+    pub fn adopt(wire: &Wire) -> bool {
+        let mut bytes = [0; 128];
+        for (chunk, word) in bytes.chunks_exact_mut(8).zip(wire) {
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        let count = usize::from(bytes.get(37).copied().unwrap_or(0));
+        let sid = 8 + count * 4;
+        let expected = descriptor(bytes.get(36..36 + sid).unwrap_or(&[]));
+        if bytes.get(36) != Some(&1) || count == 0 || count > 15 {
+            return false;
+        }
+        match expected {
+            Ok(expected) if expected.descriptor == bytes => {
+                expected.remember();
+                true
+            }
+            _ => false,
+        }
+    }
+    fn query() -> Result<Self, u32> {
+        let started = crate::perf::ticks();
         let library = crate::system_library::load("advapi32.dll")?;
         // SAFETY: Library remains loaded for the full duration of token querying.
         let result = unsafe { query_user(library) };
@@ -30,6 +97,7 @@ impl UserSecurity {
         unsafe {
             FreeLibrary(library);
         }
+        crate::perf::security(crate::perf::ticks().saturating_sub(started));
         result
     }
 

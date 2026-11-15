@@ -90,6 +90,8 @@ pub struct Snapshot {
     pub cursor: Cursor,
     /// RGB triples indexed in Windows colour order, not ANSI order.
     pub palette: [[u8; 3]; 16],
+    /// Attributes the console gives to the next written cell and to rows it scrolls in.
+    pub attributes: u16,
 }
 impl Snapshot {
     /// Allocate only at initialization or explicit reconfiguration.
@@ -133,6 +135,7 @@ impl Snapshot {
                 size: None,
             },
             palette,
+            attributes: 7,
         })
     }
     /// # Errors
@@ -193,6 +196,7 @@ impl Snapshot {
         };
         target.cursor.visible &= inside;
         target.palette = self.palette;
+        target.attributes = self.attributes;
         target.validate()
     }
     /// # Panics
@@ -225,3 +229,6 @@ pub mod cwd;
 pub mod ownership;
 
 pub mod attributes;
+
+pub mod stream;
+pub mod title;

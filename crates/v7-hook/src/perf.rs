@@ -1,5 +1,7 @@
 //! Optional measurement counters. Production builds compile recording to no-ops.
-pub const COUNT: usize = 22;
+pub const COUNT: usize = 30;
+/// Diagnostic switches exist only in instrumented builds.
+pub const ENABLED: bool = cfg!(feature = "profiling");
 pub const LEGACY_CALLS: usize = 0;
 pub const NATIVE_CALLS: usize = 1;
 pub const NATIVE_UNITS: usize = 2;
@@ -22,6 +24,14 @@ pub const CALL_CONTENTIONS: usize = 18;
 pub const ACQUIRE_BUSY: usize = 19;
 pub const PROPAGATE_TICKS: usize = 20;
 pub const PROPAGATIONS: usize = 21;
+pub const INIT_OPEN_TICKS: usize = 22;
+pub const INIT_INSTALL_TICKS: usize = 23;
+pub const INIT_PATCH_TICKS: usize = 24;
+pub const INIT_TOTAL_TICKS: usize = 25;
+pub const INIT_SECURITY_TICKS: usize = 26;
+pub const INIT_MODULES: usize = 27;
+pub const ACCESS_CALLS: usize = 28;
+pub const ACCESS_TICKS: usize = 29;
 pub const INJECTION_STAGES: usize = 5;
 #[cfg(feature = "profiling")]
 static INJECTION: [core::sync::atomic::AtomicU64; INJECTION_STAGES] =
@@ -42,19 +52,42 @@ pub fn injection_snapshot() -> [u64; INJECTION_STAGES] {
         .each_ref()
         .map(|value| value.load(core::sync::atomic::Ordering::Relaxed))
 }
+/// Process-local security-descriptor time, flushed by the initializer once a mapping exists.
+#[cfg(feature = "profiling")]
+static SECURITY: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[inline]
+pub fn security(elapsed: u64) {
+    #[cfg(feature = "profiling")]
+    SECURITY.fetch_add(elapsed, core::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "profiling"))]
+    let _ = elapsed;
+}
+#[must_use]
+#[inline]
+pub fn security_snapshot() -> u64 {
+    #[cfg(feature = "profiling")]
+    {
+        SECURITY.load(core::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(feature = "profiling"))]
+    {
+        0
+    }
+}
+/// Processor timestamp: unlike the Windows 7 guest's performance counter it
+/// does not leave the virtual machine, so per-call stages stay measurable.
 #[must_use]
 #[inline]
 pub fn ticks() -> u64 {
-    #[cfg(all(windows, feature = "profiling"))]
+    #[cfg(all(target_arch = "x86_64", feature = "profiling"))]
     {
-        let mut counter = 0;
-        // SAFETY: Writable native counter storage.
+        // SAFETY: RDTSC has no memory operands and is available on every x64 processor.
+        #[allow(unused_unsafe)]
         unsafe {
-            windows_sys::Win32::System::Performance::QueryPerformanceCounter(&raw mut counter);
+            core::arch::x86_64::_rdtsc()
         }
-        u64::try_from(counter).unwrap_or(0)
     }
-    #[cfg(not(all(windows, feature = "profiling")))]
+    #[cfg(not(all(target_arch = "x86_64", feature = "profiling")))]
     {
         0
     }

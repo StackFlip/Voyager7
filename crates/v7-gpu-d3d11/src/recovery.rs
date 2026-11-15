@@ -31,6 +31,9 @@ pub struct Renderer {
     pub sync_interval: u32,
     pub metrics: Rc<Cell<[u64; 6]>>,
     pub software_notice: Cell<bool>,
+    /// The move to software rendering followed a lost device, as opposed to a
+    /// machine that offered no Direct3D 11 hardware when the window was created.
+    pub reset: Cell<bool>,
     pub log: Option<fn(&str)>,
     pub diagnostic_log: RefCell<Vec<u8>>,
     /// Hidden probe: inject one loss after this many successful frames.
@@ -56,6 +59,7 @@ impl Renderer {
             sync_interval: 1,
             metrics: metrics.clone(),
             software_notice: Cell::new(software && !warp),
+            reset: Cell::new(false),
             log: None,
             diagnostic_log: RefCell::new(Vec::new()),
             inject_after: Cell::new(None),
@@ -101,6 +105,7 @@ impl Renderer {
         let mut d = GpuObjects::new(self.window, s.size.0, s.size.1, self.warp.get())?;
         if d.warp && !self.warp.replace(d.warp) {
             self.software_notice.set(true);
+            self.reset.set(true);
         }
         d.sync_interval = self.sync_interval;
         if !s.atlas.is_empty()

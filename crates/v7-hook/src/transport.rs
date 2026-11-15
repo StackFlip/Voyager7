@@ -25,18 +25,33 @@ use windows_sys::Win32::{
 };
 
 type SharedQueue = Queue<SLOT_COUNT>;
-#[repr(C)]
-struct Layout {
-    queue: SharedQueue,
-    modes: crate::modes::Modes,
-    lock: crate::shared_lock::Metadata,
+/// Replayable text waiting for the listener. A quarter MiB holds many frames of the fastest writer.
+pub const TEXT_BYTES: usize = 262_144;
+/// State every trusted legacy write touches. Page aligned and led by the hot
+/// fields, so a write through a low-numbered buffer stays within one page of it:
+/// after each switch to conhost and back the writer returns to cold translations.
+#[repr(C, align(4096))]
+struct Calls {
     call_lock: crate::shared_lock::Metadata,
-    ledgers: [crate::legacy::Ledger; crate::modes::BUFFER_COUNT],
     acquisition: AtomicU32,
     paused: AtomicU32,
     acquisition_error: AtomicU32,
+    reserved: u32,
+    /// Bytes published by the producer that owns the call lock.
+    text_head: AtomicU64,
+    /// Bytes consumed by the listener.
+    text_tail: AtomicU64,
+    ledgers: [crate::legacy::Ledger; crate::modes::BUFFER_COUNT],
+}
+#[repr(C)]
+struct Layout {
+    queue: SharedQueue,
+    calls: Calls,
+    modes: crate::modes::Modes,
+    lock: crate::shared_lock::Metadata,
     epochs: [AtomicU64; crate::modes::BUFFER_COUNT],
     profile: [AtomicU64; crate::perf::COUNT],
+    text: [u8; TEXT_BYTES],
 }
 
 /// Transport failures trigger scraper fallback, never a successful VT write.
@@ -86,6 +101,9 @@ pub struct Endpoint {
     acquisition_event: HANDLE,
     paused: *mut AtomicU32,
     run_event: HANDLE,
+    text_head: *mut AtomicU64,
+    text_tail: *mut AtomicU64,
+    text: *mut u8,
 }
 
 impl Endpoint {
@@ -121,9 +139,10 @@ impl Endpoint {
         if armed {
             let data = self.data;
             let modes = self.modes;
+            let text = self.text_pending();
             self.with_queue(|queue| {
                 // SAFETY: Mode counters are disjoint mapped atomics.
-                if !queue.is_empty() || unsafe { (*modes).legacy_pending() } {
+                if text || !queue.is_empty() || unsafe { (*modes).legacy_pending() } {
                     // SAFETY: Live endpoint-owned event; producer commits under this same lock.
                     if unsafe { SetEvent(data) } == 0 {
                         return Err(os_error());
@@ -170,6 +189,86 @@ impl Endpoint {
     pub fn take_legacy_activity(&self) -> (bool, u64) {
         // SAFETY: The scraper owns the sole listener; registry storage stays mapped.
         unsafe { (*self.modes).take_legacy() }
+    }
+    /// Room left for the producer that owns the call lock.
+    #[must_use]
+    pub fn text_free(&self) -> usize {
+        // SAFETY: Both cursors are mapped atomics for this endpoint's lifetime.
+        let used = unsafe {
+            (*self.text_head)
+                .load(Ordering::Relaxed)
+                .wrapping_sub((*self.text_tail).load(Ordering::Acquire))
+        };
+        TEXT_BYTES.saturating_sub(usize::try_from(used).unwrap_or(TEXT_BYTES))
+    }
+    #[must_use]
+    pub fn text_pending(&self) -> bool {
+        // SAFETY: Both cursors are mapped atomics for this endpoint's lifetime.
+        unsafe {
+            (*self.text_head).load(Ordering::Acquire) != (*self.text_tail).load(Ordering::Acquire)
+        }
+    }
+    /// Publish replayable text already accepted by the native console, then wake an armed listener.
+    /// # Safety
+    /// The caller owns the call lock, which makes it the only producer.
+    /// # Errors
+    /// Returns `Full` without publishing if the text does not fit, or an event failure.
+    pub unsafe fn publish_text<T: Copy>(
+        &mut self,
+        units: &[T],
+        narrow: fn(T) -> u8,
+    ) -> Result<(), Error> {
+        if units.len() > self.text_free() {
+            return Err(Error::Protocol(ProtocolError::Full));
+        }
+        // SAFETY: Bytes at and after head are unread until the Release store below;
+        // every index is reduced into the mapped TEXT_BYTES region.
+        unsafe {
+            let head = (*self.text_head).load(Ordering::Relaxed);
+            let mut index = usize::try_from(head % TEXT_BYTES as u64).unwrap_or(0);
+            for unit in units {
+                self.text.add(index).write(narrow(*unit));
+                index += 1;
+                if index == TEXT_BYTES {
+                    index = 0;
+                }
+            }
+            (*self.text_head).store(head.wrapping_add(units.len() as u64), Ordering::Release);
+            // The locked exchange orders this publication against the listener's arm-then-recheck.
+            if (*self.modes).wake(true, false) && SetEvent(self.data) == 0 {
+                return Err(os_error());
+            }
+        }
+        Ok(())
+    }
+    /// Move published text to the listener's own storage. Single consumer.
+    pub fn take_text(&mut self, output: &mut [u8]) -> usize {
+        if !self.listener {
+            return 0;
+        }
+        // SAFETY: Bytes before head were completely written before its Release store,
+        // and the producer never rewrites them until tail advances past them.
+        unsafe {
+            let tail = (*self.text_tail).load(Ordering::Relaxed);
+            let head = (*self.text_head).load(Ordering::Acquire);
+            let available = usize::try_from(head.wrapping_sub(tail)).unwrap_or(usize::MAX);
+            // A cursor outside the ring is corruption; resynchronize rather than replay garbage.
+            if available > TEXT_BYTES {
+                (*self.text_tail).store(head, Ordering::Release);
+                return 0;
+            }
+            let count = available.min(output.len());
+            let mut index = usize::try_from(tail % TEXT_BYTES as u64).unwrap_or(0);
+            for byte in output.iter_mut().take(count) {
+                *byte = self.text.add(index).read();
+                index += 1;
+                if index == TEXT_BYTES {
+                    index = 0;
+                }
+            }
+            (*self.text_tail).store(tail.wrapping_add(count as u64), Ordering::Release);
+            count
+        }
     }
     /// Borrow the ring activity event for a listener wait set. The endpoint owns it.
     #[must_use]
@@ -241,6 +340,8 @@ impl Endpoint {
             core::ptr::write(endpoint.acquisition, AtomicU32::new(0));
             core::ptr::write(endpoint.paused, AtomicU32::new(0));
             core::ptr::write(endpoint.acquisition_error, AtomicU32::new(0));
+            core::ptr::write(endpoint.text_head, AtomicU64::new(0));
+            core::ptr::write(endpoint.text_tail, AtomicU64::new(0));
             for index in 0..crate::modes::BUFFER_COUNT {
                 core::ptr::write(endpoint.epochs.add(index), AtomicU64::new(0));
             }
@@ -382,6 +483,9 @@ impl Endpoint {
             acquisition_event: null_mut(),
             paused: null_mut(),
             run_event: null_mut(),
+            text_head: null_mut(),
+            text_tail: null_mut(),
+            text: null_mut(),
         }
     }
 
@@ -395,16 +499,21 @@ impl Endpoint {
             return Err(os_error());
         }
         // SAFETY: The mapping covers Layout; queue and mode accesses use disjoint fields.
-        self.queue = unsafe { core::ptr::addr_of_mut!((*layout).queue) };
-        self.modes = unsafe { core::ptr::addr_of_mut!((*layout).modes) };
-        self.metadata = unsafe { core::ptr::addr_of_mut!((*layout).lock) };
-        self.call_metadata = unsafe { core::ptr::addr_of_mut!((*layout).call_lock) };
-        self.ledgers = unsafe { core::ptr::addr_of_mut!((*layout).ledgers).cast() };
-        self.acquisition = unsafe { core::ptr::addr_of_mut!((*layout).acquisition) };
-        self.paused = unsafe { core::ptr::addr_of_mut!((*layout).paused) };
-        self.acquisition_error = unsafe { core::ptr::addr_of_mut!((*layout).acquisition_error) };
-        self.epochs = unsafe { core::ptr::addr_of_mut!((*layout).epochs).cast() };
-        self.profile = unsafe { core::ptr::addr_of_mut!((*layout).profile).cast() };
+        unsafe {
+            self.queue = core::ptr::addr_of_mut!((*layout).queue);
+            self.modes = core::ptr::addr_of_mut!((*layout).modes);
+            self.metadata = core::ptr::addr_of_mut!((*layout).lock);
+            self.call_metadata = core::ptr::addr_of_mut!((*layout).calls.call_lock);
+            self.ledgers = core::ptr::addr_of_mut!((*layout).calls.ledgers).cast();
+            self.acquisition = core::ptr::addr_of_mut!((*layout).calls.acquisition);
+            self.paused = core::ptr::addr_of_mut!((*layout).calls.paused);
+            self.acquisition_error = core::ptr::addr_of_mut!((*layout).calls.acquisition_error);
+            self.epochs = core::ptr::addr_of_mut!((*layout).epochs).cast();
+            self.profile = core::ptr::addr_of_mut!((*layout).profile).cast();
+            self.text_head = core::ptr::addr_of_mut!((*layout).calls.text_head);
+            self.text_tail = core::ptr::addr_of_mut!((*layout).calls.text_tail);
+            self.text = core::ptr::addr_of_mut!((*layout).text).cast();
+        }
         Ok(())
     }
 
@@ -722,7 +831,11 @@ impl Endpoint {
                     return Err(Error::OperatingSystem(error));
                 }
                 if paused {
-                    self.wait(self.run_event, 1000)?;
+                    // A resize barrier lasts as long as the user keeps dragging the window.
+                    match self.wait(self.run_event, 1000) {
+                        Ok(()) | Err(Error::Timeout) => {}
+                        Err(error) => return Err(error),
+                    }
                 } else {
                     let wait_start = crate::perf::ticks();
                     self.profile_add(crate::perf::CREDIT_WAITS, 1);
@@ -731,7 +844,13 @@ impl Endpoint {
                         crate::perf::CREDIT_WAIT_TICKS,
                         crate::perf::ticks().saturating_sub(wait_start),
                     );
-                    acquired?;
+                    // A live listener that is merely slow (its window is being dragged,
+                    // its pipe is full) must stall output like any busy terminal, not
+                    // fail the write. Only this loop's bound turns into a timeout.
+                    match acquired {
+                        Ok(()) | Err(Error::Timeout) => {}
+                        Err(error) => return Err(error),
+                    }
                 }
                 continue;
             }
@@ -895,7 +1014,7 @@ impl Endpoint {
                 }
             };
             // SAFETY: enter_call owns the token protecting this mapped ledger.
-            if unsafe { (*ledger).layout() }.is_some_and(|layout| layout.advanced_rows() != 0) {
+            if unsafe { (*ledger).pending() } {
                 let requested = self.request_legacy(buffer);
                 self.leave_call(token)?;
                 requested?;

@@ -14,6 +14,8 @@ mod scraper;
 pub use scraper::{agent, probe};
 
 #[cfg(windows)]
+mod scraper_fit;
+#[cfg(windows)]
 mod scraper_wake;
 
 #[cfg(windows)]

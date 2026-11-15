@@ -385,6 +385,9 @@ impl Window {
     pub fn graphics_software_notice(&self) -> bool {
         self.strip.software_notice()
     }
+    pub fn graphics_software_reset(&self) -> bool {
+        self.strip.software_reset()
+    }
     pub fn graphics_recovering(&self) -> bool {
         self.strip.recovering()
     }

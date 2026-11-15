@@ -122,6 +122,12 @@ fn check(backend: &mut ConPty, terminal: &mut Terminal, path: &str) -> Result<()
     if state.columns != columns || state.row_count != rows {
         return Err(13);
     }
+    // Windows 10 shells write VT, which the hook forwards without touching the
+    // native cells, so there the native grid is not an oracle for the text. The
+    // geometry above still is; ordered history is checked from the dumps.
+    if platform::fonts::environment("V7_ORACLE_VT_OWNED") == "1" {
+        return Ok(());
+    }
     let cursor_row = word(10)?;
     let cursor_inside = cursor_row >= top && cursor_row < top + rows;
     if !cursor_inside && state.cursor.visible {
@@ -502,4 +508,113 @@ pub fn history(path: &str) -> Result<(), u32> {
     }
     report.push_str("PASS 30-resize storm visible oracle\r\nexit=0\r\n");
     platform::write_file(&format!("{path}.report"), report.as_bytes())
+}
+
+/// Play `+boo` through the hooked console at a size that fits its 100x41 artwork.
+/// Writes the screen before, four times while playing, and after Esc; the host
+/// checks each playing dump against the artwork's frames.
+pub fn boo(path: &str) -> Result<(), u32> {
+    let (columns, rows) = (120, 49);
+    let mut backend = ConPty::start_selected(
+        "cmd.exe /d /k cd /d C:\\v7\\b8",
+        columns,
+        rows,
+        core::ptr::null_mut(),
+        0,
+        Preference::Scraper,
+    )?;
+    let mut terminal = Terminal::new(columns, rows).map_err(|_| 1_u32)?;
+    terminal.set_resize_reflow(false);
+    let dump = |terminal: &mut Terminal, name: &str| -> Result<(), u32> {
+        platform::write_file(
+            &format!("{path}.{name}"),
+            terminal.dump().map_err(|_| 1_u32)?.as_bytes(),
+        )
+    };
+    settle(&mut backend, &mut terminal, 500);
+    backend.write(b"echo PRIMARY-SCREEN-MARKER\r")?;
+    settle(&mut backend, &mut terminal, 500);
+    dump(&mut terminal, "before")?;
+    let program = platform::arguments().into_iter().next().ok_or(87_u32)?;
+    // The program is a GUI-subsystem image: without /wait cmd returns to its prompt
+    // at once and would read the Escape meant for the animation.
+    backend.write(format!("start /b /wait {program} +boo\r").as_bytes())?;
+    settle(&mut backend, &mut terminal, 2500);
+    for frame in 0..4 {
+        dump(&mut terminal, &format!("playing-{frame}"))?;
+        settle(&mut backend, &mut terminal, 330);
+    }
+    if backend.exit_code().is_some() {
+        return Err(13);
+    }
+    backend.write(b"\x1b[27;1;27;1;0;1_")?;
+    settle(&mut backend, &mut terminal, 1500);
+    dump(&mut terminal, "after")?;
+    backend.write(b"exit\r")?;
+    settle(&mut backend, &mut terminal, 1000);
+    platform::write_file(
+        path,
+        format!(
+            "columns={columns} rows={rows} exit={:?}\r\n",
+            backend.exit_code()
+        )
+        .as_bytes(),
+    )?;
+    if backend.exit_code() == Some(0) {
+        Ok(())
+    } else {
+        Err(13)
+    }
+}
+
+/// Windows larger than the desktop measured in the console's default font, then
+/// back: each size must be taken, written to and match the native cells.
+pub fn large(path: &str) -> Result<(), u32> {
+    let mut backend = ConPty::start_selected(
+        "cmd.exe /d /k cd /d C:\\v7\\b8",
+        80,
+        24,
+        core::ptr::null_mut(),
+        0,
+        Preference::Scraper,
+    )?;
+    let mut terminal = Terminal::new(80, 24).map_err(|_| 1_u32)?;
+    terminal.set_resize_reflow(false);
+    terminal
+        .set_resize_pull_scrollback(false)
+        .map_err(|_| 1_u32)?;
+    let mut report = String::new();
+    settle(&mut backend, &mut terminal, 500);
+    for (index, (columns, rows)) in [(250, 100), (300, 120), (512, 200), (120, 49), (80, 24)]
+        .into_iter()
+        .enumerate()
+    {
+        backend.resize_barrier(|bytes| terminal.write(bytes))?;
+        terminal.resize(columns, rows).map_err(|_| 1_u32)?;
+        backend.resize(columns, rows)?;
+        settle(&mut backend, &mut terminal, 500);
+        backend.write(format!("echo B8LARGE_{index}_{columns}x{rows}\r").as_bytes())?;
+        settle(&mut backend, &mut terminal, 700);
+        if backend.exit_code().is_some() {
+            writeln!(report, "FAIL {columns}x{rows}: backend exited").map_err(|_| 1_u32)?;
+            platform::write_file(path, report.as_bytes())?;
+            return Err(13);
+        }
+        let text = screen_text(&mut terminal)?;
+        if !text.contains(&format!("\nB8LARGE_{index}_{columns}x{rows}")) {
+            writeln!(report, "FAIL {columns}x{rows}: output missing").map_err(|_| 1_u32)?;
+            platform::write_file(path, report.as_bytes())?;
+            return Err(13);
+        }
+        check(&mut backend, &mut terminal, &format!("{path}.size-{index}"))?;
+        writeln!(report, "PASS {columns}x{rows}").map_err(|_| 1_u32)?;
+        platform::write_file(path, report.as_bytes())?;
+    }
+    backend.write(b"exit\r")?;
+    settle(&mut backend, &mut terminal, 1000);
+    if backend.exit_code() == Some(0) {
+        Ok(())
+    } else {
+        Err(13)
+    }
 }

@@ -70,11 +70,14 @@ pub fn key(
         .map_err(|_| ())?;
     Ok(input.is_typing(count != 0))
 }
-// Each UI tick consumes at most 32 KiB, then builds one frame.
+/// Reads per UI tick. A burst larger than this is spread over several frames,
+/// and every frame built during a flood slows the program producing it.
+const DRAIN_READS: usize = 32;
+// Each UI tick consumes at most 256 KiB, then builds one frame.
 pub fn drain(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> bool {
     let mut bytes = [0; 8192];
     let mut changed = false;
-    for _ in 0..4 {
+    for _ in 0..DRAIN_READS {
         let count = backend.drain(&mut bytes);
         if let Some(bytes) = bytes.get(..count) {
             terminal.write(bytes);
@@ -418,7 +421,7 @@ fn drain_inspected(
     }
     let mut bytes = [0; 8192];
     let mut changed = false;
-    for _ in 0..4 {
+    for _ in 0..DRAIN_READS {
         let n = backend.drain(&mut bytes);
         if let Some(b) = bytes.get(..n) {
             inspector.receive(b);

@@ -92,3 +92,40 @@ fn shrinking_viewport_keeps_a_previously_visible_cursor_inside() {
     assert_eq!(acquisition::resized_top(25, 54, 54, 30, 2048), 25);
     assert_eq!(acquisition::resized_top(25, 54, 100, 24, 2048), 25);
 }
+
+#[test]
+fn streamed_text_replays_in_order_and_stops_when_the_stream_closes() {
+    let mut native = Snapshot::new(8, 8).unwrap();
+    native.viewport.bottom = 3;
+    let mut frames = Frames::new(8, 4).unwrap();
+    let mut diff = Diff::new(1024 * 1024).unwrap();
+    let mut actual = Terminal::new(8, 4).unwrap();
+    let mut oracle = Terminal::new(8, 4).unwrap();
+    actual.write(
+        frames
+            .emit(&mut diff, &native, &native, None, true)
+            .unwrap(),
+    );
+    assert!(frames.replay(b"lost\r\n").is_none());
+    frames.begin_stream(7, 7);
+    for line in 0..3000 {
+        let text = format!("N{line:05}\r\n");
+        oracle.write(text.as_bytes());
+        let replayed = frames.replay(text.as_bytes()).unwrap().to_owned();
+        actual.write(replayed.as_bytes());
+    }
+    assert_eq!(frames.take_streamed_rows(), 3000);
+    assert_eq!(frames.take_streamed_rows(), 0);
+    let rows = |terminal: &mut Terminal| -> Vec<String> {
+        terminal
+            .dump()
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("row ") || line.starts_with("scrollback rows="))
+            .map(|line| line.replace("[]:", "[ ]:"))
+            .collect()
+    };
+    assert_eq!(rows(&mut actual), rows(&mut oracle));
+    frames.end_stream();
+    assert!(frames.replay(b"late\r\n").is_none());
+}

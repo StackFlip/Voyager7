@@ -2,7 +2,7 @@
 use crate::runtime::Runtime;
 use core::ffi::c_void;
 use v7_hook::{
-    legacy::{Ledger, Prefix},
+    legacy::{Ledger, Plan},
     perf,
     protocol::{Kind, Notice},
     transport::{Endpoint, Error},
@@ -14,9 +14,12 @@ use windows_sys::Win32::{
 };
 #[derive(Clone, Copy)]
 struct Encoding<T> {
-    plan: fn(&Ledger, &[T]) -> (Prefix, Ledger),
+    route: fn(&Ledger, &[T]) -> (Plan, Ledger),
     commit: fn(&mut Ledger, &[T]) -> bool,
     feeds: fn(&[T]) -> u32,
+    /// Replayable units are ASCII in either encoding.
+    narrow: fn(T) -> u8,
+    widen: fn(T) -> u16,
 }
 struct Accepted {
     count: usize,
@@ -53,13 +56,15 @@ pub unsafe fn wide(
     unsafe {
         let source = core::slice::from_raw_parts(text.cast::<u16>(), count as usize);
         let encoding = Encoding {
-            plan: Ledger::plan_wide,
+            route: Ledger::route_wide,
             commit: Ledger::accepted_wide,
             feeds: |source| {
                 source
                     .iter()
                     .fold(0, |count, &unit| count + u32::from(unit == 10))
             },
+            narrow: |unit| unit.to_le_bytes()[0],
+            widen: |unit| unit,
         };
         Some(run(
             runtime,
@@ -94,13 +99,15 @@ pub unsafe fn bytes(
     unsafe {
         let source = core::slice::from_raw_parts(text, count as usize);
         let encoding = Encoding {
-            plan: Ledger::plan,
+            route: Ledger::route,
             commit: Ledger::accepted,
             feeds: |source| {
                 source
                     .iter()
                     .fold(0, |count, &byte| count + u32::from(byte == 10))
             },
+            narrow: |byte| byte,
+            widen: u16::from,
         };
         Some(run(
             runtime,
@@ -200,17 +207,24 @@ fn step<T: Copy>(
         return Ok(Step::Acquire);
     }
     let plan_start = perf::ticks();
-    let (prefix, predicted) = (encoding.plan)(ledger, source);
-    let (requested, trusted) = match prefix {
-        Prefix::Acquire => {
+    let (plan, predicted) = (encoding.route)(ledger, source);
+    let (requested, trusted, stream) = match plan {
+        Plan::Acquire => {
             endpoint.profile_add(perf::CREDIT_EXHAUSTED, 1);
             endpoint.request_legacy(buffer)?;
             return Ok(Step::Acquire);
         }
-        Prefix::Write(length) => (length, true),
-        Prefix::Untrusted => {
+        // A full ring is drained by the same acquisition that renews credit.
+        Plan::Stream(length) if endpoint.text_free() < length => {
+            endpoint.profile_add(perf::CREDIT_EXHAUSTED, 1);
+            endpoint.request_legacy(buffer)?;
+            return Ok(Step::Acquire);
+        }
+        Plan::Stream(length) => (length, true, true),
+        Plan::Credit(length) => (length, true, false),
+        Plan::Untrusted => {
             endpoint.profile_add(perf::UNTRUSTED, 1);
-            (source.len(), false)
+            (source.len(), false, false)
         }
     };
     endpoint.profile_add(perf::PLAN_TICKS, perf::ticks().saturating_sub(plan_start));
@@ -248,7 +262,11 @@ fn step<T: Copy>(
     if trusted {
         if accepted.count == requested {
             *ledger = predicted;
-        } else if !(encoding.commit)(ledger, prefix) {
+        } else if !if stream {
+            ledger.streamed_units(prefix.iter().map(|unit| (encoding.widen)(*unit)))
+        } else {
+            (encoding.commit)(ledger, prefix)
+        } {
             accepted.result = 0;
             accepted.error = 13;
         }
@@ -264,7 +282,13 @@ fn step<T: Copy>(
         perf::ticks().saturating_sub(commit_start),
     );
     let notify_start = perf::ticks();
-    if accepted.count != 0 {
+    if stream && accepted.count != 0 {
+        // SAFETY: legacy_call holds the call lock for this whole step: one producer.
+        if let Err(error) = unsafe { endpoint.publish_text(prefix, encoding.narrow) } {
+            accepted.result = 0;
+            accepted.error = failure(error);
+        }
+    } else if accepted.count != 0 {
         let notice = Notice {
             buffer,
             kind: Kind::LineFeeds,

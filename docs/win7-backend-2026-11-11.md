@@ -1109,3 +1109,113 @@ Streaming ASCII history passes all30 intermediate Win7 native cell/cursor oracle
 IAT batching/streamed candidate: standalone4,547,116B SHA256350c119d9ab532b93eab8fef462b242d7715d093f0a4a6621a51a540c472fe2a; DLL123,904B SHA2561bffce3e77e97c96f2f0ab42839d2ef67f00f3515da3a711bc87ed7926e43abe. Both guests now pass the complete H8 fault suite: explicit query1460/109/native6, listener death recovery, resize3001records/1001LF/zeroqueued, concurrentVT4000records/8,194,000bytes/noerrors. Raw `win7-paged-fault.csv`, `win10-paged-fault.csv`. `lint-paged2.txt` passes; full workspace tests in progress before isolated n21 measurements. No goldens changed.
 
 Current source gates: lint `lint-paged2.txt` PASS; workspace `tests-streamed.txt`378 tests PASS. Streamed candidate Win7 history all30 native resize/cursor oracles and3000 ordered rows/1000 directory entries PASS; fresh two-writer basic/Ex query probe PASS (`query-streamed-driver.log`, query exit0). Isolated normal n21 paired run `bench-streamed.py` currently running; no builds/other VM work during it. Prepared readiness-controlled latency, idle, ConPTY comparison (with native geometry assertion), and private SYSTEM-account installer payload/hash test. Final package/cache/overview/seam matrix/vm-smoke still pending.
+
+## B8 results (final, 2026-11-15)
+
+This section supersedes the in-progress B8 notes above. Build "a9": app
+4,552,236 B (standalone-min, SHA-256 `7f8e1b18…70ef07`), hook DLL 110,080 B
+(`73748fb5…17e3fd`, no_std x64, kernel32 only), Setup 14,368,038 B, zip
+14,234,291 B. Evidence lives under `build/b8/final/<experiment>/`; the running
+log is `build/b8/B8-CURRENT.md`. `build/b8/overview.png` shows the result.
+
+### Acceptance table
+
+| Target | Result | Evidence |
+|---|---|---|
+| Win7 `type` 1 MB within 5% of hidden conhost | **+4.5%** (95% CI [+3.4, +5.7], n=144, final build); +3.5% [+2.3, +4.8] pooled n=144 | `h4-a9`, `h5-a9`, `h6-a9`, `pool.py` |
+| Win7 `dir /s` within 5% | **+4.5%** ([+2.5, +6.6], n=144, final build); +6.2% [+4.3, +7.8] pooled n=144 with two earlier builds | same |
+| Win7 small lines within 5% | **+2.9%** ([+2.0, +4.1], n=144, final build); +3.1% [+1.2, +4.9] pooled n=144 | same |
+| Keypress to presented frame ≤ 16.7 ms, cmd | median 9.5 ms [9.3, 9.9], p95 12.1, max 13.6, 0/63 over | `lat-a9/win7` |
+| Same, PowerShell 2 | median 10.0 ms [9.6, 10.6], p95 12.4, max 21.5, 1/63 over | `lat-a9/win7` |
+| Tab title follows `cd` (startup, nested cmd, nested PowerShell, exits) | 9/9 stages on Win7 and on Win10 | `title-a8`, `title-a9` |
+| DLL in installer and zip; standalone cache | byte-identical DLL in zip, Setup payload and exe overlay; cache 4/4 stages on both guests | `package-a9.txt`, `cache-a8` |
+| `+boo` | exact artwork frames, centred, animation advances, primary screen restored, both guests | `a8/*-boo.*` |
+| Idle CPU at a cmd prompt, 60 s | by cycle count: agent 23 ms (Win7) / 27 ms (Win10), UI 213 / 284 ms, i.e. 0.04% and 0.4–0.5% of one core; the tick-sampled process times read 0 | `idlex-a9`, `idle-a9` |
+| Oracle matrix (cwd, seam, mixed, query, history, boo, large) | all exit 0 on both guests; history 3000/3000 ordered, 0 duplicates; dir 1000/1000 | `a8-win7-oracles.txt`, `a8-win10-oracles.txt` |
+| Gates | lint 0, 388 tests pass, package 0, vm-smoke 46/46 fixtures per guest with unchanged goldens | `lint-a9.txt`, `tests-a9.txt`, `package-a9.txt`, `vmsmoke-a9.txt` |
+
+The three throughput point estimates are inside 5%. The confidence interval is
+fully inside only for small lines; for `type` and `dir /s` its upper end is 5.7%
+and 6.6%, so those two are met on the estimate but not yet shown beyond noise.
+The three final-build runs gave type +3.6 / +6.2 / +4.1, dir +4.9 / +4.3 / +3.3,
+lines +4.4 / +2.9 / +1.7.
+
+Throughput is the order-balanced paired median of (hooked terminal ÷ plain
+hidden conhost − 1), measured from `CreateProcess` to child exit by
+`runner.exe`, at normal priority, on AC, with the host checked quiet before each
+session. An A/A run (plain against plain) gives about ±2% at n=21, so single
+runs of 16–24 pairs cannot separate one point; several conclusions drawn from
+such runs earlier in B8 did not replicate.
+
+### Where the remaining overhead is
+
+Exact CPU per trial (`QueryProcessCycleTime`; `GetProcessTimes` is sampled at the
+15.6 ms tick and under-reported the UI eightfold):
+
+| | agent | UI, window visible | UI, window minimised |
+|---|---:|---:|---:|
+| `type` 1 MB (1.9 s) | 16–20 ms | 460–640 ms | 89 ms |
+| `dir /s` (0.28 s) | 5 ms | 150–165 ms | 24 ms |
+| lines (1.25 s) | 15–17 ms | 210–220 ms | 98 ms |
+
+With the window minimised the whole pipeline (hook, agent, pipe, VT parse) costs
++2.9% / +1.8% / +3.9% (`m1-vis-min`, n=32). The rest is drawing: the guest has no
+Direct3D 11 hardware, so every frame is rasterised by WARP on the other virtual
+CPUs, about 18 ms of CPU per frame for uniform rows and about 40 ms when every
+row is different (`dir`). `dir /s` also pays a fixed +3.2–3.6 ms per injected
+process (null workload, `x3-title`), which is 1.2 points of a 275 ms run; a
+queued APC instead of a remote thread would remove about 2.4 ms of it
+(`injectcost/`) and is the obvious next step.
+
+Things that were measured and do **not** help, so are not in the tree: a UI
+priority yield during floods; a longer agent frame interval (64 → 96/128/250 ms
+leaves the presented frame count about the same and `d1-frame250` shows no
+gain); pinning the UI to one virtual CPU (WARP then spins: 836 ms instead of
+70 ms); creating the UI under a one-CPU mask; waking the UI once per burst.
+
+The host matters too: with two unrelated busy-loop processes on other host
+cores the *plain* baseline alone slows by 5.7% / 2.8% / 11.6% (`t1-host2`), and
+the laptop's core frequency falls from 3561 MHz with one busy core to 3190 MHz
+with four. Runs taken on battery, or while another build was running, are
+marked void in the log and are not quoted.
+
+### Win10: scraper path against inbox ConPTY
+
+Same harness, same machine, WARP (`k1-conpty`, n=12; host was busy, so read the
+ratios): plain conhost 1705 / 272 / 1399 ms; Voyager7 scraper + hook 1621 / 248 /
+1485 ms; Voyager7 on inbox ConPTY (19041) 19763 / 782 / 8466 ms. On ConPTY the UI
+spends 35.7 s of CPU per 1 MB `type` because every chunk becomes a frame.
+
+### Defects found and fixed during validation
+
+- Nested shells showed the launch command as the tab title (5/9 stages); now 9/9.
+- A console window larger than `GetLargestConsoleWindowSize` killed the tab;
+  `scraper_fit.rs` shrinks the hidden console's font instead.
+- Win10's 9001-row startup buffer exceeded the cell limit at more than 116 columns.
+- Win10 scraper, intermittent (5 of 7 runs): a resize while cmd sat at its prompt
+  repainted text conhost had echoed earlier over VT-owned output. The baseline
+  is now re-read after such a resize (`rebase_echo`); 6/6 and the full matrix pass.
+- On a machine with no Direct3D 11 hardware the app said "Graphics driver
+  reset". No device is lost there (`gpu-default`, `gpu-warp`: zero device
+  recreations at startup, after resizes, a large-window fit and a flood); the
+  app simply starts on WARP. It now says "Software rendering — No Direct3D 11
+  graphics hardware was found" and keeps the reset wording for a real loss.
+  That branch could not be exercised: neither guest has a hardware device.
+
+### Notes on the evidence
+
+- Every throughput and latency number here was measured with `--warp`, i.e. on
+  the software renderer from the first frame, with no switch mid-run. The
+  vm-smoke goldens are rendered offscreen with `--warp` as well.
+- `overview.png`: the Win7 panels are real window captures. The Win10 `+boo`
+  panel is a rendering of the terminal dump from the in-app oracle, because
+  `Graphics.CopyFromScreen` of the Win10 window returns a white rectangle (seen
+  in B7D too; the cause has not been established). The dump is what the oracle
+  compares cell by cell against the artwork.
+- The earlier 1.14 s PowerShell 2 latency outlier was trial 0 of a harness that
+  slept a fixed time before the first key. It did not recur in 63 + 16 trials.
+  Without the readiness step the first key of a session takes 19–21 ms, and the
+  stage stamps place the extra 11 ms in the UI's first use of a glyph, after
+  the agent has delivered (`lat-a9-noready`). A full second is consistent with
+  the key being posted before PowerShell 2 reached its first console read; that
+  reading is not proven.

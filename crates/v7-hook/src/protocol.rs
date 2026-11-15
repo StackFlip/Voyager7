@@ -2,7 +2,7 @@
 //! A writer publishes only after copying its record; abandoned writes leave head intact.
 
 /// Version of the shared-memory layout; mismatches must fall back to scraping.
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 17;
 /// One MiB of queued data bounds latency and per-session committed memory.
 pub const SLOT_COUNT: usize = 256;
 /// UTF-8 payload limit. Chunk flags preserve API-call boundaries.
@@ -58,7 +58,8 @@ pub struct Record {
     pub line_feeds: u32,
     pub length: u32,
     /// Bit 0: first chunk; bit 1: last chunk of this API call.
-    /// For `CurrentDirectory` only, bit 2 on the first chunk claims console-reader ownership.
+    /// For `CurrentDirectory` only, bit 2 on the first chunk claims console-reader ownership,
+    /// and bit 3 beside it says the claiming process is an interactive shell.
     pub boundaries: u32,
     /// Must be zero; also makes all bytes of the mapped record explicit.
     pub reserved: u32,
@@ -68,7 +69,8 @@ pub struct Record {
 impl Record {
     fn valid_boundaries(&self) -> bool {
         self.boundaries <= 3
-            || (self.kind == Kind::CurrentDirectory as u32 && matches!(self.boundaries, 5 | 7))
+            || (self.kind == Kind::CurrentDirectory as u32
+                && matches!(self.boundaries, 5 | 7 | 13 | 15))
     }
     /// Round trips and exhausted credit must wake a coalescing listener immediately.
     #[must_use]
@@ -469,6 +471,12 @@ mod tests {
         assert_eq!(queue.push(record), Ok(1));
         let path = queue.pop().unwrap().unwrap();
         assert_eq!(path.boundaries, 7);
+        // A shell's claim carries bit 3; that bit alone, without the claim, is corrupt.
+        record.boundaries = 11;
+        assert_eq!(queue.push(record), Err(Error::Corrupt));
+        record.boundaries = 15;
+        assert_eq!(queue.push(record), Ok(2));
+        assert_eq!(queue.pop().unwrap().unwrap().boundaries, 15);
         assert_eq!(path.kind, Kind::CurrentDirectory as u32);
         assert_eq!(path.data.get(..6), Some(&b"C\0:\0\\\0"[..]));
     }

@@ -155,9 +155,20 @@ fn gpu_notice(window: &mut platform::Window, renderer: &Renderer) {
     if renderer.software_notice.replace(false) || strip_notice {
         renderer.software_rendering();
         window.software_rendering();
+        // A machine with no Direct3D 11 hardware starts in software rendering:
+        // nothing was reset, and saying so sends people after a driver fault.
+        let reset = renderer.reset.get() || window.graphics_software_reset();
         window.config_notice(Some(&platform::Notice {
-            heading: "Graphics driver reset",
-            detail: "Switched to software rendering.",
+            heading: if reset {
+                "Graphics driver reset"
+            } else {
+                "Software rendering"
+            },
+            detail: if reset {
+                "Switched to software rendering."
+            } else {
+                "No Direct3D 11 graphics hardware was found."
+            },
             lines: "",
             hint: "",
             open: false,

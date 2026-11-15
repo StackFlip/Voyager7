@@ -14,6 +14,7 @@ use windows_sys::Win32::{
                 TH32CS_SNAPMODULE,
             },
         },
+        LibraryLoader::{GetModuleHandleW, GetProcAddress},
         Memory::{
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_READWRITE,
             VirtualAllocEx, VirtualFreeEx, VirtualProtectEx,
@@ -432,7 +433,12 @@ pub unsafe fn initialize(
         let loader_started = crate::perf::ticks();
         initialize_loader(process)?;
         crate::perf::injection(0, crate::perf::ticks().saturating_sub(loader_started));
-        let report = initialize_combined(process, process_id, path, configuration)?;
+        // The target is the same user: hand it our descriptor instead of a token query.
+        let mut configuration = *configuration;
+        if let Ok(security) = crate::security::UserSecurity::current() {
+            configuration.security = security.wire();
+        }
+        let report = initialize_combined(process, process_id, path, &configuration)?;
         if !report.ready() {
             return Err(Error::Coverage {
                 modules: report.modules,
@@ -481,8 +487,13 @@ unsafe fn initialize_combined(
     let result = unsafe {
         (|| {
             let exports_started = crate::perf::ticks();
-            let load = remote_export(process, process_id, "kernel32.dll", b"LoadLibraryW", 0)?;
-            let get = remote_export(process, process_id, "kernel32.dll", b"GetProcAddress", 0)?;
+            let (load, get) = match shared_exports(process) {
+                Some(addresses) => addresses,
+                None => (
+                    remote_export(process, process_id, "kernel32.dll", b"LoadLibraryW", 0)?,
+                    remote_export(process, process_id, "kernel32.dll", b"GetProcAddress", 0)?,
+                ),
+            };
             crate::perf::injection(1, crate::perf::ticks().saturating_sub(exports_started));
             let setup_started = crate::perf::ticks();
             *path_slot = remote_copy(
@@ -540,6 +551,35 @@ unsafe fn initialize_combined(
         }
     }
     result
+}
+
+/// A system library normally has one base per boot in every same-architecture
+/// process. This is verified, never assumed: the target must map byte-identical
+/// kernel32 headers at our base, and both entry points must lie inside that image.
+/// Anything else returns None and the caller walks the target's export table.
+unsafe fn shared_exports(process: HANDLE) -> Option<(usize, usize)> {
+    const HEADER_BYTES: usize = 1024;
+    // SAFETY: kernel32 is a resident module of this process; all remote access is checked.
+    unsafe {
+        let module = GetModuleHandleW(windows_sys::w!("kernel32.dll"));
+        if module.is_null() {
+            return None;
+        }
+        let base = module as usize;
+        let remote = read::<HEADER_BYTES>(process, base).ok()?;
+        let local = core::slice::from_raw_parts(base as *const u8, HEADER_BYTES);
+        if remote != *local {
+            return None;
+        }
+        let pe = u32::from_le_bytes(local.get(0x3c..0x40)?.try_into().ok()?) as usize;
+        let size = u32::from_le_bytes(local.get(pe + 80..pe + 84)?.try_into().ok()?) as usize;
+        let inside = |name: &core::ffi::CStr| {
+            GetProcAddress(module, name.as_ptr().cast())
+                .map(|function| function as usize)
+                .filter(|address| *address > base && *address - base < size)
+        };
+        Some((inside(c"LoadLibraryW")?, inside(c"GetProcAddress")?))
+    }
 }
 
 unsafe fn read_initialization(

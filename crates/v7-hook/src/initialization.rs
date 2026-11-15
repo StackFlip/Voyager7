@@ -1,7 +1,7 @@
 //! Cross-process initialization argument and explicit coverage acknowledgment.
 
 /// Wire version is independent of queue layout version.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// Historical observer status, rejected by production injectors.
 pub const LEGACY_OBSERVER: u32 = 1;
 /// Required status after installing the production interception set without failures.
@@ -16,6 +16,8 @@ pub struct Initialization {
     pub names: [[u16; 64]; 4],
     pub inherited_modes: [u32; 2],
     pub inherited_buffers: [u64; 2],
+    /// The injector's user-only descriptor; all zero makes the target query its own token.
+    pub security: [u64; 16],
     pub modules: u32,
     pub slots: u32,
     pub failures: u32,
@@ -33,6 +35,7 @@ impl Initialization {
             names,
             inherited_modes: [0; 2],
             inherited_buffers: [0; 2],
+            security: [0; 16],
             modules: 0,
             slots: 0,
             failures: 0,

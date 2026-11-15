@@ -11,27 +11,17 @@ use v7_hook::{
     transport::{Endpoint, Names},
 };
 use windows_sys::Win32::{
-    Foundation::{
-        CloseHandle, FreeLibrary, GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE, SetLastError,
-    },
+    Foundation::{CloseHandle, FreeLibrary, GetLastError, HANDLE, HMODULE, SetLastError},
     System::{
         Console::{COORD, SetConsoleScreenBufferSize},
         Diagnostics::Debug::ReadProcessMemory,
-        Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW,
-            TH32CS_SNAPMODULE,
-        },
         LibraryLoader::{
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GetModuleHandleExW, GetModuleHandleW,
             GetProcAddress, LoadLibraryA, LoadLibraryExA, LoadLibraryExW, LoadLibraryW,
         },
-        Memory::{
-            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
-            VirtualProtect,
-        },
-        Threading::{
-            CreateMutexW, GetCurrentProcess, GetCurrentProcessId, ReleaseMutex, WaitForSingleObject,
-        },
+        Memory::{PAGE_READWRITE, VirtualProtect},
+        ProcessStatus::{K32EnumProcessModules, K32GetModuleInformation, MODULEINFO},
+        Threading::{CreateMutexW, GetCurrentProcess, ReleaseMutex, WaitForSingleObject},
     },
 };
 
@@ -39,6 +29,43 @@ use v7_hook::initialization::Initialization;
 static INITIALIZED: AtomicU32 = AtomicU32::new(0);
 static LOCK: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::AtomicPtr::new(null_mut());
 
+/// Measurement builds only: which wrappers stay unhooked for a decomposition run.
+#[cfg(feature = "profiling")]
+fn profiling_mask() {
+    let mut text = [0_u16; 16];
+    // SAFETY: Bounded writable buffer for a decimal diagnostic mask.
+    let count = unsafe {
+        windows_sys::Win32::System::Environment::GetEnvironmentVariableW(
+            windows_sys::w!("V7_PROFILE_UNHOOK"),
+            text.as_mut_ptr(),
+            16,
+        )
+    } as usize;
+    let mask = text.iter().take(count.min(15)).fold(0_u32, |value, unit| {
+        value
+            .wrapping_mul(10)
+            .wrapping_add(u32::from(*unit).wrapping_sub(48))
+    });
+    UNHOOKED.store(mask, Ordering::Relaxed);
+}
+/// Records the initialisation stages; a no-op without the profiling feature.
+fn profile_initialization(stamps: [u64; 5], modules: u32) {
+    let [started, opened, installed, patch_started, finished] = stamps;
+    crate::runtime::access(|runtime| {
+        if let Some(endpoint) = &runtime.endpoint {
+            use v7_hook::perf;
+            endpoint.profile_add(perf::INIT_OPEN_TICKS, opened.saturating_sub(started));
+            endpoint.profile_add(perf::INIT_INSTALL_TICKS, installed.saturating_sub(opened));
+            endpoint.profile_add(
+                perf::INIT_PATCH_TICKS,
+                finished.saturating_sub(patch_started),
+            );
+            endpoint.profile_add(perf::INIT_TOTAL_TICKS, finished.saturating_sub(started));
+            endpoint.profile_add(perf::INIT_SECURITY_TICKS, perf::security_snapshot());
+            endpoint.profile_add(perf::INIT_MODULES, u64::from(modules));
+        }
+    });
+}
 /// Called after `LoadLibrary` completes, never from `DllMain`.
 /// # Safety
 /// Argument points to a writable Initialization in this process for the call duration.
@@ -64,9 +91,14 @@ pub unsafe extern "system" fn Voyager7HookInitialize(argument: *mut Initializati
         data: names.next().map_or(&[], |n| terminated(n)),
         capacity: names.next().map_or(&[], |n| terminated(n)),
     };
+    let started = v7_hook::perf::ticks();
+    #[cfg(feature = "profiling")]
+    profiling_mask();
+    let _ = v7_hook::security::UserSecurity::adopt(&config.security);
     let Ok(endpoint) = Endpoint::open(&borrowed, config.listener_pid) else {
         return 2;
     };
+    let opened = v7_hook::perf::ticks();
     // SAFETY: A private unnamed mutex needs no external security descriptor.
     let lock = unsafe { CreateMutexW(core::ptr::null(), 0, core::ptr::null()) };
     if lock.is_null() {
@@ -80,13 +112,20 @@ pub unsafe extern "system" fn Voyager7HookInitialize(argument: *mut Initializati
         }
     }
     LOCK.store(lock, Ordering::Release);
+    let installed = v7_hook::perf::ticks();
     if !crate::propagation::initialize() {
         return 2;
     }
     crate::runtime::access(crate::runtime::Runtime::inherit);
     #[cfg(feature = "loader-experiment")]
     let _ = crate::loader::register();
+    let patch_started = v7_hook::perf::ticks();
     let report = patch_modules();
+    let finished = v7_hook::perf::ticks();
+    profile_initialization(
+        [started, opened, installed, patch_started, finished],
+        report.0,
+    );
     config.modules = report.0;
     config.slots = report.1;
     config.failures = report.2;
@@ -171,7 +210,32 @@ unsafe extern "system" fn screen_info(
         windows_sys::Win32::System::Console::SetConsoleScreenBufferInfoEx(handle, info)
     })
 }
+/// Instrumented builds only: leave whole groups of APIs unpatched to attribute their cost.
+#[cfg(feature = "profiling")]
+static UNHOOKED: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "profiling")]
+fn unhooked(name: &[u8]) -> bool {
+    let mask = UNHOOKED.load(Ordering::Relaxed);
+    let group = match name {
+        b"ReadFile" | b"ReadConsoleW" | b"ReadConsoleA" | b"ReadConsoleInputW"
+        | b"ReadConsoleInputA" => 1,
+        b"GetConsoleMode" | b"SetConsoleMode" => 2,
+        b"GetConsoleScreenBufferInfo" | b"GetConsoleScreenBufferInfoEx" => 4,
+        b"CloseHandle" | b"DuplicateHandle" | b"SetStdHandle" => 8,
+        b"CreateFileW" | b"CreateFileA" => 16,
+        b"GetProcAddress" | b"LoadLibraryA" | b"LoadLibraryW" | b"LoadLibraryExA"
+        | b"LoadLibraryExW" => 32,
+        b"SetCurrentDirectoryW" | b"SetCurrentDirectoryA" => 64,
+        b"SetConsoleCursorPosition" | b"SetConsoleCursorInfo" | b"SetConsoleTextAttribute" => 128,
+        _ => 0,
+    };
+    mask & group != 0
+}
 pub(crate) fn replacement(name: &[u8]) -> usize {
+    #[cfg(feature = "profiling")]
+    if unhooked(name) {
+        return 0;
+    }
     match name {
         b"SetConsoleWindowInfo" => window as *const () as usize,
         b"SetConsoleScreenBufferInfoEx" => screen_info as *const () as usize,
@@ -276,35 +340,60 @@ unsafe extern "system" fn load_ex_w(name: *const u16, file: HANDLE, flags: u32) 
     loaded(unsafe { LoadLibraryExW(name, file, flags) })
 }
 
+/// One loaded image, as the process module list reports it.
+struct Module {
+    handle: HMODULE,
+    base: *mut u8,
+    size: u32,
+}
 fn patch_modules() -> (u32, u32, u32) {
-    // SAFETY: Snapshot entries are sized, iteration bounded, and modules pinned before inspection.
+    // The module list is read directly: a toolhelp snapshot of the same list costs
+    // most of a millisecond in every injected process.
+    const MODULES_MAX: usize = 512;
+    // SAFETY: Bounded caller-owned arrays; every module is pinned before inspection.
     unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
-        if snapshot == INVALID_HANDLE_VALUE {
+        let process = GetCurrentProcess();
+        let mut handles: [HMODULE; MODULES_MAX] = [null_mut(); MODULES_MAX];
+        let mut bytes = 0;
+        if K32EnumProcessModules(
+            process,
+            handles.as_mut_ptr(),
+            u32::try_from(size_of_val(&handles)).unwrap_or(0),
+            &raw mut bytes,
+        ) == 0
+        {
             return (0, 0, 1);
         }
-        let mut entry: MODULEENTRY32W = core::mem::zeroed();
-        entry.dwSize = u32::try_from(size_of::<MODULEENTRY32W>()).unwrap_or(0);
-        let mut valid = Module32FirstW(snapshot, &raw mut entry) != 0;
+        let count = bytes as usize / size_of::<HMODULE>();
         let mut report = (0, 0, 0);
-        for _ in 0..4096 {
-            if !valid {
-                break;
+        if count > MODULES_MAX {
+            report.2 += 1;
+        }
+        for handle in handles.iter().take(count) {
+            let mut information: MODULEINFO = core::mem::zeroed();
+            if K32GetModuleInformation(
+                process,
+                *handle,
+                &raw mut information,
+                u32::try_from(size_of::<MODULEINFO>()).unwrap_or(0),
+            ) == 0
+            {
+                // Unloaded between the two calls: nothing left to patch.
+                continue;
             }
-            let result = patch_entry(&entry);
+            let result = patch_entry(&Module {
+                handle: *handle,
+                base: information.lpBaseOfDll.cast(),
+                size: information.SizeOfImage,
+            });
             report.0 += u32::from(result.0 > 0);
             report.1 += result.0;
             report.2 += result.1;
-            valid = Module32NextW(snapshot, &raw mut entry) != 0;
         }
-        if valid {
-            report.2 += 1;
-        }
-        CloseHandle(snapshot);
         report
     }
 }
-unsafe fn patch_entry(entry: &MODULEENTRY32W) -> (u32, u32) {
+unsafe fn patch_entry(entry: &Module) -> (u32, u32) {
     // SAFETY: OS module handles and FROM_ADDRESS lookup are valid for this process.
     unsafe {
         let mut own = null_mut();
@@ -319,19 +408,19 @@ unsafe fn patch_entry(entry: &MODULEENTRY32W) -> (u32, u32) {
             GetModuleHandleW(windows_sys::w!("kernelbase.dll")),
             GetModuleHandleW(windows_sys::w!("ntdll.dll")),
         ];
-        if excluded.contains(&entry.hModule) {
+        if excluded.contains(&entry.handle) {
             return (0, 0);
         }
         let mut pinned = null_mut();
         if GetModuleHandleExW(
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-            entry.modBaseAddr.cast(),
+            entry.base.cast(),
             &raw mut pinned,
         ) == 0
         {
             return (0, 1);
         }
-        let result = if pinned == entry.hModule {
+        let result = if pinned == entry.handle {
             patch_image(entry)
         } else {
             (0, 1)
@@ -341,42 +430,102 @@ unsafe fn patch_entry(entry: &MODULEENTRY32W) -> (u32, u32) {
     }
 }
 
-/// Snapshot into private storage: no Rust shared slice aliases the IAT while it is written.
-unsafe fn patch_image(entry: &MODULEENTRY32W) -> (u32, u32) {
-    const IMAGE_BYTES_MAX: u32 = 128 * 1024 * 1024;
-    if entry.modBaseSize == 0 || entry.modBaseSize > IMAGE_BYTES_MAX {
-        return (0, 1);
-    }
-    // SAFETY: Private staging allocation; failed reads are reported, never parsed.
-    unsafe {
-        let size = entry.modBaseSize as usize;
-        let copy = VirtualAlloc(
-            core::ptr::null(),
-            size,
-            MEM_COMMIT | MEM_RESERVE,
-            PAGE_READWRITE,
-        );
-        if copy.is_null() {
-            return (0, 1);
+/// Import tables read through a few cached pages of the pinned module. Copies keep
+/// Rust references off the IAT while it is written, and `ReadProcessMemory` turns an
+/// unreadable page into a reported failure rather than a fault in the host process.
+struct Mapped {
+    base: usize,
+    size: usize,
+    pages: [[u8; Mapped::PAGE]; Mapped::CACHED],
+    offsets: [usize; Mapped::CACHED],
+    next: usize,
+}
+impl Mapped {
+    const PAGE: usize = 4096;
+    const CACHED: usize = 6;
+    fn page(&mut self, offset: usize) -> Result<&[u8; Self::PAGE], imports::Error> {
+        if let Some(index) = self.offsets.iter().position(|cached| *cached == offset) {
+            return self.pages.get(index).ok_or(imports::Error::InvalidImage);
         }
+        let index = self.next;
+        self.next = (self.next + 1) % Self::CACHED;
+        let bytes = Self::PAGE.min(self.size.saturating_sub(offset));
+        let page = self
+            .pages
+            .get_mut(index)
+            .ok_or(imports::Error::InvalidImage)?;
+        let slot = self
+            .offsets
+            .get_mut(index)
+            .ok_or(imports::Error::InvalidImage)?;
+        *slot = usize::MAX;
         let mut read = 0;
-        let mut result = (0, 1);
-        if ReadProcessMemory(
-            GetCurrentProcess(),
-            entry.modBaseAddr.cast(),
-            copy,
-            size,
-            &raw mut read,
-        ) != 0
-            && read == size
+        // SAFETY: The destination page is private and at least `bytes` long; the OS validates the source.
+        if bytes == 0
+            || unsafe {
+                ReadProcessMemory(
+                    GetCurrentProcess(),
+                    (self.base + offset) as *const c_void,
+                    page.as_mut_ptr().cast(),
+                    bytes,
+                    &raw mut read,
+                )
+            } == 0
+            || read != bytes
         {
-            result = apply_imports(entry, core::slice::from_raw_parts(copy.cast::<u8>(), size));
+            return Err(imports::Error::InvalidImage);
         }
-        VirtualFree(copy, 0, MEM_RELEASE);
-        result
+        *slot = offset;
+        Ok(page)
     }
 }
-unsafe fn apply_imports(entry: &MODULEENTRY32W, image: &[u8]) -> (u32, u32) {
+impl imports::Image for Mapped {
+    fn copy(&mut self, offset: usize, output: &mut [u8]) -> Result<(), imports::Error> {
+        let end = offset
+            .checked_add(output.len())
+            .filter(|end| *end <= self.size)
+            .ok_or(imports::Error::InvalidImage)?;
+        let mut position = offset;
+        let mut written = 0;
+        while position < end {
+            let within = position % Self::PAGE;
+            let count = (Self::PAGE - within).min(end - position);
+            let page = self.page(position - within)?;
+            output
+                .get_mut(written..written + count)
+                .ok_or(imports::Error::InvalidImage)?
+                .copy_from_slice(
+                    page.get(within..within + count)
+                        .ok_or(imports::Error::InvalidImage)?,
+                );
+            position += count;
+            written += count;
+        }
+        Ok(())
+    }
+    fn len(&self) -> usize {
+        self.size
+    }
+}
+unsafe fn patch_image(entry: &Module) -> (u32, u32) {
+    const IMAGE_BYTES_MAX: u32 = 128 * 1024 * 1024;
+    if entry.size == 0 || entry.size > IMAGE_BYTES_MAX {
+        return (0, 1);
+    }
+    // 24 KiB of page copies on the stack of the injected thread, which has the
+    // default 1 MiB reserve; the DLL has no allocator to put them elsewhere.
+    #[allow(clippy::large_stack_arrays)]
+    let mut image = Mapped {
+        base: entry.base as usize,
+        size: entry.size as usize,
+        pages: [[0; Mapped::PAGE]; Mapped::CACHED],
+        offsets: [usize::MAX; Mapped::CACHED],
+        next: 0,
+    };
+    // SAFETY: The caller pinned this module for the whole walk.
+    unsafe { apply_imports(entry, &mut image) }
+}
+unsafe fn apply_imports(entry: &Module, image: &mut Mapped) -> (u32, u32) {
     let mut slots = 0;
     let mut failures = 0;
     let lock = LOCK.load(Ordering::Acquire);
@@ -392,7 +541,7 @@ unsafe fn apply_imports(entry: &MODULEENTRY32W, image: &[u8]) -> (u32, u32) {
         return (0, 1);
     };
     let mut page: Option<(usize, u32)> = None;
-    // SAFETY: Image is a private snapshot and the target module remains pinned throughout.
+    // SAFETY: Import data is copied out before each slot write; the module stays pinned throughout.
     let result = imports::visit(image, |name, offset| unsafe {
         let address = replacement(name);
         if address == 0 {
@@ -405,7 +554,7 @@ unsafe fn apply_imports(entry: &MODULEENTRY32W, image: &[u8]) -> (u32, u32) {
         };
         destination.copy_from_slice(name);
         let originals = native_addresses(terminated.as_ptr());
-        let slot = (entry.modBaseAddr as usize + offset) as *mut core::sync::atomic::AtomicUsize;
+        let slot = (entry.base as usize + offset) as *mut core::sync::atomic::AtomicUsize;
         let current = (*slot).load(Ordering::Acquire);
         if current == address {
             slots += 1;

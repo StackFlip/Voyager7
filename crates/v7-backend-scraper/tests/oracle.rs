@@ -636,3 +636,144 @@ fn repeated_ascii_cells_compress_without_changing_glyphs_or_attributes() {
     terminal.write(bytes);
     check(&mut terminal, &snapshot);
 }
+
+/// Independent model of processed, wrapped classic console output. It follows the
+/// native observations in `v7-hook/tests/fixtures`: LF and wrap reset the column,
+/// the window follows the cursor, and a row created at the buffer end is blank in the pen.
+struct Console {
+    snapshot: Snapshot,
+    height: u16,
+}
+impl Console {
+    fn new(columns: u16, rows: u16, height: u16, attributes: u16) -> Self {
+        let mut snapshot = Snapshot::new(columns, rows).unwrap();
+        snapshot.viewport.bottom = height - 1;
+        snapshot.attributes = attributes;
+        // The listener streams only into rows it verified blank in the current pen.
+        snapshot.cells.fill(Cell {
+            character: 32,
+            attributes,
+        });
+        Self { snapshot, height }
+    }
+    fn line(&mut self) {
+        let s = &mut self.snapshot;
+        let width = usize::from(s.columns);
+        if s.cursor.row + 1 == s.rows {
+            s.cells.rotate_left(width);
+            let start = s.cells.len() - width;
+            s.cells[start..].fill(Cell {
+                character: 32,
+                attributes: s.attributes,
+            });
+        } else {
+            s.cursor.row += 1;
+        }
+        if s.cursor.row > s.viewport.bottom {
+            s.viewport.bottom = s.cursor.row;
+            s.viewport.top = s.cursor.row + 1 - self.height;
+        }
+    }
+    fn write(&mut self, text: &[u8]) {
+        for &byte in text {
+            match byte {
+                7 => {}
+                8 => self.snapshot.cursor.column = self.snapshot.cursor.column.saturating_sub(1),
+                10 => {
+                    self.snapshot.cursor.column = 0;
+                    self.line();
+                }
+                13 => self.snapshot.cursor.column = 0,
+                _ => {
+                    let s = &mut self.snapshot;
+                    let index = usize::from(s.cursor.row) * usize::from(s.columns)
+                        + usize::from(s.cursor.column);
+                    s.cells[index] = Cell {
+                        character: u16::from(byte),
+                        attributes: s.attributes,
+                    };
+                    if s.cursor.column + 1 == s.columns {
+                        s.cursor.column = 0;
+                        self.line();
+                    } else {
+                        s.cursor.column += 1;
+                    }
+                }
+            }
+        }
+    }
+    fn frame(&self) -> Snapshot {
+        let mut frame = Snapshot::new(self.snapshot.columns, self.height).unwrap();
+        self.snapshot.project(&mut frame).unwrap();
+        frame
+    }
+}
+fn replay(attributes: u16, chunks: &[&[u8]]) -> (Terminal, Console) {
+    use v7_backend_scraper::stream::Stream;
+    let mut console = Console::new(12, 40, 5, attributes);
+    console.write(b"ready\r\n> ");
+    let mut frame = console.frame();
+    let mut diff = Diff::new(1024 * 1024).unwrap();
+    let mut terminal = start(&frame, &mut diff);
+    let mut stream = Stream::new(&frame, attributes, 7).unwrap();
+    let mut vt = String::new();
+    for chunk in chunks {
+        console.write(chunk);
+        vt.clear();
+        stream.write(&mut frame, chunk, &mut vt).unwrap();
+        terminal.write(vt.as_bytes());
+        let native = console.frame();
+        assert_eq!(frame.cells, native.cells, "frame after {chunk:?}");
+        assert_eq!(
+            (frame.cursor.column, frame.cursor.row),
+            (native.cursor.column, native.cursor.row)
+        );
+        check(&mut terminal, &native);
+    }
+    (terminal, console)
+}
+#[test]
+fn replayed_console_text_matches_native_cells_and_keeps_every_scrolled_row() {
+    let lines: Vec<String> = (0..300).map(|n| format!("L{n:04}\r\n")).collect();
+    let chunks: Vec<&[u8]> = lines.iter().map(String::as_bytes).collect();
+    let (terminal, console) = replay(7, &chunks);
+    let dump = terminal.dump().unwrap();
+    // Two rows preceded the stream; the last four lines and the cursor row are visible.
+    assert!(dump.contains("scrollback rows=297\n"), "{dump}");
+    let scrolled: Vec<String> = dump
+        .lines()
+        .skip_while(|line| !line.starts_with("scrollback rows="))
+        .filter(|line| line.starts_with("row "))
+        .map(|line| {
+            line.split('[')
+                .skip(1)
+                .filter_map(|cell| cell.split(']').next())
+                .collect()
+        })
+        .collect();
+    assert_eq!(scrolled.len(), 297);
+    assert_eq!(scrolled[0].trim_end(), "ready");
+    assert_eq!(scrolled[1].trim_end(), "> L0000");
+    for (index, line) in scrolled.iter().enumerate().skip(2) {
+        assert_eq!(line.trim_end(), format!("L{:04}", index - 1));
+    }
+    assert_eq!(console.snapshot.cursor.row, 39);
+}
+#[test]
+fn replay_follows_wrap_carriage_return_backspace_and_a_coloured_pen() {
+    for attributes in [7, 0x1f, 0x70] {
+        replay(
+            attributes,
+            &[
+                b"0123456789",
+                b"ab",
+                b"wrapped at the right edge exactly twice.",
+                b"\rover\x08\x08XY\n",
+                b"\x07bell\r\n\r\n",
+                b"tail",
+                b"\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+                b"after the buffer end",
+            ],
+        );
+    }
+}

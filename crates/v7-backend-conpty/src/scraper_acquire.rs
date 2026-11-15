@@ -1,20 +1,29 @@
 //! Native retained rows become chronological history only after a trusted credit epoch.
-use alloc::vec::Vec;
-use v7_backend_scraper::{Cell, Diff, Hints, Snapshot};
+use alloc::{string::String, vec::Vec};
+use v7_backend_scraper::{Cell, Diff, Hints, Snapshot, stream::Stream};
 use v7_hook::legacy::{History, Layout, ROW_CREDIT};
 pub(super) struct Frames {
     previous: Snapshot,
     next: Snapshot,
+    /// The agent's own model, which follows acquisitions only and keeps no history.
+    shown: Snapshot,
     history: Vec<Cell>,
+    stream: Option<Stream>,
+    text: String,
+    streamed_rows: u32,
 }
 impl Frames {
     pub(super) fn new(columns: u16, rows: u16) -> Result<Self, u32> {
         Ok(Self {
             previous: Snapshot::new(columns, rows).map_err(|_| 87_u32)?,
             next: Snapshot::new(columns, rows).map_err(|_| 87_u32)?,
+            shown: Snapshot::new(columns, rows).map_err(|_| 87_u32)?,
             history: Vec::with_capacity(
                 usize::from(columns) * usize::try_from(ROW_CREDIT).map_err(|_| 87_u32)?,
             ),
+            stream: None,
+            text: String::with_capacity(4 * TEXT_CHUNK),
+            streamed_rows: 0,
         })
     }
     pub(super) fn resize(&mut self, columns: u16, rows: u16) -> Result<(), u32> {
@@ -24,7 +33,32 @@ impl Frames {
         Ok(())
     }
     pub(super) fn seed(&mut self, native: &Snapshot) -> Result<(), u32> {
-        native.project(&mut self.previous).map_err(|_| 87_u32)
+        self.stream = None;
+        native.project(&mut self.previous).map_err(|_| 87_u32)?;
+        self.shown.clone_from(&self.previous);
+        Ok(())
+    }
+    /// The frame now equals the native viewport and its cursor lies inside it:
+    /// text the hook publishes from here on is replayed onto it.
+    pub(super) fn begin_stream(&mut self, attributes: u16, defaults: u16) {
+        self.stream = Stream::new(&self.previous, attributes, defaults);
+    }
+    pub(super) fn end_stream(&mut self) {
+        self.stream = None;
+    }
+    /// Replay published text. None means no stream is open: the caller drops the
+    /// text and lets the next acquisition repaint the viewport from native cells.
+    pub(super) fn replay(&mut self, text: &[u8]) -> Option<&str> {
+        let stream = self.stream.as_mut()?;
+        self.text.clear();
+        stream
+            .write(&mut self.previous, text, &mut self.text)
+            .ok()?;
+        self.streamed_rows = self.streamed_rows.saturating_add(stream.take_rows());
+        Some(&self.text)
+    }
+    pub(super) fn take_streamed_rows(&mut self) -> u32 {
+        core::mem::take(&mut self.streamed_rows)
     }
     pub(super) fn emit<'a>(
         &mut self,
@@ -72,20 +106,29 @@ impl Frames {
             )
             .map_err(|_| 87_u32)?;
         core::mem::swap(&mut self.previous, &mut self.next);
+        self.stream = None;
         Ok(bytes)
     }
     /// The agent needs visible cells for queries and native overlays, but only
-    /// the UI owns user history. Avoid parsing the entire history twice.
-    pub(super) fn emit_model<'a>(&self, diff: &'a mut Diff, first: bool) -> Result<&'a [u8], u32> {
-        diff.emit(
-            (!first).then_some(&self.next),
-            &self.previous,
-            Hints {
-                dy: Some(0),
-                ..Hints::default()
-            },
-        )
-        .map_err(|_| 87_u32)
+    /// the UI owns user history. Avoid parsing the entire history twice: the
+    /// model moves from the frame it last showed straight to the current one.
+    pub(super) fn emit_model<'a>(
+        &mut self,
+        diff: &'a mut Diff,
+        first: bool,
+    ) -> Result<&'a [u8], u32> {
+        let bytes = diff
+            .emit(
+                (!first).then_some(&self.shown),
+                &self.previous,
+                Hints {
+                    dy: Some(0),
+                    ..Hints::default()
+                },
+            )
+            .map_err(|_| 87_u32)?;
+        self.shown.clone_from(&self.previous);
+        Ok(bytes)
     }
     fn history(&mut self, old: &Snapshot, new: &Snapshot, plan: History) -> Result<(), u32> {
         let width = usize::from(new.viewport.columns());
@@ -122,3 +165,6 @@ pub(super) fn resized_top(
         top
     }
 }
+
+/// Bytes moved from the shared ring per replay step.
+pub(super) const TEXT_CHUNK: usize = 16384;
