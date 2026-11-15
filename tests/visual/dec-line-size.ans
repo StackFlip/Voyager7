@@ -1,0 +1,7 @@
+[0mOPTIONAL DEC line size: unsupported terminals show ordinary lines.
+#6DOUBLE WIDTH 012345
+#5Normal width 012345
+#3DOUBLE HEIGHT 0123
+#4DOUBLE HEIGHT 0123
+#5Normal again; top/bottom halves above should form one tall row.
+[0m

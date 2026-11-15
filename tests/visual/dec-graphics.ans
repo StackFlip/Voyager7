@@ -1,0 +1,8 @@
+[0mDEC special graphics: ASCII q/x/l/k/m/j become connected lines.
+(0lqqqqqqqqqqqqk
+x            x
+tqqqqwqqqqqqqu
+x    x       x
+mqqqqvqqqqqqqj(B
+ASCII restored: l q k x m j (must be literal letters).
+[0m

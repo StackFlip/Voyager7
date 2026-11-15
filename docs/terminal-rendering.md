@@ -190,9 +190,9 @@ about Voyager7's pinned libghostty-vt version or its future renderer.
 | cosmic-text `2c9d3bad` | `src/font/fallback/unix.rs`: system emoji preference; additional selection and installed-font tests. |
 
 Voyager7's reusable visual input is
-[`tests/rendering-demo.bat`](../tests/rendering-demo.bat), a cmd.exe/Bash polyglot
-ported from `cosmic-term/tests/rendering-demo.sh`. See the
-[demo instructions](../tests/README.md#visual-rendering-demo) for running it or
+[`tests/visual/unicode-demo.bat`](../tests/visual/unicode-demo.bat), a cmd.exe/Bash polyglot
+with expanded script, colour and glyph coverage. See the
+[demo instructions](../tests/visual/README.md) for running it or
 capturing its output. Keep its Windows source in CRLF form: the UTF-8/LF version
 passed redirected-output checks but made a native Windows 7 console misparse
 commands and exit. The Bash entry wrapper normalizes CRLF before parsing. Check

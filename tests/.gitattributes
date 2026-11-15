@@ -3,4 +3,10 @@ corpus/expected/*.txt text eol=lf
 *.sh text eol=lf
 *.bat text eol=crlf
 # This UTF-8 demo needs CRLF in native Win7 cmd. Bash normalizes CRLF on entry.
-rendering-demo.bat text eol=crlf
+visual/unicode-demo.bat text eol=crlf
+# Preserve escape bytes and CRLF fixtures without checkout conversion.
+visual/*.ans -text
+visual/*.txt -text
+visual/*.ps1 text eol=crlf
+visual/*.py text eol=lf
+visual/*.md text eol=lf

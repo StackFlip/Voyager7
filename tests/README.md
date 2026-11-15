@@ -2,45 +2,14 @@
 
 ## Visual rendering demo
 
-[`rendering-demo.bat`](rendering-demo.bat) is a single cmd.exe/Bash polyglot,
-ported from COSMIC Terminal's rendering demo. It displays light/heavy/double
-borders, Powerline arrows against colored backgrounds, emoji rows, explicit
-text/emoji selectors, and bold emoji.
+[`visual/unicode-demo.bat`](visual/unicode-demo.bat) is the cmd.exe/Bash
+polyglot Unicode and styling demo. The [visual suite instructions](visual/README.md)
+cover all colour fixtures, resize samples and interactive VT demos, with commands
+for cmd, PowerShell and Bash and descriptions of the expected rendering.
 
-From the repository root, run it in the terminal being tested:
-
-```bat
-tests\rendering-demo.bat
-```
-
-The same file runs on Linux with Bash:
-
-```sh
-bash tests/rendering-demo.bat
-```
-
-It waits for Enter. Pass `--no-pause` to capture its ANSI/UTF-8 stream instead:
-
-```bat
-tests\rendering-demo.bat --no-pause > rendering-demo.vt
-```
-
-On Windows it temporarily selects UTF-8 code page 65001 and restores the previous
-code page on normal completion. Keep the source **UTF-8 without BOM, with CRLF line
-endings**; `.gitattributes` preserves CRLF for Windows 7 cmd. The first line lets
-Bash normalize CRLF before parsing its section. The `RENDERING_ESC` assignment
-contains a literal escape byte. The sections deliberately
-duplicate the cases so Windows needs no Bash, Python, or PowerShell installation.
-
-Both paths were checked against Windows 7 cmd.exe and Bash: their captured output
-matches after CRLF/LF normalization. A separate real-console check verified that
-direct invocation waits for Enter and returns to the same cmd session. UTF-8/LF
-files passed redirected-output tests but were misparsed in a native Win7 console,
-which could close the session; the CRLF requirement prevents that. These checks
-validate the script's behavior, not the terminal's rendering. Displaying ANSI
-colors and color emoji still requires a
-capable terminal and suitable fonts; stock Windows 7 conhost is not that renderer.
-See the [rendering acceptance checks](../docs/terminal-rendering.md#renderer-acceptance-checks).
+The polyglot remains UTF-8 without a BOM, with CRLF line endings and a literal ESC
+byte. Its Bash wrapper normalizes CRLF before parsing. The expanded suite has
+Linux byte/stream checks; the expanded Windows paths still need manual validation.
 
 ## VT corpus harness
 
