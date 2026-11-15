@@ -1,0 +1,297 @@
+[0m
+=== Original samples (all prior cases retained) ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+Box drawing: every solid border should connect.
+┌──────────────────────────────┐
+│ Light                        │
+├──────────────┬───────────────┤
+│              │               │
+└──────────────┴───────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Heavy                        ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+╔══════════════════════════════╗
+║ Double                       ║
+╚══════════════════════════════╝
+
+Emoji (each group should align with the closing | below):
+|😀😁😂🤣😊😉😍🫣🤯🥳|
+|👍👎🙌🤝✌️🤟🤲🙏👋🤌|
+|🐶🐱🐭🐹🐰🦊🐻🐼🐨🦁|
+|🌸🌻🌲🌴🌵🌊🌞🌧️🌈❄️|
+|🍎🍌🍕🍔🍣🍩🍪☕🍷🍺|
+|🚗🚲✈️🚀⌚💡📱💻🔑🧭|
+|12345678901234567890|
+❤️💔⭐⚡🔥❗✅🔒🎯🎵
+
+Presentation selectors:
+Bare lightning (configured font): ⚡
+Explicit text:  ⚡︎ ❤︎ ✈︎
+Explicit emoji: ⚡️ ❤️ ✈️
+Mixed: ❤︎❤️❤︎❤️
+
+[1mBold emoji: 😀👍🐱❤️✈️[0m
+[42m[30m Powerline arrows [49m[32m[0m
+[32m[42m[30m Same font glyphs [0m
+[31m┌──── red border ────┐[0m
+[31m│                    │[0m
+[31m└────────────────────┘[0m
+
+=== Arabic, Persian, Urdu and Hebrew ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+Logical Unicode text: compare joining, mark placement and BiDi policy.
+Isolated letters: ا ب ت ث ج ح خ د ر س ش ص ض ط ظ ع غ ف ق ك ل م ن ه و ي
+Joined words: العربية مرحبا بالعالم ببب تتت سسس ممم
+Lam-alef: لا لأ لإ لآ   presentation forms: ﻻ ﻷ ﻹ ﻵ
+Harakat: اَلْعَرَبِيَّةُ مُحَمَّدٌ بِسْمِ اللَّهِ
+Arabic digits: ٠١٢٣٤٥٦٧٨٩   Persian digits: ۰۱۲۳۴۵۶۷۸۹
+Persian: پ چ ژ گ ک ی فارسی   Urdu: ٹ ڈ ڑ ں ھ ہ ے اردو
+Hebrew: שלום עולם שָׁלוֹם עוֹלָם  אבגדהוזחטיכלמנסעפצקרשת
+LTR [العربية 123, 45.67!] / file.txt (שלום 2026) END
+العربية: Voyager7 (v1.2), 123 + ٤٥٦ = ? البريد user@example.com
+Explicit RLI isolate: [⁧العربية 123 (أ)⁩] / LTR end
+Correct: joining/marks stay with their bases; BiDi ordering varies by terminal.
+
+=== World scripts and CJK cell alignment ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+Columns: each CJK/Hangul row has ten wide glyphs (20 cells).
+|12345678901234567890|
+|中文日本語漢字天地人|
+|가나다라마바사아자차|
+Hangul composition: 한글 / 한글
+Devanagari: हिन्दी क्ष त्र ज्ञ कि की कु कू के कै को कौ
+Thai: ภาษาไทย กิ กี กึ กื กุ กู ก่ ก้ ก๊ ก๋ น้ำ
+Tamil: தமிழ் கி கீ கு கூ கெ கே கை கொ கோ கௌ
+Greek: ΑΒΓΔΕΖΗΘ αβγδεζηθ άέήίόύώ ΐ ΰ
+Cyrillic: АБВГДЕЁЖЗИЙКЛМНОП абвгдеёжзийклмноп Україна
+Correct: marks attach without phantom cells; wide right bars meet the ruler.
+
+=== Latin-1 and Latin Extended A-G / Additional ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+U+0080-009F are C1 controls, deliberately not emitted.
+NBSP U+00A0 and soft hyphen U+00AD may be invisible.
+U+00A0   ¡¢£¤¥¦§¨©ª«¬­®¯
+U+00B0  °±²³´µ¶·¸¹º»¼½¾¿
+U+00C0  ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏ
+U+00D0  ÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞß
+U+00E0  àáâãäåæçèéêëìíîï
+U+00F0  ðñòóôõö÷øùúûüýþÿ
+U+0100  ĀāĂăĄąĆćĈĉĊċČčĎď
+U+0110  ĐđĒēĔĕĖėĘęĚěĜĝĞğ
+U+0120  ĠġĢģĤĥĦħĨĩĪīĬĭĮį
+U+0130  İıĲĳĴĵĶķĸĹĺĻļĽľĿ
+U+0140  ŀŁłŃńŅņŇňŉŊŋŌōŎŏ
+U+0150  ŐőŒœŔŕŖŗŘřŚśŜŝŞş
+U+0160  ŠšŢţŤťŦŧŨũŪūŬŭŮů
+U+0170  ŰűŲųŴŵŶŷŸŹźŻżŽžſ
+U+0180  ƀƁƂƃƄƅƆƇƈƉƊƋƌƍƎƏ
+U+0190  ƐƑƒƓƔƕƖƗƘƙƚƛƜƝƞƟ
+U+01A0  ƠơƢƣƤƥƦƧƨƩƪƫƬƭƮƯ
+U+01B0  ưƱƲƳƴƵƶƷƸƹƺƻƼƽƾƿ
+U+01C0  ǀǁǂǃǄǅǆǇǈǉǊǋǌǍǎǏ
+U+01D0  ǐǑǒǓǔǕǖǗǘǙǚǛǜǝǞǟ
+U+01E0  ǠǡǢǣǤǥǦǧǨǩǪǫǬǭǮǯ
+U+01F0  ǰǱǲǳǴǵǶǷǸǹǺǻǼǽǾǿ
+U+0200  ȀȁȂȃȄȅȆȇȈȉȊȋȌȍȎȏ
+U+0210  ȐȑȒȓȔȕȖȗȘșȚțȜȝȞȟ
+U+0220  ȠȡȢȣȤȥȦȧȨȩȪȫȬȭȮȯ
+U+0230  ȰȱȲȳȴȵȶȷȸȹȺȻȼȽȾȿ
+U+0240  ɀɁɂɃɄɅɆɇɈɉɊɋɌɍɎɏ
+Latin Extended Additional
+U+1E00  ḀḁḂḃḄḅḆḇḈḉḊḋḌḍḎḏ
+U+1E10  ḐḑḒḓḔḕḖḗḘḙḚḛḜḝḞḟ
+U+1E20  ḠḡḢḣḤḥḦḧḨḩḪḫḬḭḮḯ
+U+1E30  ḰḱḲḳḴḵḶḷḸḹḺḻḼḽḾḿ
+U+1E40  ṀṁṂṃṄṅṆṇṈṉṊṋṌṍṎṏ
+U+1E50  ṐṑṒṓṔṕṖṗṘṙṚṛṜṝṞṟ
+U+1E60  ṠṡṢṣṤṥṦṧṨṩṪṫṬṭṮṯ
+U+1E70  ṰṱṲṳṴṵṶṷṸṹṺṻṼṽṾṿ
+U+1E80  ẀẁẂẃẄẅẆẇẈẉẊẋẌẍẎẏ
+U+1E90  ẐẑẒẓẔẕẖẗẘẙẚẛẜẝẞẟ
+U+1EA0  ẠạẢảẤấẦầẨẩẪẫẬậẮắ
+U+1EB0  ẰằẲẳẴẵẶặẸẹẺẻẼẽẾế
+U+1EC0  ỀềỂểỄễỆệỈỉỊịỌọỎỏ
+U+1ED0  ỐốỒồỔổỖỗỘộỚớỜờỞở
+U+1EE0  ỠỡỢợỤụỦủỨứỪừỬửỮữ
+U+1EF0  ỰựỲỳỴỵỶỷỸỹỺỻỼỽỾỿ
+Latin Extended C
+U+2C60  ⱠⱡⱢⱣⱤⱥⱦⱧⱨⱩⱪⱫⱬⱭⱮⱯ
+U+2C70  ⱰⱱⱲⱳⱴⱵⱶⱷⱸⱹⱺⱻⱼⱽⱾⱿ
+Latin Extended D
+U+A720  ꜠꜡ꜢꜣꜤꜥꜦꜧꜨꜩꜪꜫꜬꜭꜮꜯ
+U+A730  ꜰꜱꜲꜳꜴꜵꜶꜷꜸꜹꜺꜻꜼꜽꜾꜿ
+U+A740  ꝀꝁꝂꝃꝄꝅꝆꝇꝈꝉꝊꝋꝌꝍꝎꝏ
+U+A750  ꝐꝑꝒꝓꝔꝕꝖꝗꝘꝙꝚꝛꝜꝝꝞꝟ
+U+A760  ꝠꝡꝢꝣꝤꝥꝦꝧꝨꝩꝪꝫꝬꝭꝮꝯ
+U+A770  ꝰꝱꝲꝳꝴꝵꝶꝷꝸꝹꝺꝻꝼꝽꝾꝿ
+U+A780  ꞀꞁꞂꞃꞄꞅꞆꞇꞈ꞉꞊ꞋꞌꞍꞎꞏ
+U+A790  ꞐꞑꞒꞓꞔꞕꞖꞗꞘꞙꞚꞛꞜꞝꞞꞟ
+U+A7A0  ꞠꞡꞢꞣꞤꞥꞦꞧꞨꞩꞪꞫꞬꞭꞮꞯ
+U+A7B0  ꞰꞱꞲꞳꞴꞵꞶꞷꞸꞹꞺꞻꞼꞽꞾꞿ
+U+A7C0  ꟀꟁꟂꟃꟄꟅꟆꟇꟈꟉꟊꟋꟌꟍ꟎꟏
+U+A7D0  Ꟑꟑ꟒ꟓ꟔ꟕꟖꟗꟘꟙꟚꟛꟜ꟝꟞꟟
+U+A7E0  ꟠꟡꟢꟣꟤꟥꟦꟧꟨꟩꟪꟫꟬꟭꟮꟯
+U+A7F0  ꟰꟱ꟲꟳꟴꟵꟶꟷꟸꟹꟺꟻꟼꟽꟾꟿ
+Latin Extended E
+U+AB30  ꬰꬱꬲꬳꬴꬵꬶꬷꬸꬹꬺꬻꬼꬽꬾꬿ
+U+AB40  ꭀꭁꭂꭃꭄꭅꭆꭇꭈꭉꭊꭋꭌꭍꭎꭏ
+U+AB50  ꭐꭑꭒꭓꭔꭕꭖꭗꭘꭙꭚ꭛ꭜꭝꭞꭟ
+U+AB60  ꭠꭡꭢꭣꭤꭥꭦꭧꭨꭩ꭪꭫꭬꭭꭮꭯
+Latin Extended F
+U+10780  𐞀𐞁𐞂𐞃𐞄𐞅𐞆𐞇𐞈𐞉𐞊𐞋𐞌𐞍𐞎𐞏
+U+10790  𐞐𐞑𐞒𐞓𐞔𐞕𐞖𐞗𐞘𐞙𐞚𐞛𐞜𐞝𐞞𐞟
+U+107A0  𐞠𐞡𐞢𐞣𐞤𐞥𐞦𐞧𐞨𐞩𐞪𐞫𐞬𐞭𐞮𐞯
+U+107B0  𐞰𐞱𐞲𐞳𐞴𐞵𐞶𐞷𐞸𐞹𐞺𐞻𐞼𐞽𐞾𐞿
+Latin Extended G (unassigned slots may be blank/tofu)
+U+1DF00  𝼀𝼁𝼂𝼃𝼄𝼅𝼆𝼇𝼈𝼉𝼊𝼋𝼌𝼍𝼎𝼏
+U+1DF10  𝼐𝼑𝼒𝼓𝼔𝼕𝼖𝼗𝼘𝼙𝼚𝼛𝼜𝼝𝼞𝼟
+U+1DF20  𝼠𝼡𝼢𝼣𝼤𝼥𝼦𝼧𝼨𝼩𝼪𝼫𝼬𝼭𝼮𝼯
+U+1DF30  𝼰𝼱𝼲𝼳𝼴𝼵𝼶𝼷𝼸𝼹𝼺𝼻𝼼𝼽𝼾𝼿
+U+1DF40  𝽀𝽁𝽂𝽃𝽄𝽅𝽆𝽇𝽈𝽉𝽊𝽋𝽌𝽍𝽎𝽏
+U+1DF50  𝽐𝽑𝽒𝽓𝽔𝽕𝽖𝽗𝽘𝽙𝽚𝽛𝽜𝽝𝽞𝽟
+U+1DF60  𝽠𝽡𝽢𝽣𝽤𝽥𝽦𝽧𝽨𝽩𝽪𝽫𝽬𝽭𝽮𝽯
+U+1DF70  𝽰𝽱𝽲𝽳𝽴𝽵𝽶𝽷𝽸𝽹𝽺𝽻𝽼𝽽𝽾𝽿
+U+1DF80  𝾀𝾁𝾂𝾃𝾄𝾅𝾆𝾇𝾈𝾉𝾊𝾋𝾌𝾍𝾎𝾏
+U+1DF90  𝾐𝾑𝾒𝾓𝾔𝾕𝾖𝾗𝾘𝾙𝾚𝾛𝾜𝾝𝾞𝾟
+U+1DFA0  𝾠𝾡𝾢𝾣𝾤𝾥𝾦𝾧𝾨𝾩𝾪𝾫𝾬𝾭𝾮𝾯
+U+1DFB0  𝾰𝾱𝾲𝾳𝾴𝾵𝾶𝾷𝾸𝾹𝾺𝾻𝾼𝾽𝾾𝾿
+U+1DFC0  𝿀𝿁𝿂𝿃𝿄𝿅𝿆𝿇𝿈𝿉𝿊𝿋𝿌𝿍𝿎𝿏
+U+1DFD0  𝿐𝿑𝿒𝿓𝿔𝿕𝿖𝿗𝿘𝿙𝿚𝿛𝿜𝿝𝿞𝿟
+U+1DFE0  𝿠𝿡𝿢𝿣𝿤𝿥𝿦𝿧𝿨𝿩𝿪𝿫𝿬𝿭𝿮𝿯
+U+1DFF0  𝿰𝿱𝿲𝿳𝿴𝿵𝿶𝿷𝿸𝿹𝿺𝿻𝿼𝿽𝿾𝿿
+
+=== Combining, zero-width and emoji clusters ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+Precomposed / decomposed: é / é   Å / Å   ñ / ñ   ö / ö
+Stacked: ạ́ ế o̸ x⃗ n̈́   leading mark on dotted circle: ◌́
+ZWNJ / ZWJ: می‌روم / می‍روم   Latin: A‌B A‍B
+ZWJ: 👩‍💻 👨‍👩‍👧‍👦 🏳️‍🌈 👩‍🚀 👨‍❤️‍👨
+Flags: 🇱🇧 🇺🇸 🇯🇵 🇺🇳   skin tones: 👍🏻 👍🏼 👍🏽 👍🏾 👍🏿 👩🏽‍💻
+Keycaps: 0️⃣ 1️⃣ 2️⃣ 9️⃣ #️⃣ *️⃣
+VS15 text: ☎︎ ☀︎ ♥︎ ⚙︎   VS16 emoji: ☎️ ☀️ ♥️ ⚙️
+|éééééééééé| <- ten cells, same bar column below
+|1234567890|
+Correct: no detached accents; supported ZWJ sequences form single clusters.
+Emoji width/presentation varies with fonts and terminal Unicode version.
+
+=== Complete box drawing U+2500-257F ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+U+2500  ─━│┃┄┅┆┇┈┉┊┋┌┍┎┏
+U+2510  ┐┑┒┓└┕┖┗┘┙┚┛├┝┞┟
+U+2520  ┠┡┢┣┤┥┦┧┨┩┪┫┬┭┮┯
+U+2530  ┰┱┲┳┴┵┶┷┸┹┺┻┼┽┾┿
+U+2540  ╀╁╂╃╄╅╆╇╈╉╊╋╌╍╎╏
+U+2550  ═║╒╓╔╕╖╗╘╙╚╛╜╝╞╟
+U+2560  ╠╡╢╣╤╥╦╧╨╩╪╫╬╭╮╯
+U+2570  ╰╱╲╳╴╵╶╷╸╹╺╻╼╽╾╿
+╭──────╮ ┏━━━━━━┓ ╔══════╗ ┌──╥──┐
+│round │ ┃heavy ┃ ║double║ │  ║  │
+╰──────╯ ┗━━━━━━┛ ╚══════╝ ╞══╬══╡
+┌┄┄┄┄┄┄┐ ┏┅┅┅┅┅┅┓        │  ║  │
+┆ dash ┆ ┇ dash ┇        └──╨──┘
+└┄┄┄┄┄┄┘ ┗┅┅┅┅┅┅┛
+Correct: solid joins touch, double lines stay parallel, dashes stay distinct.
+
+=== Blocks, shades, quadrants and geometric shapes ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+U+2580  ▀▁▂▃▄▅▆▇█▉▊▋▌▍▎▏
+U+2590  ▐░▒▓▔▕▖▗▘▙▚▛▜▝▞▟
+U+25A0  ■□▢▣▤▥▦▧▨▩▪▫▬▭▮▯
+U+25B0  ▰▱▲△▴▵▶▷▸▹►▻▼▽▾▿
+U+25C0  ◀◁◂◃◄◅◆◇◈◉◊○◌◍◎●
+U+25D0  ◐◑◒◓◔◕◖◗◘◙◚◛◜◝◞◟
+U+25E0  ◠◡◢◣◤◥◦◧◨◩◪◫◬◭◮◯
+U+25F0  ◰◱◲◳◴◵◶◷◸◹◺◻◼◽◾◿
+████████████████ ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ░░░░░░░░░░░░░░░░
+▛▀▀▀▀▜ ▗▄▄▄▄▖ ▙▄▄▄▄▟ ▐▌▐▌▐▌
+Correct: full blocks tile without seams; shades have uniform density.
+
+=== Sextants and legacy computing (font support varies) ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+All sextants U+1FB00-1FB3B; remaining legacy block follows.
+U+1FB00  🬀🬁🬂🬃🬄🬅🬆🬇🬈🬉🬊🬋🬌🬍🬎🬏
+U+1FB10  🬐🬑🬒🬓🬔🬕🬖🬗🬘🬙🬚🬛🬜🬝🬞🬟
+U+1FB20  🬠🬡🬢🬣🬤🬥🬦🬧🬨🬩🬪🬫🬬🬭🬮🬯
+U+1FB30  🬰🬱🬲🬳🬴🬵🬶🬷🬸🬹🬺🬻🬼🬽🬾🬿
+U+1FB40  🭀🭁🭂🭃🭄🭅🭆🭇🭈🭉🭊🭋🭌🭍🭎🭏
+U+1FB50  🭐🭑🭒🭓🭔🭕🭖🭗🭘🭙🭚🭛🭜🭝🭞🭟
+U+1FB60  🭠🭡🭢🭣🭤🭥🭦🭧🭨🭩🭪🭫🭬🭭🭮🭯
+U+1FB70  🭰🭱🭲🭳🭴🭵🭶🭷🭸🭹🭺🭻🭼🭽🭾🭿
+U+1FB80  🮀🮁🮂🮃🮄🮅🮆🮇🮈🮉🮊🮋🮌🮍🮎🮏
+U+1FB90  🮐🮑🮒🮓🮔🮕🮖🮗🮘🮙🮚🮛🮜🮝🮞🮟
+U+1FBA0  🮠🮡🮢🮣🮤🮥🮦🮧🮨🮩🮪🮫🮬🮭🮮🮯
+U+1FBB0  🮰🮱🮲🮳🮴🮵🮶🮷🮸🮹🮺🮻🮼🮽🮾🮿
+U+1FBC0  🯀🯁🯂🯃🯄🯅🯆🯇🯈🯉🯊🯋🯌🯍🯎🯏
+U+1FBD0  🯐🯑🯒🯓🯔🯕🯖🯗🯘🯙🯚🯛🯜🯝🯞🯟
+U+1FBE0  🯠🯡🯢🯣🯤🯥🯦🯧🯨🯩🯪🯫🯬🯭🯮🯯
+U+1FBF0  🯰🯱🯲🯳🯴🯵🯶🯷🯸🯹🯺🯻🯼🯽🯾🯿
+Unassigned slots may show tofu; glyph availability depends on Unicode/font version.
+
+=== Complete braille patterns U+2800-28FF ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+U+2800  ⠀⠁⠂⠃⠄⠅⠆⠇⠈⠉⠊⠋⠌⠍⠎⠏
+U+2810  ⠐⠑⠒⠓⠔⠕⠖⠗⠘⠙⠚⠛⠜⠝⠞⠟
+U+2820  ⠠⠡⠢⠣⠤⠥⠦⠧⠨⠩⠪⠫⠬⠭⠮⠯
+U+2830  ⠰⠱⠲⠳⠴⠵⠶⠷⠸⠹⠺⠻⠼⠽⠾⠿
+U+2840  ⡀⡁⡂⡃⡄⡅⡆⡇⡈⡉⡊⡋⡌⡍⡎⡏
+U+2850  ⡐⡑⡒⡓⡔⡕⡖⡗⡘⡙⡚⡛⡜⡝⡞⡟
+U+2860  ⡠⡡⡢⡣⡤⡥⡦⡧⡨⡩⡪⡫⡬⡭⡮⡯
+U+2870  ⡰⡱⡲⡳⡴⡵⡶⡷⡸⡹⡺⡻⡼⡽⡾⡿
+U+2880  ⢀⢁⢂⢃⢄⢅⢆⢇⢈⢉⢊⢋⢌⢍⢎⢏
+U+2890  ⢐⢑⢒⢓⢔⢕⢖⢗⢘⢙⢚⢛⢜⢝⢞⢟
+U+28A0  ⢠⢡⢢⢣⢤⢥⢦⢧⢨⢩⢪⢫⢬⢭⢮⢯
+U+28B0  ⢰⢱⢲⢳⢴⢵⢶⢷⢸⢹⢺⢻⢼⢽⢾⢿
+U+28C0  ⣀⣁⣂⣃⣄⣅⣆⣇⣈⣉⣊⣋⣌⣍⣎⣏
+U+28D0  ⣐⣑⣒⣓⣔⣕⣖⣗⣘⣙⣚⣛⣜⣝⣞⣟
+U+28E0  ⣠⣡⣢⣣⣤⣥⣦⣧⣨⣩⣪⣫⣬⣭⣮⣯
+U+28F0  ⣰⣱⣲⣳⣴⣵⣶⣷⣸⣹⣺⣻⣼⣽⣾⣿
+Correct: dots stay on a consistent 2 by 4 lattice; U+2800 is blank.
+
+=== Powerline and Nerd Font (requires a patched Nerd Font) ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+Full requested PUA span; unused slots depend on font/version.
+U+E0A0  
+U+E0B0  
+U+E0C0  
+U+E0D0  
+[30;44m  main [34;42m[30m ~/Voyager7 [32;43m[30m ✔ 0 [33;49m[0m
+Arrows:      rounded:      flame:    
+Pixelated:      trapezoid:  
+Nerd icons:  terminal   folder   branch   git   Rust
+Correct with matching font: segment boundaries meet backgrounds without gaps.
+
+=== SGR styles (extended styles optional) ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+[1mbold | ABC abc 012 العربية é ───[0m
+[2mdim | ABC abc 012 العربية é ───[0m
+[3mitalic | ABC abc 012 العربية é ───[0m
+[4munderline | ABC abc 012 العربية é ───[0m
+[4:1msingle 4:1 | ABC abc 012 العربية é ───[0m
+[4:2mdouble 4:2 | ABC abc 012 العربية é ───[0m
+[4:3mcurly 4:3 | ABC abc 012 العربية é ───[0m
+[4:4mdotted 4:4 | ABC abc 012 العربية é ───[0m
+[4:5mdashed 4:5 | ABC abc 012 العربية é ───[0m
+[4;58;2;255;80;0morange underline 58 | ABC abc 012 العربية é ───[0m
+[5mblink (may be steady) | ABC abc 012 العربية é ───[0m
+[7minverse | ABC abc 012 العربية é ───[0m
+[8minvisible (blank sample) | ABC abc 012 العربية é ───[0m
+[9mstrikethrough | ABC abc 012 العربية é ───[0m
+[53moverline | ABC abc 012 العربية é ───[0m
+Invisible between bars: |[8mSECRET[28m| <- six blank cells
+Correct: each following row returns to default style; extended styles may be ignored.
+
+=== Programming ligatures and OSC 8 hyperlink ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+-> => != === <= >= :: ...  == !== <=> <- --> <-> := && || ++ -- **
+Correct: ligatures (if enabled in font) retain the original total cell advance.
+]8;;https://example.com/\Open example.com (OSC 8, optional)]8;;\
+After link: ordinary text, no leaked hyperlink.
+
+=== Wide character at the right edge (set width to 80) ===
+1234567890123456789012345678901234567890123456789012345678901234567890
+At 80 columns: 79 ASCII cells then a wide CJK glyph; it must move intact.
+1234567890123456789012345678901234567890123456789012345678901234567890123456789界|END
+At 80 columns: 78 ASCII cells then a wide glyph fitting exactly.
+123456789012345678901234567890123456789012345678901234567890123456789012345678界|END
+Correct: no half glyph, overwritten neighbour or missing END; also resize.
+[0m

@@ -190,13 +190,12 @@ about Voyager7's pinned libghostty-vt version or its future renderer.
 | cosmic-text `2c9d3bad` | `src/font/fallback/unix.rs`: system emoji preference; additional selection and installed-font tests. |
 
 Voyager7's reusable visual input is
-[`tests/visual/unicode-demo.bat`](../tests/visual/unicode-demo.bat), a cmd.exe/Bash polyglot
-with expanded script, colour and glyph coverage. See the
-[demo instructions](../tests/visual/README.md) for running it or
-capturing its output. Keep its Windows source in CRLF form: the UTF-8/LF version
-passed redirected-output checks but made a native Windows 7 console misparse
-commands and exit. The Bash entry wrapper normalizes CRLF before parsing. Check
-interactive console input as well as captured output when changing this fixture.
+[`tests/visual/unicode.ans`](../tests/visual/unicode.ans), a generated UTF-8
+fixture covering scripts, styles and glyphs. Run it with `demo unicode` through
+the cmd, PowerShell or Bash runner in `tests/visual/`; see the
+[demo instructions](../tests/visual/README.md) for usage and capture.
+Fixtures preserve raw escape bytes and CRLF. The cmd runner is ASCII-only with
+CRLF to avoid Windows 7 batch parsing problems under code page 65001.
 Focused commands in the COSMIC checkouts are:
 
 ```sh

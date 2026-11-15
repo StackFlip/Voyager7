@@ -118,44 +118,20 @@ def unicode_demo():
     lines = []
     for title, body in SECTIONS:
         lines += ['', '=== ' + title + ' ===', RULER] + body.split('\n')
-    def batch_escape(s):
-        s = s.replace('^', '^^').replace('%', '%%')
-        for ch in '&|<>()':
-            s = s.replace(ch, '^' + ch)
-        return s
-    batch = '\n'.join('echo(' + batch_escape(s) for s in lines)
-    bash = '\n'.join("printf '%s\\n' '" + s.replace("'", "'\\''") + "'" for s in lines)
-    text = ''':; _v7_demo=$(<"$0"); _v7_demo=${_v7_demo#*$'\\n'}; exec "$BASH" -c "${_v7_demo//$'\\r'/}" "$0" "$@" #
-: <<'__VOYAGER7_BATCH__'
-@echo off
-setlocal EnableExtensions DisableDelayedExpansion
-rem UTF-8 without BOM; CRLF required for native Win7 cmd. Literal ESC below.
-rem Usage: unicode-demo.bat [--no-pause] (or bash path/to/unicode-demo.bat)
-for /f "tokens=2 delims=:" %%C in ('chcp') do set "RENDERING_CODEPAGE=%%C"
-chcp 65001 >nul
-set "RENDERING_ESC=ESC_BYTE"
-<nul set /p "=%RENDERING_ESC%[2J%RENDERING_ESC%[H"
-BATCH_BODY
-if /i not "%~1"=="--no-pause" (
-  echo(
-  set /p "RENDERING_REPLY=Press Enter to finish. "
-)
-<nul set /p "=%RENDERING_ESC%[0m"
-if defined RENDERING_CODEPAGE chcp %RENDERING_CODEPAGE% >nul
-endlocal
-exit /b 0
-__VOYAGER7_BATCH__
+    write('unicode.ans', R + '\n'.join(lines) + '\n' + R)
 
-# The entry wrapper removes CRLF before Bash parses this section.
-printf '\\033[2J\\033[H'
-BASH_BODY
-if [ "${1-}" != "--no-pause" ]; then
-    printf '\\nPress Enter to finish. '
-    IFS= read -r _ || true
-fi
-printf '\\033[0m'
-'''.replace('ESC_BYTE', E).replace('BATCH_BODY', batch).replace('BASH_BODY', bash)
-    write('unicode-demo.bat', text)
+
+def fallbacks():
+    # These demos are excluded from "all" even on shells using these snapshots.
+    write('cursor.ans', R + 'CURSOR fallback: shapes 1/2 block, 3/4 underline, 5/6 bar.\n'
+          'Use demo.ps1 or demo.sh cursor to inspect each shape at a pause.\n' + R)
+    write('screen.ans', R + 'SCREEN fallback: alternate-screen and scroll-region checks need pauses.\n'
+          'Use demo.ps1 or demo.sh screen; main-screen sentinel must return.\n' + R)
+    write('sync.ans', R + 'SYNC fallback: synchronized output needs timed frames.\n'
+          'Use demo.ps1 or demo.sh sync; only COMPLETE frames should appear.\n' + R)
+    write('palette.ans', R + 'PALETTE fallback: current theme samples (no queries or changes).\n' +
+          E+'[31m palette index 1 '+R+E+'[39;49m default foreground/background '+R+'\n'
+          'Use demo.sh palette for optional OSC queries.\n' + R)
 
 
 def colors():
@@ -225,7 +201,22 @@ def extras():
     write('throughput.ans',text)
 
 
+def check_catalog():
+    # demos.txt drives the runners; README.md is the human table. Keep them in step.
+    import os, re
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, 'demos.txt'), encoding='ascii') as f:
+        catalog = [line.split('|')[0] for line in f.read().splitlines() if line.strip()]
+    with open(os.path.join(here, 'README.md'), encoding='utf-8') as f:
+        readme = re.findall(r'^\| `([^`]+)` \|', f.read(), re.M)
+    if catalog != readme:
+        raise SystemExit('demos.txt and README.md table disagree:\n  demos.txt: %s\n  README.md: %s'
+                         % (catalog, readme))
+
+
 if __name__ == '__main__':
+    check_catalog()
     unicode_demo()
+    fallbacks()
     colors()
     extras()

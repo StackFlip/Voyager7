@@ -2,14 +2,12 @@
 
 ## Visual rendering demo
 
-[`visual/unicode-demo.bat`](visual/unicode-demo.bat) is the cmd.exe/Bash
-polyglot Unicode and styling demo. The [visual suite instructions](visual/README.md)
-cover all colour fixtures, resize samples and interactive VT demos, with commands
-for cmd, PowerShell and Bash and descriptions of the expected rendering.
-
-The polyglot remains UTF-8 without a BOM, with CRLF line endings and a literal ESC
-byte. Its Bash wrapper normalizes CRLF before parsing. The expanded suite has
-Linux byte/stream checks; the expanded Windows paths still need manual validation.
+Run the [visual suite](visual/README.md) through `tests\visual\demo.bat`
+(cmd), `./tests/visual/demo.ps1` (PowerShell), or
+`bash tests/visual/demo.sh` (Bash/Git Bash). No arguments lists the demos;
+`unicode` plays the raw Unicode fixture; `all --no-pause` plays the
+non-interactive suite. The instructions describe every demo and expected output.
+Static fixtures are UTF-8 without BOM, with CRLF; runners preserve their bytes.
 
 ## VT corpus harness
 

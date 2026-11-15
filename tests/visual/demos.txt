@@ -1,0 +1,12 @@
+unicode|static|unicode.ans|Unicode scripts, emoji, glyph grids, styles, links and edge wrap
+colors-16|static|colors-16.ans|All 16 foregrounds and backgrounds, bold and inverse
+colors-256|static|colors-256.ans|Indexed palette, colour cube and grayscale
+truecolor|width|truecolor.ans|RGB and HSV ramps at the current terminal width
+dec-graphics|static|dec-graphics.ans|DEC special graphics and return to ASCII
+dec-line-size|static|dec-line-size.ans|Optional double-width and double-height lines
+wrap-reflow|static|wrap-reflow.txt|Long paragraphs for resize and scrollback inspection
+throughput|static|throughput.ans|512 numbered coloured rows and matching END markers
+cursor|interactive|cursor.ans|Cursor shapes with pauses; cmd displays instructions
+screen|interactive|screen.ans|Alternate screen and scrolling margins; cmd displays instructions
+sync|interactive|sync.ans|Optional synchronized frames; cmd displays instructions
+palette|interactive|palette.ans|Optional Bash palette queries; other shells show theme samples

@@ -1,191 +1,179 @@
 # Manual terminal visual tests
 
-Run these inside Voyager7 and another terminal with the same font, font size,
-window dimensions and colour theme. Start at **80 columns and 24 rows** (the screen
-mode needs at least 60 x 12). Scroll back to inspect the longer files. These are
-original manual fixtures, not automatic pass/fail tests. No dependencies are
-needed for static files or the cmd demo. The scripts use Bash/Git Bash or Windows
-PowerShell **2.0, 5.1 or 7**; the generator alone needs Python 3.9+.
+Everything runs through `demo`: choose the runner for your current shell.
+Run inside Voyager7 and a comparison terminal with the same font, font size,
+window dimensions and colour theme. Start at **80 columns and 24 rows**;
+`screen` needs at least 60 x 12. Scroll back to inspect longer demos.
+These are manual fixtures, not automatic pixel pass/fail tests.
 
-## Files and expected results
-
-| File | Tests / what correct looks like |
-| --- | --- |
-| `unicode-demo.bat` | cmd/Bash polyglot: retains every original sample, adds Arabic joining/lam-alef/harakat, Persian/Urdu/Hebrew, mixed BiDi, CJK, Hangul, Indic/Thai/Tamil, Latin, emoji clusters, styles, ligatures, Powerline, OSC 8 and edge wrapping. Each section has a 70-cell ruler. Joined letters and marks stay together; grid boundaries line up; resets prevent style leakage. |
-| `colors-16.ans` | All 16 foregrounds crossed with all 16 backgrounds; explicit bright vs bold, default 39/49 and reverse-video/reset combinations. Matching fg/bg cells deliberately hide their labels. Inverse swaps fg/bg, and clearing it restores the specified pair. System colours follow your theme. |
-| `colors-256.ans` | Labelled system 0-15, cube 16-231 and grayscale 232-255. Cube rows vary blue, rows within each red plane vary green; ramp brightness rises. No missing/duplicated indices. |
-| `truecolor.ans` | Static 72-cell 24-bit gray/R/G/B and HSV ramps. Changes should be smooth, with red at both ends of the rainbow. Strong steps suggest quantization; slight steps are inherent in 8-bit channels or display output. |
-| `truecolor.sh` | Same five ramps generated to current terminal width, or an explicit width. Resize and rerun; rows should fill the chosen width. Requires awk and optionally tput. |
-| `truecolor.ps1` | PowerShell version, using the host window width or `-Width`; same expected result. |
-| `dec-graphics.ans` | DEC special graphics designation: connected box and junctions from ASCII characters, followed by literal ASCII after switching back. |
-| `dec-line-size.ans` | **Optional** DECDWL/DECDHL: double-width row, two matching halves of a tall row, then ordinary text. Unsupported terminals may show plain duplicated lines. |
-| `wrap-reflow.txt` | Eight long paragraphs mixing wide glyphs, emoji clusters, combining marks and Arabic. Resize 80 → 40 → 100 columns, including while viewing scrollback: every START/END pair survives, clusters remain intact, neighbours are not overwritten. |
-| `throughput.ans` | 512 numbered, coloured rows with matching END IDs and DONE. Look for missing rows, stale colours and partial updates; scrollback limits may discard the beginning. This is a smoke test, not a timed benchmark. |
-| `terminal-modes.sh` | Interactive `cursor`, `screen` and optional `sync` modes; details below. |
-| `terminal-modes.ps1` | PowerShell equivalents of those three modes. |
-| `palette.sh` | **Optional** OSC 4/10/11 query; consumes replies and prints hex. `--set` also changes palette index 1 and defaults, then resets to profile defaults. Requires stty and od. |
-| `generate.py` | Recreates the polyglot and all static fixtures with Python's standard library. Script/demo prose is authored here; interactive scripts and this README are maintained separately. |
-
-The Latin section covers every printable Latin-1 code point and Latin Extended
-A-G and Latin Extended Additional (including unassigned slots). C0/C1 controls are deliberately excluded; NBSP and soft hyphen can be blank.
-Box drawing U+2500-257F, blocks U+2580-259F, geometric shapes U+25A0-25FF,
-braille U+2800-28FF and legacy computing U+1FB00-1FBFF are emitted in code-point
-order. The legacy range includes all sextants and unassigned slots, so some tofu
-can be expected. Hex row labels let you identify the glyph under inspection.
-
-Powerline U+E0A0-E0D4 and the labelled Nerd icons require a matching **Nerd Font**;
-unused PUA slots vary by font version. Combining and CJK alignment samples include
-explicit cell-count expectations. Emoji presentation and cluster width vary by
-Unicode version and fallback font. BiDi is not enabled in every terminal: inspect
-joining/mark attachment separately from visual ordering; an LTR-only comparison
-terminal is not an ordering oracle. Programming ligatures require a font and
-terminal configuration that enable them.
-
-## Run from the repository root
-
-In **cmd.exe**, select UTF-8 before typing fixtures (the polyglot selects and
-restores it itself):
+From the repository root:
 
 ```bat
-chcp 65001
-tests\visual\unicode-demo.bat
-tests\visual\unicode-demo.bat --no-pause > unicode-demo.vt
-type tests\visual\colors-16.ans
-type tests\visual\colors-256.ans
-type tests\visual\truecolor.ans
-type tests\visual\dec-graphics.ans
-type tests\visual\dec-line-size.ans
-type tests\visual\wrap-reflow.txt
-type tests\visual\throughput.ans
-powershell.exe -NoProfile -File tests\visual\truecolor.ps1
-powershell.exe -NoProfile -File tests\visual\terminal-modes.ps1 -Mode screen
+rem cmd.exe (Windows 7 and newer)
+tests\visual\demo.bat
+tests\visual\demo.bat unicode
+tests\visual\demo.bat all --no-pause
 ```
-
-Choose `-Mode cursor` or `-Mode sync` for the other interactive modes. Use `pwsh`
-instead of `powershell.exe` to compare PowerShell 7. If local script policy blocks
-execution, a per-process `-ExecutionPolicy Bypass` before `-File` works for these
-local scripts where policy permits it. Git Bash users can launch the Bash scripts
-from cmd with `bash tests/visual/truecolor.sh`,
-`bash tests/visual/terminal-modes.sh cursor`, or `bash tests/visual/palette.sh`.
-
-In **PowerShell** (2.0 and newer), use `cmd /c type` to preserve the static files'
-raw UTF-8 and escape bytes. Repeat the last command with **any `.ans` or `.txt`
-filename in the table**:
 
 ```powershell
-chcp.com 65001
-& .\tests\visual\unicode-demo.bat
-& .\tests\visual\unicode-demo.bat --no-pause
-cmd.exe /d /c type tests\visual\colors-16.ans
-cmd.exe /d /c type tests\visual\colors-256.ans
-cmd.exe /d /c type tests\visual\truecolor.ans
-cmd.exe /d /c type tests\visual\wrap-reflow.txt
-& .\tests\visual\truecolor.ps1
-& .\tests\visual\truecolor.ps1 -Width 100
-& .\tests\visual\terminal-modes.ps1 -Mode cursor
-& .\tests\visual\terminal-modes.ps1 -Mode screen
-& .\tests\visual\terminal-modes.ps1 -Mode sync
+# Windows PowerShell 2.0 through PowerShell 7
+.\tests\visual\demo.ps1
+.\tests\visual\demo.ps1 unicode
+.\tests\visual\demo.ps1 all --no-pause
 ```
-
-Avoid `Get-Content`, `Out-File`, or PowerShell redirection when comparing byte
-streams: older versions can transcode them. For capture, perform redirection
-inside cmd: `cmd.exe /d /c "tests\visual\unicode-demo.bat --no-pause > unicode-demo.vt"`.
-For the optional palette demo, launch `bash tests/visual/palette.sh` in Git Bash.
-
-In **Bash / Git Bash**, use a UTF-8 locale:
 
 ```bash
-bash tests/visual/unicode-demo.bat
-bash tests/visual/unicode-demo.bat --no-pause > unicode-demo.vt
-cat tests/visual/colors-16.ans
-cat tests/visual/colors-256.ans
-cat tests/visual/truecolor.ans
-cat tests/visual/dec-graphics.ans
-cat tests/visual/dec-line-size.ans
-cat tests/visual/wrap-reflow.txt
-cat tests/visual/throughput.ans
-bash tests/visual/truecolor.sh          # detected width
-bash tests/visual/truecolor.sh 100      # explicit width
-bash tests/visual/terminal-modes.sh cursor
-bash tests/visual/terminal-modes.sh screen
-bash tests/visual/terminal-modes.sh sync
-bash tests/visual/palette.sh           # queries only
-bash tests/visual/palette.sh --set     # optional mutation in a disposable tab
+# Bash / Git Bash; use a UTF-8 locale
+bash tests/visual/demo.sh
+bash tests/visual/demo.sh unicode
+bash tests/visual/demo.sh all --no-pause
 ```
 
-No executable bit is required. Bash scripts use portable shell constructs except
-Bash's timed `read` in the palette demo and the polyglot's CRLF entry wrapper.
-Do not run interactive modes through a pipe. Palette query replies require a raw
-VT input path; legacy Win7 console input may not deliver them even if colour
-setting works. Silence after two seconds means unsupported, blocked or unavailable
-input replies. The script consumes replies to avoid sending them to the shell.
+From `tests/visual/`, use `demo unicode` in cmd, `./demo.ps1 unicode` in
+PowerShell, or `bash demo.sh unicode` in Bash. No executable bit is required.
+No arguments lists every demo with a one-line description. A name plays just
+that demo. `all` plays the first eight demos below, in catalog order, pausing
+between demos. `--no-pause` skips those pauses; it does not skip the inspection
+pauses inside interactive demos. PowerShell also accepts `-NoPause`.
+Unknown names or extra arguments fail with a nonzero exit status.
 
-## Interactive modes and optional features
+## Demos and expected output
 
-`cursor` pauses on each DECSCUSR value 1-6: blinking/steady block, underline, bar.
-Blink may be disabled by terminal preferences. `screen` writes a main-screen
-sentinel, enters the alternate screen, then scrolls rows 3-9 while rows 2 and 10
-stay fixed. Enter leaves the alternate screen: the sentinel and original screen
-must return. `sync` compares six deliberately split updates without and with
-`?2026`: with support, only COMPLETE frames should appear during the synchronized
-phase; without support, both phases can flicker. Pauses allow inspection.
+| Name | Correct output / what to inspect |
+| --- | --- |
+| `unicode` | All 13 sections of `unicode.ans`: original borders and emoji; Arabic/Persian/Urdu/Hebrew joining, lam-alef, harakat and mixed BiDi; world scripts and CJK/Hangul; Latin ranges; combining/zero-width/emoji clusters; box drawing; blocks/shapes; legacy computing/sextants; braille; Powerline/Nerd icons; SGR styles; ligatures/OSC 8; wide-character edge wrap. Joined letters and marks stay together, grid boundaries align, styles and hyperlink reset. At width 80, the wide glyph after 79 ASCII cells wraps intact; after 78 it fits exactly. Each section has a 70-cell ruler. |
+| `colors-16` | All 16 foregrounds crossed with all 16 backgrounds; bright versus bold, default 39/49, inverse and reset combinations. Matching fg/bg cells deliberately hide labels. Inverse swaps colours; clearing it restores the specified pair. System colours follow your theme. |
+| `colors-256` | Labelled system 0-15, cube 16-231, grayscale 232-255. Cube columns vary blue, rows vary green, planes vary red. No missing or duplicate indices; grayscale brightness rises. |
+| `truecolor` | Gray/R/G/B and HSV ramps, smooth within 8-bit channel precision, red at both rainbow ends. Bash and PowerShell use the current width; resize and rerun. Cmd uses the static 72-cell, three-row-per-ramp fixture. Strong steps suggest quantization. |
+| `dec-graphics` | Connected DEC special-graphics box and junctions, followed by literal ASCII after switching back. |
+| `dec-line-size` | Optional double-width row, matching top/bottom halves of a tall row, then ordinary text. Unsupported terminals may show plain duplicated lines. |
+| `wrap-reflow` | Eight long paragraphs mixing wide glyphs, emoji, combining marks and Arabic. Resize 80 to 40 to 100 columns, including in scrollback: every START/END pair survives, clusters remain intact, neighbours are not overwritten. |
+| `throughput` | 512 numbered coloured rows, matching END IDs and DONE. No missing rows, stale colours or partial updates; scrollback limits may discard the beginning. This is a smoke test, not a timed benchmark. |
+| `cursor` | Bash/PowerShell pause at DECSCUSR 1-6: blinking/steady block, underline, bar. Blink may be disabled in preferences. Cmd displays static instructions. Excluded from `all`. |
+| `screen` | Bash/PowerShell write a main-screen sentinel, enter the alternate screen and scroll rows 3-9 while rows 2 and 10 stay fixed. Enter restores the sentinel and original screen. Cmd displays static instructions. Excluded from `all`. |
+| `sync` | Optional Bash/PowerShell timed comparison of six split updates without/with `?2026`: supported synchronized phase shows only COMPLETE frames. Unsupported terminals may flicker in both phases. Cmd displays static instructions. Excluded from `all`. |
+| `palette` | Bash queries OSC 4/10/11, consumes replies and prints hex. Silence after two seconds means unsupported, blocked or unavailable input replies. Cmd/PowerShell show static theme index 1 and default fg/bg samples, with no queries or mutation. Excluded from `all`. |
 
-The scripts clean up on normal exit and ordinary interruption: SGR reset,
+The catalog is `demos.txt` (ASCII, LF); `generate.py` fails if its names and order
+differ from the table above. All three runners use it for listing,
+selection, order and interactive classification. Static demos use `.ans`, except
+`wrap-reflow.txt`. The generated `cursor.ans`, `screen.ans` and `sync.ans` explain
+how to run their interactive equivalents; `palette.ans` provides theme samples.
+They are deliberate fallbacks where that shell has no script.
+
+Latin coverage includes every printable Latin-1 code point, Latin Extended A-G
+and Latin Extended Additional, including unassigned slots. C0/C1 controls are
+excluded; NBSP and soft hyphen may be blank. Box drawing U+2500-257F, blocks
+U+2580-259F, geometric shapes U+25A0-25FF, braille U+2800-28FF and legacy computing
+U+1FB00-1FBFF appear in code-point order, with hex row labels. Unassigned slots
+and unsupported glyphs may show tofu. Powerline U+E0A0-E0D4 and Nerd icons need a
+matching Nerd Font; unused PUA slots vary by font version. Ligatures need font
+and terminal support. Emoji presentation and cluster width vary by font and
+Unicode version. Inspect Arabic joining and mark attachment separately from
+BiDi ordering: an LTR-only terminal is not an ordering oracle.
+
+## Bytes, encoding and cleanup
+
+Static fixtures are generated UTF-8 without BOM, with CRLF and literal escape
+bytes. They can also be displayed directly with `type` or `cat`.
+Cmd saves the active code page, runs `chcp 65001`, uses `type`, resets SGR and
+restores the code page on normal completion, including unknown-name failures.
+Its batch source is ASCII-only, CRLF, with simple commands for Windows 7's
+code-page-65001 parser. Cancelling an entire batch at cmd's Ctrl-C prompt can
+bypass cleanup; rerun `chcp` with your previous code page if needed.
+
+PowerShell saves/restores both `[Console]::OutputEncoding` and `$OutputEncoding`
+in `try/finally`, selects UTF-8, and resets SGR even on errors. Static bytes use
+`[System.IO.File]::ReadAllBytes` and `[Console]::OpenStandardOutput().Write`,
+without text decoding or re-encoding. Microsoft documents both [ReadAllBytes](https://learn.microsoft.com/en-us/dotnet/api/system.io.file.readallbytes)
+and [OpenStandardOutput](https://learn.microsoft.com/en-us/dotnet/api/system.console.openstandardoutput)
+as available in .NET 2.0, used by Windows PowerShell 2.0. Sources use `[char]27`, not backtick-e, and ASCII
+with CRLF. Run in a console host; PowerShell ISE is not a VT console.
+Bash uses `cat` and resets SGR through an EXIT trap, including INT/TERM.
+Cleanup returns SGR to defaults; it cannot snapshot arbitrary pre-existing SGR.
+
+For byte capture use shell-native byte redirection in Bash or cmd:
+
+```bash
+bash tests/visual/demo.sh unicode > unicode.vt
+```
+
+```bat
+tests\visual\demo.bat unicode > unicode.vt
+powershell.exe -NoProfile -File tests\visual\demo.ps1 unicode > unicode-ps.vt
+```
+
+Run those Windows capture commands **inside cmd**. Older PowerShell pipelines,
+`Out-File` and redirection may transcode native bytes. For PowerShell 7 use
+`pwsh` instead of `powershell.exe`. If local script policy blocks execution,
+per-process `-ExecutionPolicy Bypass` before `-File` works where policy permits.
+
+## Interactive scripts and optional features
+
+The runners use `truecolor.sh`/`.ps1`, `terminal-modes.sh`/`.ps1` and `palette.sh`.
+Do not pipe interactive demos. Bash needs awk for ramps, optionally tput for
+width, and stty/od for palette replies. Static and cmd demos have no dependencies.
+For explicit width or the optional palette setter, invoke the supporting script:
+
+```bash
+bash tests/visual/truecolor.sh 100
+bash tests/visual/palette.sh --set
+```
+
+```powershell
+.\tests\visual\truecolor.ps1 -Width 100
+```
+
+The palette setter changes index 1 and defaults, then resets **profile defaults**
+via OSC 104/110/111, not previous runtime overrides. Use a disposable tab.
+Queries alone do not change colours. Replies need a raw VT input path; legacy
+Win7 input may not deliver them even if colour setting works.
+
+Mode scripts clean up on normal exit and ordinary interruption: SGR reset,
 full-screen margins, visible default cursor, synchronization off, main screen.
-They restore conventional defaults rather than snapshotting all incoming modes;
-run from a normal shell prompt. The palette setter uses OSC 104/110/111 to reset
-**profile defaults**, not pre-existing runtime colour overrides. Use a disposable
-tab for `--set`. Queries alone do not change colours.
-
-Extended underline styles `4:x`, underline colour `58`, overline, blink, OSC 8,
-DEC line size, OSC palette operations and synchronized output have varying
-support across Windows console versions and modern VT terminals. They are
-labelled optional; an ignored feature alone is not a rendering regression. Stock
-Windows 7 conhost is not a suitable renderer for the full suite. No fixture uses
-Ghostty-only protocols, clipboard access or external image downloads.
-
-If interrupted display leaves modes behind, from Bash run:
+They restore conventional defaults, so start from a normal shell prompt.
+If an interrupted display leaves modes behind, from Bash run:
 
 ```bash
 printf '\033[?2026l\033[r\033[0m\033[0 q\033[?25h\033[?1049l\033(B'
 ```
 
-In PowerShell, the equivalent is:
+In PowerShell:
 
 ```powershell
 $e = [string][char]27
 [Console]::Write($e+'[?2026l'+$e+'[r'+$e+'[0m'+$e+'[0 q'+$e+'[?25h'+$e+'[?1049l'+$e+'(B')
 ```
 
+Extended underline `4:x`, underline colour `58`, overline, blink, OSC 8, DEC line
+size, palette operations and synchronized output have varying support. Ignoring
+an optional feature alone is not a regression. Stock Windows 7 conhost cannot
+render the full suite. No fixture uses clipboard access, external image downloads
+or Ghostty-only protocols.
+
 ## Maintenance and verification
 
-Keep `unicode-demo.bat` **UTF-8 without BOM, CRLF, literal ESC byte**. Its first
-line normalizes CRLF before Bash parses the heredoc containing the cmd branch.
-All static `.ans`/`.txt` fixtures are UTF-8 without BOM and CRLF, allowing plain
-`type`/`cat` output without relying on LF-only terminal newline handling. Bash
-scripts and the generator use LF; PowerShell sources are ASCII with CRLF and use
-`[char]27`, never the newer backtick-e syntax. `.gitattributes` protects these
-choices. Regenerate static files using `python3 tests/visual/generate.py`.
+`python3 tests/visual/generate.py` recreates every `.ans` and `wrap-reflow.txt`
+using the standard library (Python 3.9+). Runners, catalog, supporting scripts and
+README are maintained separately. `.gitattributes` protects binary fixture bytes,
+CRLF batch/PowerShell sources and LF Bash/Python/Markdown/catalog sources.
 
-Linux checks for this revision: Bash syntax (including the normalized polyglot),
-UTF-8/BOM/line-ending checks, preservation of all previous demo output, exact
-colour index coverage, deterministic regeneration, Bash gradient endpoint/width
-checks, scripted mode cleanup, palette reply capture/reset and input-mode restoration
-in a local pseudo-terminal, and ingestion by the existing native VT harness.
-The harness compares one-shot ingestion with chunks of 1-31 bytes at 80 x 24.
-These establish byte and parser behaviour, not pixel rendering. Windows cmd and
-PowerShell execution, real glyph rendering, resize behaviour and palette replies
-still require manual inspection. No VM or Cargo gates are needed to use this suite.
+Linux verification for this change: all Bash sources pass `bash -n`; runner
+listing, every name, and `all --no-pause` run through a PTY, with scripted input
+for interactive modes. Static output is compared byte-for-byte with its fixture
+plus the runner's final reset. Generation is byte-identical on repeat. UTF-8,
+BOM, ASCII source and line endings are checked. Both prior Unicode shell branches
+are compared with the new fixture: all 296 content lines in 13 sections,
+including every escape sequence; only the old clear-screen/pause wrapper is removed and explicit SGR resets added.
+PowerShell 7.6.9 from `nix shell nixpkgs#powershell` also passed the PTY
+listing, every demo, both `all` modes, unknown-name failure, raw-byte fixture
+checks and encoding restoration on success and failure. Its Linux host
+may prepend terminal initialization sequences before the runner starts.
+These checks prove stream behavior, not glyph rendering. Windows cmd/PS 2.0
+execution and visual resize inspection require separate manual validation;
+no VM or Cargo gates are needed to use this suite.
 
-To repeat the shell syntax checks (plain `bash -n` cannot execute the polyglot's
-normalizing wrapper):
-
-```bash
-for file in tests/visual/*.sh; do bash -n "$file" || break; done
-python3 -c 'from pathlib import Path; import sys; sys.stdout.buffer.write(Path("tests/visual/unicode-demo.bat").read_bytes().replace(b"\r\n", b"\n"))' | bash -n
-```
-
-Protocol references used for sequence meanings (all fixture content is original):
-[Microsoft console VT reference](https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences),
-[xterm control sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html),
-and [Unicode character charts](https://www.unicode.org/charts/).
+Protocol references:
+[Microsoft console VT](https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences),
+[xterm sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html),
+[Unicode charts](https://www.unicode.org/charts/).

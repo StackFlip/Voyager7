@@ -1,0 +1,3 @@
+[0mSCREEN fallback: alternate-screen and scroll-region checks need pauses.
+Use demo.ps1 or demo.sh screen; main-screen sentinel must return.
+[0m
