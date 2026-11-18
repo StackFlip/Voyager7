@@ -1400,3 +1400,46 @@ then run on b3.
   initialising the hook.
 - **Win10.** The scraper and hook path on Win10 was checked for correctness
   only. No B9 throughput figures were taken there.
+
+## B10 results (2026-11-18)
+
+### Win7 measurement conditions
+
+In eight fresh fe15554 sessions, Win10's vCPUs used 11–14% of one host core
+while Win10 was running and locked. Suspending Win10 reduced that to zero.
+With Win10 suspended, pinning each Win7 vCPU to a separate physical core
+eliminated migrations but raised median runnable wait from 6.77 to 26.63 ms
+per second across the four vCPUs. The isolated comparisons therefore use
+suspended Win10 with Win7 free to run on its original CPUs. The two lowest
+`dir /s` overheads occurred with Win10 running and Win7 pinned.
+
+The eight windows had the same 584 × 462 pixel rectangle at (60, 60). A 1 ms
+sleep took 15.58–15.64 ms at session start. Both guests had cold-booted, and
+the timing runs followed a separate warm-up. Despite the fixed placement,
+scheduling and neighbouring VM state, the two eight-pair sessions in the
+chosen condition gave `dir /s` overheads of +4.81% and +8.13%. The crossover
+shows how pinning affected scheduling. It leaves substantial variation in
+short timing sessions. Full crossover results and the selection rule are in
+`build/b10/exploration.json` and `build/b10/B10-CURRENT.md`.
+
+To estimate how much spread 16 pairs alone could produce, we shuffled B9's
+pairs between sessions while preserving workload, block position and trial
+order. For `dir /s`, the median standard deviation across shuffled sessions
+was 3.30 percentage points. The real sessions had a standard deviation of
+4.14 points. Short samples explain much of the spread, and pairs from the
+same session also move together. The original measurements cannot tell us
+what caused the extra variation. See `build/b10/b9-session-noise.json`.
+
+### Candidate screening on Win7
+
+Each A/B used four independent sessions of 12 pairs. The table gives the change in elapsed time relative to fe15554 and the within-order 95% interval. Negative values mean faster completion.
+
+| Change | `type` 1 MB | `dir /s` | Small lines | Decision |
+|---|---:|---:|---:|---|
+| Skip blanks overwritten in the same output chunk | +0.24% [-0.96, +1.98] | +2.71% [-2.87, +6.11] | -0.68% [-2.16, +1.22] | Retain |
+| Share WARP quad vertices | +0.38% [-0.50, +1.25] | -1.26% [-6.63, +2.99] | +0.96% [-1.02, +2.36] | Drop |
+| Read just the title and directory for tab labels | -1.70% [-3.89, +0.82] | -2.76% [-8.16, +2.59] | +2.21% [-1.89, +4.09] | Drop |
+
+The retained blank-cell change reduced `type` UI cycles by 9.05% (95% CI 6.10–11.86% lower). Median UI CPU fell from 209.38 to 189.36 ms per trial. All nine elapsed-time intervals include zero. The indexed and title changes also fell short of the UI CPU retention threshold.
+
+The host subsequently went onto battery and both domains were shut off. At the power check on November 18 at 21:24 local time, zero confirmation sessions had run. Overhead against plain hidden conhost and the small-lines non-regression verdict are pending. The frozen plan calls for 4,096 pairs per workload for the retained build and 1,024 for fe15554. Both arms use fresh sessions and the B9 estimator.

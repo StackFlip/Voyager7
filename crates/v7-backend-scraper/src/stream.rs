@@ -66,11 +66,12 @@ impl Stream {
                 defaults: self.defaults,
             }
         );
-        for &byte in text {
+        let mut remaining = text.iter();
+        while let Some(&byte) = remaining.next() {
             match byte {
                 10 => {
                     self.column = 0;
-                    self.line(frame, output);
+                    self.line(frame, output, remaining.as_slice());
                 }
                 13 => {
                     self.column = 0;
@@ -95,7 +96,7 @@ impl Stream {
                     if self.column + 1 == width {
                         // The native cursor wraps at once; a terminal would defer it.
                         self.column = 0;
-                        self.line(frame, output);
+                        self.line(frame, output, remaining.as_slice());
                     } else {
                         self.column += 1;
                     }
@@ -108,7 +109,7 @@ impl Stream {
         frame.cursor.row = self.row;
         Ok(())
     }
-    fn line(&mut self, frame: &mut Snapshot, output: &mut String) {
+    fn line(&mut self, frame: &mut Snapshot, output: &mut String, remaining: &[u8]) {
         self.rows = self.rows.saturating_add(1);
         output.push_str("\r\n");
         if self.row + 1 < frame.rows {
@@ -117,7 +118,17 @@ impl Stream {
         }
         let width = usize::from(frame.columns);
         frame.cells.copy_within(width.., 0);
-        let start = frame.cells.len().saturating_sub(width);
+        // Consecutive printable bytes in this transaction immediately replace
+        // the start of the new row. Materialize only its surviving blanks.
+        let overwritten = remaining
+            .iter()
+            .take(width)
+            .take_while(|&&b| (32..=126).contains(&b))
+            .count();
+        if overwritten == width {
+            return;
+        }
+        let start = frame.cells.len() - width + overwritten;
         for cell in frame.cells.iter_mut().skip(start) {
             *cell = Cell {
                 character: 32,
@@ -126,9 +137,12 @@ impl Stream {
         }
         // The native row arrives as blanks in the pen. Write the same cells rather
         // than leave the terminal's unwritten ones: a blank and its repetitions.
+        if overwritten != 0 {
+            let _ = write!(output, "\x1b[{}G", overwritten + 1);
+        }
         output.push(' ');
-        if width > 1 {
-            let _ = write!(output, "\x1b[{}b", width - 1);
+        if width - overwritten > 1 {
+            let _ = write!(output, "\x1b[{}b", width - overwritten - 1);
         }
         output.push('\r');
     }
