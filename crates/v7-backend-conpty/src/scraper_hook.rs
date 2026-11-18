@@ -48,8 +48,13 @@ pub(super) struct Held {
     buffer: u64,
 }
 impl Hook {
-    pub(super) fn inject(process: HANDLE, pid: u32, defaults: (u16, Option<u32>)) -> Option<Self> {
-        let result = Self::start(process, pid, defaults);
+    pub(super) fn inject(
+        process: HANDLE,
+        thread: HANDLE,
+        pid: u32,
+        defaults: (u16, Option<u32>),
+    ) -> Option<Self> {
+        let result = Self::start(process, thread, pid, defaults);
         let diagnostic = v7_platform_windows::fonts::environment("V7_SCRAPER_DIAGNOSTIC");
         if !diagnostic.is_empty() {
             let status = match &result {
@@ -78,7 +83,12 @@ impl Hook {
             }
         }
     }
-    fn start(process: HANDLE, pid: u32, defaults: (u16, Option<u32>)) -> Result<Self, String> {
+    fn start(
+        process: HANDLE,
+        thread: HANDLE,
+        pid: u32,
+        defaults: (u16, Option<u32>),
+    ) -> Result<Self, String> {
         let (endpoint, names) = Endpoint::listen().map_err(|e| format!("endpoint {e:?}"))?;
         endpoint.enable_legacy_activity();
         endpoint.enable_integration();
@@ -97,7 +107,7 @@ impl Hook {
         let image = crate::hook_cache::image(&exe).map_err(|e| format!("hook image {e}"))?;
         // SAFETY: The agent owns this suspended shell and its stdout/stderr console bindings.
         let loaded =
-            unsafe { injector::initialize(process, pid, &image.path, "v7-hook.dll", &config) }
+            unsafe { injector::apc::initialize(process, thread, pid, &image.path, &config) }
                 .map_err(|e| format!("injection {e:?}"))?;
         if loaded != Loaded::Acknowledged {
             return Err(format!("injection {loaded:?}"));

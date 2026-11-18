@@ -107,13 +107,25 @@ fn propagated(
             let started = v7_hook::perf::ticks();
             let length = PATH_LENGTH.load(Ordering::Acquire) as usize;
             let path = core::slice::from_raw_parts((*PATH.0.get()).as_ptr(), length);
-            match injector::initialize(
-                (*information).hProcess,
-                (*information).dwProcessId,
-                path,
-                "v7-hook.dll",
-                configuration,
-            ) {
+            let loaded = if flags & CREATE_SUSPENDED != 0 {
+                // A caller-requested suspension must not run its main thread.
+                injector::initialize(
+                    (*information).hProcess,
+                    (*information).dwProcessId,
+                    path,
+                    "v7-hook.dll",
+                    configuration,
+                )
+            } else {
+                injector::apc::initialize(
+                    (*information).hProcess,
+                    (*information).hThread,
+                    (*information).dwProcessId,
+                    path,
+                    configuration,
+                )
+            };
+            match loaded {
                 Ok(injector::Loaded::Acknowledged) => {
                     ATTACHED.fetch_add(1, Ordering::Relaxed);
                 }

@@ -1206,7 +1206,8 @@ spends 35.7 s of CPU per 1 MB `type` because every chunk becomes a frame.
 
 - Every throughput and latency number here was measured with `--warp`, i.e. on
   the software renderer from the first frame, with no switch mid-run. The
-  vm-smoke goldens are rendered offscreen with `--warp` as well.
+  vm-smoke goldens are text snapshots, not approved pixel images. B9 separately
+  compares a9 and candidate offscreen WARP renders byte for byte.
 - `overview.png`: the Win7 panels are real window captures. The Win10 `+boo`
   panel is a rendering of the terminal dump from the in-app oracle, because
   `Graphics.CopyFromScreen` of the Win10 window returns a white rectangle (seen
@@ -1219,3 +1220,183 @@ spends 35.7 s of CPU per 1 MB `type` because every chunk becomes a frame.
   the agent has delivered (`lat-a9-noready`). A full second is consistent with
   the key being posted before PowerShell 2 reached its first console read; that
   reading is not proven.
+
+## B9 results (2026-11-18)
+
+Goal: on Win7, the whole 95% confidence interval for overhead against plain
+hidden conhost below +5% for `type` 1 MB and `dir /s`, with no regression in
+small lines, latency (≤ 16.7 ms keypress to frame) or correctness. Frozen build
+"b3": standalone app 4,569,132 B, SHA-256 `e5f2fdb2…1190`; hook DLL 114,176 B,
+`3aedc809…b784` (no_std x64, kernel32 only). Evidence is under `build/b9/`; the
+running log is `build/b9/B9-CURRENT.md`.
+
+**Result: the target is not met.** All three point estimates are below +5%,
+but the upper ends of the intervals are 5.06% (`type`), 5.71% (`dir /s`) and
+5.44% (small lines). b3 is clearly faster than a9 for `type` and shows no
+regression for small lines when both builds are measured on the same harness.
+
+### What changed
+
+- **Injection by queued APC.** A new child shell is started suspended and we
+  queue a user APC to it. That APC is our own small no-import callback. It
+  waits until the loader has mapped kernel32. The parent then verifies kernel32
+  and resolves its exports, and only after that lets the hook initialise. This
+  replaces the old remote thread for descendants. A caller that asks for
+  `CREATE_SUSPENDED` itself still gets the remote-thread route. 32-bit (WOW64)
+  children are still skipped. Measured on a null child, this saves 0.26 ms
+  (95% CI [0.005, 0.61] ms, n=96). That is far less than the 2.4 ms that a bare
+  APC probe suggested in B8, because the full verified handshake has costs of
+  its own.
+- **Cheaper WARP drawing.** No shader output or glyph order changed.
+  - Runs of cell backgrounds equal to the full backdrop are dropped.
+  - The backdrop quad is drawn with a clear instead of being shaded.
+  - Unchanged regions keep their pixels. Only damaged 32 px bands are redrawn,
+    and only with the instances that touch them. Any doubt (resize, atlas
+    change, device loss, translucent layers, extreme or non-finite geometry)
+    falls back to a full redraw.
+  - On WARP the quads are drawn as a plain triangle list with the original
+    interpolation arithmetic, instead of instancing.
+  - The WARP device is created with
+    `D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS`, so it uses
+    fewer worker threads.
+  
+  Hardware Direct3D keeps the old path.
+- **Bug fix (stale pixels on repeated Present).** See below.
+
+### Throughput
+
+These are the predeclared estimates, computed by `pool.py`: the order-balanced
+median of (hooked terminal ÷ plain hidden conhost − 1), with a within-order
+bootstrap (10000 resamples, seed 811). Every session was a separate visible
+WARP UI at normal priority. The host was checked quiet and on AC before each
+session and on AC at its end. Every session passed its audit: 96 unique rows,
+zero exits, hook present only in hooked trials, one window.
+
+| Workload | b3, fixed study, n=576 (36 × 16) | a9 control, same harness, n=144 (9 × 16) | B8 historical a9, n=144 | Target met by b3? |
+|---|---|---|---|---|
+| `type` 1 MB | **+4.59%** [+3.90, +5.06] | +7.09% [+6.05, +8.33] | +4.5% [+3.4, +5.7] | **No**: upper end 5.06 |
+| `dir /s` | **+4.54%** [+3.37, +5.71] | +5.99% [+3.69, +9.91] | +4.5% [+2.5, +6.6] | **No**: upper end 5.71 |
+| small lines | **+4.93%** [+4.31, +5.44] | +5.30% [+3.98, +7.41] | +2.9% [+2.0, +4.1] | not a regression against a9 (see below) |
+
+The a9 control is build a9 (`7f8e1b18…`, its original DLL `73748fb5…`). It ran
+right after b3 with the same harness, guest paths, workloads, baseline and
+estimator, and it was never pooled with b3. On today's harness and host, a9
+itself measures 2.4–2.6 points worse than its B8 figures. So the gap between
+b3's small-lines +4.93% and B8's +2.9% comes from the measurement conditions,
+not from the code.
+
+Secondary checks (not part of the predeclared verdict):
+- **b3 minus a9, resampling whole sessions:**
+  - `type` −2.5 points [−3.9, −1.4]. This is a real improvement.
+  - `dir /s` −1.4 [−6.3, +1.7]. Not resolved.
+  - small lines −0.4 [−2.6, +0.9]. No regression. The data rule out a small-lines
+    regression larger than about 0.9 points.
+  
+  The two studies ran one after the other, not interleaved, so slow drift in
+  the host could contribute to these differences (`b3-vs-a9c-difference.json`).
+- **Session-level bootstrap.** Pairs within one UI session are not independent.
+  Resampling whole sessions instead of single pairs gives slightly wider
+  intervals: b3 `type` [3.81, 5.14], `dir /s` [3.17, 5.96], lines [4.22, 5.49].
+  The verdict does not change (`b3-sensitivity.json`, `a9c-sensitivity.json`).
+- **Spread between sessions.** Single 16-pair sessions range widely: b3 `type`
+  0.4 to 9.0, `dir /s` −2.0 to 14.7, lines −0.3 to 11.7. b3 run segments for
+  `dir /s` (s01–08 before the network outage, s09–28, s29–36 after the host
+  reboot) gave 2.0 / 5.2 / 5.0. Short runs therefore cannot settle a 1–2 point
+  question. Nothing was pruned.
+- **Carry-over.** Every plain trial runs about 0.2 s after a hooked trial. The
+  UI's CPU during plain trials is 9.7 / 2.2 / 7.2 ms. That is almost all its
+  idle rate, so leftover drawing does not bias the baseline.
+- **Host load.** The host was 37–58% busy during sessions (the guest workload
+  itself, plus other work on the host). Per-session overhead correlates only
+  weakly with it (Spearman |ρ| ≤ 0.27 for b3).
+
+### UI CPU, latency, idle
+
+Exact CPU per trial (`QueryProcessCycleTime`, medians), same harness:
+
+| | a9 control | b3 | change |
+|---|---:|---:|---:|
+| `type` 1 MB, UI | 499.6 ms | 212.8 ms | −57% |
+| `dir /s`, UI | 148.2 ms | 63.4 ms | −57% |
+| small lines, UI | 194.6 ms | 132.6 ms | −32% |
+
+Keypress to presented frame on b3, 63 trials per shell:
+- cmd: median 4.35 ms [4.22, 4.64], p95 5.67 ms, max 8.92 ms.
+- PowerShell 2: median 4.21 ms [4.07, 4.44], p95 6.35 ms, max 6.98 ms.
+
+No trial took longer than 16.7 ms. A fresh a9 control on the same corrected
+latency harness gave 10.09 / 10.11 ms (B8: 9.5 / 10.0).
+
+Idle at a cmd prompt per 60 s:
+- Win7: agent 24.2 ms, UI 222.4 ms.
+- Win10: agent 30.5 ms, UI 303.4 ms.
+
+B8 was 23/213 and 27/284, so idle use has not materially changed
+(`b3-ui-audit.json`).
+
+### Correctness and rendering
+
+- **Gates.** Lint passes. 395 workspace tests pass. Package passes, with the
+  DLL and app byte-identical in the standalone overlay, the zip and the Setup
+  payload.
+- **vm-smoke and vm-render.** vm-smoke passes 46/46 per guest, with the text
+  goldens unchanged (`golden-integrity-b3.json`). vm-render passes on both
+  guests.
+- **Oracles.** All 14 oracles exit 0. History is 3000/3000 in order with no
+  duplicates; dir is 1000/1000.
+- **Tab titles and DLL cache.** Titles pass 9/9 and the cache passes 4/4 on
+  both guests. A tampered DLL is refused and the shell keeps working through
+  the scraper.
+- **Byte identity.** All 59 WARP fixture renders are byte-identical to a9 on
+  both guests: 52 corpus files plus 7 configured variants
+  (`render-b3/*-comparison.json`). 200 changing frames (51,625,352 bytes per
+  guest) are byte-identical to the frozen GPU references
+  (`vertex-b3-probe.json`). These include resize, atlas changes, device loss
+  and an extreme 1e20 quad.
+- **Fallback when injection fails.** 15/15 fault cases pass on both guests
+  (`apc-fault15-win*-final.log`): timeouts, denied rights, a missing DLL or
+  export, a bad version, partial coverage and WOW64. In each case the child
+  stays usable through the scraper. The same holds inside the real app
+  (`harness/fault-root-v2-*`).
+
+### Stale-pixel bug found and fixed
+
+While the first fixed study (build b2) was running, a review found a bug in
+the damage tracker. It swapped its "last painted" record on every Present,
+even when nothing new had been uploaded. Consider this sequence: paint A,
+paint B, present B again, then upload A. The tracker compared A against an
+old A, while the screen still showed B. Regions that had changed were skipped,
+and stale pixels stayed on screen.
+
+The existing GPU test presented each frame three times. Because that is an odd
+number, it hid the bug.
+
+The fix:
+- A regression test was written first and failed on the old code
+  (`repeated-present-before.txt`).
+- `Damage::commit` now swaps only when a repaint was prepared.
+- The GPU check now alternates odd and even Present counts, and adds A/B/A
+  scenes with zero to four repeated Presents.
+
+The b2 study was stopped and excluded. Its rows were never pooled. A new
+build, b3, went through every gate and check again. A fresh 576-pair study was
+then run on b3.
+
+### Still open
+
+- **The B9 throughput target.** `type` misses by 0.06 points at the upper end
+  of its interval and `dir /s` by 0.7 points. More pairs from the same build
+  would only narrow the interval around the current estimates, about +4.6%,
+  which is close to the limit. A real margin needs less work per frame or per
+  injected child.
+- **Variation in the measurement itself.** The same a9 binary measures 2–3
+  points worse than in B8, and 16-pair sessions vary by 10 points or more.
+  Before the next acceptance attempt, the measurement conditions should be
+  pinned and recorded, for example whether the Win10 guest runs during Win7
+  timings, or a standing a9 control interleaved with the candidate. Otherwise
+  1–2 point effects stay hard to read.
+- **APC saving.** The APC saves 0.26 ms per child, much less than the projected
+  2.4 ms. Most of the remaining per-child cost is waiting for the loader and
+  initialising the hook.
+- **Win10.** The scraper and hook path on Win10 was checked for correctness
+  only. No B9 throughput figures were taken there.

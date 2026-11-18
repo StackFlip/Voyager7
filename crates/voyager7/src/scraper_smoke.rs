@@ -7,7 +7,7 @@ use v7_vt::{Terminal, render::RenderState};
 
 pub fn run(path: &str) -> Result<(), u32> {
     let mut backend = ConPty::start_selected(
-        "cmd.exe /d /k cd /d C:\\v7\\b8",
+        "cmd.exe /d /k cd /d C:\\v7\\b9",
         80,
         24,
         core::ptr::null_mut(),
@@ -254,7 +254,7 @@ pub fn metrics(path: &str) -> Result<(), u32> {
 /// is the assertion result; the scraper is drained throughout to serve barriers.
 pub fn query(path: &str) -> Result<(), u32> {
     let mut backend = ConPty::start_selected(
-        "C:\\v7\\b8\\b8_query.exe",
+        "C:\\v7\\b9\\b8_query.exe",
         80,
         24,
         core::ptr::null_mut(),
@@ -283,7 +283,7 @@ pub fn query(path: &str) -> Result<(), u32> {
 /// Keep the parent shell alive across an interactive nested shell and native echo.
 pub fn mixed(path: &str) -> Result<(), u32> {
     let mut backend = ConPty::start_selected(
-        "cmd.exe /d /k cd /d C:\\v7\\b8",
+        "cmd.exe /d /k cd /d C:\\v7\\b9",
         80,
         24,
         core::ptr::null_mut(),
@@ -297,7 +297,7 @@ pub fn mixed(path: &str) -> Result<(), u32> {
     for (stage,command) in [
         "echo B8_CMD_MARKER\r",
         "powershell -NoLogo -NoProfile\r",
-        "$PSVersionTable.PSVersion.ToString() | Out-File -Encoding ASCII C:\\v7\\b8\\powershell-version.txt; Write-Output B8_VERSION_WRITTEN\r",
+        "$PSVersionTable.PSVersion.ToString() | Out-File -Encoding ASCII C:\\v7\\b9\\powershell-version.txt; Write-Output B8_VERSION_WRITTEN\r",
         "echo B8_PS_MARKER\r",
         "exit\r",
         "typing-after-ps",
@@ -332,17 +332,17 @@ fn mixed_wait(backend: &mut ConPty, terminal: &mut Terminal, stage: usize) -> Re
         let line = |marker: &str| text.lines().any(|line| line.trim() == marker);
         let passed = match stage {
             0 => line("B8_CMD_MARKER"),
-            1 => last.trim_end() == "PS C:\\v7\\b8>",
-            2 => line("B8_VERSION_WRITTEN") && last.trim_end() == "PS C:\\v7\\b8>",
-            3 => line("B8_PS_MARKER") && last.trim_end() == "PS C:\\v7\\b8>",
-            4 | 6 => last.trim_end() == "C:\\v7\\b8>",
-            5 => last.trim_end() == "C:\\v7\\b8>typing-after-ps",
+            1 => last.trim_end() == "PS C:\\v7\\b9>",
+            2 => line("B8_VERSION_WRITTEN") && last.trim_end() == "PS C:\\v7\\b9>",
+            3 => line("B8_PS_MARKER") && last.trim_end() == "PS C:\\v7\\b9>",
+            4 | 6 => last.trim_end() == "C:\\v7\\b9>",
+            5 => last.trim_end() == "C:\\v7\\b9>typing-after-ps",
             7 => {
-                last.trim_end() == "C:\\v7\\b8>"
+                last.trim_end() == "C:\\v7\\b9>"
                     && !text.contains("B8_")
                     && !text.contains("typing-after-ps")
             }
-            8 => line("B8_AFTER_CLS") && last.trim_end() == "C:\\v7\\b8>",
+            8 => line("B8_AFTER_CLS") && last.trim_end() == "C:\\v7\\b9>",
             _ => false,
         };
         if passed {
@@ -382,7 +382,7 @@ fn screen_text(terminal: &mut Terminal) -> Result<String, u32> {
 /// Assert cwd notices across nested readers, including restoration on exit.
 pub fn cwd(path: &str) -> Result<(), u32> {
     let mut backend = ConPty::start_selected(
-        "cmd.exe /d /k cd /d C:\\v7\\b8",
+        "cmd.exe /d /k cd /d C:\\v7\\b9",
         80,
         24,
         core::ptr::null_mut(),
@@ -394,15 +394,15 @@ pub fn cwd(path: &str) -> Result<(), u32> {
     terminal.cmd_directory.enabled = true;
     let mut report = String::new();
     for (stage, (command, expected, delay)) in [
-        ("", "C:\\v7\\b8", 500),
+        ("", "C:\\v7\\b9", 500),
         ("cd /d C:\\Windows\r", "C:\\Windows", 200),
         ("cmd /d\r", "C:\\Windows", 500),
-        ("cd /d C:\\v7\\b8\r", "C:\\v7\\b8", 200),
-        ("powershell -NoLogo -NoProfile\r", "C:\\v7\\b8", 4000),
+        ("cd /d C:\\v7\\b9\r", "C:\\v7\\b9", 200),
+        ("powershell -NoLogo -NoProfile\r", "C:\\v7\\b9", 4000),
         ("cd C:\\Windows\r", "C:\\Windows", 200),
-        ("exit\r", "C:\\v7\\b8", 500),
+        ("exit\r", "C:\\v7\\b9", 500),
         ("exit\r", "C:\\Windows", 500),
-        ("cd /d C:\\v7\\b8\r", "C:\\v7\\b8", 200),
+        ("cd /d C:\\v7\\b9\r", "C:\\v7\\b9", 200),
     ]
     .into_iter()
     .enumerate()
@@ -450,7 +450,7 @@ pub fn cwd(path: &str) -> Result<(), u32> {
 /// Exercise chronological history while producer credit and resize barriers are active.
 pub fn history(path: &str) -> Result<(), u32> {
     let mut backend = ConPty::start_selected(
-        "cmd.exe /d /k cd /d C:\\v7\\b8",
+        "cmd.exe /d /k cd /d C:\\v7\\b9",
         80,
         24,
         core::ptr::null_mut(),
@@ -466,7 +466,7 @@ pub fn history(path: &str) -> Result<(), u32> {
         .set_resize_pull_scrollback(false)
         .map_err(|_| 1_u32)?;
     settle(&mut backend, &mut terminal, 500);
-    backend.write(b"dir /s C:\\v7\\b8\\tree\r")?;
+    backend.write(b"dir /s C:\\v7\\b9\\tree\r")?;
     settle(&mut backend, &mut terminal, 5000);
     platform::write_file(
         &format!("{path}.dir"),
@@ -516,7 +516,7 @@ pub fn history(path: &str) -> Result<(), u32> {
 pub fn boo(path: &str) -> Result<(), u32> {
     let (columns, rows) = (120, 49);
     let mut backend = ConPty::start_selected(
-        "cmd.exe /d /k cd /d C:\\v7\\b8",
+        "cmd.exe /d /k cd /d C:\\v7\\b9",
         columns,
         rows,
         core::ptr::null_mut(),
@@ -571,7 +571,7 @@ pub fn boo(path: &str) -> Result<(), u32> {
 /// back: each size must be taken, written to and match the native cells.
 pub fn large(path: &str) -> Result<(), u32> {
     let mut backend = ConPty::start_selected(
-        "cmd.exe /d /k cd /d C:\\v7\\b8",
+        "cmd.exe /d /k cd /d C:\\v7\\b9",
         80,
         24,
         core::ptr::null_mut(),

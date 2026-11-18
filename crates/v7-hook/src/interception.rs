@@ -77,6 +77,8 @@ pub unsafe extern "system" fn Voyager7HookInitialize(argument: *mut Initializati
     // SAFETY: The remote caller supplies the documented writable argument layout.
     let config = unsafe { &mut *argument };
     config.status = 2;
+    #[cfg(feature = "fault-tests")]
+    let partial = prepare_fault(config);
     if config.version != v7_hook::initialization::VERSION
         || INITIALIZED
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
@@ -129,7 +131,11 @@ pub unsafe extern "system" fn Voyager7HookInitialize(argument: *mut Initializati
     config.modules = report.0;
     config.slots = report.1;
     config.failures = report.2;
-    config.status = if report.2 == 0 && report.1 > 0 {
+    #[cfg(feature = "fault-tests")]
+    if partial {
+        config.failures = config.failures.saturating_add(1);
+    }
+    config.status = if config.failures == 0 && report.1 > 0 {
         v7_hook::initialization::READY
     } else {
         2
@@ -137,6 +143,22 @@ pub unsafe extern "system" fn Voyager7HookInitialize(argument: *mut Initializati
     crate::runtime::access(|runtime| runtime.active = config.ready());
     config.status
 }
+#[cfg(feature = "fault-tests")]
+fn prepare_fault(config: &mut Initialization) -> bool {
+    let partial = config.version == 0xb901;
+    if partial {
+        config.version = v7_hook::initialization::VERSION;
+    }
+    if config.version == 0xb900 {
+        // Test-only bounded initialization delay exercises the injector's timeout
+        // after LoadLibrary returned, before any hooks or endpoint were installed.
+        unsafe {
+            windows_sys::Win32::System::Threading::Sleep(11_000);
+        }
+    }
+    partial
+}
+
 fn terminated(name: &[u16]) -> &[u16] {
     name.iter()
         .position(|unit| *unit == 0)

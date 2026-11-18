@@ -278,7 +278,8 @@ fn start_shell(
         }
         let thread = Handle(process.hThread);
         let child = Handle(process.hProcess);
-        let hook = crate::scraper_hook::Hook::inject(child.0, process.dwProcessId, defaults);
+        let hook =
+            crate::scraper_hook::Hook::inject(child.0, thread.0, process.dwProcessId, defaults);
         if ResumeThread(thread.0) == u32::MAX {
             TerminateProcess(child.0, 1);
             return Err(GetLastError());

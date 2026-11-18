@@ -1414,6 +1414,11 @@ impl Frame {
                             );
                         }
                     }
+                    v7_gpu_d3d11::backgrounds::compact(
+                        &mut self.instances,
+                        offset,
+                        rgba(screen.background),
+                    );
                 }
             }
         }
@@ -2254,7 +2259,7 @@ pub fn burst(arguments: &[String]) -> Result<(), ()> {
 
 fn burst_shell(arguments: &[String]) -> &str {
     let default_shell = if arguments.iter().any(|a| a == "--arabic-burst") {
-        r"powershell.exe -NoProfile -Command Get-Content -Encoding UTF8 C:\v7\w16\fixtures\bidi-arabic.vt"
+        r"powershell.exe -NoProfile -Command Get-Content -Encoding UTF8 C:\v7\b9\render\fixtures\bidi-arabic.vt"
     } else {
         r"cmd.exe /c dir /s C:\Windows\System32"
     };

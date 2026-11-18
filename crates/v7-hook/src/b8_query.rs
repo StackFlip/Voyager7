@@ -205,7 +205,7 @@ fn launch_child() -> Result<(), u32> {
         let mut line = [0_u16; 128];
         for (dest, unit) in line
             .iter_mut()
-            .zip("C:\\v7\\b8\\b8_query.exe /child".encode_utf16())
+            .zip("C:\\v7\\b9\\b8_query.exe /child".encode_utf16())
         {
             *dest = unit;
         }

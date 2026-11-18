@@ -14,14 +14,23 @@ const FIXTURES: [&str; 5] = [
 ];
 pub fn vm_render() -> TaskResult {
     run(Command::new("cargo").args(["build", "--release", "--target", TARGET, "-p", "voyager7"]))?;
-    check_imports(&[EXE.into()])?;
+    let exe = std::env::var("VOYAGER7_RENDER_EXE").unwrap_or_else(|_| EXE.into());
+    check_imports(std::slice::from_ref(&exe))?;
     crate::sidecar::sidecar()?;
+    let config_path = fixture_config()?;
     for domain in ["win7", "win10"] {
         let directory = format!("build/vm-render/{domain}");
         fs::create_dir_all(&directory)?;
-        run(vm_command(domain).args(["exec", r"if not exist C:\v7\w16 mkdir C:\v7\w16"]))?;
-        run(vm_command(domain).args(["push", EXE, r"C:\v7\w16\voyager7.exe"]))?;
-        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\w16\corpus"]))?;
+        run(vm_command(domain).args([
+            "exec",
+            r"if not exist C:\v7\b9\render mkdir C:\v7\b9\render",
+        ]))?;
+        run(vm_command(domain)
+            .arg("push")
+            .arg(&config_path)
+            .arg(r"C:\v7\b9\render\render.config"))?;
+        run(vm_command(domain).args(["push", &exe, r"C:\v7\b9\render\voyager7.exe"]))?;
+        run(vm_command(domain).args(["push-dir", "tests/corpus", r"C:\v7\b9\render\corpus"]))?;
         run(vm_command(domain).args([
             "pull",
             r"C:\Windows\Fonts\consola.ttf",
@@ -30,31 +39,20 @@ pub fn vm_render() -> TaskResult {
         run(vm_command(domain).args([
             "push-dir",
             "crates/v7-gpu-d3d11/tests/fixtures",
-            r"C:\v7\w16\fixtures",
+            r"C:\v7\b9\render\fixtures",
         ]))?;
-        if domain == "win7" {
-            run(vm_command(domain).args([
-                "exec",
-                r"if not exist C:\v7\w16\fonts mkdir C:\v7\w16\fonts",
-            ]))?;
-            run(vm_command(domain).args([
-                "push",
-                "crates/v7-text/tests/golden-fixtures/CosmicTestEmoji.ttf",
-                r"C:\v7\w16\fonts\CosmicTestEmoji.ttf",
-            ]))?;
-        }
-        run(vm_command(domain).args(["push-dir", "build/sidecar/fonts", r"C:\v7\w16\fonts"]))?;
+        push_fonts(domain)?;
         for name in FIXTURES {
             let folder = if name == "alpha" {
                 "fixtures"
             } else {
                 "corpus"
             };
-            run(vm_command(domain).args(["exec",&format!(r"C:\v7\w16\voyager7.exe --replay C:\v7\w16\{folder}\{name}.vt --render C:\v7\w16\{name}.bmp --warp --font C:\Windows\Fonts\consola.ttf"),"--timeout","60"]))?;
+            run(vm_command(domain).args(["exec",&format!(r"C:\v7\b9\render\voyager7.exe --config C:\v7\b9\render\render.config --replay C:\v7\b9\render\{folder}\{name}.vt --render C:\v7\b9\render\{name}.bmp --warp --font C:\Windows\Fonts\consola.ttf"),"--timeout","60"]))?;
             for extension in ["bmp", "bmp.txt"] {
                 run(vm_command(domain).args([
                     "pull",
-                    &format!(r"C:\v7\w16\{name}.{extension}"),
+                    &format!(r"C:\v7\b9\render\{name}.{extension}"),
                     &format!("{directory}/{name}.{extension}"),
                 ]))?;
             }
@@ -76,6 +74,31 @@ pub fn vm_render() -> TaskResult {
     }
     Ok(())
 }
+fn push_fonts(domain: &str) -> TaskResult {
+    if domain == "win7" {
+        run(vm_command(domain).args([
+            "exec",
+            r"if not exist C:\v7\b9\render\fonts mkdir C:\v7\b9\render\fonts",
+        ]))?;
+        run(vm_command(domain).args([
+            "push",
+            "crates/v7-text/tests/golden-fixtures/CosmicTestEmoji.ttf",
+            r"C:\v7\b9\render\fonts\CosmicTestEmoji.ttf",
+        ]))?;
+    }
+    run(vm_command(domain).args(["push-dir", "build/sidecar/fonts", r"C:\v7\b9\render\fonts"]))?;
+    Ok(())
+}
+
+fn fixture_config() -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    // These pixel assertions and CPU references use the VT library's classic
+    // colors. Keep the fixture configuration independent of product defaults.
+    let config = "background = #000000\nforeground = #ffffff\ncursor-color = #c0c0c0\npalette = 1=#cc0000\npalette = 2=#00cc00\n";
+    let config_path = std::env::temp_dir().join("voyager7-render.config");
+    fs::write(&config_path, config)?;
+    Ok(config_path)
+}
+
 fn number(data: &[u8], offset: usize) -> Result<u32, Box<dyn std::error::Error>> {
     Ok(u32::from_le_bytes(
         data.get(offset..offset + 4)
@@ -277,11 +300,11 @@ fn check_box(
 fn bidi_fixtures(domain: &str, directory: &Path) -> TaskResult {
     for name in ["english", "arabic", "mixed", "bat"] {
         let name = format!("bidi-{name}");
-        run(vm_command(domain).args(["exec", &format!(r"C:\v7\w16\voyager7.exe --replay C:\v7\w16\fixtures\{name}.vt --render C:\v7\w16\{name}.bmp --cols 80 --warp") , "--timeout", "60"]))?;
+        run(vm_command(domain).args(["exec", &format!(r"C:\v7\b9\render\voyager7.exe --config C:\v7\b9\render\render.config --replay C:\v7\b9\render\fixtures\{name}.vt --render C:\v7\b9\render\{name}.bmp --cols 80 --warp") , "--timeout", "60"]))?;
         for extension in ["bmp", "bmp.txt"] {
             run(vm_command(domain).args([
                 "pull",
-                &format!(r"C:\v7\w16\{name}.{extension}"),
+                &format!(r"C:\v7\b9\render\{name}.{extension}"),
                 directory
                     .join(format!("{name}.{extension}"))
                     .to_str()
@@ -478,11 +501,11 @@ fn bidi_styles(domain: &str, directory: &Path) -> TaskResult {
         ("explicit", "--no-bidi", 3, 4),
     ] {
         let name = format!("bidi-style-{suffix}");
-        run(vm_command(domain).args(["exec", &format!(r"C:\v7\w16\voyager7.exe --replay C:\v7\w16\fixtures\bidi-style.vt --render C:\v7\w16\{name}.bmp --warp {flag}"), "--timeout", "60"]))?;
+        run(vm_command(domain).args(["exec", &format!(r"C:\v7\b9\render\voyager7.exe --config C:\v7\b9\render\render.config --replay C:\v7\b9\render\fixtures\bidi-style.vt --render C:\v7\b9\render\{name}.bmp --warp {flag}"), "--timeout", "60"]))?;
         for extension in ["bmp", "bmp.txt"] {
             run(vm_command(domain).args([
                 "pull",
-                &format!(r"C:\v7\w16\{name}.{extension}"),
+                &format!(r"C:\v7\b9\render\{name}.{extension}"),
                 directory
                     .join(format!("{name}.{extension}"))
                     .to_str()
@@ -525,13 +548,15 @@ fn render_bursts(domain: &str, directory: &Path) -> TaskResult {
     for (name, flag) in [("dir-burst", ""), ("arabic-burst", "--arabic-burst")] {
         run(vm_command(domain).args([
             "exec",
-            &format!(r"C:\v7\w16\voyager7.exe --render-burst C:\v7\w16\{name}.txt {flag}"),
+            &format!(
+                r"C:\v7\b9\render\voyager7.exe --render-burst C:\v7\b9\render\{name}.txt {flag}"
+            ),
             "--timeout",
             "60",
         ]))?;
         run(vm_command(domain).args([
             "pull",
-            &format!(r"C:\v7\w16\{name}.txt"),
+            &format!(r"C:\v7\b9\render\{name}.txt"),
             directory
                 .join(format!("{name}.txt"))
                 .to_str()

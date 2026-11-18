@@ -23,6 +23,8 @@ use windows_sys::Win32::{
     },
 };
 
+pub mod apc;
+
 /// Injection must be followed by the target's initialization/coverage handshake.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Loaded {
@@ -558,6 +560,11 @@ unsafe fn initialize_combined(
 /// kernel32 headers at our base, and both entry points must lie inside that image.
 /// Anything else returns None and the caller walks the target's export table.
 unsafe fn shared_exports(process: HANDLE) -> Option<(usize, usize)> {
+    // SAFETY: Same verified target-header contract as the shared cleanup export.
+    unsafe { shared_exports_with_free(process).map(|(load, get, _)| (load, get)) }
+}
+
+unsafe fn shared_exports_with_free(process: HANDLE) -> Option<(usize, usize, Option<usize>)> {
     const HEADER_BYTES: usize = 1024;
     // SAFETY: kernel32 is a resident module of this process; all remote access is checked.
     unsafe {
@@ -578,7 +585,11 @@ unsafe fn shared_exports(process: HANDLE) -> Option<(usize, usize)> {
                 .map(|function| function as usize)
                 .filter(|address| *address > base && *address - base < size)
         };
-        Some((inside(c"LoadLibraryW")?, inside(c"GetProcAddress")?))
+        Some((
+            inside(c"LoadLibraryW")?,
+            inside(c"GetProcAddress")?,
+            inside(c"VirtualFree"),
+        ))
     }
 }
 

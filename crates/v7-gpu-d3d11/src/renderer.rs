@@ -2,14 +2,23 @@ use crate::{
     ATLAS_SIZE, Instance,
     abi::{
         Blend, BlendTarget, Buffer, Com, D3D11CreateDeviceAndSwapChain, Data, Element, Mapped,
-        Mode, Raw, Sample, Sampler, Swap, Texture, check, com,
+        Mode, Rasterizer, Raw, Sample, Sampler, Swap, Texture, check, com,
     },
 };
-use core::{cell::Cell, ffi::c_void, ptr};
+use alloc::vec::Vec;
+use core::{
+    cell::{Cell, RefCell},
+    ffi::c_void,
+    ptr,
+};
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::{Win32::Foundation::HWND, core::GUID};
 const VS: &[u8] = include_bytes!("../shaders/vs.dxbc");
+const VS_WARP: &[u8] = include_bytes!("../shaders/vs_warp.dxbc");
 const PS: &[u8] = include_bytes!("../shaders/ps.dxbc");
+// D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS: small WARP
+// batches use less CPU with this worker limit. Hardware keeps standard flags.
+const WARP_FLAGS: u32 = 0x8;
 
 /// All resources remain alive until after submission and readback.
 #[derive(Debug)]
@@ -25,15 +34,20 @@ pub struct GpuObjects {
     color_atlas: Com,
     color_resource: Com,
     instances: Com,
+    vertices: Vec<crate::vertices::Vertex>,
     layout: Com,
     vertex: Com,
     pixel: Com,
     blend: Com,
     sampler: Com,
+    scissor: Com,
+    damage: RefCell<crate::damage::Damage>,
     width: u32,
     height: u32,
     count: u32,
     instance_capacity: usize,
+    solid_texel: bool,
+    clear_color: Option<[f32; 4]>,
     pub feature_level: u32,
     pub warp: bool,
     pub sync_interval: u32,
@@ -62,15 +76,20 @@ impl GpuObjects {
             color_atlas: Com::default(),
             color_resource: Com::default(),
             instances: Com::default(),
+            vertices: Vec::new(),
             layout: Com::default(),
             vertex: Com::default(),
             pixel: Com::default(),
             blend: Com::default(),
             sampler: Com::default(),
+            scissor: Com::default(),
+            damage: RefCell::default(),
             width,
             height,
             count: 0,
             instance_capacity: 1,
+            solid_texel: false,
+            clear_color: None,
             sync_interval: 1,
             metrics: Cell::new([0; 6]),
             feature_level: 0,
@@ -80,6 +99,7 @@ impl GpuObjects {
         r.limit_frame_latency()?;
         r.create_target()?;
         r.create_pipeline()?;
+        r.create_scissor()?;
         Ok(r)
     }
     pub fn removed_reason(&self) -> i32 {
@@ -111,10 +131,11 @@ impl GpuObjects {
         self.metrics.set(metrics);
         self.width = width;
         self.height = height;
+        self.damage.get_mut().invalidate();
         self.create_target()
     }
     fn create_device(&mut self, window: Option<HWND>, force_warp: bool) -> Result<(), i32> {
-        let desc = Swap {
+        let mut desc = Swap {
             mode: Mode {
                 width: self.width,
                 height: self.height,
@@ -134,6 +155,9 @@ impl GpuObjects {
         };
         let mut error = -1;
         for driver in [1, 5] {
+            // The Win7 bitblt sequential model preserves buffer zero after Present.
+            // Hardware retains the original discard model and full redraw path.
+            desc.effect = u32::from(driver == 5);
             if force_warp && driver == 1 {
                 continue;
             }
@@ -144,7 +168,7 @@ impl GpuObjects {
                         ptr::null_mut(),
                         driver,
                         ptr::null_mut(),
-                        0,
+                        if driver == 5 { WARP_FLAGS } else { 0 },
                         &raw const level,
                         1,
                         7,
@@ -237,24 +261,18 @@ impl GpuObjects {
         Ok(())
     }
     fn create_pipeline(&mut self) -> Result<(), i32> {
+        let vertex = if self.warp { VS_WARP } else { VS };
         // SAFETY: Precompiled SM4 DXBC blobs and the matching instance layout remain readable through creation.
         unsafe {
             check(
-                com!(self.device.0,12,fn(*const u8,usize,Raw,*mut Raw)->i32;VS.as_ptr(),VS.len(),ptr::null_mut(),&raw mut self.vertex.0),
+                com!(self.device.0,12,fn(*const u8,usize,Raw,*mut Raw)->i32;vertex.as_ptr(),vertex.len(),ptr::null_mut(),&raw mut self.vertex.0),
             )?;
             check(
                 com!(self.device.0,15,fn(*const u8,usize,Raw,*mut Raw)->i32;PS.as_ptr(),PS.len(),ptr::null_mut(),&raw mut self.pixel.0),
             )?;
-            let elements = [
-                element(c"RECT".as_ptr().cast(), 0),
-                element(c"TEXCOORD".as_ptr().cast(), 16),
-                element(c"COLOR".as_ptr().cast(), 32),
-            ];
-            check(
-                com!(self.device.0,11,fn(*const Element,u32,*const u8,usize,*mut Raw)->i32;elements.as_ptr(),3,VS.as_ptr(),VS.len(),&raw mut self.layout.0),
-            )?;
+            self.create_layout(vertex)?;
             let desc = Buffer {
-                bytes: u32::try_from(size_of::<Instance>()).map_err(|_| -1)?,
+                bytes: self.buffer_bytes(1)?,
                 usage: 0,
                 bind: 1,
                 ..Buffer::default()
@@ -296,6 +314,56 @@ impl GpuObjects {
             )?;
         }
         Ok(())
+    }
+    fn create_layout(&mut self, vertex: &[u8]) -> Result<(), i32> {
+        let mut elements = [
+            element(c"RECT".as_ptr().cast(), 0),
+            element(c"TEXCOORD".as_ptr().cast(), 16),
+            element(c"COLOR".as_ptr().cast(), 32),
+            element(c"CORNER".as_ptr().cast(), 48),
+        ];
+        if self.warp {
+            for element in &mut elements {
+                element.class = 0;
+                element.step = 0;
+            }
+            elements.get_mut(3).ok_or(-1)?.format = 16;
+        }
+        let count = if self.warp { 4 } else { 3 };
+        // SAFETY: The selected shader signature matches the active layout prefix.
+        unsafe {
+            check(
+                com!(self.device.0,11,fn(*const Element,u32,*const u8,usize,*mut Raw)->i32;elements.as_ptr(),count,vertex.as_ptr(),vertex.len(),&raw mut self.layout.0),
+            )
+        }
+    }
+    fn buffer_bytes(&self, count: usize) -> Result<u32, i32> {
+        let stride = if self.warp {
+            size_of::<crate::vertices::Vertex>() * 6
+        } else {
+            size_of::<Instance>()
+        };
+        u32::try_from(count.checked_mul(stride).ok_or(-1)?).map_err(|_| -1)
+    }
+    fn create_scissor(&mut self) -> Result<(), i32> {
+        let desc = Rasterizer {
+            fill: 3,
+            cull: 3,
+            counterclockwise: 0,
+            depth_bias: 0,
+            depth_clamp: 0.0,
+            slope_bias: 0.0,
+            depth_clip: 1,
+            scissor: 1,
+            multisample: 0,
+            antialiased_line: 0,
+        };
+        // SAFETY: Standard D3D11 defaults with scissor enabled; slot 22 owns the state.
+        unsafe {
+            check(
+                com!(self.device.0,22,fn(*const Rasterizer,*mut Raw)->i32;&raw const desc,&raw mut self.scissor.0),
+            )
+        }
     }
     /// Upload the complete immutable frame during initialization/reconfiguration.
     /// # Errors
@@ -360,18 +428,33 @@ impl GpuObjects {
             )?;
         }
         self.resource = resource;
+        self.solid_texel = atlas.first() == Some(&255);
+        self.damage.get_mut().invalidate();
         let mut metrics = self.metrics.get();
         metrics[4] += 1;
         self.metrics.set(metrics);
         self.update_instances(instances)
     }
-    /// Upload a prepared instance prefix without allocating or recreating textures.
+    /// Upload a prepared prefix; WARP expands it into a bounded triangle list.
     /// # Errors
     /// Returns an invalid-capacity error.
     pub fn update_instances(&mut self, instances: &[Instance]) -> Result<(), i32> {
+        let clear_color = opaque_backdrop(instances, self.solid_texel);
+        let (source, bytes) = if self.warp {
+            crate::vertices::expand(&mut self.vertices, instances)?;
+            (
+                self.vertices.as_ptr().cast::<c_void>(),
+                core::mem::size_of_val(self.vertices.as_slice()),
+            )
+        } else {
+            (
+                instances.as_ptr().cast::<c_void>(),
+                core::mem::size_of_val(instances),
+            )
+        };
         if instances.len() > self.instance_capacity {
             let desc = Buffer {
-                bytes: u32::try_from(core::mem::size_of_val(instances)).map_err(|_| -1)?,
+                bytes: self.buffer_bytes(instances.len())?,
                 usage: 0,
                 bind: 1,
                 ..Buffer::default()
@@ -387,24 +470,33 @@ impl GpuObjects {
             self.instance_capacity = instances.len();
         }
         if !instances.is_empty() {
-            let size = u32::try_from(core::mem::size_of_val(instances)).map_err(|_| -1)?;
+            let size = u32::try_from(bytes).map_err(|_| -1)?;
             let region = [0_u32, 0, 0, size, 1, 1];
             // SAFETY: The byte box and input slice describe the same initialized buffer prefix.
             unsafe {
-                com!(self.context.0,48,fn(Raw,u32,*const c_void,*const c_void,u32,u32)->();self.instances.0,0,region.as_ptr().cast(),instances.as_ptr().cast(),0,0);
+                com!(self.context.0,48,fn(Raw,u32,*const c_void,*const c_void,u32,u32)->();self.instances.0,0,region.as_ptr().cast(),source,0,0);
             }
         }
         let mut metrics = self.metrics.get();
         metrics[5] += 1;
         self.metrics.set(metrics);
         self.count = u32::try_from(instances.len()).map_err(|_| -1)?;
+        self.clear_color = clear_color;
+        self.damage.get_mut().prepare(
+            instances,
+            self.width,
+            self.height,
+            self.warp && clear_color.is_some(),
+        );
         Ok(())
     }
     /// Draw with an explicit clear alpha for an offscreen glass surface.
     /// # Errors
     /// Returns the failing presentation HRESULT.
     pub fn paint_alpha(&self, alpha: f32) -> Result<(), i32> {
-        let stride = 48_u32;
+        let clear = self.clear_color.unwrap_or([0.0, 0.0, 0.0, alpha]);
+        let stride = if self.warp { 56_u32 } else { 48_u32 };
+        let topology = if self.warp { 4 } else { 5 };
         let offset = 0_u32;
         let viewport = [
             0.0,
@@ -418,16 +510,15 @@ impl GpuObjects {
         unsafe {
             com!(self.context.0,33,fn(u32,*const Raw,Raw)->();1,&raw const self.view.0,ptr::null_mut());
             com!(self.context.0,44,fn(u32,*const f32)->();1,viewport.as_ptr());
-            com!(self.context.0,50,fn(Raw,*const f32)->();self.view.0,[0.0,0.0,0.0,alpha].as_ptr());
             com!(self.context.0,17,fn(Raw)->();self.layout.0);
             com!(self.context.0,18,fn(u32,u32,*const Raw,*const u32,*const u32)->();0,1,&raw const self.instances.0,&raw const stride,&raw const offset);
-            com!(self.context.0,24,fn(u32)->();5);
+            com!(self.context.0,24,fn(u32)->();topology);
             com!(self.context.0,11,fn(Raw,*const Raw,u32)->();self.vertex.0,ptr::null(),0);
             com!(self.context.0,9,fn(Raw,*const Raw,u32)->();self.pixel.0,ptr::null(),0);
             com!(self.context.0,8,fn(u32,u32,*const Raw)->();0,2,[self.resource.0,self.color_resource.0].as_ptr());
             com!(self.context.0,10,fn(u32,u32,*const Raw)->();0,1,&raw const self.sampler.0);
             com!(self.context.0,35,fn(Raw,*const f32,u32)->();self.blend.0,ptr::null(),u32::MAX);
-            com!(self.context.0,21,fn(u32,u32,u32,u32)->();4,self.count,0,0);
+            self.draw_damage(&clear);
             if !self.swap.0.is_null() {
                 let mut start = 0;
                 let mut end = 0;
@@ -443,8 +534,45 @@ impl GpuObjects {
                 metrics[2] = metrics[2].max(metrics[1]);
                 self.metrics.set(metrics);
             }
+            self.damage.borrow_mut().commit();
         }
         Ok(())
+    }
+    unsafe fn draw_damage(&self, clear: &[f32; 4]) {
+        let damage = self.damage.borrow();
+        let full = [0, 0, self.width.cast_signed(), self.height.cast_signed()];
+        let partial = self.warp
+            && self.clear_color.is_some()
+            && damage.initialized()
+            && damage.rectangles() != [full];
+        // SAFETY: All state, instance ranges and scissors belong to this target.
+        unsafe {
+            if partial {
+                com!(self.context.0,43,fn(Raw)->();self.scissor.0);
+                for (rectangle, draws) in damage.batches() {
+                    com!(self.context.0,45,fn(u32,*const i32)->();1,rectangle.as_ptr());
+                    // The opaque first quad clears this band before glyphs blend.
+                    for [first, count] in draws {
+                        self.draw_range(*first, *count);
+                    }
+                }
+            } else {
+                com!(self.context.0,43,fn(Raw)->();ptr::null_mut());
+                com!(self.context.0,50,fn(Raw,*const f32)->();self.view.0,clear.as_ptr());
+                let first = u32::from(self.clear_color.is_some());
+                self.draw_range(first, self.count.saturating_sub(first));
+            }
+        }
+    }
+    unsafe fn draw_range(&self, first: u32, count: u32) {
+        // SAFETY: Upload caps WARP's quad count; every range is within its prefix.
+        unsafe {
+            if self.warp {
+                com!(self.context.0,13,fn(u32,u32)->();count * 6,first * 6);
+            } else {
+                com!(self.context.0,21,fn(u32,u32,u32,u32)->();4,count,0,first);
+            }
+        }
     }
     /// Read into a preallocated BMP buffer, avoiding allocation during strip frames.
     /// # Errors
@@ -482,6 +610,22 @@ impl GpuObjects {
         Ok(())
     }
 }
+// A fully opaque, solid, full-target first quad overwrites the preceding clear.
+// Folding it into that clear retains identical UNORM color/alpha and glyph order.
+#[allow(
+    clippy::float_cmp,
+    reason = "Only exact full-target solid quads may replace the clear."
+)]
+fn opaque_backdrop(instances: &[Instance], white: bool) -> Option<[f32; 4]> {
+    let first = instances.first()?;
+    (white
+        && first.rect == [-1.0, 1.0, 1.0, -1.0]
+        && first.uv == [0.5 / 2048.0; 4]
+        && first.color[3] == 1.0
+        && first.color.iter().all(|value| (0.0..=1.0).contains(value)))
+    .then_some(first.color)
+}
+
 fn element(name: *const u8, offset: u32) -> Element {
     Element {
         name,

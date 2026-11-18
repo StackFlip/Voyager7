@@ -4,6 +4,8 @@
 extern crate alloc;
 #[cfg(windows)]
 mod abi;
+pub mod backgrounds;
+pub mod damage;
 pub mod loss_policy;
 #[cfg(windows)]
 mod recovery;
@@ -11,11 +13,13 @@ mod recovery;
 mod renderer;
 pub mod row_cache;
 #[cfg(windows)]
+mod vertices;
+#[cfg(windows)]
 pub use recovery::Renderer;
 
 /// One instanced quad: NDC edges, normalized atlas edges, premultiplied color.
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
     pub rect: [f32; 4],
     pub uv: [f32; 4],

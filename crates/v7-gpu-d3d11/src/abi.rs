@@ -139,6 +139,20 @@ pub struct Sampler {
     pub min: f32,
     pub max: f32,
 }
+#[repr(C)]
+#[derive(Debug)]
+pub struct Rasterizer {
+    pub fill: u32,
+    pub cull: u32,
+    pub counterclockwise: i32,
+    pub depth_bias: i32,
+    pub depth_clamp: f32,
+    pub slope_bias: f32,
+    pub depth_clip: i32,
+    pub scissor: i32,
+    pub multisample: i32,
+    pub antialiased_line: i32,
+}
 #[link(name = "d3d11")]
 unsafe extern "system" {
     pub fn D3D11CreateDeviceAndSwapChain(

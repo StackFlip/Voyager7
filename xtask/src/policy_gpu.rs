@@ -19,12 +19,12 @@ pub fn gate(domain: &str, directory: &Path) -> TaskResult {
     run(vm_command(domain)
         .arg("push")
         .arg(&path)
-        .arg(r"C:\v7\w16\policy.vt"))?;
-    run(vm_command(domain).args(["exec", r"C:\v7\w16\voyager7.exe --replay C:\v7\w16\policy.vt --render C:\v7\w16\policy.bmp --cols 80 --rows 24 --warp", "--timeout", "60"]))?;
+        .arg(r"C:\v7\b9\render\policy.vt"))?;
+    run(vm_command(domain).args(["exec", r"C:\v7\b9\render\voyager7.exe --config C:\v7\b9\render\render.config --replay C:\v7\b9\render\policy.vt --render C:\v7\b9\render\policy.bmp --cols 80 --rows 24 --warp", "--timeout", "60"]))?;
     for extension in ["bmp", "bmp.txt"] {
         run(vm_command(domain)
             .arg("pull")
-            .arg(format!(r"C:\v7\w16\policy.{extension}"))
+            .arg(format!(r"C:\v7\b9\render\policy.{extension}"))
             .arg(directory.join(format!("policy.{extension}"))))?;
     }
     reference(directory, &input)?;
