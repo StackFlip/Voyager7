@@ -444,6 +444,21 @@ impl Presentation {
         Ok((input, mouse))
     }
 
+    /// The cursor cell in surface pixels, where the system caret and the IME
+    /// windows (Win+. emoji panel, candidate lists) belong. A hidden cursor
+    /// keeps its cell: TUIs that draw their own cursor still place it there.
+    fn caret_cell(&self) -> Option<v7_core::PhysicalRect> {
+        let cursor = self.screen.cursor;
+        if !cursor.positioned || cursor.column >= self.screen.cols || cursor.row >= self.screen.rows
+        {
+            return None;
+        }
+        Some(self.geometry.cell_rect(Cell {
+            column: Column(self.frame.visual_column(cursor.row, cursor.column)),
+            row: Row(cursor.row),
+        }))
+    }
+
     #[allow(clippy::too_many_arguments)] // All inputs belong to this single presentation transaction.
     fn present_changes(
         &mut self,

@@ -29,7 +29,14 @@ struct WindowState {
     smoke: AtomicBool,
     minimized: AtomicBool,
     text_input: crate::text_input::TextInput,
+    /// The cursor cell in client pixels; the hidden caret and IME windows go there.
+    caret: core::cell::Cell<Option<[i32; 4]>>,
+    /// The size of the caret this window created, while it has focus.
+    caret_size: core::cell::Cell<Option<(i32, i32)>>,
 }
+/// Applies the caret placement once the cursor has settled (`place_caret`).
+const CARET_TIMER: usize = 0x5743;
+const CARET_SETTLE_MS: u32 = 80;
 const EXPOSED: u32 = 1;
 const COMPOSITION: u32 = 2;
 const DIAGNOSTIC: u32 = 4;
@@ -73,6 +80,8 @@ impl Events {
         self.0 & SURFACE != 0
     }
 }
+/// Cursor cell, surface top and client size.
+type CaretKey = (v7_core::PhysicalRect, u32, (u32, u32));
 #[derive(Debug)]
 pub struct Window {
     surface: HWND,
@@ -89,6 +98,8 @@ pub struct Window {
     menu_bindings: core::cell::RefCell<v7_core::bindings::Bindings>,
     pub mouse: Option<crate::Mouse>,
     hover: crate::inspector_model::Hover,
+    /// The last `caret` input: the placement is recomputed only when it changes.
+    caret_key: core::cell::Cell<Option<CaretKey>>,
 }
 impl Window {
     /// Reserve the legacy strip before sizing the first terminal frame.
@@ -298,6 +309,50 @@ impl Window {
         Ok(())
     }
 
+    /// Keep the hidden system caret and the IME composition and candidate
+    /// windows at the terminal cursor: `cell` in render-surface pixels, `size`
+    /// the client size from `client_size`. The Win+. emoji panel opens there.
+    /// Nothing happens while the cell and layout are unchanged; a change is
+    /// applied once the cursor has been still for `CARET_SETTLE_MS`, so
+    /// streaming output costs one timer reset per moved frame.
+    pub fn caret(&self, cell: Option<v7_core::PhysicalRect>, size: (u32, u32)) {
+        let Some(cell) = cell else {
+            return;
+        };
+        let key = Some((cell, self.top(), size));
+        if self.caret_key.get() == key {
+            return;
+        }
+        self.caret_key.set(key);
+        let mut surface = windows_sys::Win32::Foundation::RECT::default();
+        let mut origin = windows_sys::Win32::Foundation::POINT::default();
+        // SAFETY: Both windows are live on this thread; the out-structs are writable.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(
+                self.surface,
+                &raw mut surface,
+            );
+            windows_sys::Win32::Graphics::Gdi::MapWindowPoints(
+                self.surface,
+                self.handle,
+                &raw mut origin,
+                1,
+            );
+        }
+        let rect = v7_core::caret::client_rect(
+            cell,
+            (
+                u32::try_from(surface.right).unwrap_or(0),
+                u32::try_from(surface.bottom).unwrap_or(0),
+            ),
+            (origin.x, origin.y),
+        );
+        if rect.is_some() && self.state.caret.replace(rect) != rect {
+            // SAFETY: The timer belongs to this live window; destruction cancels it.
+            unsafe { SetTimer(self.handle, CARET_TIMER, CARET_SETTLE_MS, None) };
+        }
+    }
+
     /// Whether this window owns keyboard focus.
     #[must_use]
     pub fn focused(&self) -> bool {
@@ -455,6 +510,7 @@ impl Window {
                 menu_bindings: core::cell::RefCell::default(),
                 mouse: None,
                 hover: crate::inspector_model::Hover::default(),
+                caret_key: core::cell::Cell::new(None),
             })
         }
     }
@@ -1160,6 +1216,9 @@ unsafe fn window_message(
                 DefWindowProcW(window, message, word, long)
             }
             WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION => {
+                if message == WM_IME_STARTCOMPOSITION {
+                    place_ime(state, window);
+                }
                 state
                     .text_input
                     .composition(message == WM_IME_STARTCOMPOSITION);
@@ -1186,6 +1245,11 @@ unsafe fn window_message(
             WM_SETFOCUS | WM_KILLFOCUS => {
                 state.text_input.composition(false);
                 state.damage.fetch_or(FOCUS, Ordering::Relaxed);
+                if message == WM_SETFOCUS {
+                    place_caret(state, window, false);
+                } else if state.caret_size.take().is_some() {
+                    windows_sys::Win32::UI::WindowsAndMessaging::DestroyCaret();
+                }
                 DefWindowProcW(window, message, word, long)
             }
             WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {
@@ -1216,6 +1280,11 @@ unsafe fn window_message(
                 state.damage.fetch_or(SURFACE, Ordering::Relaxed);
                 0
             }
+            WM_TIMER if word == CARET_TIMER => {
+                windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(window, CARET_TIMER);
+                place_caret(state, window, true);
+                0
+            }
             WM_TIMER if word == 1 && state.smoke.load(Ordering::Relaxed) => {
                 DestroyWindow(window);
                 0
@@ -1226,6 +1295,85 @@ unsafe fn window_message(
             }
             _ => DefWindowProcW(window, message, word, long),
         }
+    }
+}
+
+/// Move this thread's caret (created hidden, never shown) and the IME windows
+/// to `state.caret` while `window` has keyboard focus. Without them the Win+.
+/// emoji panel opens at a screen corner and its search text at (0,0).
+///
+/// `moved`: the cursor moved while focused. The Win10 emoji panel reads the
+/// position through the TSF bridge for IMM windows (CUAS) only when the
+/// window's input context gains focus, so later opens would reuse the first
+/// position. Re-associating the same context announces the move; it is
+/// skipped during a composition, which it would cancel.
+unsafe fn place_caret(state: &WindowState, window: HWND, moved: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateCaret, SetCaretPos};
+    let Some([left, top, right, bottom]) = state.caret.get() else {
+        return;
+    };
+    // SAFETY: Caret and focus state belong to this window's thread.
+    unsafe {
+        if windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus() != window {
+            return;
+        }
+        let size = (right - left, bottom - top);
+        if state.caret_size.get() != Some(size) {
+            // Replaces any previous caret of this thread; a new caret is hidden.
+            if CreateCaret(window, ptr::null_mut(), size.0, size.1) == 0 {
+                return;
+            }
+            state.caret_size.set(Some(size));
+        }
+        SetCaretPos(left, top);
+        place_ime(state, window);
+        if moved && !state.text_input.composing() {
+            use windows_sys::Win32::UI::Input::Ime::ImmAssociateContext;
+            let context = ImmAssociateContext(window, ptr::null_mut());
+            if !context.is_null() {
+                ImmAssociateContext(window, context);
+            }
+        }
+    }
+}
+
+/// Point the IME composition window at the cursor cell and keep candidate
+/// lists clear of it (IMM32, present on Windows 7).
+unsafe fn place_ime(state: &WindowState, window: HWND) {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::UI::Input::Ime::{
+        CANDIDATEFORM, CFS_EXCLUDE, CFS_POINT, COMPOSITIONFORM, ImmGetContext, ImmReleaseContext,
+        ImmSetCandidateWindow, ImmSetCompositionWindow,
+    };
+    let Some([left, top, right, bottom]) = state.caret.get() else {
+        return;
+    };
+    // SAFETY: The context is released on this thread before returning.
+    unsafe {
+        let context = ImmGetContext(window);
+        if context.is_null() {
+            return;
+        }
+        let area = RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let composition = COMPOSITIONFORM {
+            dwStyle: CFS_POINT,
+            ptCurrentPos: POINT { x: left, y: top },
+            rcArea: area,
+        };
+        let candidate = CANDIDATEFORM {
+            dwIndex: 0,
+            dwStyle: CFS_EXCLUDE,
+            ptCurrentPos: POINT { x: left, y: bottom },
+            rcArea: area,
+        };
+        ImmSetCompositionWindow(context, &raw const composition);
+        ImmSetCandidateWindow(context, &raw const candidate);
+        ImmReleaseContext(window, context);
     }
 }
 
