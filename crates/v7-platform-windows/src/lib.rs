@@ -8,6 +8,8 @@ mod input;
 mod memory;
 #[cfg(windows)]
 mod runtime;
+#[cfg(any(windows, test))]
+mod text_input;
 #[cfg(windows)]
 mod window;
 #[cfg(windows)]

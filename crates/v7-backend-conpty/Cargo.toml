@@ -22,3 +22,4 @@ experiment = []
 v7-hook = { path = "../v7-hook" }
 v7-vt = { path = "../v7-vt" }
 v7-backend-scraper = { path = "../v7-backend-scraper" }
+windows-sys = { workspace = true, features = ["Win32_System_Console"] }

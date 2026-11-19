@@ -32,6 +32,10 @@ pub fn key(
     use v7_vt::key::{Action, Event, Key};
     let windows_input = input;
     let input = v7_core::input::translate(input);
+    // Composition notifications update the UI without creating a console key.
+    if input.composing && windows_input.virtual_key == 0 {
+        return Ok(input.is_typing(false));
+    }
     if terminal.mode(9001) || backend.console_input() {
         let mut bytes = [0; 1024];
         let count = v7_core::win32_input::encode(windows_input, &mut bytes).ok_or(())?;

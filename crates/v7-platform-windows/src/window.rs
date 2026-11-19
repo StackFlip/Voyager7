@@ -11,8 +11,9 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     IDC_ARROW, LoadCursorW, MSG, SIZE_MINIMIZED, SW_SHOW, SetTimer, ShowWindow, TranslateMessage,
-    WM_DESTROY, WM_DWMCOMPOSITIONCHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_KILLFOCUS,
-    WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    WM_CHAR, WM_DESTROY, WM_DWMCOMPOSITIONCHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_IME_CHAR,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KILLFOCUS, WM_PAINT, WM_SETFOCUS, WM_SIZE,
+    WM_TIMER, WM_UNICHAR, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows_sys::core::w;
 
@@ -27,6 +28,7 @@ struct WindowState {
     sizing: AtomicBool,
     smoke: AtomicBool,
     minimized: AtomicBool,
+    text_input: crate::text_input::TextInput,
 }
 const EXPOSED: u32 = 1;
 const COMPOSITION: u32 = 2;
@@ -724,8 +726,11 @@ impl Window {
         let Some(action) = event else {
             return false;
         };
-        self.input.resolve(&MSG::default());
+        self.input.resolve(&MSG::default(), &self.state.text_input);
         self.mouse = None;
+        if action.is_some() {
+            self.state.text_input.clear();
+        }
         self.command = action;
         // SAFETY: Focus returns to the live terminal after a strip action.
         if action.is_some() || matches!(message.message, 0x0201..=0x0209) {
@@ -778,7 +783,7 @@ impl Window {
                 return Ok(None);
             }
             if dialog || self.focus_route(&mut message) {
-                self.input.resolve(&MSG::default());
+                self.input.resolve(&MSG::default(), &self.state.text_input);
                 self.mouse = None;
                 self.command = (!dialog).then_some(v7_core::bindings::Action::AppMenu);
                 return Ok(Some(self.events()));
@@ -792,7 +797,7 @@ impl Window {
             {
                 // Input translation normally consumes WM_SYSCHAR. Preserve the native
                 // Alt+Space system-menu gesture before terminal encoding does so.
-                self.input.resolve(&MSG::default());
+                self.input.resolve(&MSG::default(), &self.state.text_input);
                 self.mouse = None;
                 self.command = None;
                 windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
@@ -803,13 +808,13 @@ impl Window {
                 );
                 return Ok(Some(self.events()));
             }
-            TranslateMessage(&raw const message);
+            let message = translate_message(self.handle, message);
             self.backend_wake = message.hwnd == self.handle && message.message == 0x8001;
             if self.backend_wake {
                 self.state.damage.fetch_or(BACKEND_WAKE, Ordering::Relaxed);
             }
             if message.hwnd == self.handle && !crate::caption::pressed(self.handle) {
-                self.input.resolve(&message);
+                self.input.resolve(&message, &self.state.text_input);
                 self.mouse = crate::mouse::resolve(&message);
                 if let Some(mouse) = &mut self.mouse {
                     mouse.y -= i32::try_from(self.strip.top()).unwrap_or(0);
@@ -818,7 +823,7 @@ impl Window {
                     self.inspector_mouse(&message);
                 }
             } else {
-                self.input.resolve(&MSG::default());
+                self.input.resolve(&MSG::default(), &self.state.text_input);
                 self.mouse = None;
             }
             DispatchMessageW(&raw const message);
@@ -863,6 +868,19 @@ impl Window {
         }
         route == Some(true)
     }
+}
+fn translate_message(window: HWND, mut message: MSG) -> MSG {
+    // Queued text keeps its position. The window procedure forwards sent text.
+    if message.hwnd == window {
+        message.message = match message.message {
+            WM_UNICHAR if message.wParam != 0xffff => crate::input::COMMITTED_SCALAR,
+            WM_IME_CHAR => WM_CHAR,
+            kind => kind,
+        };
+    }
+    // SAFETY: The caller retrieved this message on the owning UI thread.
+    unsafe { TranslateMessage(&raw const message) };
+    message
 }
 /// One thread-queue message, routed once by the application.
 pub struct Message(MSG);
@@ -1066,7 +1084,32 @@ unsafe fn window_message(
                 );
                 DefWindowProcW(window, message, word, long)
             }
+            WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION => {
+                state
+                    .text_input
+                    .composition(message == WM_IME_STARTCOMPOSITION);
+                DefWindowProcW(window, message, word, long)
+            }
+            WM_IME_CHAR => {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    window, WM_CHAR, word, long,
+                );
+                0
+            }
+            WM_UNICHAR if word == 0xffff => 1,
+            WM_UNICHAR => {
+                // SendMessage can call WndProc outside the queue. Forward the
+                // whole scalar to the same input path as queued keyboard input.
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    window,
+                    crate::input::COMMITTED_SCALAR,
+                    word,
+                    long,
+                );
+                0
+            }
             WM_SETFOCUS | WM_KILLFOCUS => {
+                state.text_input.composition(false);
                 state.damage.fetch_or(FOCUS, Ordering::Relaxed);
                 DefWindowProcW(window, message, word, long)
             }

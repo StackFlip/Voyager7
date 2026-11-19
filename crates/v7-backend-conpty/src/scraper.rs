@@ -20,9 +20,9 @@ use windows_sys::{
                 CONSOLE_CURSOR_INFO, CONSOLE_SCREEN_BUFFER_INFO, CONSOLE_SCREEN_BUFFER_INFOEX,
                 COORD, CTRL_C_EVENT, GenerateConsoleCtrlEvent, GetConsoleCursorInfo,
                 GetConsoleMode, GetConsoleScreenBufferInfo, GetConsoleScreenBufferInfoEx,
-                INPUT_RECORD, KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0, ReadConsoleOutputW,
-                SMALL_RECT, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
-                SetConsoleScreenBufferSize, SetConsoleWindowInfo, WriteConsoleInputW,
+                ReadConsoleOutputW, SMALL_RECT, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+                SetConsoleCtrlHandler, SetConsoleScreenBufferSize, SetConsoleWindowInfo,
+                WriteConsoleInputW,
             },
             JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -1555,7 +1555,7 @@ fn keys(keyboard: HANDLE, bytes: &[u8]) -> Result<(), u32> {
     Ok(())
 }
 fn record(keyboard: HANDLE, values: [u32; 6]) -> Result<(), u32> {
-    let [vk, scan, character, down, state, repeat] = values;
+    let [_, _, character, down, _, _] = values;
     if character == 3 && down != 0 {
         // SAFETY: Agent and child share this console; agent ignores the broadcast.
         if unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) } == 0 {
@@ -1563,20 +1563,9 @@ fn record(keyboard: HANDLE, values: [u32; 6]) -> Result<(), u32> {
         }
         return Ok(());
     }
-    // SAFETY: Correct discriminant and initialized KEY_EVENT union member.
+    let input = crate::console_input::key_record(values).ok_or(87_u32)?;
+    // SAFETY: The console handle is live and the tagged record is initialized.
     unsafe {
-        let mut input: INPUT_RECORD = zeroed();
-        input.EventType = u16::try_from(KEY_EVENT).map_err(|_| 87_u32)?;
-        input.Event.KeyEvent = KEY_EVENT_RECORD {
-            bKeyDown: i32::from(down != 0),
-            wRepeatCount: u16::try_from(repeat).map_err(|_| 87_u32)?.max(1),
-            wVirtualKeyCode: u16::try_from(vk).map_err(|_| 87_u32)?,
-            wVirtualScanCode: u16::try_from(scan).map_err(|_| 87_u32)?,
-            uChar: KEY_EVENT_RECORD_0 {
-                UnicodeChar: u16::try_from(character).map_err(|_| 87_u32)?,
-            },
-            dwControlKeyState: state,
-        };
         let mut count = 0;
         if WriteConsoleInputW(keyboard, &raw const input, 1, &raw mut count) == 0 || count != 1 {
             return Err(GetLastError());

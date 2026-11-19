@@ -793,7 +793,7 @@ pub fn dialog(window: HWND, message: &MSG) -> bool {
         }
         if message.message == WM_KEYDOWN {
             let mut input = crate::input::Input::default();
-            input.resolve(message);
+            input.resolve(message, &crate::text_input::TextInput::default());
             if state.palette
                 && input.event().is_some_and(|key| {
                     state.bindings.action(v7_core::input::translate(key)) == Some(Action::Palette)

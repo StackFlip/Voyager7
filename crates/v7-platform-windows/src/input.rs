@@ -1,13 +1,18 @@
 //! Resolve keyboard messages on the UI thread, after `TranslateMessage`.
+use crate::text_input::TextInput;
 use v7_core::input::{Action, Modifiers, Sides, Text, WindowsKey};
 use windows_sys::Win32::UI::{
-    Input::KeyboardAndMouse::{GetKeyState, GetKeyboardLayout, MAPVK_VK_TO_CHAR, MapVirtualKeyExW},
+    Input::KeyboardAndMouse::{
+        GetKeyState, GetKeyboardLayout, MAPVK_VK_TO_CHAR, MapVirtualKeyExW, VK_PACKET,
+    },
     WindowsAndMessaging::{
         MSG, PM_REMOVE, PeekMessageW, WM_CHAR, WM_DEADCHAR, WM_IME_COMPOSITION,
-        WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR,
-        WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSDEADCHAR, WM_SYSKEYDOWN,
+        WM_SYSKEYUP,
     },
 };
+pub(crate) const COMMITTED_SCALAR: u32 = 0x804d;
+
 #[derive(Debug, Default)]
 pub(crate) struct Input {
     repeat_count: u16,
@@ -33,44 +38,52 @@ fn sides(left: i32, right: i32) -> Sides {
     }
 }
 impl Input {
-    pub(crate) fn resolve(&mut self, message: &MSG) {
-        let composing = self.composing;
+    pub(crate) fn resolve(&mut self, message: &MSG, text_input: &TextInput) {
         *self = Self {
-            composing,
+            composing: text_input.composing(),
             ..Self::default()
         };
-        if message.message == WM_IME_ENDCOMPOSITION {
-            self.composing = false;
-            return;
-        }
-        if message.message == WM_IME_STARTCOMPOSITION {
-            self.composing = true;
-        }
-        if matches!(
-            message.message,
-            WM_CHAR
-                | WM_SYSCHAR
-                | WM_DEADCHAR
-                | WM_SYSDEADCHAR
-                | WM_IME_STARTCOMPOSITION
-                | WM_IME_COMPOSITION
-        ) {
-            self.action = Some(Action::Press);
-            self.dead = !matches!(message.message, WM_CHAR | WM_SYSCHAR);
-            if !self.dead {
-                self.translated(
-                    message.hwnd,
-                    Some(u16::try_from(message.wParam).unwrap_or(0)),
-                );
+        match message.message {
+            WM_IME_STARTCOMPOSITION | WM_IME_COMPOSITION | WM_DEADCHAR | WM_SYSDEADCHAR => {
+                if matches!(message.message, WM_DEADCHAR | WM_SYSDEADCHAR) {
+                    text_input.clear();
+                }
+                self.dead = true;
+                self.action = Some(Action::Press);
+                return;
             }
+            WM_CHAR | WM_SYSCHAR => {
+                if let Ok(unit) = u16::try_from(message.wParam)
+                    && let Some(character) = text_input.push(unit)
+                {
+                    self.action = Some(Action::Press);
+                    self.push_text(character);
+                }
+                return;
+            }
+            COMMITTED_SCALAR => {
+                text_input.clear();
+                if let Some(character) = u32::try_from(message.wParam).ok().and_then(char::from_u32)
+                {
+                    self.action = Some(Action::Press);
+                    self.push_text(character);
+                }
+                return;
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {}
+            _ => return,
+        }
+        // TranslateMessage posts one WM_CHAR per VK_PACKET unit. Consume these
+        // in queue order, including when a packet key-up separates the halves.
+        if message.wParam == usize::from(VK_PACKET) {
             return;
         }
-        if !matches!(
-            message.message,
-            WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP
-        ) {
-            return;
+        if matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN) && !self.composing {
+            text_input.clear();
         }
+        self.resolve_key(message, text_input);
+    }
+    fn resolve_key(&mut self, message: &MSG, text_input: &TextInput) {
         self.repeat_count = u16::try_from(message.lParam & 0xffff).unwrap_or(1);
         self.key = u16::try_from(message.wParam).unwrap_or(0);
         self.scan = u8::try_from((message.lParam >> 16) & 255).unwrap_or(0);
@@ -99,22 +112,16 @@ impl Input {
                     & 0x7fff_ffff,
             )
             .map(|c| c.to_ascii_lowercase());
-            if self.action == Some(Action::Release) {
+            if self.action == Some(Action::Release) || self.composing {
                 return;
             }
-            self.translated(message.hwnd, None);
+            self.translated(message.hwnd, text_input);
         }
     }
-    fn translated(&mut self, window: windows_sys::Win32::Foundation::HWND, first: Option<u16>) {
+    fn translated(&mut self, window: windows_sys::Win32::Foundation::HWND, text_input: &TextInput) {
         let mut units = [0_u16; 2];
         let mut count = 0;
-        if let Some(first) = first
-            && let Some(unit) = units.first_mut()
-        {
-            *unit = first;
-            count = 1;
-        }
-        for unit in units.iter_mut().skip(count) {
+        for unit in &mut units {
             let mut translated = MSG::default();
             // SAFETY: Only remove character messages for this thread's live window.
             unsafe {
@@ -134,19 +141,20 @@ impl Input {
                 self.dead = true;
                 break;
             }
-            *unit = u16::try_from(translated.wParam).unwrap_or(0);
+            let Ok(value) = u16::try_from(translated.wParam) else {
+                break;
+            };
+            *unit = value;
             count += 1;
         }
-        self.set_text(units.get(..count).unwrap_or(&[]));
-    }
-    fn set_text(&mut self, units: &[u16]) {
-        for character in char::decode_utf16(units.iter().copied()).flatten() {
-            let mut bytes = [0; 4];
-            let text = character.encode_utf8(&mut bytes);
-            if let Some(target) = self.text.get_mut(self.len..self.len + text.len()) {
-                target.copy_from_slice(text.as_bytes());
-                self.len += text.len();
+        let units = units.get(..count).unwrap_or(&[]);
+        for unit in units {
+            if let Some(character) = text_input.push(*unit) {
+                self.push_text(character);
             }
+        }
+        if !units.is_empty() && self.len == 0 && !self.dead {
+            self.action = None;
         }
         if self.modifiers.ctrl != Sides::None
             && matches!(self.modifiers.alt, Sides::Right | Sides::Both)
@@ -160,6 +168,15 @@ impl Input {
                 )
             };
             self.modifiers.altgr = mapping != -1 && (mapping >> 8) & 6 == 6;
+        }
+    }
+
+    fn push_text(&mut self, character: char) {
+        let mut bytes = [0; 4];
+        let text = character.encode_utf8(&mut bytes);
+        if let Some(target) = self.text.get_mut(self.len..self.len + text.len()) {
+            target.copy_from_slice(text.as_bytes());
+            self.len += text.len();
         }
     }
 

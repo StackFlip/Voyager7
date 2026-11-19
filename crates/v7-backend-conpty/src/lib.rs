@@ -8,6 +8,9 @@ pub use windows::{ConPty, Preference, Report};
 
 pub mod legacy_colors;
 
+#[cfg(any(windows, test))]
+mod console_input;
+
 #[cfg(windows)]
 mod scraper;
 #[cfg(windows)]
