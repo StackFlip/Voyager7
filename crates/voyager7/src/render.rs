@@ -552,8 +552,9 @@ impl Presentation {
         session: Session<'_>,
     ) -> Result<(), String> {
         let next = crate::settings::Settings::load(&platform::arguments())?;
-        let mut engine = crate::fonts::configured(&self.screen, "", &next.font)
-            .map_err(|()| String::from("cannot configure font"))?;
+        let mut engine =
+            crate::fonts::configured(&self.screen, &crate::fonts::cli_font(), &next.font)
+                .map_err(|()| String::from("cannot configure font"))?;
         let attrs = crate::fonts::attrs(&next.font);
         let geometry = geometry_size(
             &self.screen,
@@ -824,7 +825,9 @@ impl Presentation {
             self.screen.update(&mut self.state)?;
         }
         let rows_changed = changed && self.screen.dirty.iter().any(|row| *row);
-        if rows_changed && crate::fonts::refresh_emoji(&self.screen, &mut self.engine)? {
+        if rows_changed
+            && crate::fonts::refresh_emoji(&self.screen, &mut self.engine, &self.settings.font)?
+        {
             let selection = self.frame.selection;
             self.frame = Frame::new(
                 self.frame.width,

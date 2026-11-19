@@ -211,7 +211,13 @@ fn emoji_probe(screen: &Screen) {
 }
 
 /// Resolve newly arriving emoji only when their presentation has not been bound.
-pub fn refresh_emoji(screen: &Screen, engine: &mut Engine) -> Result<bool, ()> {
+/// The rebuilt engine keeps the startup primary face: `--font`, else the
+/// configured `font-family`, else the default.
+pub fn refresh_emoji(
+    screen: &Screen,
+    engine: &mut Engine,
+    config: &v7_core::font_config::FontConfig,
+) -> Result<bool, ()> {
     // ASCII alone cannot request emoji presentation or a variation selector.
     if screen.cells.iter().all(|cell| cell.text.is_ascii()) {
         return Ok(false);
@@ -219,16 +225,21 @@ pub fn refresh_emoji(screen: &Screen, engine: &mut Engine) -> Result<bool, ()> {
     if screen
         .any_cluster(|c| v7_text::discovery::emoji_symbol(c) && !engine.has_cluster_family(c))?
     {
-        let arguments = platform::arguments();
-        let primary = arguments
-            .iter()
-            .position(|a| a == "--font")
-            .and_then(|i| arguments.get(i + 1))
-            .map_or("", String::as_str);
-        *engine = configure(screen, primary)?;
+        *engine = configured(screen, &cli_font(), config)?;
         return Ok(true);
     }
     Ok(false)
+}
+
+/// The `--font` path given on the command line, or empty.
+pub fn cli_font() -> String {
+    let arguments = platform::arguments();
+    arguments
+        .iter()
+        .position(|a| a == "--font")
+        .and_then(|i| arguments.get(i + 1))
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn bind_unresolved(clusters: &[String], engine: &mut Engine, family: &str) -> Result<(), ()> {
