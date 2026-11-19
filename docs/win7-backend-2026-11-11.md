@@ -1401,7 +1401,46 @@ then run on b3.
 - **Win10.** The scraper and hook path on Win10 was checked for correctness
   only. No B9 throughput figures were taken there.
 
-## B10 results (2026-11-18)
+## B10 results (2026-11-18–19)
+
+The frozen d25267d build passed the Win7 target for `type` and missed it
+for `dir /s`. The latter's 95% upper bound was +5.24%, 0.24 percentage
+points above the limit. The small-lines comparison with fe15554 remained
+inconclusive. All 100 declared sessions finished before 04:35 on November 19.
+
+### Throughput against plain hidden conhost
+
+Before confirmation started, the orchestrator approved a shorter fixed study.
+At seven minutes per session, 320 sessions would have taken about 37 hours.
+The revised 100-session design budgeted 11 hours 40 minutes of timing and
+included 1,280 pairs per workload for d25267d and 320 for fe15554.
+Based on B9's dispersion, the projected upper half-width for `dir /s` was
+0.78 percentage points, compared with 0.44 for the original design. The
+baseline, estimator and stopping rule carry over. The exact interleaving
+was recorded in `build/b10/confirmation-plan.json` before the first pair.
+
+The fixed study used 80 candidate sessions and 20 interleaved fe15554 control sessions, each with 16 pairs per workload. The control occupied a rotating slot in each group of five. All 100 sessions passed their raw-row audits. Intervals use the original within-order paired medians, 10,000 bootstrap resamples and seed 811.
+
+| Workload | B10, n=1280 (95% CI) | fe15554, n=320 (95% CI) | Verdict |
+|---|---:|---:|---|
+| `type` 1 MB | +4.35% [+4.01, +4.75] | +3.79% [+3.35, +4.49] | Pass |
+| `dir /s` | +4.28% [+3.58, +5.24] | +5.95% [+4.06, +8.24] | Miss |
+| Small lines | +5.19% [+4.69, +5.68] | +5.43% [+4.33, +6.33] | No resolved change |
+
+Resampling whole candidate sessions gave 95% intervals of `type` 1 MB [+3.93, +4.84]%, `dir /s` [+3.58, +5.28]%, Small lines [+4.67, +5.77]%.
+Resampling whole groups of five interleaved sessions gave candidate-minus-control differences in percentage points of `type` 1 MB +0.56 [-0.39, +1.28], `dir /s` -1.68 [-3.72, +0.24], Small lines -0.24 [-1.45, +1.41].
+
+The executable paths and hashes, full schedule and stop rule are in `build/b10/confirmation-plan.json`. The primary tables are in `build/b10/c-s001-pooled.json` and `build/b10/f-s001-pooled.json`. Session intervals and direct contrasts are in `candidate-cluster.json`, `control-cluster.json` and `candidate-minus-control.json`.
+
+In the candidate's directory trials, the paired median extra time in child
+creation was 4.98 ms. The paired median excess from launch through exit was
+10.76 ms. For fe15554 the corresponding figures were 4.99 ms and 15.23 ms.
+For `type`, median UI CPU was 185.24 ms for d25267d and 206.90 ms for fe15554.
+These are descriptive measurements from the fixed study. The paired phase
+times are in `build/b10/stage-costs.json`. In separate Win7 frame probes,
+both the candidate and control presented seven frames during the directory
+workload. The four builds’ frame counts and UI main-thread cycles are in
+`build/b10/frame-counters.json`.
 
 ### Win7 measurement conditions
 
@@ -1430,6 +1469,8 @@ was 3.30 percentage points. The real sessions had a standard deviation of
 same session also move together. The original measurements cannot tell us
 what caused the extra variation. See `build/b10/b9-session-noise.json`.
 
+Across the 80 candidate sessions, the standard deviation of the session-level `dir /s` overhead was 3.03 percentage points. Win10 vCPUs accumulated zero runtime in every session. The median 1 ms sleep at session start ranged from 15.56 to 15.65 ms. Spearman correlations between session overhead and other host CPU use, Win7 vCPU runnable wait, and starting UI working set were -0.02, +0.19 and -0.02, respectively. These are observational comparisons within the fixed timing condition.
+
 ### Candidate screening on Win7
 
 Each A/B used four independent sessions of 12 pairs. The table gives the change in elapsed time relative to fe15554 and the within-order 95% interval. Negative values mean faster completion.
@@ -1442,4 +1483,51 @@ Each A/B used four independent sessions of 12 pairs. The table gives the change 
 
 The retained blank-cell change reduced `type` UI cycles by 9.05% (95% CI 6.10–11.86% lower). Median UI CPU fell from 209.38 to 189.36 ms per trial. All nine elapsed-time intervals include zero. The indexed and title changes also fell short of the UI CPU retention threshold.
 
-The host subsequently went onto battery and both domains were shut off. At the power check on November 18 at 21:24 local time, zero confirmation sessions had run. Overhead against plain hidden conhost and the small-lines non-regression verdict are pending. The frozen plan calls for 4,096 pairs per workload for the retained build and 1,024 for fe15554. Both arms use fresh sessions and the B9 estimator.
+### Correctness and responsiveness
+
+Lint and 395 workspace tests passed. The 4,569,132-byte packaged standalone matched the screened blanks.exe byte for byte. The standalone, ZIP and installer contained identical hook DLL bytes. The application SHA-256 is `7ccf25fbb44ebfc0aeaa3e55439f6ab004c9659f9ccffbc938076bb4bd07e457`. All 46 text goldens matched fe15554 byte for byte.
+
+| Check | Win7 | Win10 |
+|---|---|---|
+| Stock vm-smoke | 46/46 | 46/46 |
+| Stock vm-render | Pass | Pass |
+| Native oracle exits | 7/7 | 7/7 |
+| Ordered history, then directory entries | 3000/3000, 1000/1000 | 3000/3000, 1000/1000 |
+| Tab titles | 9/9 | 9/9 |
+| Cache stages and tampered DLL refusal | 4/4, Pass | 4/4, Pass |
+| WARP images identical to a9 and fe15554 | 59/59 and 59/59 | 59/59 and 59/59 |
+| Idle agent / UI CPU, ms per 60 s | 22.45 / 229.62 (control 22.60 / 220.12) | 26.97 / 283.61 (control 25.81 / 276.82) |
+
+The single idle samples put Win7 UI use 9.50 ms per minute above the control and Win10 UI use 6.79 ms per minute above it. A separate check repeated the same 60-second idle measurement in six pairs
+per guest, alternating which build ran first. The paired median UI differences
+were −2.48 ms/min on Win7 (range −8.26 to +5.12) and +1.11 ms/min on Win10
+(range −6.93 to +4.12). The corresponding agent differences were −0.52 and
++0.15 ms/min. The initial UI increase did not recur consistently. All 24
+measurements and the prospective schedule are in `build/b10/idle-pairs.json`
+and `build/b10/idle-pairs-plan.json`.
+
+Win7 keypress to a presented frame, in milliseconds.
+
+| Shell | Trials | B10 median (95% CI) | B10 p95 / maximum | Over 16.7 ms | fe15554 median / maximum |
+|---|---:|---:|---:|---:|---:|
+| cmd | 63 | 4.22 [4.06, 4.35] | 5.46 / 6.26 | 0 | 4.222 / 7.061 |
+| powershell | 63 | 4.18 [3.94, 4.41] | 5.78 / 6.59 | 0 | 4.019 / 6.939 |
+
+On Win10 the original B9 animation checker rejected the fourth of four snapshots.
+The raw terminal dump records synchronized output enabled at that instant. The
+top of the artwork matches frame 156 and the rest matches frame 155, cell for
+cell. The unchanged fe15554 control reproduced the same effect between frames
+140 and 141. The smoke probe dumps the live terminal during playback. The UI
+holds presentation until synchronized output ends.
+
+The six fixed repeats gave three passes in three candidate runs and two passes
+in three control runs with the unchanged checker. Across the original and repeat
+runs, all 26 snapshots taken outside a synchronized update matched complete
+artwork. The other two matched adjacent frames during updates. All seven runs
+had clear margins and restored the primary screen. The original failure and all
+six repeats are preserved in `build/b10/boo-reconciled.json` and their raw
+snapshots under `build/b10/harness/`.
+
+The per-check status logs, image comparisons and raw measurements are in `build/b10/gate-summary.json`, `build/b10/render-overnight/` and `build/b10/harness/`.
+
+All 9,600 timing rows passed the session audits. After timing, all four Win7 vCPUs had their original 0–11 affinity, and Win10 was running with Sal signed in on the console. The independent checks of the schedule, counts, build hashes and estimates are in `build/b10/final-audit.json`.
