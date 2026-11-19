@@ -6,6 +6,7 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{ConPty, Preference, Report};
 
+pub mod inbox_widths;
 pub mod legacy_colors;
 
 #[cfg(any(windows, test))]

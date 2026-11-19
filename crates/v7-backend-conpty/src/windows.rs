@@ -197,6 +197,7 @@ pub struct ConPty {
     flags: u32,
     command: alloc::string::String,
     colors: crate::legacy_colors::LegacyColors,
+    inbox_widths: Option<crate::inbox_widths::InboxWidths>,
     queued: [u8; 10],
     queued_count: usize,
     queued_read: usize,
@@ -399,6 +400,10 @@ impl ConPty {
             flags,
             command: command.into(),
             colors: crate::legacy_colors::LegacyColors::default(),
+            inbox_widths: (api.module.is_none()
+                && !api.scraper
+                && os_version().is_ok_and(|(_, _, build)| build < 22000))
+            .then(|| crate::inbox_widths::InboxWidths::new(v7_vt::codepoint_width)),
             queued: [0; 10],
             queued_count: 0,
             queued_read: 0,
@@ -603,16 +608,20 @@ impl ConPty {
                 self.queued_read = 0;
                 self.queued_count = if self.legacy_colors {
                     self.colors.push(byte, &mut self.queued)
+                } else if let Some(widths) = &mut self.inbox_widths {
+                    widths.push(byte, &mut self.queued)
                 } else {
                     *self.queued.first_mut().unwrap_or_else(|| unreachable!()) = byte;
                     1
                 };
             } else {
                 self.queued_read = 0;
-                self.queued_count = if finished {
-                    self.colors.finish(&mut self.queued)
-                } else {
+                self.queued_count = if !finished {
                     0
+                } else if let Some(widths) = &mut self.inbox_widths {
+                    widths.finish(&mut self.queued)
+                } else {
+                    self.colors.finish(&mut self.queued)
                 };
                 if self.queued_count == 0 {
                     break;
