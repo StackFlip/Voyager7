@@ -337,7 +337,13 @@ impl SurfaceInput {
         terminal: &mut v7_vt::Terminal,
     ) -> Result<bool, ()> {
         if self.grid == (cols, rows) {
-            return Ok(false);
+            // DECCOLM may have left the VT at 80 or 132 columns while the PTY
+            // keeps this grid; a window resize returns the VT to it.
+            if terminal.size().map_err(|_| ())? == (cols, rows) {
+                return Ok(false);
+            }
+            terminal.resize(cols, rows).map_err(|_| ())?;
+            return Ok(true);
         }
         if let Some(backend) = &mut self.backend {
             let reflow = backend

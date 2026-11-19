@@ -41,3 +41,16 @@ fn native_height_shrink_does_not_turn_styled_trailing_blanks_into_history() {
     assert!(dump.contains("scrollback rows=0\n"), "{dump}");
     assert_eq!(dump.matches("[B]:").count(), 1, "{dump}");
 }
+
+#[test]
+fn deccolm_changes_the_reported_size_only_with_mode_40() {
+    let mut terminal = Terminal::new(100, 30).unwrap();
+    terminal.write(b"\x1b[?3h");
+    assert_eq!(terminal.size().unwrap(), (100, 30));
+    terminal.write(b"\x1b[?40h\x1b[?3h");
+    assert_eq!(terminal.size().unwrap(), (132, 30));
+    terminal.write(b"\x1b[?3l");
+    assert_eq!(terminal.size().unwrap(), (80, 30));
+    terminal.resize(100, 30).unwrap();
+    assert_eq!(terminal.size().unwrap(), (100, 30));
+}

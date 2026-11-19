@@ -51,6 +51,20 @@ impl Terminal {
         Ok((x, y))
     }
 
+    /// Query the grid size in cells. DECCOLM (with mode 40) can change it
+    /// to 80 or 132 columns without a host resize.
+    /// # Errors
+    /// Returns a terminal query error.
+    pub fn size(&self) -> Result<(u16, u16), Error> {
+        let (mut cols, mut rows) = (0_u16, 0_u16);
+        // SAFETY: Public terminal.h size getters take u16 output pointers.
+        unsafe {
+            self.get(1, &mut cols)?;
+            self.get(2, &mut rows)?;
+        }
+        Ok((cols, rows))
+    }
+
     /// Match `ConPTY`'s keep-cursor-row clear: retain the prompt row and column
     /// at the top of the primary screen, erasing the rest and scrollback.
     /// # Errors

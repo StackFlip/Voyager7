@@ -461,9 +461,15 @@ impl Presentation {
             self.frame.selection = mouse.selection;
             builds += 1;
         }
+        let grid = (self.screen.cols, self.screen.rows);
         let dirty = self.update(terminal, changed, visibility.1, session)?;
         if dirty {
             builds += 1;
+        }
+        if grid != (self.screen.cols, self.screen.rows) {
+            // The VT changed its own grid (DECCOLM); re-map the selection as a resize does.
+            mouse.refresh(terminal, &self.screen)?;
+            self.frame.selection = mouse.selection;
         }
         if dirty || visibility.0 || resized || self.renderer.recovering() {
             self.paint()?;
@@ -828,7 +834,11 @@ impl Presentation {
         );
         if changed {
             self.state.update(terminal).map_err(|_| ())?;
-            self.screen.update(&mut self.state)?;
+            if self.screen.update(&mut self.state)? {
+                self.regrid((self.frame.width, self.frame.height), session)?;
+                self.state.clean().map_err(|_| ())?;
+                return Ok(true);
+            }
         }
         let rows_changed = changed && self.screen.dirty.iter().any(|row| *row);
         if rows_changed && self.fallback.refresh(&self.screen, &mut self.engine)? {
@@ -883,7 +893,6 @@ impl Presentation {
             return Ok(false);
         }
         let grid = resized_grid(size.0, size.1, self.geometry)?;
-        let attrs = &self.attrs;
         if grid == (self.screen.cols, self.screen.rows) {
             self.renderer.resize(size.0, size.1).map_err(|_| ())?;
             self.frame.viewport(size)?;
@@ -896,14 +905,22 @@ impl Presentation {
         input.resize(grid.0, grid.1, terminal)?;
         self.state.update(terminal).map_err(|_| ())?;
         self.screen = Screen::capture(&mut self.state)?;
+        self.renderer.resize(size.0, size.1).map_err(|_| ())?;
+        self.regrid(size, session)?;
+        self.state.clean().map_err(|_| ())?;
+        Ok(true)
+    }
+    /// Rebuild geometry and frame after the screen's grid size changed, either
+    /// from a window resize or from the VT itself (DECCOLM). The grid may then
+    /// extend past the window; the viewport clips it, as in Ghostty.
+    fn regrid(&mut self, size: (u32, u32), session: Session<'_>) -> Result<(), ()> {
         self.fallback.refresh(&self.screen, &mut self.engine)?;
         self.geometry = geometry_size(
             &self.screen,
             &mut self.engine,
-            attrs,
+            &self.attrs,
             self.settings.font.size * 4.0 / 3.0,
         )?;
-        self.renderer.resize(size.0, size.1).map_err(|_| ())?;
         self.frame
             .resize(size.0, size.1, &mut self.screen, self.settings.implicit);
         self.frame.base_setting = self.settings.base;
@@ -911,7 +928,7 @@ impl Presentation {
             &self.screen,
             self.geometry,
             &mut self.engine,
-            attrs,
+            &self.attrs,
             session.sprites,
         )?;
         self.renderer
@@ -920,9 +937,7 @@ impl Presentation {
                 &self.frame.color_atlas,
                 &self.frame.instances,
             )
-            .map_err(|_| ())?;
-        self.state.clean().map_err(|_| ())?;
-        Ok(true)
+            .map_err(|_| ())
     }
 }
 
@@ -2224,7 +2239,11 @@ pub fn burst(arguments: &[String]) -> Result<(), ()> {
         let changed = crate::backend::drain(&mut child, &mut terminal);
         if changed {
             state.update(&mut terminal).map_err(|_| ())?;
-            screen.update(&mut state)?;
+            // The burst geometry is fixed; a VT-driven resize (DECCOLM)
+            // invalidates the measurement, so stop with an error.
+            if screen.update(&mut state)? {
+                return Err(());
+            }
             live_frame(
                 &mut renderer,
                 &mut frame,

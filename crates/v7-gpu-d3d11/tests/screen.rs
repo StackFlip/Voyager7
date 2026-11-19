@@ -189,3 +189,63 @@ fn identical_scrolled_rows_do_not_request_another_paint() {
     assert!(screen.dirty[0]);
     assert_eq!(screen.cells[0].text, "X");
 }
+
+// DECCOLM with mode 40 resizes the VT to 132 columns without a window or PTY
+// resize (Ghostty behaviour). The typed screen must follow the VT so every
+// cell and the cursor it hands the renderer lie inside its own grid.
+fn assert_follows_vt(screen: &screen::Screen, state: &v7_vt::render::RenderState) {
+    assert_eq!((screen.cols, screen.rows), (state.columns, state.row_count));
+    assert_eq!(
+        screen.cells.len(),
+        usize::from(screen.cols) * usize::from(screen.rows)
+    );
+    assert!(screen.cursor.column < screen.cols && screen.cursor.row < screen.rows);
+}
+
+#[test]
+fn deccolm_resizes_the_screen_with_the_vt() -> Result<(), Box<dyn std::error::Error>> {
+    let mut terminal = v7_vt::Terminal::new(80, 25)?;
+    let mut state = v7_vt::render::RenderState::new()?;
+    state.update(&mut terminal)?;
+    let mut screen = screen::Screen::capture(&mut state).map_err(|()| "capture")?;
+    state.clean()?;
+    terminal.write(b"\x1b[?40h\x1b[?3h\x1b#8\x1b[9;97H");
+    state.update(&mut terminal)?;
+    assert!(screen.update(&mut state).map_err(|()| "update")?);
+    assert_follows_vt(&screen, &state);
+    assert_eq!((screen.cols, screen.cursor.column), (132, 96));
+    assert_eq!(screen.cells[usize::from(screen.cols) - 1].text, "E");
+    assert!(screen.dirty.iter().all(|dirty| *dirty));
+    state.clean()?;
+    terminal.write(b"\x1b[?3l");
+    state.update(&mut terminal)?;
+    assert!(screen.update(&mut state).map_err(|()| "update")?);
+    assert_follows_vt(&screen, &state);
+    assert_eq!(screen.cols, 80);
+    state.clean()?;
+    terminal.write(b"x");
+    state.update(&mut terminal)?;
+    assert!(!screen.update(&mut state).map_err(|()| "update")?);
+    Ok(())
+}
+
+// Replays the bundled-ConPTY output captured on Win10 up to Voyager7's exit 101
+// (Cygwin login bash, vttest 2.7 menu 1, Return at the first diagram).
+#[test]
+fn vttest_cursor_menu_trace_keeps_the_screen_in_bounds() -> Result<(), Box<dyn std::error::Error>> {
+    let trace = include_bytes!("fixtures/vttest-deccolm.vt");
+    let mut terminal = v7_vt::Terminal::new(80, 25)?;
+    let mut state = v7_vt::render::RenderState::new()?;
+    state.update(&mut terminal)?;
+    let mut screen = screen::Screen::capture(&mut state).map_err(|()| "capture")?;
+    state.clean()?;
+    for chunk in trace.chunks(256) {
+        terminal.write(chunk);
+        state.update(&mut terminal)?;
+        screen.update(&mut state).map_err(|()| "update")?;
+        assert_follows_vt(&screen, &state);
+        state.clean()?;
+    }
+    assert_eq!(screen.cols, 132);
+    Ok(())
+}

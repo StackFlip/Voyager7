@@ -54,7 +54,15 @@ impl Screen {
         screen.dirty.fill(true);
         Ok(screen)
     }
-    pub fn update(&mut self, state: &mut v7_vt::render::RenderState) -> Result<(), ()> {
+    /// Copy dirty rows from the render state. Returns true when the VT grid
+    /// size changed without a window resize (DECCOLM with mode 40 switches
+    /// between 80 and 132 columns); the screen is then re-captured at the new
+    /// size and the caller must rebuild its geometry and frame.
+    pub fn update(&mut self, state: &mut v7_vt::render::RenderState) -> Result<bool, ()> {
+        if (state.columns, state.row_count) != (self.cols, self.rows) {
+            *self = Self::capture(state)?;
+            return Ok(true);
+        }
         let surface_changed = self.foreground != state.foreground
             || self.background != state.background
             || self.alternate != state.alternate;
@@ -96,7 +104,7 @@ impl Screen {
             }
             *self.dirty.get_mut(usize::from(row)).ok_or(())? = changed;
         }
-        Ok(())
+        Ok(false)
     }
 }
 
