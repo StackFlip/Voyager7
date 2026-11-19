@@ -223,6 +223,81 @@ impl Window {
                 .saturating_sub(self.top()),
         ))
     }
+    /// Fit a column-mode change inside the monitor work area, retaining the current height.
+    /// # Errors
+    /// Returns a Win32 geometry query or positioning error.
+    pub fn resize_columns(&self, columns: u16, cell_width: u32, padding: u32) -> Result<(), u32> {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, IsIconic, IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        };
+        let mut rect = RECT::default();
+        let mut monitor = MONITORINFO {
+            cbSize: u32::try_from(core::mem::size_of::<MONITORINFO>()).unwrap_or(0),
+            ..MONITORINFO::default()
+        };
+        // SAFETY: Queries use the live HWND and writable, correctly sized outputs.
+        unsafe {
+            if self.sizing() || IsIconic(self.handle) != 0 || IsZoomed(self.handle) != 0 {
+                return Ok(());
+            }
+            if GetWindowRect(self.handle, &raw mut rect) == 0
+                || GetMonitorInfoW(
+                    MonitorFromWindow(self.handle, MONITOR_DEFAULTTONEAREST),
+                    &raw mut monitor,
+                ) == 0
+            {
+                return Err(8);
+            }
+        }
+        let work = monitor.rcWork;
+        let outer = rect.right - rect.left;
+        let client = i32::try_from(self.client_size()?.0).map_err(|_| 8_u32)?;
+        let frame = (outer - client).max(0);
+        // Snap layouts align the frame with the work-area edges. Allow for the
+        // invisible resize borders included in GetWindowRect.
+        let tolerance = u32::try_from(frame).unwrap_or(0).max(2);
+        let top = rect.top.abs_diff(work.top) <= tolerance;
+        let bottom = rect.bottom.abs_diff(work.bottom) <= tolerance;
+        let side = rect.left.abs_diff(work.left) <= tolerance
+            || rect.right.abs_diff(work.right) <= tolerance;
+        let half_height =
+            (rect.bottom - rect.top).abs_diff((work.bottom - work.top) / 2) <= tolerance * 2;
+        if (top && bottom) || ((top || bottom) && side && half_height) {
+            return Ok(());
+        }
+        let available = u32::try_from(work.right - work.left - frame).unwrap_or(0);
+        let Some(width) =
+            v7_core::column_resize::window_width(columns, cell_width, padding, available)
+        else {
+            return Ok(());
+        };
+        let width = i32::try_from(width).map_err(|_| 8_u32)? + frame;
+        if width == outer {
+            return Ok(());
+        }
+        let left = rect.left.clamp(work.left, work.right - width);
+        // SAFETY: This thread owns the window. Width fits the work area and height is unchanged.
+        if unsafe {
+            SetWindowPos(
+                self.handle,
+                ptr::null_mut(),
+                left,
+                rect.top,
+                width,
+                rect.bottom - rect.top,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+        } == 0
+        {
+            return Err(7);
+        }
+        Ok(())
+    }
+
     /// Whether this window owns keyboard focus.
     #[must_use]
     pub fn focused(&self) -> bool {

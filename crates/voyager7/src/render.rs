@@ -8,7 +8,7 @@ use v7_gpu_d3d11::{ATLAS_SIZE, Instance, Renderer};
 use v7_text::bidi::{Base, BaseSetting, Classes, classify, paragraph_base};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
 // Physical padding remains fixed across display scales.
-const PADDING: u32 = 4;
+pub(super) const PADDING: u32 = 4;
 
 #[derive(Clone, Copy)]
 pub struct Session<'a> {
@@ -402,6 +402,7 @@ impl Presentation {
                 .plan(shell, &platform::fonts::environment("PROMPT"))
         });
         terminal.cmd_directory.enabled = plan.as_ref().is_some_and(|p| p.1.is_some());
+        let (cols, rows) = terminal.size().map_err(|_| ())?;
         let mut input = platform::ipc::with_prompt(
             plan.as_ref().and_then(|p| {
                 if session.conpty == "scraper" || !v7_backend_conpty::ConPty::available() {
@@ -415,8 +416,8 @@ impl Presentation {
                     crate::backend::SurfaceInput::new(
                         window,
                         terminal,
-                        self.screen.cols,
-                        self.screen.rows,
+                        cols,
+                        rows,
                         if session.conpty == "scraper" || !v7_backend_conpty::ConPty::available() {
                             session.shell
                         } else {
@@ -448,14 +449,13 @@ impl Presentation {
         &mut self,
         size: (u32, u32),
         terminal: &mut v7_vt::Terminal,
-        input: &mut crate::backend::SurfaceInput,
         mouse: &mut crate::mouse::Input,
         session: Session<'_>,
         changed: bool,
         visibility: (bool, bool),
     ) -> Result<u64, ()> {
         let mut builds = 0;
-        let resized = self.resize(size, terminal, input, session)?;
+        let resized = self.resize(size, terminal, session)?;
         if resized {
             mouse.refresh(terminal, &self.screen)?;
             self.frame.selection = mouse.selection;
@@ -886,14 +886,12 @@ impl Presentation {
         &mut self,
         size: (u32, u32),
         terminal: &mut v7_vt::Terminal,
-        input: &mut crate::backend::SurfaceInput,
         session: Session<'_>,
     ) -> Result<bool, ()> {
         if size == (self.frame.width, self.frame.height) {
             return Ok(false);
         }
-        let grid = resized_grid(size.0, size.1, self.geometry)?;
-        if grid == (self.screen.cols, self.screen.rows) {
+        if terminal.size().map_err(|_| ())? == (self.screen.cols, self.screen.rows) {
             self.renderer.resize(size.0, size.1).map_err(|_| ())?;
             self.frame.viewport(size)?;
             self.frame.assemble(&self.screen, self.geometry)?;
@@ -902,7 +900,6 @@ impl Presentation {
                 .map_err(|_| ())?;
             return Ok(true);
         }
-        input.resize(grid.0, grid.1, terminal)?;
         self.state.update(terminal).map_err(|_| ())?;
         self.screen = Screen::capture(&mut self.state)?;
         self.renderer.resize(size.0, size.1).map_err(|_| ())?;

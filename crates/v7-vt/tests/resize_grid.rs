@@ -54,3 +54,59 @@ fn deccolm_changes_the_reported_size_only_with_mode_40() {
     terminal.resize(100, 30).unwrap();
     assert_eq!(terminal.size().unwrap(), (100, 30));
 }
+
+#[test]
+fn deccolm_requests_both_widths_with_the_existing_rows() {
+    let mut terminal = Terminal::new(100, 30).unwrap();
+    terminal.enable_column_resize_requests(false).unwrap();
+    terminal.write(b"\x1b[?3h");
+    assert_eq!(terminal.take_column_resize_request(), None);
+    terminal.write(b"\x1b[?40h\x1b[?3");
+    assert_eq!(terminal.take_column_resize_request(), None);
+    terminal.write(b"h\x1b[7;132HX");
+    let request = terminal.take_column_resize_request().unwrap();
+    assert_eq!(
+        (request.columns, request.rows, request.reset),
+        (132, 30, false)
+    );
+    assert_eq!(terminal.cursor_position().unwrap(), (131, 6));
+    terminal.write(b"\x1b[?3l");
+    let request = terminal.take_column_resize_request().unwrap();
+    assert_eq!(
+        (request.columns, request.rows, request.reset),
+        (80, 30, false)
+    );
+}
+
+#[test]
+fn ris_restores_80_columns_before_processing_the_following_text() {
+    let mut terminal = Terminal::new(90, 30).unwrap();
+    terminal.enable_column_resize_requests(false).unwrap();
+    terminal.write(b"\x1bc");
+    assert_eq!(terminal.take_column_resize_request(), None);
+    terminal.write(b"\x1b[?40;3h");
+    terminal.take_column_resize_request().unwrap();
+    terminal.write(b"\x1bc\x1b[7;132HX");
+    let request = terminal.take_column_resize_request().unwrap();
+    assert_eq!(
+        (request.columns, request.rows, request.reset),
+        (80, 30, true)
+    );
+    assert_eq!(terminal.size().unwrap(), (80, 30));
+    assert_eq!(terminal.cursor_position().unwrap(), (79, 6));
+}
+
+#[test]
+fn inbox_conpty_resizes_before_its_repaint_in_the_same_write() {
+    let mut terminal = Terminal::new(80, 25).unwrap();
+    terminal.enable_column_resize_requests(true).unwrap();
+    terminal.write(b"\x1b[8;24;132t");
+    assert_eq!(terminal.take_column_resize_request(), None);
+    terminal.write(b"\x1b[8;25;132t\x1b[7;132HX");
+    let request = terminal.take_column_resize_request().unwrap();
+    assert_eq!((request.columns, request.rows), (132, 25));
+    assert_eq!(terminal.cursor_position().unwrap(), (131, 6));
+    terminal.write(b"\x1b[8;25;80t\x1b[7;132HX");
+    assert_eq!(terminal.take_column_resize_request().unwrap().columns, 80);
+    assert_eq!(terminal.cursor_position().unwrap(), (79, 6));
+}

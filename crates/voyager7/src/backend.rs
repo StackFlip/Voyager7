@@ -169,6 +169,10 @@ impl SurfaceInput {
             terminal.set_resize_reflow(!backend.is_scraper());
             if backend.is_scraper() {
                 terminal.cmd_directory.enabled = true;
+            } else {
+                terminal
+                    .enable_column_resize_requests(backend.is_inbox())
+                    .map_err(|_| ())?;
             }
             backend.set_legacy_default_colors(settings.legacy_default_colors);
         }
@@ -339,6 +343,26 @@ impl SurfaceInput {
         }
         Ok(())
     }
+    pub fn column_resize(
+        &mut self,
+        terminal: &mut v7_vt::Terminal,
+    ) -> Result<Option<v7_vt::ColumnResize>, ()> {
+        let Some(request) = terminal.take_column_resize_request() else {
+            return Ok(None);
+        };
+        // ConPTY has already processed DECCOLM at its new width. Sending
+        // another resize could race with the next mode switch.
+        // RIS is the exception: OpenConsole resets the mode but keeps its width.
+        let grid = (request.columns, request.rows);
+        if request.reset
+            && let Some(backend) = &mut self.backend
+        {
+            Backend::resize(backend, grid.0, grid.1).map_err(|_| ())?;
+        }
+        self.grid = grid;
+        Ok(Some(request))
+    }
+
     pub fn resize(
         &mut self,
         cols: u16,

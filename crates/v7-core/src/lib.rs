@@ -472,3 +472,5 @@ pub mod shield;
 pub mod surface_title;
 
 pub mod shell_integration;
+
+pub mod column_resize;

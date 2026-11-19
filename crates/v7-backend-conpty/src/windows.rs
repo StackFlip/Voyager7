@@ -258,6 +258,10 @@ impl ConPty {
         report
     }
     #[must_use]
+    pub fn is_inbox(&self) -> bool {
+        self.api.module.is_none() && !self.api.scraper
+    }
+    #[must_use]
     pub fn is_scraper(&self) -> bool {
         self.api.scraper
     }

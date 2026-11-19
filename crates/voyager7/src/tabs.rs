@@ -22,8 +22,13 @@ impl Tab {
         scene: &Presentation,
         session: Session<'_>,
     ) -> Result<Self, ()> {
-        let mut terminal =
-            v7_vt::Terminal::new(scene.screen.cols, scene.screen.rows).map_err(|_| ())?;
+        let (width, height) = window.client_size().map_err(|_| ())?;
+        let (cols, rows) = if width == 0 || height == 0 {
+            (scene.screen.cols, scene.screen.rows)
+        } else {
+            resized_grid(width, height, scene.geometry)?
+        };
+        let mut terminal = v7_vt::Terminal::new(cols, rows).map_err(|_| ())?;
         terminal
             .set_colors(&scene.settings.colors)
             .map_err(|_| ())?;
@@ -93,6 +98,7 @@ struct Tabs {
     items: Vec<Tab>,
     active: usize,
     capture: bool,
+    viewport: Option<((u32, u32), (u16, u16))>,
 }
 impl Tabs {
     fn action(
@@ -203,11 +209,59 @@ impl Tabs {
             return Ok(changed);
         }
         let grid = resized_grid(size.0, size.1, geometry)?;
+        if self.viewport == Some((size, grid)) {
+            return Ok(changed);
+        }
+        self.viewport = Some((size, grid));
         for (index, tab) in self.items.iter_mut().enumerate() {
             let resized = tab.input.resize(grid.0, grid.1, &mut tab.terminal)?;
             changed |= resized && index == self.active;
         }
         Ok(changed)
+    }
+    fn finish_output(
+        &mut self,
+        window: &platform::Window,
+        geometry: v7_core::Geometry,
+        active_exited: bool,
+    ) -> Result<bool, ()> {
+        let mut ended = Vec::new();
+        if active_exited {
+            ended.push(self.active);
+        }
+        for (index, tab) in self.items.iter_mut().enumerate() {
+            if index == self.active {
+                if active_exited {
+                    continue;
+                }
+            } else if tab.input.background(window, &mut tab.terminal)? {
+                ended.push(index);
+                continue;
+            }
+            if let Some(request) = tab.input.column_resize(&mut tab.terminal)?
+                && let Some(columns) =
+                    v7_core::column_resize::window_request(request.columns, index, self.active)
+            {
+                let cell_width = u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?;
+                if window
+                    .resize_columns(columns, cell_width, super::PADDING * 2)
+                    .is_err()
+                {
+                    platform::debug("Voyager7: could not resize the window for DECCOLM\n");
+                }
+                // A DECCOLM viewport change preserves each tab's own grid.
+                let size = window.client_size().map_err(|_| ())?;
+                if size.0 != 0 && size.1 != 0 && !window.sizing() {
+                    self.viewport = Some((size, resized_grid(size.0, size.1, geometry)?));
+                }
+            }
+        }
+        ended.sort_unstable();
+        let closed = !ended.is_empty();
+        for index in ended.into_iter().rev() {
+            self.close(index);
+        }
+        Ok(closed)
     }
     fn reload(
         &mut self,
@@ -269,6 +323,7 @@ impl LiveWindow {
             }],
             active: 0,
             capture: false,
+            viewport: None,
         };
         Ok(Self {
             window,
@@ -326,7 +381,6 @@ impl LiveWindow {
             *builds += scene.present_changes(
                 size,
                 &mut tab.terminal,
-                &mut tab.input,
                 &mut tab.mouse,
                 session,
                 *changed || layout,
@@ -588,24 +642,7 @@ fn dispatch(
         skip,
     )?;
     changed |= updated || action.is_some();
-    let mut ended = Vec::new();
-    if exited {
-        ended.push(tabs.active);
-    }
-    for (index, tab) in tabs.items.iter_mut().enumerate() {
-        if index == tabs.active {
-            continue;
-        }
-        if tab.input.background(window, &mut tab.terminal)? {
-            ended.push(index);
-        }
-    }
-    ended.sort_unstable();
-    for index in ended.into_iter().rev() {
-        tabs.close(index);
-        changed = true;
-    }
-    Ok(changed)
+    Ok(tabs.finish_output(window, scene.geometry, exited)? || changed)
 }
 impl Presentation {
     fn capture(

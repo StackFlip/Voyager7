@@ -26,6 +26,14 @@ fn check(code: i32) -> Result<(), Error> {
     if code == 0 { Ok(()) } else { Err(Error(code)) }
 }
 
+/// A DECCOLM transition, or a hard reset from 132-column mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ColumnResize {
+    pub columns: u16,
+    pub rows: u16,
+    pub reset: bool,
+}
+
 #[derive(Debug)]
 pub struct Terminal {
     pub colors: v7_core::colors::Colors,
@@ -125,6 +133,7 @@ impl Terminal {
                 clipboard: None,
                 hold_serial: 0,
                 title_serial: 0,
+                column_resize: None,
             }),
         };
         let userdata = ptr::from_mut(terminal.replies.as_mut()).cast();
@@ -241,6 +250,26 @@ impl Terminal {
             ffi::ghostty_terminal_vt_write(self.raw, bytes.as_ptr(), bytes.len());
         }
     }
+    /// Observe DECCOLM and restore 80 columns during RIS from wide mode.
+    /// Inbox `ConPTY` uses `CSI 8` to announce same-height 80/132-column changes.
+    /// # Errors
+    /// Returns a terminal configuration error.
+    pub fn enable_column_resize_requests(&mut self, inbox: bool) -> Result<(), Error> {
+        // SAFETY: Options 48 and 49 set the column-mode callback in the pinned VT patch.
+        unsafe {
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                if inbox { 49 } else { 48 },
+                column_resize as *const c_void,
+            ))
+        }
+    }
+
+    /// Consume the final requested size from the bytes written since the last call.
+    pub fn take_column_resize_request(&mut self) -> Option<ColumnResize> {
+        self.replies.column_resize.take()
+    }
+
     /// Native console grids do not reflow their retained rows when their width changes.
     pub fn set_resize_reflow(&mut self, enabled: bool) {
         self.resize_reflow = enabled;
@@ -332,8 +361,24 @@ struct Replies {
     clipboard_response: bool,
     hold_serial: u64,
     title_serial: u64,
+    column_resize: Option<ColumnResize>,
     clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
 }
+unsafe extern "C" fn column_resize(
+    _terminal: *mut c_void,
+    userdata: *mut c_void,
+    columns: u16,
+    rows: u16,
+    reset: bool,
+) {
+    // SAFETY: The terminal's boxed Replies is live throughout the callback.
+    unsafe { &mut *userdata.cast::<Replies>() }.column_resize = Some(ColumnResize {
+        columns,
+        rows,
+        reset,
+    });
+}
+
 extern "C" fn version(_terminal: *mut c_void, _userdata: *mut c_void) -> ffi::StringView {
     // Some clients use XTVERSION to infer graphics support from the emulator name.
     const VERSION: &str = concat!("Voyager7 ", env!("CARGO_PKG_VERSION"));

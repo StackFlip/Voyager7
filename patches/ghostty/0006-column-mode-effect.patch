@@ -1,0 +1,145 @@
+--- a/src/terminal/stream_terminal.zig
++++ b/src/terminal/stream_terminal.zig
+@@ -263,6 +263,12 @@
+         /// interrupts, so clear any state you keep for the current
+         /// command here.
+         reset: ?*const fn (*Handler) void,
++
++        /// Inbox ConPTY announces DECCOLM with CSI 8 t before repainting.
++        inbox_column_mode: bool = false,
++
++        /// Follow DECCOLM in the host window, including RIS back to 80 columns.
++        column_mode: ?*const fn (*Handler, u16, u16, bool) void = null,
+
+         /// Called when the running program asks to resize the window. See
+         /// `ResizeWindow` for the kinds of requests. The terminal isn't
+@@ -739,7 +745,17 @@
+             .full_reset => {
+                 // A reset turns off synchronized output, ending its hold.
+                 const sync = self.terminal.modes.get(.synchronized_output);
++                const wide_columns = self.terminal.modes.get(.@"132_column");
+                 self.terminal.fullReset();
++                if (wide_columns) {
++                    if (self.effects.column_mode) |func| {
++                        try self.terminal.resize(self.terminal.screens.active.alloc, .{
++                            .cols = 80,
++                            .rows = self.terminal.rows,
++                        });
++                        func(self, 80, self.terminal.rows, true);
++                    }
++                }
+                 if (sync) self.renderHold(false);
+
+                 // Full reset clears grants
+@@ -794,7 +810,7 @@
+             .report_pwd => try self.reportPwd(value.url),
+             .progress_report => self.progressReport(value),
+             .program_status => self.programStatus(value),
+-            .resize_window => self.resizeWindow(value),
++            .resize_window => try self.resizeWindow(value),
+             .xtversion => self.reportXtversion(),
+             .request_xt_checksum => self.reportXtChecksum(value),
+             .clipboard_contents => self.clipboardContents(
+@@ -1009,7 +1025,22 @@
+         func(self, report);
+     }
+
+-    fn resizeWindow(self: *Handler, size: Action.ResizeWindow) void {
++    fn resizeWindow(self: *Handler, size: Action.ResizeWindow) !void {
++        if (self.effects.inbox_column_mode and
++            size.rows == self.terminal.rows and
++            (size.columns == 80 or size.columns == 132))
++        {
++            if (self.effects.column_mode) |func| {
++                try self.terminal.resize(self.terminal.screens.active.alloc, .{
++                    .cols = size.columns,
++                    .rows = size.rows,
++                });
++                self.terminal.modes.set(.@"132_column", size.columns == 132);
++                func(self, size.columns, size.rows, false);
++                return;
++            }
++        }
++
+         const func = self.effects.resize_window orelse return;
+         func(self, .{ .grid = size });
+     }
+@@ -2041,10 +2072,17 @@
+
+             .enable_mode_3 => {},
+
+-            .@"132_column" => try self.terminal.deccolm(
+-                self.terminal.screens.active.alloc,
+-                if (enabled) .@"132_cols" else .@"80_cols",
+-            ),
++            .@"132_column" => {
++                try self.terminal.deccolm(
++                    self.terminal.screens.active.alloc,
++                    if (enabled) .@"132_cols" else .@"80_cols",
++                );
++                if (self.terminal.modes.get(.enable_mode_3)) {
++                    if (self.effects.column_mode) |func| {
++                        func(self, self.terminal.cols, self.terminal.rows, false);
++                    }
++                }
++            },
+
+             // Handled above
+             .synchronized_output => unreachable,
+--- a/src/terminal/c/terminal.zig
++++ b/src/terminal/c/terminal.zig
+@@ -359,6 +359,7 @@
+     unknown_sequence: ?UnknownSequenceFn = null,
+     render_hold: ?RenderHoldFn = null,
+     resize_window: ?ResizeWindowFn = null,
++    column_mode: ?ColumnModeFn = null,
+
+     /// Scratch buffer for DA1 feature codes. The device attributes
+     /// trampoline converts C feature codes into this buffer and returns
+@@ -788,6 +789,14 @@
+         const wrapper = TerminalWrapper.fromHandler(handler);
+         const func = wrapper.effects.reset orelse return;
+         func(@ptrCast(wrapper), wrapper.effects.userdata);
++    }
++
++    const ColumnModeFn = *const fn (Terminal, ?*anyopaque, u16, u16, bool) callconv(.c) void;
++
++    fn columnModeTrampoline(handler: *Handler, cols: u16, rows: u16, from_ris: bool) void {
++        const wrapper = TerminalWrapper.fromHandler(handler);
++        const func = wrapper.effects.column_mode orelse return;
++        func(@ptrCast(wrapper), wrapper.effects.userdata, cols, rows, from_ris);
+     }
+
+     fn resizeWindowTrampoline(
+@@ -1485,6 +1494,8 @@
+     xt_checksum_extension = 45,
+     program_status = 46,
+     resize_window = 47,
++    voyager7_column_mode = 48,
++    voyager7_inbox_column_mode = 49,
+
+     /// Input type expected for setting the option.
+     pub fn InType(comptime self: Option) type {
+@@ -1509,6 +1520,7 @@
+             .semantic_prompt => ?Effects.SemanticPromptFn,
+             .reset => ?Effects.ResetFn,
+             .resize_window => ?Effects.ResizeWindowFn,
++            .voyager7_column_mode, .voyager7_inbox_column_mode => ?Effects.ColumnModeFn,
+             .title, .pwd, .terminfo_name => ?*const lib.String,
+             .color_foreground, .color_background, .color_cursor => ?*const color.RGB.C,
+             .color_palette => ?*const color.PaletteC,
+@@ -1579,6 +1591,14 @@
+         .pwd_changed => wrapper.effects.pwd_changed = value,
+         .progress_report => wrapper.effects.progress_report = value,
+         .resize_window => wrapper.effects.resize_window = value,
++        .voyager7_column_mode, .voyager7_inbox_column_mode => {
++            wrapper.stream.handler.effects.inbox_column_mode = option == .voyager7_inbox_column_mode;
++            wrapper.effects.column_mode = value;
++            wrapper.stream.handler.effects.column_mode = if (value != null)
++                &Effects.columnModeTrampoline
++            else
++                null;
++        },
+         .size_cb => wrapper.effects.size_cb = value,
+         .render_hold => wrapper.effects.render_hold = value,
+         .semantic_prompt => wrapper.effects.semantic_prompt = value,
