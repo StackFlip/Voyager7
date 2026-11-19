@@ -1532,7 +1532,7 @@ The per-check status logs, image comparisons and raw measurements are in `build/
 
 All 9,600 timing rows passed the session audits. After timing, all four Win7 vCPUs had their original 0–11 affinity, and Win10 was running with Sal signed in on the console. The independent checks of the schedule, counts, build hashes and estimates are in `build/b10/final-audit.json`.
 
-## B11 results — child-creation baseline
+## B11 results
 
 Across all 80 B10 sessions on d25267d, the extra child-creation cost for
 `dir /s` relative to small lines was larger with the hook. In a comparison
@@ -1546,5 +1546,87 @@ All three workloads use the same call to `CreateProcessW`. Both `dir` and
 The timer ends when the API returns. The workload order was fixed, so these
 measurements cannot separate the effect of the executable from its position
 in the block or identify the dominant internal stage. These figures describe
-the B10 executable. A B11 candidate and its acceptance results are outstanding.
+the d25267d executable in the original B10 study.
 The calculation and per-session evidence are in `build/b11/`.
+
+### Randomized workload order on Win7
+
+Eight fresh sessions ran all six permutations of type, directory and small
+lines twice each, once in each plain/hooked trial order. All 576 timing rows
+matched the declared sequence. The same d25267d executable, plain hidden
+conhost, workloads, window and AC/quiet checks were used throughout.
+
+| Hooked-minus-plain creation time, ms | First | Middle | Last |
+|---|---:|---:|---:|
+| `type` (`cmd.exe`) | 5.49 | 5.63 | 5.40 |
+| `dir /s` (`cmd.exe`) | 5.05 | 5.40 | 5.35 |
+| Small lines (`line-writer.exe`) | 2.16 | 2.17 | 2.32 |
+
+Averaged equally over positions and trial orders, the two cmd workloads added
+**3.17 ms** more creation time than small lines (session-bootstrap 95% CI
+3.03–3.34). Directory alone added 3.05 ms [2.93, 3.17], and type added
+3.29 ms [3.10, 3.52]. Across workloads, middle minus first was +0.17 ms
+[−0.08, +0.42] and last minus first was +0.12 ms [−0.15, +0.38].
+The position intervals exclude an explanation on the scale of the original
+2.8 ms gap. The child image and its command line still vary together. See
+`build/b11/order-plan.json` and `build/b11/order-results.json`.
+
+### Where directory time went after creation
+
+On d25267d the B10 estimate for directory overhead after creation was 5.50 ms,
+down from 9.49 ms on fe15554. The runner waits on the workload's process handle
+and reads the clock as soon as the wait returns. Terminal work that happens
+after that reading falls outside the reported wall time.
+
+A separate diagnostic build recorded six directory runs and six runs of each
+other workload. For directory, the agent spent a median **2.37 ms** active in
+loops entirely between creation and the end of the wait. That included 0.65 ms
+replaying classic console output, 0.63 ms reconciling the screen, and 0.15 ms
+on metadata. On the UI thread, work to build or present frames overlapped the
+same interval by **3.71 ms**. The median spacing between agent ticks was
+9.70 ms and between displayed frame starts it was 78.23 ms (each run weighted
+equally). Three frames were presented within the interval. Two more
+were presented between the end of the wait and the harness observing the result.
+
+Across the wider interval from command submission to result collection, the
+UI fed 69,434 bytes (median) through the output ring. Draining it took 0.47 ms
+and feeding the VT parser took 2.88 ms. Row-key preparation took 0.41 ms and
+cache lookup 0.54 ms. The reader never slept for a full ring in any of the six
+directory runs. The measurements overlap across threads and some stages nest,
+so adding them would overstate their contribution to the 5.50 ms excess.
+Exact timing boundaries and all 18 trials are in `build/b11/profile-results.json`.
+
+### Isolated changes against d25267d
+
+One change wrote a short directory line and its remaining blank cells in reading
+order when the next byte already reset the cursor. This removed a cursor jump
+from the replay stream. The other change shortened the renderer's row cache
+key by encoding a cell style only where it changed. The cache still compared
+the full row, including text, widths and style boundaries.
+
+Each change ran alone for four sessions of twelve pairs per workload. Each
+pair ran both terminals on the same desktop. The first window alternated in
+ABBA order across sessions and trial order reversed on alternate blocks.
+Negative numbers favor the change. Intervals are the B10 within-order 95%
+bootstrap intervals (10,000 resamples, seed 811).
+
+| Change | Workload | Total wall change, % | After-creation change, ms | UI CPU change, % |
+|---|---|---:|---:|---:|
+| Replay in reading order | Type 1 MB | −1.09 [−2.52, +0.78] | −20.13 [−49.85, +15.58] | −0.83 [−7.96, +7.86] |
+| Replay in reading order | Directory | +0.82 [−1.80, +2.46] | +1.73 [−4.30, +6.60] | +7.98 [−12.52, +22.75] |
+| Replay in reading order | Small lines | −0.08 [−2.01, +1.95] | −1.23 [−27.08, +26.49] | −6.60 [−11.01, −1.30] |
+| Compact row cache key | Type 1 MB | +0.12 [−0.96, +1.50] | +2.65 [−18.71, +29.17] | −1.47 [−9.35, +10.22] |
+| Compact row cache key | Directory | +0.28 [−1.63, +3.51] | +0.36 [−3.72, +8.88] | +0.14 [−11.82, +15.11] |
+| Compact row cache key | Small lines | −0.38 [−1.99, +1.44] | −5.41 [−26.63, +19.86] | +3.08 [−3.02, +7.69] |
+
+Small-lines UI CPU fell 6.60% with the replay change. Neither primary workload met the declared wall or UI CPU rule, so
+both changes were dropped. Both focused tests failed on d25267d and passed
+on their respective candidate builds (19 replay tests and eight screen
+tests). The full gate set and fresh confirmation were conditional on
+retaining a candidate. The latest confirmed directory result against plain
+hidden conhost remains B10's +4.28% [+3.58, +5.24], which misses the target.
+
+The order study and isolated comparisons each produced 576 audited timing
+rows. After timing, Win10 resumed with an active console session, and all
+four Win7 vCPUs had their original 0–11 affinity. The patches, binary hashes,
+session audits and selection are in `build/b11/`.
