@@ -134,7 +134,7 @@ impl Terminal {
                 hold_serial: 0,
                 title_serial: 0,
                 column_resize: None,
-                kitty_keyboard_off: false,
+                withheld: Withheld::default(),
             }),
         };
         let userdata = ptr::from_mut(terminal.replies.as_mut()).cast();
@@ -203,6 +203,16 @@ impl Terminal {
         }
         self.replies.count = 0;
         Ok(count)
+    }
+    /// Send or suppress replies framed as DCS strings (XTVERSION, DA3,
+    /// XTGETTCAP, DECRQSS); other replies are unaffected.
+    ///
+    /// Inbox `ConPTY`'s input parser has no DCS state, so it types a DCS reply
+    /// as Alt+P and literal keys. It also answers DA1 itself, ahead of any
+    /// forwarded query, so the client has stopped reading by then and the keys
+    /// land in the shell.
+    pub fn set_dcs_replies(&mut self, enabled: bool) {
+        self.replies.withheld.dcs = !enabled;
     }
     /// Pending response bytes; clipboard transactions may explicitly grow storage.
     #[must_use]
@@ -285,11 +295,11 @@ impl Terminal {
     /// no reply, as from a terminal without the protocol, and key encoding stays
     /// legacy whatever flags the application pushes.
     pub fn set_kitty_keyboard(&mut self, enabled: bool) {
-        self.replies.kitty_keyboard_off = !enabled;
+        self.replies.withheld.kitty_keyboard = !enabled;
     }
     #[must_use]
     pub fn kitty_keyboard(&self) -> bool {
-        !self.replies.kitty_keyboard_off
+        !self.replies.withheld.kitty_keyboard
     }
 
     /// Consume the final requested size from the bytes written since the last call.
@@ -380,6 +390,14 @@ pub mod key;
 pub mod mouse;
 pub mod paste;
 
+/// Replies a transport cannot deliver, so the terminal must not send them.
+#[derive(Debug, Default)]
+struct Withheld {
+    /// The `CSI ? flags u` kitty keyboard reply.
+    kitty_keyboard: bool,
+    /// Every DCS reply (`ESC P`), such as XTVERSION.
+    dcs: bool,
+}
 #[derive(Debug)]
 struct Replies {
     bytes: alloc::vec::Vec<u8>,
@@ -389,7 +407,7 @@ struct Replies {
     hold_serial: u64,
     title_serial: u64,
     column_resize: Option<ColumnResize>,
-    kitty_keyboard_off: bool,
+    withheld: Withheld,
     clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
 }
 unsafe extern "C" fn column_resize(
@@ -432,7 +450,10 @@ unsafe extern "C" fn reply(
             core::slice::from_raw_parts(bytes, len),
         )
     };
-    if replies.kitty_keyboard_off && kitty_keyboard_reply(bytes) {
+    // Ghostty passes each reply whole, so its first bytes identify the frame.
+    if (replies.withheld.kitty_keyboard && kitty_keyboard_reply(bytes))
+        || (replies.withheld.dcs && bytes.starts_with(b"\x1bP"))
+    {
         return;
     }
     let Some(required) = replies.count.checked_add(len) else {

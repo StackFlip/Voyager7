@@ -179,6 +179,10 @@ impl SurfaceInput {
                 // Inbox conhost neither requests win32-input-mode nor parses
                 // CSI u input, so kitty-encoded keys would be lost there.
                 terminal.set_kitty_keyboard(!backend.is_inbox());
+                // Inbox conhost forwards XTVERSION but types a DCS reply into
+                // the console input after answering DA1 itself, so it reaches
+                // the shell as text once the client stops reading.
+                terminal.set_dcs_replies(!backend.is_inbox());
             }
             backend.set_legacy_default_colors(settings.legacy_default_colors);
         }
