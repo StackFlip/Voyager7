@@ -1695,15 +1695,59 @@ including fallback after a tampered DLL was refused.
 [Guest gate status](../build/win7-vt-default/vm-gates.tsv) ·
 [Golden hashes](../build/win7-vt-default/goldens.log).
 
-The 60-second idle samples measured 25.25 ms agent and 270.44 ms UI CPU on
-Win7, versus 24.93 ms and 243.18 ms on b9f7ab9. The Win10 candidate measured
-29.64 ms agent and 393.84 ms UI CPU. The Win10 idle control remained pending
-when the run was interrupted. [Raw idle samples](../build/win7-vt-default/idle.log).
+### Win7 performance against b9f7ab9
 
-The timing plan fixed 128 pairs per build per native workload, 32 per build
-for the 1 MB ANSI workload, and 63 keypress trials per build per shell. The
-host reached 98.7–100% CPU during the initial quiet checks. Win10 was resumed
-while the runner awaited a quiet window. The run was interrupted before the
-first timing sample, leaving throughput confidence intervals and keypress
-latency unverified. [Timing plan](../build/win7-vt-default/timing-plan.json) ·
-[Quiet checks](../build/win7-vt-default/timing-quiet.log).
+The frozen 49f89c6 candidate and interleaved b9f7ab9 control completed the
+declared B10 plan. Each build had 128 pairs per native workload and 32 for
+the 1 MB ANSI file. Each pair starts the same workload in hidden conhost and
+Voyager7, with alternating run order. Overhead is the mean of the two
+within-order medians. The 95% intervals use 10,000 bootstrap resamples with
+seed 811. The direct contrast resamples the interleaved session groups.
+
+| Workload | 49f89c6 overhead vs hidden conhost (95% CI) | b9f7ab9 overhead vs hidden conhost (95% CI) | Candidate − control, pp (95% CI) |
+| --- | ---: | ---: | ---: |
+| `type` 1 MB | +5.06% [+4.00, +6.19] | +5.78% [+4.36, +6.99] | −0.72 [−2.87, +1.38] |
+| `dir /s` | +7.10% [+4.88, +9.16] | +6.03% [+2.75, +8.19] | +1.07 [−1.45, +4.83] |
+| Small lines | +6.33% [+4.60, +7.84] | +3.08% [+1.72, +4.60] | +3.26 [−0.03, +5.84] |
+| `type` 1 MB ANSI | −36.75% [−38.50, −35.80] | +8.32% [+5.85, +9.85] | −45.07 [−46.16, −43.71] |
+
+The native measurements establish no regression against b9f7ab9 at the 95%
+level. The small-lines point estimate is slower, and its interval still
+allows up to 5.84 points of overhead. The ANSI case measures end-to-end
+wall time with two different rendering behaviors. The candidate interprets
+colours and the control prints literal codes. Their raw hooked medians were
+1,180 ms and 2,021 ms respectively. The direct ANSI interval comes from two
+session groups.
+
+| Shell, 63 trials per build | Candidate median (95% CI) / max, ms | b9f7ab9 median (95% CI) / max, ms |
+| --- | ---: | ---: |
+| cmd | 4.700 [4.590, 4.892] / 12.467 | 4.305 [4.154, 4.548] / 7.870 |
+| PowerShell 2.0 | 4.619 [4.416, 4.982] / 7.546 | 4.239 [4.031, 4.447] / 6.627 |
+
+Both builds passed the 16.7 ms limit in all 63 trials per shell. The candidate
+medians are about 0.4 ms higher. The two latency runs had different host load
+and screen capture times, so the comparison alone cannot attribute the
+difference to the change.
+
+The 60-second idle check measured 25.25 ms agent and 270.44 ms UI CPU on
+Win7, versus 24.93 ms and 243.18 ms on b9f7ab9. Win10 measured 29.64 ms agent
+and 393.84 ms UI CPU, versus 29.88 ms and 619.01 ms on b9f7ab9. These are
+single samples on each guest and build.
+
+The first wait in the resumed run lasted about 17 minutes before the
+install coordination pause. The runner waited 1 hour 2 minutes for
+`build/win10-tools/DONE` and roughly five more minutes for a fresh quiet
+window. Another host-load wait delayed the control latency run. Every
+admitted throughput session passed the AC, raw-row and suspended-Win10
+audits. The interrupted first control slot was archived as invalid
+(`aborted for owner use, cancelled`) and rerun in its original place. Only
+the 20 valid sessions and their 1,664 rows enter the estimates. Win10 was
+resumed after timing and both guests were left running.
+
+[Timing plan](../build/win7-vt-default/timing-plan.json) ·
+[Performance results](../build/win7-vt-default/b10.log) ·
+[Direct confidence intervals](../build/win7-vt-default/contrasts.json) ·
+[Quiet checks](../build/win7-vt-default/timing-quiet.log) ·
+[Install wait](../build/win7-vt-default/tools-wait.log) ·
+[Run interruptions](../build/win7-vt-default/performance-resume.log) ·
+[Idle samples](../build/win7-vt-default/idle.log).
