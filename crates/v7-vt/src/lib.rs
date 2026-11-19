@@ -134,6 +134,7 @@ impl Terminal {
                 hold_serial: 0,
                 title_serial: 0,
                 column_resize: None,
+                kitty_keyboard_off: false,
             }),
         };
         let userdata = ptr::from_mut(terminal.replies.as_mut()).cast();
@@ -279,6 +280,18 @@ impl Terminal {
         }
     }
 
+    /// Offer or withdraw the kitty keyboard protocol (on by default, as in Ghostty).
+    /// Inbox `ConPTY` cannot parse CSI u input, so there a `CSI ? u` query gets
+    /// no reply, as from a terminal without the protocol, and key encoding stays
+    /// legacy whatever flags the application pushes.
+    pub fn set_kitty_keyboard(&mut self, enabled: bool) {
+        self.replies.kitty_keyboard_off = !enabled;
+    }
+    #[must_use]
+    pub fn kitty_keyboard(&self) -> bool {
+        !self.replies.kitty_keyboard_off
+    }
+
     /// Consume the final requested size from the bytes written since the last call.
     pub fn take_column_resize_request(&mut self) -> Option<ColumnResize> {
         self.replies.column_resize.take()
@@ -376,6 +389,7 @@ struct Replies {
     hold_serial: u64,
     title_serial: u64,
     column_resize: Option<ColumnResize>,
+    kitty_keyboard_off: bool,
     clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
 }
 unsafe extern "C" fn column_resize(
@@ -418,6 +432,9 @@ unsafe extern "C" fn reply(
             core::slice::from_raw_parts(bytes, len),
         )
     };
+    if replies.kitty_keyboard_off && kitty_keyboard_reply(bytes) {
+        return;
+    }
     let Some(required) = replies.count.checked_add(len) else {
         replies.overflow = true;
         return;
@@ -446,6 +463,14 @@ unsafe extern "C" fn reply(
     } else {
         replies.overflow = true;
     }
+}
+
+/// `CSI ? flags u`, the only reply ending in `u` after a private `?`.
+fn kitty_keyboard_reply(bytes: &[u8]) -> bool {
+    bytes
+        .strip_prefix(b"\x1b[?")
+        .and_then(|rest| rest.strip_suffix(b"u"))
+        .is_some_and(|flags| flags.iter().all(u8::is_ascii_digit))
 }
 
 #[repr(C)]

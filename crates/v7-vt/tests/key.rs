@@ -481,3 +481,53 @@ fn surface_paste_focus_and_query_replies() {
     let len = v7_vt::paste::encode(&terminal, &mut text, &mut bytes).unwrap();
     assert_eq!(bytes.get(..len).unwrap(), b"\x1b[200~hello\nworld\x1b[201~");
 }
+
+#[test]
+fn kitty_keyboard_disabled_for_inbox_conpty() {
+    // Inbox conhost parses no CSI u input. Without the protocol, a terminal
+    // leaves `CSI ? u` unanswered (kitty “Detection of support”: the DA1 reply
+    // arrives alone) and keeps legacy keys whatever flags the app pushes.
+    let mut terminal = Terminal::new(80, 24).unwrap_or_else(|_| unreachable!());
+    let mut encoder = Encoder::new().unwrap_or_else(|_| unreachable!());
+    terminal.set_kitty_keyboard(false);
+    let mut bytes = [0; 64];
+    terminal.write(b"\x1b[?u\x1b[c");
+    let len = terminal
+        .replies(&mut bytes)
+        .unwrap_or_else(|_| unreachable!());
+    let reply = bytes.get(..len).unwrap_or_else(|| unreachable!());
+    assert!(
+        reply.starts_with(b"\x1b[?") && reply.ends_with(b"c"),
+        "{reply:?}"
+    );
+    assert!(!reply.contains(&b'u'), "{reply:?}");
+    terminal.write(b"\x1b[>31u");
+    encoder.sync_terminal(&terminal);
+    for (key, text, expected) in [
+        (Key::J, "j", &b"j"[..]),
+        (Key::Q, "q", b"q"),
+        (Key::ESCAPE, "", b"\x1b"),
+        (Key::ENTER, "", b"\r"),
+    ] {
+        let mut input = event(key, text, 0);
+        input.unshifted = text.chars().next();
+        let len = encoder
+            .encode(input, &mut bytes)
+            .unwrap_or_else(|_| unreachable!());
+        assert_eq!(bytes.get(..len), Some(expected), "{key:?}");
+    }
+    // The Ghostty default stays: the same terminal answers and encodes CSI u.
+    terminal.set_kitty_keyboard(true);
+    terminal.write(b"\x1b[?u");
+    let len = terminal
+        .replies(&mut bytes)
+        .unwrap_or_else(|_| unreachable!());
+    assert_eq!(bytes.get(..len), Some(&b"\x1b[?31u"[..]));
+    encoder.sync_terminal(&terminal);
+    let mut input = event(Key::J, "j", 0);
+    input.unshifted = Some('j');
+    let len = encoder
+        .encode(input, &mut bytes)
+        .unwrap_or_else(|_| unreachable!());
+    assert_eq!(bytes.get(..len), Some(&b"\x1b[106;;106u"[..]));
+}

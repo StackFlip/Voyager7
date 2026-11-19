@@ -324,6 +324,13 @@ impl Encoder {
                 ptr::from_mut(&mut self.kitty_flags).cast(),
             );
         }
+        if !terminal.kitty_keyboard() {
+            self.kitty_flags = 0;
+            // SAFETY: Option 5 takes a uint8_t bitmask.
+            unsafe {
+                ghostty_key_encoder_setopt(self.raw, 5, ptr::from_ref(&self.kitty_flags).cast());
+            }
+        }
     }
     /// Encode into bounded caller storage. On error no bytes may be consumed.
     /// # Errors

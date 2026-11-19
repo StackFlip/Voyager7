@@ -176,6 +176,9 @@ impl SurfaceInput {
                 terminal
                     .enable_column_resize_requests(backend.is_inbox())
                     .map_err(|_| ())?;
+                // Inbox conhost neither requests win32-input-mode nor parses
+                // CSI u input, so kitty-encoded keys would be lost there.
+                terminal.set_kitty_keyboard(!backend.is_inbox());
             }
             backend.set_legacy_default_colors(settings.legacy_default_colors);
         }
@@ -224,7 +227,7 @@ impl SurfaceInput {
                     key: input,
                     encoding: if terminal.mode(9001) {
                         "win32-input-mode"
-                    } else if terminal.inspector_kitty_flags() != 0 {
+                    } else if terminal.kitty_keyboard() && terminal.inspector_kitty_flags() != 0 {
                         "kitty"
                     } else {
                         "legacy"
