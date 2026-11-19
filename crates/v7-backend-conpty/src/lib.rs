@@ -6,6 +6,8 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{ConPty, Preference, Report};
 
+pub mod inbox_output;
+pub mod inbox_prompt_marks;
 pub mod inbox_widths;
 pub mod legacy_colors;
 

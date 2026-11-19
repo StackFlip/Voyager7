@@ -1,0 +1,38 @@
+[2J[m[HMicrosoft Windows [Version 10.0.19045.6456]]0;C:\Windows\SYSTEM32\cmd.exe[?25h]9;9;C:\v7\apps\fixture\
+(c) Microsoft Corporation. All rights reserved.
+[47X
+C:\v7\apps\fixture>[28XC:\Progra~1\nu\bin\nu.exe --no-config-file --no-history
+]0;C:\Windows\SYSTEM32\cmd.exe - C:\Progra~1\nu\bin\nu.exe  --no-config-file --no-history]0;C:\v7\apps\fixture[25l]9;9;C:\v7\apps\fixture\[32m     __  ,[m[K[32m
+ .--()°'.' [mWelcome to [32mNushell[m,[K[32m
+'|, . ,'   [mbased on the [32mnu[m language,[K[32m
+ !_-(_\    [mwhere all data is structured![K
+[K
+Version: [32m0.117.0 (x86_64-pc-windows-msvc)[m[K
+Please join our [35mDiscord[m community at [35mhttps://discord.gg/NtAbbGn[m[K
+Our [1m[92mGitHub[m repository is at [1m[92mhttps://github.com/nushell/nushell[m[K
+Our [35mDocumentation[m is located at [35mhttps://nushell.sh[m[K
+And the [32mLatest Nushell News[m at [32mhttps://nushell.sh/blog/[m[K
+Learn how to remove this at: [35mhttps://nushell.sh/book/configuration.html#remove-w
+elcome-message[m[K
+[K
+It's been this long since [32mNushell[m's first commit:[K
+7yrs 6months 9days 1hr 18mins 18secs 602ms 135µs 200ns [K[21;1H[?25h[?2026h]133;A;k=i;click_events=1\]133;B\[?2026l[1m[92m
+Startup Time: [m67ms 873µs 500ns[K
+[K[92m
+C:\v7\apps\fixture[96m> [m[K[?2026h[?25l]133;A;k=i;click_events=1\]133;B\[?2026l
+[92m[23;1HC:\v7\apps\fixture[96m> [4m[1m[[24m[m[K
+  [90m→ list<any>[m[K[23;22H[?25h[25l[?2026h]133;A;k=i;click_events=1\]133;B\[?2026l[92mC:\v7\apps\fixture[96m> [1m[[22m[32m"[m[K
+  [90m→ list<string>[m[K[23;23H[?25h[25l[?2026h]133;A;k=i;click_events=1\]133;B\[?2026l[92mC:\v7\apps\fixture[96m> [1m[[22m[32m"x[m[K
+  [90m→ list<string>[m[K[23;24H[?25h[25l[?2026h]133;A;k=i;click_events=1\]133;B\[?2026l[92mC:\v7\apps\fixture[96m> [1m[[22m[32m"x"[m[K
+  [90m→ list<string>[m[K[23;25H[?25h[25l[?2026h]133;A;k=i;click_events=1\]133;B\[?2026l[92mC:\v7\apps\fixture[96m> [4m[1m[[24m[22m[32m"x"[4m[1m[96m][24m[m[K
+  [90m→ list<string>[m[K[23;26H[?25h[25l[?2026h]133;A;k=i;click_events=1\]133;B\[?2026l[92mC:\v7\apps\fixture[96m> [4m[1m[[24m[22m[32m"x"[4m[1m[96m][24m[m[K
+[K[23;26H[?25h]133;C\[92mC:\v7\apps\fixture[96m> [4m[1m[[24m[22m[32m"x"[4m[1m[96m][24m[m[K
+╭───┬───╮[K]0;C:\v7\apps\fixture> ["x"]
+│ [1m[92m0[m │ x │[K
+╰───┴───╯]133;D;0\]9;9;C:\v7\apps\fixture\[?2026h]133;A;k=i;click_events=1\]133;B\[?2026l
+[92mC:\v7\apps\fixture[96m> [m[K]0;C:\v7\apps\fixture[?2026h]133;A;k=i;click_events=1\]133;B\[?2026l[92mC:\v7\apps\fixture[96m> [36me[m[K[?2026h]133;A;k=i;click_events=1\]133;B\[?2026l[92mC:\v7\apps\fixture[96m> [36mex[m[K[?2026h]133;A;k=i;click_events=1\]133;B\[?2026l[92mC:\v7\apps\fixture[96m> [36mexi[m[K[?2026h[?25l]133;A;k=i;click_events=1\]133;B\[?2026l
+[92m[23;1HC:\v7\apps\fixture[96m> [1mexit[m[K
+  [90mexit {flags} (exit_code)[m[K[23;25H[?25h[25l[?2026h]133;A;k=i;click_events=1\]133;B\[?2026l[92mC:\v7\apps\fixture[96m> [1mexit[m[K
+[K[23;25H[?25h]133;C\[0 q[92mC:\v7\apps\fixture[96m> [1mexit[m[K
+[K]0;C:\Windows\SYSTEM32\cmd.exe]9;9;C:\v7\apps\fixture\
+C:\v7\apps\fixture>

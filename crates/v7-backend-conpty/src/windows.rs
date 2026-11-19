@@ -197,8 +197,10 @@ pub struct ConPty {
     flags: u32,
     command: alloc::string::String,
     colors: crate::legacy_colors::LegacyColors,
-    inbox_widths: Option<crate::inbox_widths::InboxWidths>,
-    queued: [u8; 10],
+    /// Inbox conhost filters: `OSC 133` arrives out of frame order and cell widths
+    /// differ; see `inbox_prompt_marks` and `inbox_widths`.
+    inbox: Option<crate::inbox_output::InboxOutput>,
+    queued: [u8; crate::inbox_output::InboxOutput::MAX_OUTPUT],
     queued_count: usize,
     queued_read: usize,
     api: Api,
@@ -400,11 +402,14 @@ impl ConPty {
             flags,
             command: command.into(),
             colors: crate::legacy_colors::LegacyColors::default(),
-            inbox_widths: (api.module.is_none()
-                && !api.scraper
-                && os_version().is_ok_and(|(_, _, build)| build < 22000))
-            .then(|| crate::inbox_widths::InboxWidths::new(v7_vt::codepoint_width)),
-            queued: [0; 10],
+            inbox: (api.module.is_none() && !api.scraper).then(|| {
+                crate::inbox_output::InboxOutput::new(
+                    os_version()
+                        .is_ok_and(|(_, _, build)| build < 22000)
+                        .then(|| crate::inbox_widths::InboxWidths::new(v7_vt::codepoint_width)),
+                )
+            }),
+            queued: [0; crate::inbox_output::InboxOutput::MAX_OUTPUT],
             queued_count: 0,
             queued_read: 0,
             api,
@@ -607,9 +612,9 @@ impl ConPty {
                 read = read.wrapping_add(1);
                 self.queued_read = 0;
                 self.queued_count = if self.legacy_colors {
-                    self.colors.push(byte, &mut self.queued)
-                } else if let Some(widths) = &mut self.inbox_widths {
-                    widths.push(byte, &mut self.queued)
+                    self.colors.push(byte, colors_out(&mut self.queued))
+                } else if let Some(inbox) = &mut self.inbox {
+                    inbox.push(byte, &mut self.queued)
                 } else {
                     *self.queued.first_mut().unwrap_or_else(|| unreachable!()) = byte;
                     1
@@ -618,10 +623,10 @@ impl ConPty {
                 self.queued_read = 0;
                 self.queued_count = if !finished {
                     0
-                } else if let Some(widths) = &mut self.inbox_widths {
-                    widths.finish(&mut self.queued)
+                } else if let Some(inbox) = &mut self.inbox {
+                    inbox.finish(&mut self.queued)
                 } else {
-                    self.colors.finish(&mut self.queued)
+                    self.colors.finish(colors_out(&mut self.queued))
                 };
                 if self.queued_count == 0 {
                     break;
@@ -1009,4 +1014,11 @@ fn scraper_frame(pipe: HANDLE) -> Result<(u8, usize), u32> {
         return Err(87);
     }
     Ok((header.first().copied().ok_or(87_u32)?, length as usize))
+}
+
+/// The legacy-colour filter writes into the front of the shared output queue.
+fn colors_out(queued: &mut [u8; crate::inbox_output::InboxOutput::MAX_OUTPUT]) -> &mut [u8; 10] {
+    queued
+        .first_chunk_mut::<10>()
+        .unwrap_or_else(|| unreachable!())
 }
