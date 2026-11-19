@@ -2,7 +2,7 @@
 use crate::runtime::{Handle, Runtime};
 use core::ffi::c_void;
 use v7_hook::{
-    legacy::{Ledger, Plan},
+    legacy::{Ledger, Plan, WriteMode},
     perf,
     protocol::{Kind, Notice},
     transport::{Endpoint, Error},
@@ -10,13 +10,13 @@ use v7_hook::{
 use windows_sys::Win32::{
     Foundation::{GetLastError, HANDLE, SetLastError},
     Storage::FileSystem::WriteFile,
-    System::Console::{WriteConsoleA, WriteConsoleW},
+    System::Console::{GetConsoleOutputCP, WriteConsoleA, WriteConsoleW},
 };
 #[derive(Clone, Copy)]
 struct Encoding<T> {
-    route: fn(&Ledger, &[T], bool) -> (Plan, Ledger),
+    route: fn(&Ledger, &[T], WriteMode) -> (Plan, Ledger),
     vt: fn(&mut Endpoint, u64, &[T]) -> (usize, bool),
-    utf8_bytes: fn(&[T]) -> bool,
+    mode: fn(&[T], bool) -> WriteMode,
     commit: fn(&mut Ledger, &[T]) -> bool,
     feeds: fn(&[T]) -> u32,
     /// Replayable units are ASCII in either encoding.
@@ -63,7 +63,7 @@ pub unsafe fn wide(
         let encoding = Encoding {
             route: Ledger::route_wide,
             vt: |endpoint, buffer, source| crate::writer::stream_wide(endpoint, buffer, source, 3),
-            utf8_bytes: |_| false,
+            mode: WriteMode::wide,
             commit: Ledger::accepted_wide,
             feeds: |source| {
                 source
@@ -105,9 +105,8 @@ pub unsafe fn bytes(
         let encoding = Encoding {
             route: Ledger::route,
             vt: crate::writer::stream_bytes,
-            utf8_bytes: |source| {
-                !source.is_ascii()
-                    && windows_sys::Win32::System::Console::GetConsoleOutputCP() == 65001
+            mode: |source, implicit_vt| {
+                WriteMode::bytes(source, implicit_vt, || GetConsoleOutputCP() == 65001)
             },
             commit: Ledger::accepted,
             feeds: |source| {
@@ -148,11 +147,13 @@ fn run<T: Copy>(
     };
     let started = perf::ticks();
     endpoint.profile_add(perf::LEGACY_CALLS, 1);
-    let implicit_vt = endpoint.implicit_vt();
+    // SAFETY: Preserve the caller's LastError across code-page lookup and synchronization.
+    let mut outcome = (1, unsafe { GetLastError() });
+    // Win7 can fail a native Unicode write after accepting its ASCII prefix.
+    // Choose VT for the entire write before the native path can commit a prefix.
+    let mode = (encoding.mode)(source, endpoint.implicit_vt());
     let mut offset = 0;
     let mut short = false;
-    // SAFETY: Capture native success's incoming LastError before our synchronization calls.
-    let mut outcome = (1, unsafe { GetLastError() });
     for _ in 0..source.len().saturating_mul(2).saturating_add(64) {
         if offset == source.len() {
             break;
@@ -163,7 +164,7 @@ fn run<T: Copy>(
             step(
                 endpoint,
                 ledger,
-                (buffer, implicit_vt),
+                (buffer, mode),
                 remaining,
                 encoding,
                 outcome.1,
@@ -204,15 +205,15 @@ fn run<T: Copy>(
 fn step<T: Copy>(
     endpoint: &mut Endpoint,
     ledger: &mut Ledger,
-    context: (u64, bool),
+    context: (u64, WriteMode),
     source: &[T],
     encoding: Encoding<T>,
     incoming: u32,
     native: &mut impl FnMut(*const T, u32, *mut u32) -> i32,
 ) -> Result<Step, Error> {
-    let (buffer, implicit_vt) = context;
+    let (buffer, mode) = context;
     // A different process can transfer ownership while we wait for the lock.
-    if implicit_vt && endpoint.output_vt(buffer) == Some(true) {
+    if mode != WriteMode::Native && endpoint.output_vt(buffer) == Some(true) {
         return Ok(vt_write(endpoint, buffer, source, encoding.vt, incoming));
     }
     if !ledger.initialized() {
@@ -221,14 +222,7 @@ fn step<T: Copy>(
         return Ok(Step::Acquire);
     }
     let plan_start = perf::ticks();
-    let (plan, predicted) = (encoding.route)(ledger, source, implicit_vt);
-    // Win7 conhost mangles multibyte UTF-8 writes. Send them as a stream before
-    // conhost sees the bytes, even if the payload has no escape introducer.
-    let plan = if implicit_vt && plan == Plan::Untrusted && (encoding.utf8_bytes)(source) {
-        Plan::Vt
-    } else {
-        plan
-    };
+    let (plan, predicted) = (encoding.route)(ledger, source, mode);
     let (requested, trusted, stream) = match plan {
         Plan::Vt => {
             endpoint.begin_implicit_vt(buffer)?;

@@ -2,6 +2,41 @@
 //! validates the predicted cursor; LF alone is never used as a scroll count.
 /// Bound conversion work before the next producer acquisition/credit decision.
 pub const CHUNK_UNITS: usize = 4096;
+
+/// Classify the whole API write once, before spending any native row credit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteMode {
+    Native,
+    ImplicitVt,
+    UnicodeVt,
+}
+impl WriteMode {
+    pub fn bytes(source: &[u8], implicit_vt: bool, utf8: impl FnOnce() -> bool) -> Self {
+        if !implicit_vt {
+            Self::Native
+        } else if !source.is_ascii() && utf8() {
+            Self::UnicodeVt
+        } else {
+            Self::ImplicitVt
+        }
+    }
+
+    #[must_use]
+    pub fn wide(source: &[u16], implicit_vt: bool) -> Self {
+        if !implicit_vt {
+            return Self::Native;
+        }
+        let (groups, rest) = source.as_chunks::<4>();
+        if groups.iter().any(|&[a, b, c, d]| (a | b | c | d) > 127)
+            || rest.iter().any(|&unit| unit > 127)
+        {
+            Self::UnicodeVt
+        } else {
+            Self::ImplicitVt
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct Layout {
@@ -285,20 +320,23 @@ impl Ledger {
     /// Choose the route for the next prefix. An epoch is wholly streamed or wholly
     /// credited, so the listener never has to merge replayed and read-back rows.
     #[must_use]
-    pub fn route(&self, source: &[u8], implicit_vt: bool) -> (Plan, Self) {
-        self.route_output(source, implicit_vt)
+    pub fn route(&self, source: &[u8], mode: WriteMode) -> (Plan, Self) {
+        self.route_output(source, mode)
     }
     #[must_use]
-    pub fn route_wide(&self, source: &[u16], implicit_vt: bool) -> (Plan, Self) {
-        self.route_output(source, implicit_vt)
+    pub fn route_wide(&self, source: &[u16], mode: WriteMode) -> (Plan, Self) {
+        self.route_output(source, mode)
     }
     fn route_output<T: Copy + Eq + From<u8> + Into<u16>>(
         &self,
         source: &[T],
-        implicit_vt: bool,
+        mode: WriteMode,
     ) -> (Plan, Self) {
+        if mode == WriteMode::UnicodeVt {
+            return (self.vt_plan(), *self);
+        }
         let (plan, predicted) = self.route_units(source.iter().copied().map(Into::into));
-        if implicit_vt {
+        if mode == WriteMode::ImplicitVt {
             // Streamed prefixes consist only of replayable units, which exclude ESC.
             // When credit is exhausted, retry once the earlier output is acquired.
             let prefix = match plan {
@@ -307,17 +345,17 @@ impl Ledger {
                 _ => return (plan, predicted),
             };
             if prefix.contains(&T::from(27)) {
-                return (
-                    if self.pending() {
-                        Plan::Acquire
-                    } else {
-                        Plan::Vt
-                    },
-                    *self,
-                );
+                return (self.vt_plan(), *self);
             }
         }
         (plan, predicted)
+    }
+    fn vt_plan(&self) -> Plan {
+        if self.pending() {
+            Plan::Acquire
+        } else {
+            Plan::Vt
+        }
     }
     fn route_units(&self, source: impl Iterator<Item = u16> + Clone) -> (Plan, Self) {
         let Some(mut layout) = self.layout() else {

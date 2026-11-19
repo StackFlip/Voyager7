@@ -1,4 +1,5 @@
-use v7_hook::legacy::{Ledger, Prefix};
+use v7_hook::legacy::WriteMode::Native;
+use v7_hook::legacy::{Ledger, Prefix, WriteMode};
 #[test]
 fn credit_is_based_on_native_rows_and_wraps_instead_of_line_feeds() {
     let mut ledger = Ledger::new();
@@ -61,9 +62,9 @@ fn replayable_text_streams_until_the_verified_row_and_never_mixes_with_credit() 
     let mut ledger = Ledger::new();
     assert!(ledger.reset(4, 8, 0, 2, 3));
     // Without the listener's permission every trusted write spends credit.
-    assert_eq!(ledger.route(b"ab", false).0, Plan::Credit(2));
+    assert_eq!(ledger.route(b"ab", Native).0, Plan::Credit(2));
     ledger.allow_stream(4);
-    let (plan, predicted) = ledger.route(b"ab\r\ncd\r\nef\r\ngh", false);
+    let (plan, predicted) = ledger.route(b"ab\r\ncd\r\nef\r\ngh", Native);
     // Rows 3 and 4 are verified; the third line feed would enter row 5.
     assert_eq!(plan, Plan::Stream(11));
     assert!(!ledger.streamed());
@@ -71,22 +72,22 @@ fn replayable_text_streams_until_the_verified_row_and_never_mixes_with_credit() 
     assert!(ledger.streamed() && ledger.pending());
     assert_eq!(ledger.layout().unwrap().cursor(), (0, 4));
     // The listener must take over before the cursor leaves the verified rows.
-    assert_eq!(ledger.route(b"\ngh", false).0, Plan::Acquire);
+    assert_eq!(ledger.route(b"\ngh", Native).0, Plan::Acquire);
     // A unit that cannot be replayed ends the streamed epoch first...
-    assert_eq!(ledger.route(b"\tx", false).0, Plan::Acquire);
-    assert_eq!(ledger.route(&[0xff], false).0, Plan::Acquire);
+    assert_eq!(ledger.route(b"\tx", Native).0, Plan::Acquire);
+    assert_eq!(ledger.route(&[0xff], Native).0, Plan::Acquire);
     // ...and a fresh epoch then credits it, staying credited until the next acquisition.
     assert!(ledger.reset(4, 8, 0, 4, 3));
     ledger.allow_stream(4);
-    let (plan, predicted) = ledger.route(b"\tx\r\n", false);
+    let (plan, predicted) = ledger.route(b"\tx\r\n", Native);
     assert_eq!(plan, Plan::Credit(4));
     ledger = predicted;
     assert!(!ledger.streamed() && ledger.pending());
-    assert_eq!(ledger.route(b"plain", false).0, Plan::Credit(5));
+    assert_eq!(ledger.route(b"plain", Native).0, Plan::Credit(5));
     // Unpredictable text first hands over the rows already credited.
-    assert_eq!(ledger.route(&[0xff], false).0, Plan::Acquire);
+    assert_eq!(ledger.route(&[0xff], Native).0, Plan::Acquire);
     assert!(ledger.reset(4, 8, 0, 7, 3));
-    assert_eq!(ledger.route(&[0xff], false).0, Plan::Untrusted);
+    assert_eq!(ledger.route(&[0xff], Native).0, Plan::Untrusted);
 }
 #[test]
 fn the_last_buffer_row_lifts_the_stream_limit_and_other_modes_never_stream() {
@@ -95,18 +96,18 @@ fn the_last_buffer_row_lifts_the_stream_limit_and_other_modes_never_stream() {
     assert!(ledger.reset(4, 8, 0, 7, 3));
     ledger.allow_stream(7);
     let source = [b'\n'; 4096];
-    let (plan, predicted) = ledger.route(&source, false);
+    let (plan, predicted) = ledger.route(&source, Native);
     assert_eq!(plan, Plan::Stream(4096));
     assert_eq!(predicted.layout().unwrap().scrolled(), 4096);
     // No verified row below the cursor: a fresh epoch falls back to credit instead of stalling.
     assert!(ledger.reset(4, 8, 0, 3, 3));
     ledger.allow_stream(3);
-    assert_eq!(ledger.route(b"x", false).0, Plan::Stream(1));
-    assert_eq!(ledger.route(b"\nx", false).0, Plan::Credit(2));
+    assert_eq!(ledger.route(b"x", Native).0, Plan::Stream(1));
+    assert_eq!(ledger.route(b"\nx", Native).0, Plan::Credit(2));
     // Wrap without processed output prints control glyphs the listener cannot replay.
     assert!(ledger.reset(4, 8, 0, 7, 2));
     ledger.allow_stream(7);
-    assert_eq!(ledger.route(b"x", false).0, Plan::Credit(1));
+    assert_eq!(ledger.route(b"x", Native).0, Plan::Credit(1));
     let mut partial = Ledger::new();
     assert!(partial.reset(4, 8, 0, 7, 3));
     partial.allow_stream(7);
@@ -123,9 +124,64 @@ fn default_vt_intercepts_escapes_without_changing_the_classic_route() {
     ledger.allow_stream(2047);
     let plain = b"hello\r\n";
     let escape = b"\x1b[38;2;17;34;51m";
-    assert_eq!(ledger.route(plain, true).0, Plan::Stream(plain.len()));
-    assert_eq!(ledger.route(escape, true).0, Plan::Vt);
-    assert_eq!(ledger.route(escape, false).0, Plan::Credit(escape.len()));
+    assert_eq!(
+        ledger
+            .route(plain, WriteMode::bytes(plain, true, || false))
+            .0,
+        Plan::Stream(plain.len())
+    );
+    assert_eq!(
+        ledger
+            .route(escape, WriteMode::bytes(escape, true, || false))
+            .0,
+        Plan::Vt
+    );
+    assert_eq!(ledger.route(escape, Native).0, Plan::Credit(escape.len()));
     let split = [u16::from(b'\x1b')];
-    assert_eq!(ledger.route_wide(&split, true).0, Plan::Vt);
+    assert_eq!(
+        ledger.route_wide(&split, WriteMode::wide(&split, true)).0,
+        Plan::Vt
+    );
+}
+
+#[test]
+fn mixed_unicode_write_enters_vt_before_writing_its_ascii_prefix() {
+    use v7_hook::legacy::Plan;
+    let mut ledger = Ledger::new();
+    assert!(ledger.reset(80, 2048, 0, 0, 3));
+    ledger.allow_stream(2047);
+    let source: Vec<_> = "x: שלום\r\nend\r\n".encode_utf16().collect();
+    assert_eq!(
+        ledger.route_wide(&source, WriteMode::wide(&source, true)).0,
+        Plan::Vt
+    );
+    assert_eq!(
+        ledger
+            .route_wide(&source, WriteMode::wide(&source, false))
+            .0,
+        Plan::Stream(3)
+    );
+}
+
+#[test]
+fn utf8_byte_write_acquires_earlier_ascii_before_entering_vt() {
+    use v7_hook::legacy::Plan;
+    let mut ledger = Ledger::new();
+    assert!(ledger.reset(80, 2048, 0, 0, 3));
+    ledger.allow_stream(2047);
+    let ascii = b"previous\r\n";
+    let (plan, pending) = ledger.route(ascii, WriteMode::bytes(ascii, true, || unreachable!()));
+    assert_eq!(plan, Plan::Stream(ascii.len()));
+
+    // First byte of a UTF-8 scalar at the end of this API call.
+    let split = b"x: \xd7";
+    let mode = WriteMode::bytes(split, true, || true);
+    assert_eq!(pending.route(split, mode).0, Plan::Acquire);
+    assert_eq!(ledger.route(split, mode).0, Plan::Vt);
+    assert_eq!(
+        ledger
+            .route(split, WriteMode::bytes(split, true, || false))
+            .0,
+        Plan::Stream(3)
+    );
 }
