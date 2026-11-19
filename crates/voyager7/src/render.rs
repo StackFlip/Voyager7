@@ -59,7 +59,7 @@ fn prepare(
     let mut state = v7_vt::render::RenderState::new().map_err(|_| ())?;
     state.update(terminal).map_err(|_| ())?;
     let mut screen = Screen::capture(&mut state)?;
-    let mut engine = crate::fonts::configured(&screen, font, &settings.font)?;
+    let (mut engine, fallback) = crate::fonts::configured(&screen, font, &settings.font)?;
     let attrs = crate::fonts::attrs(&settings.font);
     let geometry = geometry_size(&screen, &mut engine, &attrs, settings.font.size * 4.0 / 3.0)?;
     let rect = geometry.grid_rect();
@@ -145,6 +145,7 @@ fn prepare(
                 geometry,
                 state,
                 engine,
+                fallback,
             },
         )));
     }
@@ -303,6 +304,7 @@ struct Presentation {
     geometry: Geometry,
     state: v7_vt::render::RenderState,
     engine: Engine,
+    fallback: crate::fonts::Fallback,
 }
 #[path = "tabs.rs"]
 mod tabs;
@@ -552,7 +554,7 @@ impl Presentation {
         session: Session<'_>,
     ) -> Result<(), String> {
         let next = crate::settings::Settings::load(&platform::arguments())?;
-        let mut engine =
+        let (mut engine, fallback) =
             crate::fonts::configured(&self.screen, &crate::fonts::cli_font(), &next.font)
                 .map_err(|()| String::from("cannot configure font"))?;
         let attrs = crate::fonts::attrs(&next.font);
@@ -591,6 +593,7 @@ impl Presentation {
         .map_err(|()| String::from("clipboard failed"))?;
         self.settings = Rc::new(next);
         self.engine = engine;
+        self.fallback = fallback;
         self.attrs = attrs;
         self.state =
             v7_vt::render::RenderState::new().map_err(|_| String::from("capture failed"))?;
@@ -599,6 +602,9 @@ impl Presentation {
             .map_err(|_| String::from("capture failed"))?;
         self.screen =
             Screen::capture(&mut self.state).map_err(|()| String::from("capture failed"))?;
+        self.fallback
+            .refresh(&self.screen, &mut self.engine)
+            .map_err(|()| String::from("cannot configure fallback fonts"))?;
         self.geometry = geometry_size(
             &self.screen,
             &mut self.engine,
@@ -825,9 +831,7 @@ impl Presentation {
             self.screen.update(&mut self.state)?;
         }
         let rows_changed = changed && self.screen.dirty.iter().any(|row| *row);
-        if rows_changed
-            && crate::fonts::refresh_emoji(&self.screen, &mut self.engine, &self.settings.font)?
-        {
+        if rows_changed && self.fallback.refresh(&self.screen, &mut self.engine)? {
             let selection = self.frame.selection;
             self.frame = Frame::new(
                 self.frame.width,
@@ -892,6 +896,7 @@ impl Presentation {
         input.resize(grid.0, grid.1, terminal)?;
         self.state.update(terminal).map_err(|_| ())?;
         self.screen = Screen::capture(&mut self.state)?;
+        self.fallback.refresh(&self.screen, &mut self.engine)?;
         self.geometry = geometry_size(
             &self.screen,
             &mut self.engine,
@@ -2198,7 +2203,7 @@ pub fn burst(arguments: &[String]) -> Result<(), ()> {
     let mut state = v7_vt::render::RenderState::new().map_err(|_| ())?;
     state.update(&mut terminal).map_err(|_| ())?;
     let mut screen = Screen::capture(&mut state)?;
-    let mut engine = crate::fonts::configure(&screen, "")?;
+    let (mut engine, _) = crate::fonts::configure(&screen, "")?;
     let attrs = Attrs::new().family(Family::Monospace);
     let geometry = geometry(&screen, &mut engine, &attrs)?;
     let width = u32::try_from(geometry.grid_rect().right.0 + 4).map_err(|_| ())?;

@@ -8,6 +8,16 @@ pub fn font_bytes(bytes: u64) {
     FONT_BYTES.store(bytes, Ordering::Relaxed);
     TEXT_GROWTH.store(0, Ordering::Relaxed);
 }
+pub fn font_growth(before: u64) {
+    let after = platform::allocation_bytes();
+    if before != after {
+        let added = after.saturating_sub(before);
+        let released = before.saturating_sub(after);
+        let _ = FONT_BYTES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |bytes| {
+            Some(bytes.saturating_add(added).saturating_sub(released))
+        });
+    }
+}
 pub fn text_growth(before: u64) {
     let after = i64::try_from(platform::allocation_bytes()).unwrap_or(0);
     TEXT_GROWTH.fetch_add(

@@ -176,10 +176,21 @@ impl Screen {
 impl Screen {
     // Ghostty can allocate several VT cells to one Unicode grapheme. Reassemble
     // logical text before resolving fonts, retaining the VT's cell allocation.
-    pub fn any_cluster(&self, mut predicate: impl FnMut(&str) -> bool) -> Result<bool, ()> {
+    pub fn visit_font_clusters(
+        &self,
+        dirty_only: bool,
+        mut visit: impl FnMut(&str) -> Result<(), ()>,
+    ) -> Result<(), ()> {
         use v7_text::UnicodeSegmentation;
         let mut bytes = [0_u8; 16 * 1024];
-        for row in self.cells.chunks_exact(usize::from(self.cols)) {
+        for (row, dirty) in self
+            .cells
+            .chunks_exact(usize::from(self.cols))
+            .zip(&self.dirty)
+        {
+            if dirty_only && (!dirty || row.iter().all(|cell| cell.text.is_ascii())) {
+                continue;
+            }
             let mut len = 0;
             for cell in row.iter().filter(|c| c.wide != 2 && c.wide != 3) {
                 let text = if cell.text.is_empty() {
@@ -195,24 +206,10 @@ impl Screen {
                 len = end;
             }
             let text = core::str::from_utf8(bytes.get(..len).ok_or(())?).map_err(|_| ())?;
-            if text.graphemes(true).any(&mut predicate) {
-                return Ok(true);
+            for cluster in text.graphemes(true) {
+                visit(cluster)?;
             }
         }
-        Ok(false)
-    }
-    pub fn font_clusters(&self) -> Result<Vec<String>, ()> {
-        let mut clusters = Vec::new();
-        let overflow = self.any_cluster(|text| {
-            if clusters.iter().any(|s: &String| s == text) {
-                return false;
-            }
-            if clusters.len() == 4096 || text.len() > 256 {
-                return true;
-            }
-            clusters.push(text.into());
-            false
-        })?;
-        if overflow { Err(()) } else { Ok(clusters) }
+        Ok(())
     }
 }

@@ -122,7 +122,13 @@ fn emoji_font_resolution_reassembles_vt_cells() -> Result<(), Box<dyn std::error
     state.update(&mut terminal)?;
     let screen = screen::Screen::capture(&mut state).map_err(|()| "capture")?;
     assert!(screen.cells.iter().any(|c| c.text == "🇱"));
-    let clusters = screen.font_clusters().map_err(|()| "clusters")?;
+    let mut clusters = Vec::new();
+    screen
+        .visit_font_clusters(false, |cluster| {
+            clusters.push(cluster.to_owned());
+            Ok(())
+        })
+        .map_err(|()| "scan")?;
     for expected in [
         "👨‍👩‍👧‍👦",
         "🇱🇧",
@@ -132,7 +138,35 @@ fn emoji_font_resolution_reassembles_vt_cells() -> Result<(), Box<dyn std::error
         assert!(clusters.iter().any(|c| c == expected), "{expected}");
     }
     assert!(!clusters.iter().any(|c| c == "🇱" || c == "🏽"));
-    assert!(screen.any_cluster(|c| c == "🇱🇧").map_err(|()| "scan")?);
+    Ok(())
+}
+
+#[test]
+fn live_font_scan_visits_new_rtl_clusters() -> Result<(), Box<dyn std::error::Error>> {
+    let mut terminal = v7_vt::Terminal::new(20, 4)?;
+    terminal.write("旧".as_bytes());
+    let mut state = v7_vt::render::RenderState::new()?;
+    state.update(&mut terminal)?;
+    let mut screen = screen::Screen::capture(&mut state).map_err(|()| "capture")?;
+    state.clean()?;
+
+    terminal.write("\x1b[2;1Hascii\x1b[3;1Hשָׁ ٹ".as_bytes());
+    state.update(&mut terminal)?;
+    screen.update(&mut state).map_err(|()| "update")?;
+    let mut clusters = Vec::new();
+    screen
+        .visit_font_clusters(true, |cluster| {
+            clusters.push(cluster.to_owned());
+            Ok(())
+        })
+        .map_err(|()| "scan")?;
+    assert!(clusters.iter().any(|cluster| cluster == "שָׁ"));
+    assert!(clusters.iter().any(|cluster| cluster == "ٹ"));
+    assert!(
+        !clusters
+            .iter()
+            .any(|cluster| matches!(cluster.as_str(), "旧" | "a"))
+    );
     Ok(())
 }
 

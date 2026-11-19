@@ -1,9 +1,15 @@
 use crate::{platform, screen::Screen};
-use alloc::{format, string::String, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    format,
+    string::String,
+    sync::Arc,
+    vec::Vec,
+};
 use core::fmt::Write;
 use v7_text::{
-    Engine, Limits,
-    discovery::{FACE_CAP, Index, candidates, inspect, supports},
+    Engine, FontError, Limits,
+    discovery::{FACE_CAP, Index, candidates, emoji_symbol, inspect, supports},
 };
 pub fn list(path: &str) -> Result<(), ()> {
     let cold = discover();
@@ -18,78 +24,182 @@ pub fn list(path: &str) -> Result<(), ()> {
     );
     platform::write_file(path, report.as_bytes()).map_err(|_| ())
 }
-pub fn configure(screen: &Screen, path: &str) -> Result<Engine, ()> {
+pub fn configure(screen: &Screen, path: &str) -> Result<(Engine, Fallback), ()> {
     let before = platform::allocation_bytes();
-    let result = configure_inner(screen, path);
-    emoji_probe(screen);
-    crate::memory::font_bytes(platform::allocation_bytes().saturating_sub(before));
-    result
-}
-fn configure_inner(screen: &Screen, path: &str) -> Result<Engine, ()> {
     let selected = if path.is_empty() {
         default_path()?
     } else {
         path.into()
     };
-    let path = selected.as_str();
-    let primary = platform::fonts::map(path).map_err(|_| ())?;
-    let family = inspect(primary.as_ref().as_ref(), path, false)
+    let primary = platform::fonts::map(&selected).map_err(|_| ())?;
+    let family = inspect(primary.as_ref().as_ref(), &selected, false)
         .first()
         .ok_or(())?
         .family
         .clone();
-    platform::debug(&format!("primary-family={family} font-path={path}\n"));
-    let mut engine = Engine::from_shared(primary.clone(), Limits::default()).map_err(|_| ())?;
-    engine.set_monospace_family(&family);
-    let clusters = screen.font_clusters()?;
-    let mut discovery = emoji_catalog(&clusters);
-    let strict = discovery
-        .as_ref()
-        .is_some_and(|d| has_color_sidecar(&d.index));
-    let mut loaded = Vec::<String>::new();
-    loaded.push(path.into());
-    let mut mappings = Vec::new();
-    for cluster in &clusters {
-        if covered(primary.as_ref().as_ref(), 0, cluster, strict) {
-            if v7_text::discovery::emoji_symbol(cluster) {
-                engine
-                    .set_cluster_family(cluster, &family)
-                    .map_err(|_| ())?;
+    platform::debug(&format!("primary-family={family} font-path={selected}\n"));
+    let mut fallback = Fallback {
+        family,
+        sources: alloc::vec![(selected, primary)],
+        checked: BTreeSet::new(),
+        discovery: None,
+        color_sidecar: false,
+        capacity_blocked: false,
+    };
+    let engine = fallback.for_viewport(screen, &mut BTreeMap::new())?;
+    emoji_probe(screen);
+    crate::memory::font_bytes(platform::allocation_bytes().saturating_sub(before));
+    Ok((engine, fallback))
+}
+
+type Source = Arc<platform::fonts::Mapping>;
+type FontMappings = BTreeMap<String, Option<Source>>;
+
+/// Per-surface fallback resolution. Keep loaded faces and remember tested
+/// graphemes, including misses, as new rows come into the viewport.
+pub struct Fallback {
+    family: String,
+    sources: Vec<(String, Source)>,
+    checked: BTreeSet<String>,
+    discovery: Option<Discovery>,
+    color_sidecar: bool,
+    capacity_blocked: bool,
+}
+
+impl Fallback {
+    pub fn refresh(&mut self, screen: &Screen, engine: &mut Engine) -> Result<bool, ()> {
+        if screen.cells.iter().all(|cell| cell.text.is_ascii()) {
+            return Ok(false);
+        }
+        let before = platform::allocation_bytes();
+        let mut changed = false;
+        let mut mapped = BTreeMap::new();
+        self.capacity_blocked = false;
+        screen.visit_font_clusters(true, |cluster| {
+            if !cluster.is_ascii() && !self.capacity_blocked {
+                changed |= self.resolve(engine, cluster, &mut mapped)?;
             }
-            continue;
+            Ok(())
+        })?;
+        if self.capacity_blocked {
+            // A previous viewport used the font budget. Reclaim those slots and
+            // bytes before selecting fallbacks for the text the user can see.
+            self.sources.truncate(1);
+            self.checked.clear();
+            let mut next = self.for_viewport(screen, &mut mapped)?;
+            next.set_raster_hinting(engine.raster_hinting());
+            *engine = next;
+            changed = true;
         }
-        if discovery.is_none() {
-            discovery = Some(discover());
+        drop(mapped);
+        if changed {
+            emoji_probe(screen);
         }
-        let index = &discovery.as_ref().ok_or(())?.index;
-        for i in candidates(index, cluster, &family, &[]) {
+        crate::memory::font_growth(before);
+        Ok(changed)
+    }
+
+    fn for_viewport(&mut self, screen: &Screen, mapped: &mut FontMappings) -> Result<Engine, ()> {
+        let primary = &self.sources.first().ok_or(())?.1;
+        let mut engine = Engine::from_shared(primary.clone(), Limits::default()).map_err(|_| ())?;
+        engine.set_monospace_family(&self.family);
+        for emoji in [true, false] {
+            screen.visit_font_clusters(false, |cluster| {
+                if emoji_symbol(cluster) == emoji {
+                    self.resolve(&mut engine, cluster, mapped)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(engine)
+    }
+
+    fn catalog(&mut self) -> &Index {
+        let catalog = self.discovery.get_or_insert_with(|| {
+            let catalog = discover();
+            self.color_sidecar = has_color_sidecar(&catalog.index);
+            catalog
+        });
+        &catalog.index
+    }
+
+    fn resolve(
+        &mut self,
+        engine: &mut Engine,
+        cluster: &str,
+        mapped: &mut FontMappings,
+    ) -> Result<bool, ()> {
+        if cluster.len() > 256 || self.checked.contains(cluster) {
+            return Ok(false);
+        }
+        // Match the engine's bound on cluster mappings.
+        if self.checked.len() >= 4096 {
+            self.capacity_blocked = true;
+            return Ok(false);
+        }
+        self.checked.insert(cluster.into());
+        let emoji = emoji_symbol(cluster);
+        if emoji {
+            self.catalog();
+        }
+        let primary = &self.sources.first().ok_or(())?.1;
+        if !covered(primary.as_ref().as_ref(), 0, cluster, self.color_sidecar)
+            && self.bind_fallback(engine, cluster, mapped)?
+        {
+            return Ok(true);
+        }
+        if emoji {
+            engine
+                .set_cluster_family(cluster, &self.family)
+                .map_err(|_| ())?;
+        }
+        Ok(emoji)
+    }
+
+    fn bind_fallback(
+        &mut self,
+        engine: &mut Engine,
+        cluster: &str,
+        mapped: &mut FontMappings,
+    ) -> Result<bool, ()> {
+        self.catalog();
+        let index = &self.discovery.as_ref().ok_or(())?.index;
+        for i in candidates(index, cluster, &self.family, &[]) {
             let face = index.faces.get(i).ok_or(())?;
-            let data = if let Some((_, data)) = mappings.iter().find(|(p, _)| p == &face.path) {
-                alloc::sync::Arc::clone(data)
-            } else {
-                let Ok(data) = platform::fonts::map(&face.path) else {
-                    continue;
-                };
-                mappings.push((face.path.clone(), data.clone()));
+            let loaded = self.sources.iter().find(|(path, _)| *path == face.path);
+            let data = if let Some((_, data)) = loaded {
                 data
+            } else if let Some(data) = mapped
+                .entry(face.path.clone())
+                .or_insert_with(|| platform::fonts::map(&face.path).ok())
+            {
+                data
+            } else {
+                continue;
             };
-            if !covered(data.as_ref().as_ref(), face.index, cluster, strict) {
+            if !covered(
+                data.as_ref().as_ref(),
+                face.index,
+                cluster,
+                self.color_sidecar,
+            ) {
                 continue;
             }
-            if !loaded.contains(&face.path) {
-                if engine.add_font(data).is_err() {
+            if loaded.is_none() {
+                if let Err(error) = engine.add_font(data.clone()) {
+                    self.capacity_blocked |= self.sources.len() > 1
+                        && matches!(error, FontError::FontLimit | FontError::ByteLimit);
                     continue;
                 }
-                loaded.push(face.path.clone());
+                self.sources.push((face.path.clone(), data.clone()));
             }
             engine
                 .set_cluster_family(cluster, &face.family)
                 .map_err(|_| ())?;
-            break;
+            return Ok(true);
         }
+        Ok(false)
     }
-    bind_unresolved(&clusters, &mut engine, &family)?;
-    Ok(engine)
 }
 
 struct Discovery {
@@ -210,27 +320,6 @@ fn emoji_probe(screen: &Screen) {
     let _ = platform::write_file(&format!("{path}.emoji.txt"), report.as_bytes());
 }
 
-/// Resolve newly arriving emoji only when their presentation has not been bound.
-/// The rebuilt engine keeps the startup primary face: `--font`, else the
-/// configured `font-family`, else the default.
-pub fn refresh_emoji(
-    screen: &Screen,
-    engine: &mut Engine,
-    config: &v7_core::font_config::FontConfig,
-) -> Result<bool, ()> {
-    // ASCII alone cannot request emoji presentation or a variation selector.
-    if screen.cells.iter().all(|cell| cell.text.is_ascii()) {
-        return Ok(false);
-    }
-    if screen
-        .any_cluster(|c| v7_text::discovery::emoji_symbol(c) && !engine.has_cluster_family(c))?
-    {
-        *engine = configured(screen, &cli_font(), config)?;
-        return Ok(true);
-    }
-    Ok(false)
-}
-
 /// The `--font` path given on the command line, or empty.
 pub fn cli_font() -> String {
     let arguments = platform::arguments();
@@ -242,21 +331,6 @@ pub fn cli_font() -> String {
         .unwrap_or_default()
 }
 
-fn bind_unresolved(clusters: &[String], engine: &mut Engine, family: &str) -> Result<(), ()> {
-    for cluster in clusters {
-        if v7_text::discovery::emoji_symbol(cluster) && !engine.has_cluster_family(cluster) {
-            engine.set_cluster_family(cluster, family).map_err(|_| ())?;
-        }
-    }
-    Ok(())
-}
-
-fn emoji_catalog(clusters: &[String]) -> Option<Discovery> {
-    clusters
-        .iter()
-        .any(|c| v7_text::discovery::emoji_presentation(c))
-        .then(discover)
-}
 fn covered(data: &[u8], index: u32, cluster: &str, strict: bool) -> bool {
     if strict && v7_text::discovery::emoji_presentation(cluster) {
         v7_text::discovery::supports_emoji(data, index, cluster)
@@ -317,7 +391,7 @@ pub fn configured(
     screen: &Screen,
     path: &str,
     config: &v7_core::font_config::FontConfig,
-) -> Result<Engine, ()> {
+) -> Result<(Engine, Fallback), ()> {
     if config.family.is_empty() || !path.is_empty() {
         return configure(screen, path);
     }
