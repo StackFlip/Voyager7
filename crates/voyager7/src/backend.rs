@@ -113,9 +113,14 @@ pub fn paste(
     bytes.try_reserve_exact(capacity).map_err(|_| ())?;
     bytes.resize(capacity, 0);
     let count = v7_vt::paste::encode(terminal, &mut text, &mut bytes).map_err(|_| ())?;
-    backend
-        .write(bytes.get(..count).ok_or(())?)
-        .map_err(|_| ())?;
+    let bytes = bytes.get(..count).ok_or(())?;
+    if terminal.mode(9001) && !backend.console_input() {
+        let paste = core::str::from_utf8(bytes).map_err(|_| ())?;
+        let encoded = v7_core::win32_input::encode_paste(paste).map_err(|_| ())?;
+        backend.write(encoded.as_bytes()).map_err(|_| ())?;
+    } else {
+        backend.write(bytes).map_err(|_| ())?;
+    }
     Ok(count != 0)
 }
 

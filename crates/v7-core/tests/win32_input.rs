@@ -82,3 +82,26 @@ fn original_control_character_and_scroll_lock_survive_normalization() {
     key.modifiers.scroll_lock = true;
     assert_eq!(wire(key), "\x1b[219;26;27;1;68;1_");
 }
+
+#[test]
+fn paste_sends_adjacent_surrogate_key_downs() {
+    use v7_core::win32_input::encode_paste;
+
+    const PASTED: &str = "[\"😀é中😀\"]";
+    const RECORDS: &str = concat!(
+        "[\"\x1b[231;0;55357;1;0;1_\x1b[231;0;56832;1;0;1_é中",
+        "\x1b[231;0;55357;1;0;1_\x1b[231;0;56832;1;0;1_\"]",
+    );
+    assert_eq!(encode_paste(PASTED).as_deref().ok(), Some(RECORDS));
+    let framed = format!("\x1b[200~{PASTED}\x1b[201~");
+    let expected = format!("\x1b[200~{RECORDS}\x1b[201~");
+    assert_eq!(
+        encode_paste(&framed).as_deref().ok(),
+        Some(expected.as_str())
+    );
+    for text in ["", "ASCII", "é中"] {
+        assert!(
+            matches!(encode_paste(text), Ok(std::borrow::Cow::Borrowed(unchanged)) if unchanged == text)
+        );
+    }
+}

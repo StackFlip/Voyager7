@@ -1,6 +1,9 @@
 //! Microsoft's win32-input-mode wire record (CSI Vk;Sc;Uc;Kd;Cs;Rc _).
 //! Own implementation of the public protocol; no Windows Terminal source used.
+extern crate alloc;
+
 use crate::input::{Action, Sides, Text, WindowsKey};
+use alloc::{borrow::Cow, collections::TryReserveError, string::String};
 use core::fmt::Write;
 
 /// Encode a resolved keyboard event without consuming `AltGr`'s synthetic modifiers.
@@ -88,4 +91,34 @@ impl Write for Buffer<'_> {
         self.count = end;
         Ok(())
     }
+}
+
+/// Encode supplementary characters in a sanitized paste for `ConPTY` mode 9001.
+///
+/// Plain UTF-8 can produce a key-up between the two UTF-16 units in `OpenConsole`.
+/// Send adjacent `VK_PACKET` key-downs so record readers can pair the surrogates.
+/// Copy the rest of the VT payload verbatim, including bracketed-paste framing.
+///
+/// # Errors
+/// Returns an error if the expanded paste cannot be allocated.
+pub fn encode_paste(text: &str) -> Result<Cow<'_, str>, TryReserveError> {
+    // Each surrogate has five decimal digits. Two records replace four UTF-8 bytes.
+    const EXPANSION: usize = 2 * b"\x1b[231;0;00000;1;0;1_".len() - 4;
+    let pairs = text.as_bytes().iter().filter(|&&byte| byte >= 0xf0).count();
+    if pairs == 0 {
+        return Ok(Cow::Borrowed(text));
+    }
+
+    let mut output = String::new();
+    output.try_reserve_exact(text.len().saturating_add(pairs.saturating_mul(EXPANSION)))?;
+    let mut start = 0;
+    for (offset, scalar) in text.match_indices(|ch: char| ch.len_utf8() == 4) {
+        output.push_str(text.get(start..offset).unwrap_or_default());
+        for unit in scalar.encode_utf16() {
+            let _ = write!(output, "\x1b[231;0;{unit};1;0;1_");
+        }
+        start = offset + scalar.len();
+    }
+    output.push_str(text.get(start..).unwrap_or_default());
+    Ok(Cow::Owned(output))
 }
