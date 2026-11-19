@@ -2,6 +2,8 @@
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 /// Cap covers distinct output buffers; handle aliases reuse an existing identity.
 pub const BUFFER_COUNT: usize = 256;
+const FEATURE_IMPLICIT_VT: u32 = 16;
+const MODE_IMPLICIT_VT: u32 = 8;
 /// Atomics contain integers only and are naturally aligned in the shared mapping.
 #[derive(Debug)]
 #[repr(C)]
@@ -59,6 +61,14 @@ impl Modes {
     #[must_use]
     pub fn integrated(&self) -> bool {
         self.features.load(Ordering::Acquire) & 4 != 0
+    }
+    pub fn enable_implicit_vt(&self) {
+        self.features
+            .fetch_or(FEATURE_IMPLICIT_VT, Ordering::Release);
+    }
+    #[must_use]
+    pub fn implicit_vt(&self) -> bool {
+        self.features.load(Ordering::Acquire) & FEATURE_IMPLICIT_VT != 0
     }
     pub fn enable_credit(&self) {
         self.features.fetch_or(8, Ordering::Release);
@@ -147,14 +157,38 @@ impl Modes {
         let Some(entry) = self.entry(identity) else {
             return false;
         };
-        if entry.load(Ordering::Acquire) & 2 == 0 {
-            return false;
+        let requested = 2 | u32::from(enabled) | (u32::from(enabled && no_return) << 2);
+        entry
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |mode| {
+                (mode & 2 != 0).then_some((mode & MODE_IMPLICIT_VT) | requested)
+            })
+            .is_ok()
+    }
+    /// An escape activated the VT stream independently of the requested mode.
+    pub fn activate_implicit_vt(&self, identity: u64) -> bool {
+        self.implicit_vt()
+            && self.entry(identity).is_some_and(|entry| {
+                entry
+                    .fetch_update(Ordering::AcqRel, Ordering::Acquire, |mode| {
+                        (mode & 2 != 0).then_some(mode | MODE_IMPLICIT_VT)
+                    })
+                    .is_ok()
+            })
+    }
+    pub fn clear_implicit_vt(&self, identity: u64) {
+        if let Some(entry) = self.entry(identity) {
+            entry.fetch_and(!MODE_IMPLICIT_VT, Ordering::AcqRel);
         }
-        entry.store(
-            2 | u32::from(enabled) | (u32::from(enabled && no_return) << 2),
-            Ordering::Release,
-        );
-        true
+    }
+    #[must_use]
+    pub fn implicit_active(&self, identity: u64) -> bool {
+        self.entry(identity)
+            .is_some_and(|entry| entry.load(Ordering::Acquire) & MODE_IMPLICIT_VT != 0)
+    }
+    #[must_use]
+    pub fn output_vt(&self, identity: u64) -> Option<bool> {
+        let mode = self.entry(identity)?.load(Ordering::Acquire);
+        (mode & 2 != 0).then_some(mode & (1 | MODE_IMPLICIT_VT) != 0)
     }
     #[must_use]
     pub fn no_return(&self, identity: u64) -> bool {

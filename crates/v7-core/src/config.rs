@@ -15,6 +15,7 @@ pub const EXTENSION_KEYS: &[&str] = &[
     "v7-bidi-base",
     "v7-conpty",
     "v7-legacy-default-colors",
+    "v7-win7-vt",
 ];
 /// Startup bounds: at most 128 files, 1 MiB each, 4096 entries/diagnostics.
 pub const FILE_BYTES_MAX: usize = 1024 * 1024;

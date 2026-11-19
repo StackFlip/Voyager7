@@ -171,7 +171,7 @@ fn validate(config: &mut Config) {
             "window-show-tab-bar" => ["", "auto", "always", "never"].contains(&val.as_str()),
             k if v7_core::font_config::KEYS.contains(&k) => font.set(k, &val),
             "v7-bidi" => ["", "implicit", "off"].contains(&val.as_str()),
-            "v7-tab-animations" | "v7-legacy-default-colors" => {
+            "v7-tab-animations" | "v7-legacy-default-colors" | "v7-win7-vt" => {
                 ["", "true", "false"].contains(&val.as_str())
             }
             "v7-conpty" => ["", "auto", "bundled", "system", "scraper"].contains(&val.as_str()),
@@ -304,6 +304,9 @@ fn extension(key: &str) -> Option<&'static str> {
         ),
         "v7-legacy-default-colors" => Some(
             "Voyager7 legacy PSReadLine compatibility: true (default) rewrites exactly ESC[37m immediately followed by ESC[40m to SGR 39;49, only for the active bundled ConPTY provider. false preserves all bytes. Empty resets to true.\n",
+        ),
+        "v7-win7-vt" => Some(
+            "Interpret VT escape sequences from hooked Windows 7 console output (true by default). False restores native rendering for programs that do not enable VT. Applies to new tabs. ConPTY is unaffected.",
         ),
         "v7-conpty" => Some(
             "Voyager7 backend: scraper forces the hidden-console agent. auto uses it when the system ConPTY API is absent. ConPTY auto (default) or bundled tries conpty.dll and OpenConsole.exe next to the executable on build 17763+; any startup failure falls back to system. system uses kernel32 only. Flags are zero.\n",

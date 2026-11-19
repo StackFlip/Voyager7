@@ -420,7 +420,8 @@ impl Presentation {
                         } else {
                             plan.as_ref().map(|p| p.0.as_str())
                         },
-                        (session.conpty, self.settings.legacy_default_colors),
+                        session.conpty,
+                        &self.settings,
                     )
                 })
             },

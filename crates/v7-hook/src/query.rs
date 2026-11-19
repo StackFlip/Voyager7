@@ -47,7 +47,7 @@ fn dispatch(
                 if result == 0 {
                     return Ok((result, error));
                 }
-                if endpoint.buffer_mode(buffer) == Some(true) {
+                if endpoint.output_vt(buffer) == Some(true) {
                     // SAFETY: serialize_call exclusively owns the call lock and single cursor-response slot.
                     let packed = unsafe { endpoint.query_held(buffer) }?;
                     // Echo can move the native window while the listener answers; refresh its projection after the reply.

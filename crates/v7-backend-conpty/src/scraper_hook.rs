@@ -29,6 +29,7 @@ pub(super) struct Hook {
     defaults: u16,
     cursor_size: Option<u32>,
     modes: [u32; 256],
+    implicit_buffer: Option<u64>,
     pub(super) barrier: Option<Barrier>,
     pub(super) handoff: bool,
     pub(super) line_feeds: u64,
@@ -53,8 +54,9 @@ impl Hook {
         thread: HANDLE,
         pid: u32,
         defaults: (u16, Option<u32>),
+        implicit_vt: bool,
     ) -> Option<Self> {
-        let result = Self::start(process, thread, pid, defaults);
+        let result = Self::start(process, thread, pid, defaults, implicit_vt);
         let diagnostic = v7_platform_windows::fonts::environment("V7_SCRAPER_DIAGNOSTIC");
         if !diagnostic.is_empty() {
             let status = match &result {
@@ -88,11 +90,15 @@ impl Hook {
         thread: HANDLE,
         pid: u32,
         defaults: (u16, Option<u32>),
+        implicit_vt: bool,
     ) -> Result<Self, String> {
         let (endpoint, names) = Endpoint::listen().map_err(|e| format!("endpoint {e:?}"))?;
         endpoint.enable_legacy_activity();
         endpoint.enable_integration();
         endpoint.enable_legacy_credit();
+        if implicit_vt {
+            endpoint.enable_implicit_vt();
+        }
         let identity = endpoint
             .allocate_buffer()
             .ok_or_else(|| String::from("buffer registry full"))?;
@@ -125,6 +131,7 @@ impl Hook {
             defaults: defaults.0,
             cursor_size: defaults.1,
             modes: [3; 256],
+            implicit_buffer: None,
             barrier: None,
             handoff: false,
             line_feeds: 0,
@@ -365,7 +372,12 @@ impl Hook {
                 .and_then(|index| self.modes.get(index))
                 .is_some_and(|mode| mode & 4 != 0)
         });
-        self.handoff |= self.ownership.reconcile(empty, !self.owners.is_empty());
+        let implicit_owner = self
+            .implicit_buffer
+            .is_some_and(|buffer| self.endpoint.active_buffer() == Some(buffer));
+        self.handoff |= self
+            .ownership
+            .reconcile(empty, implicit_owner || !self.owners.is_empty());
         Ok(dirty || self.handoff)
     }
     /// Foreground console-reader claims seen so far and whether the latest is a shell.
@@ -408,7 +420,7 @@ impl Hook {
                 dirty = true;
             }
             3 | 15 => dirty = true,
-            6 | 7 | 13 => {
+            6 | 7 | 13 | 17 => {
                 self.barrier = Some(Barrier {
                     kind: record.kind,
                     process: record.process,
@@ -538,9 +550,15 @@ impl Hook {
             )
             .ok_or(87_u32)? = u32::try_from(barrier.value & 0xffff_ffff).map_err(|_| 87_u32)?;
         if barrier.value & 4 != 0 {
+            if barrier.kind == v7_hook::protocol::Kind::ImplicitVt as u32 {
+                self.implicit_buffer = Some(barrier.buffer);
+            }
             self.ownership.streamed();
             self.track(barrier.process, barrier.buffer)?;
         } else {
+            if self.implicit_buffer == Some(barrier.buffer) {
+                self.implicit_buffer = None;
+            }
             self.ownership.native_synchronized();
             self.handoff = false;
         }

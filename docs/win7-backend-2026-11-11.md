@@ -1630,3 +1630,80 @@ The order study and isolated comparisons each produced 576 audited timing
 rows. After timing, Win10 resumed with an active console session, and all
 four Win7 vCPUs had their original 0–11 affinity. The patches, binary hashes,
 session audits and selection are in `build/b11/`.
+
+## Default VT output on Windows 7
+
+`v7-win7-vt = true` is the default. Hooked `WriteConsoleA`,
+`WriteConsoleW` and synchronous console `WriteFile` interpret escape
+sequences even when the application did not request VT output. The hook uses
+the native text ring and bounded row credit for classic text. An escape or a
+multibyte UTF-8 byte write transfers ownership to the VT stream. The agent
+drains prior native output and applies the current pen and output mode before
+admitting that stream. Win7 conhost mishandles multibyte UTF-8 output, so the
+hook forwards UTF-8 bytes directly, including plain text and code points split
+across writes. It keeps the VT parser state across
+write boundaries. Native cursor, attribute, fill, scroll and query calls use
+the same ordering as explicitly enabled VT. Printable text goes through the
+terminal parser as usual, including text that resembles a sequence without an
+escape introducer. Console byte writes use the console output code page.
+
+`GetConsoleMode` reports the mode the application requested. An application
+that tests the VT bit on startup can continue to take its classic path. An
+application that explicitly enables it still sees that bit and can use its VT
+path. This preserves the output-mode probes of classic editors and avoids
+advertising VT input to PSReadLine-style applications. The hook tracks implicit
+output interpretation separately and leaves input modes unchanged. [Microsoft console output modes](https://learn.microsoft.com/en-us/windows/console/setconsolemode)
+describe the separate input and output flags.
+
+Use `v7-win7-vt = false` or `--v7-win7-vt=false` to restore native output for
+applications that leave VT disabled. An empty value restores the default.
+Config reload applies the policy to new tabs. ConPTY and the Windows 10 scraper
+path are unaffected.
+
+The hook covers x64 console programs it attaches to. The scraper alone cannot
+recover escape sequences from console cells. A known unhooked child such as
+WOW64 starts after the implicit stream hands its viewport back to conhost,
+where the scraper carries the child's literal output. If the initial hook is
+unavailable or the DLL fails verification, the session starts in scraper-only
+mode. An unhooked writer running concurrently with a VT owner retains the
+existing mixed-ownership limits.
+
+The guest tests cover cmd `type`, PowerShell 2.0 `Write-Host`, a child that
+starts a colour sequence with `WriteFile` and finishes it with `WriteConsoleW`,
+native cursor, pen and fill calls on either side, the off setting, classic
+output, plain UTF-8, and the WOW64 handoff. The portable ledger test checks that ASCII
+continues to stream while an escape triggers the ordered transfer only with
+implicit VT enabled. The 46 golden fixtures are VT replays independent of
+hook output mode. They run with the stock `vm-smoke` configuration.
+
+The Win7 visual rerun has both plain cmd and plain PowerShell 2.0 lanes.
+Both render the three color demos and preserve all 512 colored throughput
+rows. PowerShell preserves all eight reflow paragraphs at 80, 40 and 100
+columns. Cmd preserves the eight START/END pairs at each width and still has
+Unicode payload damage in `unicode` and `wrap-reflow`. The separate b9f7ab9
+cmd control with the mode helper retained zero matched reflow pairs.
+[Visual report](../build/visual/REPORT.md) ·
+[Contact sheet](../build/visual/overview-win7-vt-default.png).
+
+Lint, packaging, 397 workspace tests and eight Win7 guest assertions passed.
+The packaged x64 hook imports only kernel32. Stock `vm-smoke` passed all 46
+replay fixtures on each guest, with all 46 goldens byte-identical.
+`vm-render` passed on both guests. Both B10 oracle runs passed all seven
+probes, with 3,000 ordered history marks and 1,000 expected directory entries
+on each guest. Both validated nine title stages and all four cache cases,
+including fallback after a tampered DLL was refused.
+[Guest gate status](../build/win7-vt-default/vm-gates.tsv) ·
+[Golden hashes](../build/win7-vt-default/goldens.log).
+
+The 60-second idle samples measured 25.25 ms agent and 270.44 ms UI CPU on
+Win7, versus 24.93 ms and 243.18 ms on b9f7ab9. The Win10 candidate measured
+29.64 ms agent and 393.84 ms UI CPU. The Win10 idle control remained pending
+when the run was interrupted. [Raw idle samples](../build/win7-vt-default/idle.log).
+
+The timing plan fixed 128 pairs per build per native workload, 32 per build
+for the 1 MB ANSI workload, and 63 keypress trials per build per shell. The
+host reached 98.7–100% CPU during the initial quiet checks. Win10 was resumed
+while the runner awaited a quiet window. The run was interrupted before the
+first timing sample, leaving throughput confidence intervals and keypress
+latency unverified. [Timing plan](../build/win7-vt-default/timing-plan.json) ·
+[Quiet checks](../build/win7-vt-default/timing-quiet.log).

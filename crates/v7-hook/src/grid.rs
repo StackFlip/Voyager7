@@ -50,7 +50,7 @@ unsafe fn fill(
                 if result != 0
                     && !accepted.is_null()
                     && *accepted != 0
-                    && entry.is_some_and(|entry| entry.vt)
+                    && endpoint.output_vt(buffer) == Some(true)
                 {
                     let record = encode(handle, point, *accepted, value(), attributes, buffer)?;
                     endpoint.send(record)?;

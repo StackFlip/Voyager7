@@ -140,6 +140,8 @@ pub enum Plan {
     Credit(usize),
     Acquire,
     Untrusted,
+    /// Transfer this write to the VT stream before any escape reaches conhost.
+    Vt,
 }
 /// Text the listener can replay exactly: printable ASCII and the cursor controls
 /// whose native effect the layout predictor already matches cell for cell.
@@ -283,12 +285,39 @@ impl Ledger {
     /// Choose the route for the next prefix. An epoch is wholly streamed or wholly
     /// credited, so the listener never has to merge replayed and read-back rows.
     #[must_use]
-    pub fn route(&self, source: &[u8]) -> (Plan, Self) {
-        self.route_units(source.iter().copied().map(u16::from))
+    pub fn route(&self, source: &[u8], implicit_vt: bool) -> (Plan, Self) {
+        self.route_output(source, implicit_vt)
     }
     #[must_use]
-    pub fn route_wide(&self, source: &[u16]) -> (Plan, Self) {
-        self.route_units(source.iter().copied())
+    pub fn route_wide(&self, source: &[u16], implicit_vt: bool) -> (Plan, Self) {
+        self.route_output(source, implicit_vt)
+    }
+    fn route_output<T: Copy + Eq + From<u8> + Into<u16>>(
+        &self,
+        source: &[T],
+        implicit_vt: bool,
+    ) -> (Plan, Self) {
+        let (plan, predicted) = self.route_units(source.iter().copied().map(Into::into));
+        if implicit_vt {
+            // Streamed prefixes consist only of replayable units, which exclude ESC.
+            // When credit is exhausted, retry once the earlier output is acquired.
+            let prefix = match plan {
+                Plan::Credit(count) => source.get(..count).unwrap_or_default(),
+                Plan::Untrusted => source,
+                _ => return (plan, predicted),
+            };
+            if prefix.contains(&T::from(27)) {
+                return (
+                    if self.pending() {
+                        Plan::Acquire
+                    } else {
+                        Plan::Vt
+                    },
+                    *self,
+                );
+            }
+        }
+        (plan, predicted)
     }
     fn route_units(&self, source: impl Iterator<Item = u16> + Clone) -> (Plan, Self) {
         let Some(mut layout) = self.layout() else {

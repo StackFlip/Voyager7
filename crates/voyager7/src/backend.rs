@@ -131,23 +131,25 @@ impl SurfaceInput {
         cols: u16,
         rows: u16,
         shell: Option<&str>,
-        preference: (&str, bool),
+        preference: &str,
+        settings: &crate::settings::Settings,
     ) -> Result<Self, ()> {
         let mut backend = if let Some(shell) = shell {
             terminal.set_resize_pull_scrollback(false).map_err(|_| ())?;
             Some(
-                ConPty::start_selected(
+                ConPty::start_configured(
                     shell,
                     cols,
                     rows,
                     window.handle(),
                     0,
-                    match preference.0 {
+                    match preference {
                         "scraper" => v7_backend_conpty::Preference::Scraper,
                         "system" => v7_backend_conpty::Preference::System,
                         "bundled" => v7_backend_conpty::Preference::Bundled,
                         _ => v7_backend_conpty::Preference::Auto,
                     },
+                    settings.win7_vt,
                 )
                 .map_err(|_| ())?,
             )
@@ -159,7 +161,7 @@ impl SurfaceInput {
             if backend.is_scraper() {
                 terminal.cmd_directory.enabled = true;
             }
-            backend.set_legacy_default_colors(preference.1);
+            backend.set_legacy_default_colors(settings.legacy_default_colors);
         }
         Ok(Self {
             settings: v7_core::interaction::Interaction::default(),

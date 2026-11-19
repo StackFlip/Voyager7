@@ -2,7 +2,7 @@
 //! A writer publishes only after copying its record; abandoned writes leave head intact.
 
 /// Version of the shared-memory layout; mismatches must fall back to scraping.
-pub const VERSION: u32 = 17;
+pub const VERSION: u32 = 18;
 /// One MiB of queued data bounds latency and per-session committed memory.
 pub const SLOT_COUNT: usize = 256;
 /// UTF-8 payload limit. Chunk flags preserve API-call boundaries.
@@ -36,6 +36,8 @@ pub enum Kind {
     LegacyAcquire = 15,
     /// Native cells copied from outside the terminal viewport, in row order.
     NativeCells = 16,
+    /// Transfer the active native buffer to the VT stream before the first escape.
+    ImplicitVt = 17,
 }
 
 /// Payload-free activity header. No 4096-byte scratch or stack copy is needed to publish it.
@@ -75,7 +77,7 @@ impl Record {
     /// Round trips and exhausted credit must wake a coalescing listener immediately.
     #[must_use]
     pub const fn requires_reply(&self) -> bool {
-        matches!(self.kind, 5 | 6 | 7 | 13 | 15)
+        matches!(self.kind, 5 | 6 | 7 | 13 | 15 | 17)
     }
     #[must_use]
     pub const fn empty(kind: Kind) -> Self {
@@ -207,7 +209,7 @@ impl<const N: usize> Queue<N> {
         if record.length as usize > PAYLOAD_BYTES {
             return Err(Error::Oversized);
         }
-        if !(1..=16).contains(&record.kind) || !record.valid_boundaries() || record.reserved != 0 {
+        if !(1..=17).contains(&record.kind) || !record.valid_boundaries() || record.reserved != 0 {
             return Err(Error::Corrupt);
         }
         validate_directory(&record)?;
@@ -303,7 +305,7 @@ impl<const N: usize> Queue<N> {
             return Err(Error::Corrupt);
         }
         if record.length as usize > PAYLOAD_BYTES
-            || !(1..=16).contains(&record.kind)
+            || !(1..=17).contains(&record.kind)
             || !record.valid_boundaries()
             || record.reserved != 0
         {
@@ -559,6 +561,7 @@ mod wake_tests {
             Kind::EchoEnd,
             Kind::OutputMode,
             Kind::LegacyAcquire,
+            Kind::ImplicitVt,
         ] {
             assert!(Record::empty(kind).requires_reply());
         }

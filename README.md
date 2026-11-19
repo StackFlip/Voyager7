@@ -204,6 +204,11 @@ Voyager7-only keys use `v7-`: `v7-bidi = implicit|off`,
 `v7-legacy-default-colors = true|false` (default true, exact PSReadLine pair
 compatibility for bundled ConPTY only), `v7-bidi-base = auto|ltr|rtl` and `v7-conpty = auto|bundled|system|scraper`
 (defaults: implicit, auto, auto). CLI forms include `--v7-bidi=off`.
+`v7-win7-vt = true|false` defaults to true. It interprets VT escape sequences
+from hooked Windows 7 console output. Set it to false for the legacy behavior,
+where applications must enable VT themselves. A reload applies to new tabs.
+ConPTY is unaffected. The scraper displays native cells for WOW64 and
+scraper-only processes, including any escape characters they print.
 Unprefixed extension names are unknown keys; there are no legacy aliases.
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
 report and exits. See [ADR 0009](docs/adr/0009-config-superset-of-ghostty.md) for

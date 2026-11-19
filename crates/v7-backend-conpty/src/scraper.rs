@@ -17,8 +17,9 @@ use windows_sys::{
         },
         System::{
             Console::{
-                CONSOLE_CURSOR_INFO, CONSOLE_SCREEN_BUFFER_INFOEX, COORD, CTRL_C_EVENT,
-                GenerateConsoleCtrlEvent, GetConsoleCursorInfo, GetConsoleScreenBufferInfoEx,
+                CONSOLE_CURSOR_INFO, CONSOLE_SCREEN_BUFFER_INFO, CONSOLE_SCREEN_BUFFER_INFOEX,
+                COORD, CTRL_C_EVENT, GenerateConsoleCtrlEvent, GetConsoleCursorInfo,
+                GetConsoleMode, GetConsoleScreenBufferInfo, GetConsoleScreenBufferInfoEx,
                 INPUT_RECORD, KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0, ReadConsoleOutputW,
                 SMALL_RECT, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
                 SetConsoleScreenBufferSize, SetConsoleWindowInfo, WriteConsoleInputW,
@@ -97,9 +98,10 @@ pub(super) fn spawn(
     rows: u16,
     input: HANDLE,
     output: HANDLE,
+    win7_vt: bool,
 ) -> Result<(Handle, Handle), u32> {
     let (mut path, exe) = executable_path()?;
-    let mut line = agent_command(&exe, command, cols, rows, input, output)?;
+    let mut line = agent_command(&exe, command, cols, rows, input, output, win7_vt)?;
     path.push(0);
     // SAFETY: All structures are Win32 POD, handles and buffers live through startup.
     unsafe {
@@ -228,6 +230,7 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
         keyboard.0,
         console.0,
         (diff.startup_attributes(), diff.startup_cursor_size()),
+        args.get(7).is_some_and(|s| s == "vt") && crate::windows::is_win7(),
     )?;
     pump(
         input,
@@ -244,6 +247,7 @@ fn start_shell(
     keyboard: HANDLE,
     console: HANDLE,
     defaults: (u16, Option<u32>),
+    implicit_vt: bool,
 ) -> Result<(Handle, Option<crate::scraper_hook::Hook>), u32> {
     let mut line: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
     let mut prepared = [0_u16; 4096];
@@ -278,8 +282,13 @@ fn start_shell(
         }
         let thread = Handle(process.hThread);
         let child = Handle(process.hProcess);
-        let hook =
-            crate::scraper_hook::Hook::inject(child.0, thread.0, process.dwProcessId, defaults);
+        let hook = crate::scraper_hook::Hook::inject(
+            child.0,
+            thread.0,
+            process.dwProcessId,
+            defaults,
+            implicit_vt,
+        );
         if ResumeThread(thread.0) == u32::MAX {
             TerminateProcess(child.0, 1);
             return Err(GetLastError());
@@ -502,7 +511,7 @@ fn pump(
         if let Some(hook) = &mut hook
             && let Some(barrier) = hook.barrier.take()
         {
-            let result = if barrier.kind == 13 {
+            let result = if matches!(barrier.kind, 13 | 17) {
                 output_mode(
                     console, output, &mut old, &mut new, &mut diff, hook, barrier,
                 )
@@ -803,8 +812,21 @@ fn output_mode(
     new: &mut Snapshot,
     diff: &mut Reconciler,
     hook: &mut crate::scraper_hook::Hook,
-    barrier: crate::scraper_hook::Barrier,
+    mut barrier: crate::scraper_hook::Barrier,
 ) -> Result<(), u32> {
+    if barrier.kind == 17 {
+        // SAFETY: The agent owns a readable console handle even when the writer only has write access.
+        unsafe {
+            let mut info: CONSOLE_SCREEN_BUFFER_INFO = zeroed();
+            let mut mode = 0;
+            if GetConsoleScreenBufferInfo(console, &raw mut info) == 0
+                || GetConsoleMode(console, &raw mut mode) == 0
+            {
+                return Err(GetLastError());
+            }
+            barrier.value = u64::from(mode | 4) | (u64::from(info.wAttributes) << 32);
+        }
+    }
     if barrier.value & 4 == 0 {
         diff.mirror
             .apply(console, &mut diff.terminal, diff.diff.startup_attributes())?;
@@ -1764,10 +1786,12 @@ fn agent_command(
     rows: u16,
     input: HANDLE,
     output: HANDLE,
+    win7_vt: bool,
 ) -> Result<Vec<u16>, u32> {
     let command = v7_backend_scraper::input::quote(command);
+    let vt = if win7_vt { "vt" } else { "native" };
     let line: Vec<u16> = format!(
-        "\"{exe}\" --v7-console-agent {cols} {rows} {} {} {command}",
+        "\"{exe}\" --v7-console-agent {cols} {rows} {} {} {command} {vt}",
         input as usize, output as usize
     )
     .encode_utf16()

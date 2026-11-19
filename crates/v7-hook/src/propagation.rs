@@ -78,7 +78,8 @@ fn configuration(
                         configuration.inherited_buffers.get_mut(index),
                     )
                 {
-                    *mode = u32::from(handle.output()) | (u32::from(handle.vt) << 1);
+                    *mode =
+                        u32::from(handle.output()) | (u32::from(runtime.requested_vt(handle)) << 1);
                     *buffer = handle.buffer;
                 }
             }
@@ -136,6 +137,9 @@ fn propagated(
                     FAILED.fetch_add(1, Ordering::Relaxed);
                 }
             }
+            if !matches!(loaded, Ok(injector::Loaded::Acknowledged)) {
+                restore_native_output(configuration);
+            }
             #[cfg(feature = "profiling")]
             crate::runtime::access(|runtime| {
                 if let Some(endpoint) = &runtime.endpoint {
@@ -156,6 +160,19 @@ fn propagated(
         result
     }
 }
+fn restore_native_output(configuration: &Initialization) {
+    crate::runtime::access(|runtime| {
+        if let Some(endpoint) = runtime.endpoint.as_mut()
+            && endpoint.implicit_vt()
+            && let Some(buffer) = endpoint.active_buffer()
+            && configuration.inherited_buffers.contains(&buffer)
+            && endpoint.implicit_active(buffer)
+        {
+            let _ = endpoint.restore_native_output(buffer);
+        }
+    });
+}
+
 fn eligible(flags: u32) -> bool {
     // New/detached consoles belong to a different Surface; debugging must retain its event ordering.
     flags & (0x0000_0003 | 0x0000_0008 | 0x0000_0010 | 0x0004_0000 | 0x0040_0000 | 0x0800_0000) == 0

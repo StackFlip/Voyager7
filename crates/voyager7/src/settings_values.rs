@@ -19,6 +19,7 @@ pub struct Settings {
     pub interaction: v7_core::interaction::Interaction,
     pub implicit: bool,
     pub legacy_default_colors: bool,
+    pub win7_vt: bool,
     pub conpty: &'static str,
     pub base: BaseSetting,
 }
@@ -94,6 +95,7 @@ impl Settings {
             base: BaseSetting::Auto,
             conpty: "auto",
             legacy_default_colors: true,
+            win7_vt: true,
         }
     }
     fn inherit(&mut self, key: &str, value: &str) -> Result<(), ()> {
@@ -113,12 +115,10 @@ impl Settings {
         if key.starts_with("shell-integration") {
             return self.integration.set(key, value).then_some(()).ok_or(());
         }
-        if [
-            "tab-inherit-working-directory",
-            "window-inherit-working-directory",
-        ]
-        .contains(&key)
-        {
+        if matches!(
+            key,
+            "tab-inherit-working-directory" | "window-inherit-working-directory"
+        ) {
             return self.inherit(key, value);
         }
         if key == "keybind" {
@@ -131,11 +131,7 @@ impl Settings {
             return self.colors.set(key, value).then_some(()).ok_or(());
         }
         if v7_core::interaction::KEYS.contains(&key) {
-            return if self.interaction.set(key, value) {
-                Ok(())
-            } else {
-                Err(())
-            };
+            return self.interaction.set(key, value).then_some(()).ok_or(());
         }
         match (key, value) {
             ("title", value) => self.title = (!value.is_empty()).then(|| value.into()),
@@ -155,6 +151,8 @@ impl Settings {
             ("window-show-tab-bar", "never") => self.tab_bar = "never",
             ("v7-legacy-default-colors", "" | "true") => self.legacy_default_colors = true,
             ("v7-legacy-default-colors", "false") => self.legacy_default_colors = false,
+            ("v7-win7-vt", "" | "true") => self.win7_vt = true,
+            ("v7-win7-vt", "false") => self.win7_vt = false,
             ("v7-conpty", "auto" | "") => self.conpty = "auto",
             ("v7-conpty", "bundled") => self.conpty = "bundled",
             ("v7-conpty", "scraper") => self.conpty = "scraper",
@@ -172,7 +170,8 @@ impl Settings {
                 | "v7-bidi"
                 | "v7-bidi-base"
                 | "v7-conpty"
-                | "v7-legacy-default-colors",
+                | "v7-legacy-default-colors"
+                | "v7-win7-vt",
                 _,
             ) => {
                 return Err(());

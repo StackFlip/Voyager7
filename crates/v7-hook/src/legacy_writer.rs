@@ -1,5 +1,5 @@
 //! Native ASCII output spends bounded row credit before conhost can overwrite unseen rows.
-use crate::runtime::Runtime;
+use crate::runtime::{Handle, Runtime};
 use core::ffi::c_void;
 use v7_hook::{
     legacy::{Ledger, Plan},
@@ -14,7 +14,9 @@ use windows_sys::Win32::{
 };
 #[derive(Clone, Copy)]
 struct Encoding<T> {
-    route: fn(&Ledger, &[T]) -> (Plan, Ledger),
+    route: fn(&Ledger, &[T], bool) -> (Plan, Ledger),
+    vt: fn(&mut Endpoint, u64, &[T]) -> (usize, bool),
+    utf8_bytes: fn(&[T]) -> bool,
     commit: fn(&mut Ledger, &[T]) -> bool,
     feeds: fn(&[T]) -> u32,
     /// Replayable units are ASCII in either encoding.
@@ -31,32 +33,37 @@ enum Step {
     Acquire,
     Accepted(Accepted),
 }
-fn eligible(runtime: &mut Runtime, handle: HANDLE) -> bool {
-    runtime.active
-        && runtime.handle(handle).is_some_and(|entry| {
-            entry.output() && entry.writable() && entry.buffer != 0 && !entry.vt
-        })
-        && runtime
-            .endpoint
-            .as_ref()
-            .is_some_and(Endpoint::legacy_credit)
+fn eligible(runtime: &Runtime, entry: Option<Handle>) -> Option<Handle> {
+    entry.filter(|entry| {
+        runtime.active
+            && entry.writable()
+            && entry.buffer != 0
+            && runtime
+                .endpoint
+                .as_ref()
+                .is_some_and(Endpoint::legacy_credit)
+    })
 }
 pub unsafe fn wide(
     runtime: &mut Runtime,
-    handle: HANDLE,
+    entry: Option<Handle>,
     text: *const c_void,
     count: u32,
     out: *mut u32,
     reserved: *const c_void,
 ) -> Option<i32> {
-    if text.is_null() || count == 0 || !reserved.is_null() || !eligible(runtime, handle) {
+    if text.is_null() || count == 0 || !reserved.is_null() {
         return None;
     }
+    let entry = eligible(runtime, entry)?;
+    let handle = entry.value as HANDLE;
     // SAFETY: A console write caller provides count readable UTF-16 units; the bounded scanner never exceeds them.
     unsafe {
         let source = core::slice::from_raw_parts(text.cast::<u16>(), count as usize);
         let encoding = Encoding {
             route: Ledger::route_wide,
+            vt: |endpoint, buffer, source| crate::writer::stream_wide(endpoint, buffer, source, 3),
+            utf8_bytes: |_| false,
             commit: Ledger::accepted_wide,
             feeds: |source| {
                 source
@@ -68,7 +75,7 @@ pub unsafe fn wide(
         };
         Some(run(
             runtime,
-            handle,
+            entry.buffer,
             source,
             out,
             encoding,
@@ -80,26 +87,28 @@ pub unsafe fn wide(
 }
 pub unsafe fn bytes(
     runtime: &mut Runtime,
-    handle: HANDLE,
+    entry: Option<Handle>,
     text: *const u8,
     count: u32,
     out: *mut u32,
     reserved: *mut c_void,
     file: bool,
 ) -> Option<i32> {
-    if text.is_null()
-        || count == 0
-        || !reserved.is_null()
-        || (file && out.is_null())
-        || !eligible(runtime, handle)
-    {
+    if text.is_null() || count == 0 || !reserved.is_null() || (file && out.is_null()) {
         return None;
     }
+    let entry = eligible(runtime, entry)?;
+    let handle = entry.value as HANDLE;
     // SAFETY: Synchronous console writes provide count readable bytes; asynchronous/file handles remain native.
     unsafe {
         let source = core::slice::from_raw_parts(text, count as usize);
         let encoding = Encoding {
             route: Ledger::route,
+            vt: crate::writer::stream_bytes,
+            utf8_bytes: |source| {
+                !source.is_ascii()
+                    && windows_sys::Win32::System::Console::GetConsoleOutputCP() == 65001
+            },
             commit: Ledger::accepted,
             feeds: |source| {
                 source
@@ -111,7 +120,7 @@ pub unsafe fn bytes(
         };
         Some(run(
             runtime,
-            handle,
+            entry.buffer,
             source,
             out,
             encoding,
@@ -128,18 +137,18 @@ pub unsafe fn bytes(
 #[allow(clippy::too_many_lines)] // Keep native error handling and opt-in stage measurements in one transaction.
 fn run<T: Copy>(
     runtime: &mut Runtime,
-    handle: HANDLE,
+    buffer: u64,
     source: &[T],
     out: *mut u32,
     encoding: Encoding<T>,
     mut native: impl FnMut(*const T, u32, *mut u32) -> i32,
 ) -> i32 {
-    let buffer = runtime.handle(handle).map_or(0, |entry| entry.buffer);
     let Some(endpoint) = runtime.endpoint.as_mut() else {
         return 0;
     };
     let started = perf::ticks();
     endpoint.profile_add(perf::LEGACY_CALLS, 1);
+    let implicit_vt = endpoint.implicit_vt();
     let mut offset = 0;
     let mut short = false;
     // SAFETY: Capture native success's incoming LastError before our synchronization calls.
@@ -154,7 +163,7 @@ fn run<T: Copy>(
             step(
                 endpoint,
                 ledger,
-                buffer,
+                (buffer, implicit_vt),
                 remaining,
                 encoding,
                 outcome.1,
@@ -195,20 +204,37 @@ fn run<T: Copy>(
 fn step<T: Copy>(
     endpoint: &mut Endpoint,
     ledger: &mut Ledger,
-    buffer: u64,
+    context: (u64, bool),
     source: &[T],
     encoding: Encoding<T>,
     incoming: u32,
     native: &mut impl FnMut(*const T, u32, *mut u32) -> i32,
 ) -> Result<Step, Error> {
+    let (buffer, implicit_vt) = context;
+    // A different process can transfer ownership while we wait for the lock.
+    if implicit_vt && endpoint.output_vt(buffer) == Some(true) {
+        return Ok(vt_write(endpoint, buffer, source, encoding.vt, incoming));
+    }
     if !ledger.initialized() {
         endpoint.profile_add(perf::UNINITIALIZED, 1);
         endpoint.request_legacy(buffer)?;
         return Ok(Step::Acquire);
     }
     let plan_start = perf::ticks();
-    let (plan, predicted) = (encoding.route)(ledger, source);
+    let (plan, predicted) = (encoding.route)(ledger, source, implicit_vt);
+    // Win7 conhost mangles multibyte UTF-8 writes. Send them as a stream before
+    // conhost sees the bytes, even if the payload has no escape introducer.
+    let plan = if implicit_vt && plan == Plan::Untrusted && (encoding.utf8_bytes)(source) {
+        Plan::Vt
+    } else {
+        plan
+    };
     let (requested, trusted, stream) = match plan {
+        Plan::Vt => {
+            endpoint.begin_implicit_vt(buffer)?;
+            ledger.invalidate();
+            return Ok(vt_write(endpoint, buffer, source, encoding.vt, incoming));
+        }
         Plan::Acquire => {
             endpoint.profile_add(perf::CREDIT_EXHAUSTED, 1);
             endpoint.request_legacy(buffer)?;
@@ -313,4 +339,20 @@ fn failure(error: Error) -> u32 {
         Error::Timeout => 1460,
         _ => 109,
     }
+}
+
+fn vt_write<T>(
+    endpoint: &mut Endpoint,
+    buffer: u64,
+    source: &[T],
+    stream: fn(&mut Endpoint, u64, &[T]) -> (usize, bool),
+    incoming: u32,
+) -> Step {
+    let (count, complete) = stream(endpoint, buffer, source);
+    Step::Accepted(Accepted {
+        count,
+        requested: source.len(),
+        result: i32::from(complete),
+        error: if complete { incoming } else { 109 },
+    })
 }

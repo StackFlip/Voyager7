@@ -38,7 +38,7 @@ fn observe(handle: HANDLE, kind: Kind, mut native: impl FnMut() -> (i32, u64)) -
             let (result, value) = native();
             // SAFETY: LastError is thread-local; preserve it across publication.
             let saved = unsafe { GetLastError() };
-            if result != 0 && entry.is_some_and(|entry| entry.vt) {
+            if result != 0 && endpoint.output_vt(buffer) == Some(true) {
                 let mut record = Record::empty(kind);
                 record.buffer = buffer;
                 // SAFETY: The current process is live for this callback.

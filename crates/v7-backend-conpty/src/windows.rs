@@ -301,12 +301,28 @@ impl ConPty {
         flags: u32,
         preference: Preference,
     ) -> Result<Self, u32> {
+        Self::start_configured(command, cols, rows, window, flags, preference, true)
+    }
+
+    /// Start a backend with the Win7 hook's implicit VT policy.
+    ///
+    /// # Errors
+    /// Returns a backend startup error if no selected provider starts.
+    pub fn start_configured(
+        command: &str,
+        cols: u16,
+        rows: u16,
+        window: HWND,
+        flags: u32,
+        preference: Preference,
+        win7_vt: bool,
+    ) -> Result<Self, u32> {
         if preference == Preference::Scraper || !Self::available() {
-            return Self::start_api(command, cols, rows, window, flags, scraper_api());
+            return Self::start_api(command, cols, rows, window, flags, scraper_api(), win7_vt);
         }
         if preference != Preference::System {
             match bundled_api()
-                .and_then(|api| Self::start_api(command, cols, rows, window, flags, api))
+                .and_then(|api| Self::start_api(command, cols, rows, window, flags, api, false))
             {
                 Ok(backend) => {
                     v7_platform_windows::debug("ConPTY: bundled Microsoft 1.25.260930003\n");
@@ -324,6 +340,7 @@ impl ConPty {
             window,
             flags,
             Api::load().ok_or(50_u32)?,
+            false,
         )?;
         v7_platform_windows::debug("ConPTY: system kernel32 (inbox)\n");
         Ok(backend)
@@ -347,6 +364,7 @@ impl ConPty {
             window,
             flags,
             load_library(&path.encode_utf16().chain(Some(0)).collect::<Vec<_>>())?,
+            false,
         )
     }
     fn start_api(
@@ -356,6 +374,7 @@ impl ConPty {
         window: HWND,
         flags: u32,
         api: Api,
+        win7_vt: bool,
     ) -> Result<Self, u32> {
         let input_trace = v7_platform_windows::Trace::argument("--diag-input")?;
         #[cfg(feature = "experiment")]
@@ -405,7 +424,7 @@ impl ConPty {
         };
         backend.start_reader()?;
         let child = if backend.api.scraper {
-            crate::scraper::spawn(command, cols, rows, input_read.0, output_write.0).map(
+            crate::scraper::spawn(command, cols, rows, input_read.0, output_write.0, win7_vt).map(
                 |(child, job)| {
                     backend.job = job;
                     child
@@ -861,7 +880,7 @@ fn load_library(path: &[u16]) -> Result<Api, u32> {
     api.module = Some(module);
     Ok(api)
 }
-fn bundled_api() -> Result<Api, u32> {
+fn os_version() -> Result<(u32, u32, u32), u32> {
     // RtlGetVersion is resolved at runtime, avoiding manifest-version lies and
     // introducing no Windows 10 imports. OSVERSIONINFOW is five DWORDs + WCHAR[128].
     let mut version = [0_u32; 69];
@@ -874,9 +893,23 @@ fn bundled_api() -> Result<Api, u32> {
             unsafe extern "system" fn() -> isize,
             unsafe extern "system" fn(*mut u32) -> i32,
         >(address);
-        if get_version(version.as_mut_ptr()) < 0 || version.get(3).copied().unwrap_or(0) < 17763 {
+        if get_version(version.as_mut_ptr()) < 0 {
             return Err(50);
         }
+    }
+    let &[_, major, minor, build, ..] = version.as_slice() else {
+        return Err(50);
+    };
+    Ok((major, minor, build))
+}
+
+pub(super) fn is_win7() -> bool {
+    matches!(os_version(), Ok((6, 1, _)))
+}
+
+fn bundled_api() -> Result<Api, u32> {
+    if os_version()?.2 < 17763 {
+        return Err(50);
     }
     let mut path = vec![0_u16; 32768];
     // SAFETY: Writable module filename buffer, checked for truncation.

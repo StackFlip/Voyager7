@@ -49,7 +49,7 @@ unsafe fn invoke(
             // SAFETY: Caller pointers are read only after successful native validation.
             unsafe {
                 let saved = GetLastError();
-                if result != 0 && entry.is_some_and(|entry| entry.vt) {
+                if result != 0 && endpoint.output_vt(buffer) == Some(true) {
                     let mut record = Record::empty(Kind::NativeScroll);
                     record.buffer = entry.map_or(0, |entry| entry.buffer);
                     record.process = windows_sys::Win32::System::Threading::GetCurrentProcessId();

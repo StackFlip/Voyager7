@@ -529,6 +529,62 @@ impl Endpoint {
         // SAFETY: Mode entries are atomic and never reclaimed while this mapping is owned.
         unsafe { (*self.modes).get(identity) }
     }
+    #[must_use]
+    pub fn output_vt(&self, identity: u64) -> Option<bool> {
+        // SAFETY: Mode entries stay mapped and contain only atomics.
+        unsafe { (*self.modes).output_vt(identity) }
+    }
+
+    pub fn enable_implicit_vt(&self) {
+        // SAFETY: This listener publishes the feature before starting any producers.
+        unsafe { (*self.modes).enable_implicit_vt() }
+    }
+
+    #[must_use]
+    pub fn implicit_vt(&self) -> bool {
+        // SAFETY: The feature word is atomic and mapped for the lifetime of the endpoint.
+        unsafe { (*self.modes).implicit_vt() }
+    }
+
+    fn activate_implicit_vt(&self, identity: u64) -> bool {
+        // SAFETY: Mode entries stay mapped and contain only atomics.
+        unsafe { (*self.modes).activate_implicit_vt(identity) }
+    }
+
+    /// Transfer the current native console state before forwarding an implicit VT write.
+    /// # Errors
+    /// Returns a listener error, transport failure or timeout.
+    pub fn begin_implicit_vt(&mut self, buffer: u64) -> Result<(), Error> {
+        let result = self.request(&Self::barrier(crate::protocol::Kind::ImplicitVt, buffer))?;
+        if result != 0 {
+            return Err(Error::OperatingSystem(u32::try_from(result).unwrap_or(13)));
+        }
+        if !self.activate_implicit_vt(buffer) {
+            return Err(Error::OperatingSystem(13));
+        }
+        Ok(())
+    }
+
+    /// Flush VT and seed conhost before a child that cannot attach to the hook starts.
+    /// # Errors
+    /// Returns a listener error, transport failure or timeout.
+    pub fn restore_native_output(&mut self, buffer: u64) -> Result<(), Error> {
+        self.serialize_call(|endpoint| {
+            if endpoint.implicit_active(buffer) && endpoint.buffer_mode(buffer) == Some(false) {
+                endpoint.mode_applied(buffer, 0, 0)?;
+                // SAFETY: The validated buffer entry is mapped for the lifetime of the endpoint.
+                unsafe { (*endpoint.modes).clear_implicit_vt(buffer) };
+            }
+            Ok(())
+        })
+    }
+
+    #[must_use]
+    pub fn implicit_active(&self, identity: u64) -> bool {
+        // SAFETY: Mode entries stay mapped and contain only atomics.
+        unsafe { (*self.modes).implicit_active(identity) }
+    }
+
     /// Publish an output buffer's virtual mode to all attached producers.
     #[must_use]
     pub fn set_buffer_mode(&self, identity: u64, enabled: bool) -> bool {

@@ -50,6 +50,12 @@ key, accept Ghostty's key with Ghostty's semantics and keep ours as an alias.
 A Ghostty key with different semantics must retain those semantics independently
 of the Voyager7 extension.
 
+`v7-win7-vt = true|false` defaults to true and resets to true on an empty
+value. It interprets escape sequences from hooked Windows 7 console writes
+without altering the application's reported console mode. Reload applies the
+policy to new tabs. ConPTY is unaffected. See the
+[Windows 7 backend notes](../win7-backend-2026-11-11.md#default-vt-output-on-windows-7).
+
 ## Selection and clipboard policy
 
 This decision supersedes ADR 0008's defaults and clearing policy. Selection is

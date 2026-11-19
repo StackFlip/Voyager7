@@ -349,12 +349,24 @@ impl Runtime {
             entry.vt = self
                 .endpoint
                 .as_ref()
-                .and_then(|endpoint| endpoint.buffer_mode(entry.buffer))
+                .and_then(|endpoint| endpoint.output_vt(entry.buffer))
                 .unwrap_or_else(|| {
                     self.modes.reported_mode(0, handle as u64, 0).unwrap_or(0) & 4 != 0
                 });
             entry
         })
+    }
+    pub fn requested_vt(&self, entry: Handle) -> bool {
+        self.endpoint
+            .as_ref()
+            .and_then(|endpoint| endpoint.buffer_mode(entry.buffer))
+            .unwrap_or_else(|| {
+                self.modes
+                    .reported_mode(0, entry.value as u64, 0)
+                    .unwrap_or(0)
+                    & 4
+                    != 0
+            })
     }
     pub fn invalidate(&mut self, handle: HANDLE) {
         for entry in &mut self.handles {
@@ -380,9 +392,11 @@ impl Runtime {
             )
             .is_ok()
         {
-            let _ = self
-                .modes
-                .commit_mode(0, destination as u64, if original.vt { 4 } else { 0 });
+            let _ = self.modes.commit_mode(
+                0,
+                destination as u64,
+                u32::from(self.requested_vt(original)) << 2,
+            );
         }
     }
     pub fn invalidate_all(&mut self) {
