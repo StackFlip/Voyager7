@@ -286,6 +286,7 @@ fn start_shell(
             child.0,
             thread.0,
             process.dwProcessId,
+            console,
             defaults,
             implicit_vt,
         );

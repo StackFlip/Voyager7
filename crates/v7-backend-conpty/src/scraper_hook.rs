@@ -19,6 +19,9 @@ pub(super) struct Barrier {
 #[allow(clippy::struct_excessive_bools)] // Independent facts about the last drain.
 pub(super) struct Hook {
     endpoint: Endpoint,
+    /// The agent's console and the buffer identity bound to the shell's output.
+    console: HANDLE,
+    buffer: u64,
     trace: crate::scraper_trace::Trace,
     cwd: v7_backend_scraper::cwd::Cwd,
     pub(super) ownership: v7_backend_scraper::ownership::Ownership,
@@ -53,10 +56,11 @@ impl Hook {
         process: HANDLE,
         thread: HANDLE,
         pid: u32,
+        console: HANDLE,
         defaults: (u16, Option<u32>),
         implicit_vt: bool,
     ) -> Option<Self> {
-        let result = Self::start(process, thread, pid, defaults, implicit_vt);
+        let result = Self::start(process, thread, pid, console, defaults, implicit_vt);
         let diagnostic = v7_platform_windows::fonts::environment("V7_SCRAPER_DIAGNOSTIC");
         if !diagnostic.is_empty() {
             let status = match &result {
@@ -89,6 +93,7 @@ impl Hook {
         process: HANDLE,
         thread: HANDLE,
         pid: u32,
+        console: HANDLE,
         defaults: (u16, Option<u32>),
         implicit_vt: bool,
     ) -> Result<Self, String> {
@@ -120,6 +125,8 @@ impl Hook {
         }
         Ok(Self {
             endpoint,
+            console,
+            buffer: identity,
             trace: crate::scraper_trace::Trace::new(),
             cwd: v7_backend_scraper::cwd::Cwd::new(pid),
             ownership: v7_backend_scraper::ownership::Ownership::default(),
@@ -531,6 +538,12 @@ impl Hook {
         terminal: &v7_vt::Terminal,
     ) -> Result<(), u32> {
         let (x, y) = terminal.cursor_position().map_err(|_| 87_u32)?;
+        // The hook adds the native window top after this reply; place that window
+        // where readers convert the row back to the VT row (see scraper_window).
+        // Best effort: the reply stays correct for readers that subtract the top.
+        if record.buffer == self.buffer {
+            let _ = crate::scraper_window::settle(self.console, x, y);
+        }
         let attributes = v7_backend_scraper::attributes::from_rendition(
             terminal.rendition().map_err(|_| 87_u32)?,
             &terminal.colors,
