@@ -1531,3 +1531,20 @@ snapshots under `build/b10/harness/`.
 The per-check status logs, image comparisons and raw measurements are in `build/b10/gate-summary.json`, `build/b10/render-overnight/` and `build/b10/harness/`.
 
 All 9,600 timing rows passed the session audits. After timing, all four Win7 vCPUs had their original 0–11 affinity, and Win10 was running with Sal signed in on the console. The independent checks of the schedule, counts, build hashes and estimates are in `build/b10/final-audit.json`.
+
+## B11 results — child-creation baseline
+
+Across all 80 B10 sessions on d25267d, the extra child-creation cost for
+`dir /s` relative to small lines was larger with the hook. In a comparison
+paired within each block, the median additional gap was **2.87 ms** across
+sessions (range 2.40–3.61 ms). The corresponding gap for `type` relative to
+small lines was 2.78 ms. In plain hidden conhost, the median directory-minus-lines
+difference was 0.007 ms.
+
+All three workloads use the same call to `CreateProcessW`. Both `dir` and
+`type` launch `cmd.exe`, while small lines launches `line-writer.exe` directly.
+The timer ends when the API returns. The workload order was fixed, so these
+measurements cannot separate the effect of the executable from its position
+in the block or identify the dominant internal stage. These figures describe
+the B10 executable. A B11 candidate and its acceptance results are outstanding.
+The calculation and per-session evidence are in `build/b11/`.
