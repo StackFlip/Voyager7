@@ -59,6 +59,18 @@ impl Terminal {
         Ok((x, y))
     }
 
+    /// Whether the next printable character wraps first (DECAWM deferred wrap).
+    /// # Errors
+    /// Returns a terminal query error.
+    pub fn pending_wrap(&self) -> Result<bool, Error> {
+        let mut pending = false;
+        // SAFETY: Public terminal.h key 5 takes a bool output pointer.
+        unsafe {
+            self.get(5, &mut pending)?;
+        }
+        Ok(pending)
+    }
+
     /// Query the grid size in cells. DECCOLM (with mode 40) can change it
     /// to 80 or 132 columns without a host resize.
     /// # Errors

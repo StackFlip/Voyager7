@@ -72,20 +72,26 @@ fn opened(handle: HANDLE, console_output: bool) -> HANDLE {
     }
     handle
 }
-unsafe fn output_name<T: Copy + Into<u32>>(name: *const T) -> bool {
+unsafe fn output_name<T: Copy + Into<u32>>(name: *const T, access: u32) -> bool {
     if name.is_null() {
         return false;
     }
-    // SAFETY: Caller follows the CreateFile terminated-string contract. Stop on the first mismatch/NUL.
+    // Device names are short ASCII: copy at most one unit past "CONOUT$".
+    let mut units = [0_u16; 8];
+    // SAFETY: Caller follows the CreateFile terminated-string contract. Stop on the first NUL.
     unsafe {
-        for (index, expected) in b"CONOUT$\0".iter().enumerate() {
+        for (index, slot) in units.iter_mut().enumerate() {
             let unit: u32 = (*name.add(index)).into();
-            if unit > 127 || u8::try_from(unit).unwrap_or(0).to_ascii_uppercase() != *expected {
-                return false;
+            if unit == 0 {
+                return v7_hook::device::opens_output(
+                    units.get(..index).unwrap_or_default(),
+                    access,
+                );
             }
+            *slot = u16::try_from(unit).unwrap_or(u16::MAX);
         }
     }
-    true
+    false
 }
 pub unsafe extern "system" fn file_w(
     name: *const u16,
@@ -98,7 +104,7 @@ pub unsafe extern "system" fn file_w(
 ) -> HANDLE {
     // SAFETY: Original file arguments are forwarded unchanged, including errors and sharing behavior.
     unsafe {
-        let output = output_name(name);
+        let output = output_name(name, access);
         opened(
             CreateFileW(
                 name,
@@ -122,9 +128,9 @@ pub unsafe extern "system" fn file_a(
     attributes: u32,
     template: HANDLE,
 ) -> HANDLE {
-    // SAFETY: ASCII CONOUT$ recognition does not reinterpret other code-page paths.
+    // SAFETY: ASCII device-name recognition does not reinterpret other code-page paths.
     unsafe {
-        let output = output_name(name);
+        let output = output_name(name, access);
         opened(
             CreateFileA(
                 name,

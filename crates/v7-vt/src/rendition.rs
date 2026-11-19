@@ -28,6 +28,14 @@ impl Rendition {
     pub fn underlined(self) -> bool {
         self.underline != 0
     }
+    /// A blank in this pen looks like an erased cell: no background colour,
+    /// and no inverse, underline, strike or overline to draw across it.
+    #[must_use]
+    pub fn plain_blank(self) -> bool {
+        self.background == Color::Default
+            && self.flags & (16 | 64 | 128) == 0
+            && self.underline == 0
+    }
 }
 impl fmt::Display for Rendition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -189,6 +189,7 @@ pub unsafe extern "system" fn wide(
             {
                 return result;
             }
+            release_unknown(runtime, entry);
             let mut accepted = 0;
             let destination = if out.is_null() {
                 &raw mut accepted
@@ -212,6 +213,23 @@ pub unsafe extern "system" fn wide(
             result
         })
         .unwrap_or_else(|| WriteConsoleW(handle, text.cast(), count, out, reserved))
+    }
+}
+/// A console output handle the hook never saw open has no buffer identity: on
+/// Win7, mode.com's ulib stream reaches the hook that way. Its write lands
+/// natively. If an implicit VT stream owns the active buffer, hand it back to
+/// native first, as for an unhooked child, so the scraper captures the write
+/// instead of the hidden console swallowing it.
+fn release_unknown(runtime: &mut Runtime, entry: Option<crate::runtime::Handle>) {
+    if !runtime.active || !entry.is_some_and(|entry| entry.output() && entry.buffer == 0) {
+        return;
+    }
+    if let Some(endpoint) = runtime.endpoint.as_mut()
+        && endpoint.implicit_vt()
+        && let Some(active) = endpoint.active_buffer()
+        && endpoint.implicit_active(active)
+    {
+        let _ = endpoint.restore_native_output(active);
     }
 }
 fn send<T>(
@@ -329,6 +347,7 @@ unsafe fn byte_write(
             {
                 return result;
             }
+            release_unknown(runtime, entry);
             let mut accepted = 0;
             let destination = if !file && out.is_null() {
                 &raw mut accepted

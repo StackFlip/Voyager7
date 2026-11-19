@@ -574,7 +574,7 @@ fn pump(
                 &mut old,
                 &mut new,
                 &mut diff,
-                (first, echo.is_some()),
+                (first, echo.is_some(), snapshot_request.is_empty()),
                 hook.as_mut(),
             )?
         {
@@ -718,10 +718,10 @@ fn pause(
     old: &mut Snapshot,
     new: &mut Snapshot,
     diff: &mut Reconciler,
-    state: (bool, bool),
+    state: (bool, bool, bool),
     hook: Option<&mut crate::scraper_hook::Hook>,
 ) -> Result<Option<u8>, u32> {
-    let (first, echoing) = state;
+    let (first, echoing, resize) = state;
     let Some(hook) = hook.filter(|hook| hook.credit()) else {
         reconcile(console, output, old, new, diff, first)?;
         return Ok(Some(NATIVE_PAUSED));
@@ -766,6 +766,10 @@ fn pause(
     finish_capture(output, old, new, diff)?;
     if let Some(acknowledgement) = ready {
         let reflow = acknowledgement == VT_PAUSED;
+        if reflow && resize {
+            // The UI reflows right after this acknowledgement; padding is not text.
+            hook.erase_trailing_blanks(output, &mut diff.terminal)?;
+        }
         diff.terminal.set_resize_reflow(reflow);
         // Match the UI terminal's cursor during VT-owned expansion.
         diff.terminal

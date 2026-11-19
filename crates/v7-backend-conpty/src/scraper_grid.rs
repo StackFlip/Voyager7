@@ -104,6 +104,70 @@ impl Grid {
         send(self.bytes.as_bytes())?;
         self.state.clean().map_err(|_| 87_u32)
     }
+    /// Erase the default blanks that end each viewport row before a VT-owned reflow.
+    ///
+    /// Native acquisition writes every console cell, so a cmd row arrives padded
+    /// to the console width with spaces. The UI reflows VT-owned text on resize,
+    /// and Ghostty reflows written spaces as text: narrowing would wrap every
+    /// row, push the whole screen into history and leave the cursor at the
+    /// origin. A blank that shows only the default background looks the same as
+    /// an erased cell, which reflow trims. The model and the UI get the same bytes.
+    pub(super) fn erase_trailing_blanks(
+        &mut self,
+        terminal: &mut Terminal,
+        mut send: impl FnMut(&[u8]) -> Result<(), u32>,
+    ) -> Result<(), u32> {
+        // Restoring the cursor afterwards would cancel a deferred wrap.
+        if terminal.pending_wrap().map_err(|_| 87_u32)? {
+            return Ok(());
+        }
+        self.state.update(terminal).map_err(|_| 8_u32)?;
+        let cursor = self.state.cursor;
+        let pen = terminal.rendition().map_err(|_| 87_u32)?;
+        self.bytes.clear();
+        let mut text = [0; 32];
+        for row in 0..self.state.row_count {
+            self.state.select_row(row).map_err(|_| 87_u32)?;
+            // A soft-wrapped row continues on the next one; reflow keeps its cells.
+            if self.state.row_flags().map_err(|_| 87_u32)? & 1 != 0 {
+                continue;
+            }
+            let mut end = self.state.columns;
+            let mut written = false;
+            while end > 0 {
+                let (length, wide, _) = self.state.cell(end - 1, &mut text).map_err(|_| 87_u32)?;
+                let blank = wide == 0 && matches!(text.get(..length), Some(b"" | b" "));
+                if !blank
+                    || !self
+                        .state
+                        .cell_rendition(end - 1)
+                        .map_err(|_| 87_u32)?
+                        .plain_blank()
+                {
+                    break;
+                }
+                written |= length != 0;
+                end -= 1;
+            }
+            if written {
+                write!(self.bytes, "\x1b[{};{}H\x1b[0m\x1b[K", row + 1, end + 1)
+                    .map_err(|_| 8_u32)?;
+            }
+        }
+        if !self.bytes.is_empty() {
+            write!(
+                self.bytes,
+                "\x1b[{};{}H{pen}",
+                cursor.row + 1,
+                cursor.column + 1
+            )
+            .map_err(|_| 8_u32)?;
+            assert!(self.bytes.len() <= ROW_BYTES);
+            terminal.write(self.bytes.as_bytes());
+            send(self.bytes.as_bytes())?;
+        }
+        self.state.clean().map_err(|_| 87_u32)
+    }
     pub(super) fn native_cells(
         &mut self,
         terminal: &mut Terminal,
@@ -460,5 +524,105 @@ mod native_patch_tests {
         assert_eq!(terminal.inspector_cell(0, 0).unwrap().text, " ");
         assert_eq!(terminal.inspector_cell(1, 0).unwrap().text, " ");
         assert_eq!(terminal.inspector_cell(2, 0).unwrap().text, "C");
+    }
+}
+
+#[cfg(test)]
+mod reflow_tests {
+    use super::Grid;
+    use alloc::{string::String, vec::Vec};
+    use core::fmt::Write;
+    use v7_vt::{ColorSource, Terminal};
+    const CMD: [&str; 10] = [
+        "Microsoft Windows [Version 6.1.7601]",
+        "Copyright (c) 2009 Microsoft Corporation.  All rights reserved.",
+        "",
+        "C:\\v7>echo hello",
+        "hello",
+        "",
+        "C:\\v7>echo uni-\u{e9}\u{4e2d}-ok",
+        "uni-\u{e9}\u{4e2d}-ok",
+        "",
+        "C:\\v7>",
+    ];
+    /// The UI terminal on a Win7 VT-owned resize barrier (backend.rs, scraper.rs).
+    fn ui(columns: u16, rows: u16) -> Terminal {
+        let mut terminal = Terminal::new(columns, rows).unwrap();
+        terminal.set_resize_pull_scrollback(false).unwrap();
+        terminal.set_resize_reflow(true);
+        terminal
+    }
+    /// Native acquisition paints every console row across the full width.
+    fn native_cmd_screen(terminal: &mut Terminal) {
+        let mut paint = String::from("\x1b[?7l");
+        for y in 0..24 {
+            let text = CMD.get(y).copied().unwrap_or("");
+            let pad = 80 - text.chars().count() - text.chars().filter(|c| *c == '\u{4e2d}').count();
+            write!(paint, "\x1b[{};1H\x1b[0m{text}{}", y + 1, " ".repeat(pad)).unwrap();
+        }
+        paint.push_str("\x1b[10;8H\x1b[31m\x1b[?7h");
+        terminal.write(paint.as_bytes());
+    }
+    fn text(terminal: &Terminal, row: u16) -> String {
+        let columns = terminal.size().unwrap().0;
+        let mut line = String::new();
+        for x in 0..columns {
+            line.push_str(&terminal.inspector_cell(x, row).unwrap().text);
+        }
+        String::from(line.trim_end())
+    }
+    #[test]
+    fn vt_owned_reflow_keeps_native_cmd_rows_and_cursor_on_screen() {
+        let mut model = ui(80, 24);
+        let mut screen = ui(80, 24);
+        native_cmd_screen(&mut model);
+        native_cmd_screen(&mut screen);
+        let mut sent = Vec::new();
+        Grid::new(7)
+            .unwrap()
+            .erase_trailing_blanks(&mut model, |bytes| {
+                sent.extend_from_slice(bytes);
+                Ok(())
+            })
+            .unwrap();
+        screen.write(&sent);
+        let mut red = ui(1, 1);
+        red.write(b"\x1b[31m");
+        let pen = red.rendition().unwrap();
+        for terminal in [&mut model, &mut screen] {
+            assert_eq!(terminal.cursor_position().unwrap(), (7, 9));
+            assert!(terminal.mode(7));
+            assert_eq!(terminal.rendition().unwrap(), pen);
+            terminal.resize(66, 16).unwrap();
+            assert_eq!(terminal.inspector_screen().scrollback_rows, 0);
+            assert_eq!(terminal.cursor_position().unwrap(), (7, 9));
+            for (y, line) in (0..).zip(CMD) {
+                assert_eq!(text(terminal, y), line, "row {y}");
+            }
+            terminal.resize(108, 29).unwrap();
+            assert_eq!(terminal.cursor_position().unwrap(), (7, 9));
+            assert_eq!(text(terminal, 0), CMD[0]);
+            assert_eq!(text(terminal, 10), "");
+        }
+    }
+    #[test]
+    fn coloured_and_inverse_blanks_stay_written() {
+        let mut terminal = ui(8, 3);
+        terminal.write(
+            b"\x1b[?7lab\x1b[44m      \r\n\x1b[0mcd\x1b[7m      \r\n\x1b[0mef      \x1b[1;1H",
+        );
+        Grid::new(7)
+            .unwrap()
+            .erase_trailing_blanks(&mut terminal, |_| Ok(()))
+            .unwrap();
+        assert_eq!(terminal.inspector_cell(7, 0).unwrap().text, " ");
+        assert_eq!(
+            terminal.inspector_cell(7, 0).unwrap().background,
+            ColorSource::Palette(4)
+        );
+        assert_eq!(terminal.inspector_cell(7, 1).unwrap().text, " ");
+        assert_eq!(terminal.inspector_cell(1, 2).unwrap().text, "f");
+        assert_eq!(terminal.inspector_cell(2, 2).unwrap().text, "");
+        assert_eq!(terminal.cursor_position().unwrap(), (0, 0));
     }
 }

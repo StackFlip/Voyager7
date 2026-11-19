@@ -610,6 +610,15 @@ impl Hook {
         terminal.write(self.control.as_bytes());
         crate::scraper::send(output, 0, self.control.as_bytes())
     }
+    /// Make native row padding erased cells in the model and the UI before a VT reflow.
+    pub(super) fn erase_trailing_blanks(
+        &mut self,
+        output: HANDLE,
+        terminal: &mut v7_vt::Terminal,
+    ) -> Result<(), u32> {
+        self.grid
+            .erase_trailing_blanks(terminal, |bytes| crate::scraper::send(output, 0, bytes))
+    }
     pub(super) fn answer_barrier(&self, barrier: Barrier, result: u32) -> Result<(), u32> {
         self.endpoint
             .answer(barrier.buffer, barrier.sequence, u64::from(result))
