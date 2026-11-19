@@ -173,6 +173,20 @@ impl Terminal {
             ))
         }
     }
+    /// Match a Backend that leaves its main buffer alone while the alternate
+    /// buffer is active, and resizes it once on the way back (conhost).
+    /// # Errors
+    /// Returns a VT option error.
+    pub fn set_resize_defer_primary(&mut self, enabled: bool) -> Result<(), Error> {
+        // SAFETY: Patched option 50 takes a bool pointer, consumed synchronously.
+        unsafe {
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                50,
+                core::ptr::from_ref(&enabled).cast(),
+            ))
+        }
+    }
     /// Copy bounded VT query replies. Call after each write batch and resize.
     /// # Errors
     /// Returns an allocation error or insufficient caller capacity.

@@ -1,0 +1,158 @@
+--- a/src/terminal/c/terminal.zig
++++ b/src/terminal/c/terminal.zig
+@@ -1496,6 +1496,7 @@
+     resize_window = 47,
+     voyager7_column_mode = 48,
+     voyager7_inbox_column_mode = 49,
++    voyager7_resize_defer_primary = 50,
+ 
+     /// Input type expected for setting the option.
+     pub fn InType(comptime self: Option) type {
+@@ -1532,6 +1533,7 @@
+             .title_report,
+             .xt_checksum_report,
+             .resize_pull_scrollback,
++            .voyager7_resize_defer_primary,
+             => ?*const bool,
+             .kitty_image_medium_temp_file => ?*const lib.String,
+             .apc_max_bytes,
+@@ -1784,6 +1786,13 @@
+             if (value) |ptr| ptr.* else kitty_clipboard.max_write_size,
+         .resize_pull_scrollback => wrapper.terminal.flags.resize_pull_scrollback =
+             if (value) |ptr| ptr.* else true,
++        .voyager7_resize_defer_primary => {
++            const enabled = if (value) |ptr| ptr.* else false;
++            // Turning deferral off must not strand an older primary.
++            if (!enabled) wrapper.terminal.resizeDeferredPrimary() catch
++                return .out_of_memory;
++            wrapper.terminal.flags.resize_defer_primary = enabled;
++        },
+         .xt_checksum_extension => {
+             const bits = if (value) |ptr| ptr.* else 0;
+             const flags = std.math.cast(u5, bits) orelse return .invalid_value;
+--- a/src/terminal/Terminal.zig
++++ b/src/terminal/Terminal.zig
+@@ -142,6 +142,20 @@
+     /// rather than terminal state so it is preserved across a full reset.
+     resize_pull_scrollback: bool = true,
+ 
++    /// Whether a resize while the alternate screen is active leaves the
++    /// primary screen alone until the terminal switches back to it, and
++    /// then resizes it once. This should be true if the pty keeps its own
++    /// main buffer that it does not resize under the alternate buffer
++    /// (e.g. Windows ConPTY) so that we stay in sync with it. Otherwise a
++    /// round trip through a narrower size reflows primary rows into
++    /// scrollback that the pty never moved. This is configuration rather
++    /// than terminal state so it is preserved across a full reset.
++    resize_defer_primary: bool = false,
++
++    /// True while `resize_defer_primary` has left the primary screen at
++    /// an older size than the terminal.
++    primary_resize_pending: bool = false,
++
+     /// True if the terminal is in a password entry mode. This is set
+     /// to true based on termios state. This is set
+     /// to true based on termios state.
+@@ -4970,7 +4984,27 @@
+     // and alt fails than the reverse.
+     try tw.check(.primary_screen);
+     const primary = self.screens.get(.primary).?;
+-    try primary.resize(.{
++
++    // With a deferred primary, only the active alternate screen follows
++    // this resize. If that fails we fall through to the normal path, which
++    // resizes both screens and handles alternate failures.
++    const deferred = deferred: {
++        if (!self.flags.resize_defer_primary) break :deferred false;
++        if (self.screens.active_key != .alternate) break :deferred false;
++        const alt = self.screens.get(.alternate).?;
++        alt.resize(.{
++            .cols = opts.cols,
++            .rows = opts.rows,
++            .reflow = false,
++            .pull_scrollback = self.flags.resize_pull_scrollback,
++        }) catch |err| {
++            log.warn("deferred alternate screen resize failed err={}", .{err});
++            break :deferred false;
++        };
++        break :deferred true;
++    };
++
++    if (!deferred) try primary.resize(.{
+         .cols = opts.cols,
+         .rows = opts.rows,
+         .reflow = self.modes.get(.wraparound),
+@@ -4982,7 +5016,8 @@
+     // above can't be losslessly undone, so if the alternate resize fails we
+     // replace it with an empty screen at the requested size. If that
+     // also fails, we fall back to the primary screen.
+-    if (self.screens.get(.alternate)) |alt| alt: {
++    const resize_alt = if (deferred) null else self.screens.get(.alternate);
++    if (resize_alt) |alt| alt: {
+         const err: ResizeError = resize: {
+             tw.check(.alternate_screen) catch |err| break :resize err;
+             alt.resize(.{
+@@ -5050,6 +5085,8 @@
+     // committed their new sizes and the remaining Terminal state must follow.
+     errdefer comptime unreachable;
+ 
++    self.flags.primary_resize_pending = deferred;
++
+     // All fallible work is complete. Replace the old tabstop table only now.
+     if (new_tabstops) |v| {
+         self.tabstops.deinit(alloc);
+@@ -5680,6 +5717,11 @@
+ pub fn switchScreen(self: *Terminal, key: ScreenSet.Key) !?*Screen {
+     // If we're already on the requested screen we do nothing.
+     if (self.screens.active_key == key) return null;
++
++    // Catch up a primary screen that sat out resizes on the alternate
++    // screen, in one step from its old size, before anything uses it.
++    if (key == .primary) try self.resizeDeferredPrimary();
++
+     const old = self.screens.active;
+ 
+     // We always end hyperlink state when switching screens.
+@@ -5746,6 +5788,21 @@
+     return old;
+ }
+ 
++/// Bring the primary screen to the terminal size after
++/// `resize_defer_primary` left it behind. The screen is unchanged on error.
++pub fn resizeDeferredPrimary(self: *Terminal) Allocator.Error!void {
++    if (!self.flags.primary_resize_pending) return;
++    const primary = self.screens.get(.primary).?;
++    try primary.resize(.{
++        .cols = self.cols,
++        .rows = self.rows,
++        .reflow = self.modes.get(.wraparound),
++        .prompt_redraw = self.flags.shell_redraws_prompt,
++        .pull_scrollback = self.flags.resize_pull_scrollback,
++    });
++    self.flags.primary_resize_pending = false;
++}
++
+ /// Switch screen via a mode switch (e.g. mode 47, 1047, 1049).
+ /// This is a much more opinionated operation than `switchScreen`
+ /// since it also handles the behaviors of the specific mode,
+@@ -5866,6 +5923,11 @@
+ /// this will reuse the existing memory. In the latter case, memory may
+ /// be wasted (since its unused) but it isn't leaked.
+ pub fn fullReset(self: *Terminal) void {
++    // The primary must match the terminal size before it becomes active.
++    self.resizeDeferredPrimary() catch |err| {
++        log.err("deferred primary resize failed on reset err={}", .{err});
++    };
++
+     // Ensure we're back on primary screen
+     self.screens.switchTo(.primary);
+ 
+@@ -5884,6 +5946,8 @@
+         // This is configuration based on the pty rather than terminal
+         // state, so a terminal reset must not change it.
+         .resize_pull_scrollback = self.flags.resize_pull_scrollback,
++        .resize_defer_primary = self.flags.resize_defer_primary,
++        .primary_resize_pending = self.flags.primary_resize_pending,
+ 
+         .xt_checksum = self.default_xt_checksum,
+     };

@@ -170,6 +170,9 @@ impl SurfaceInput {
             if backend.is_scraper() {
                 terminal.cmd_directory.enabled = true;
             } else {
+                // Conhost resizes its main buffer only when the alternate
+                // buffer ends; follow it so absolute moves after exit agree.
+                terminal.set_resize_defer_primary(true).map_err(|_| ())?;
                 terminal
                     .enable_column_resize_requests(backend.is_inbox())
                     .map_err(|_| ())?;

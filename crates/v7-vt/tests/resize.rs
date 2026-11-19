@@ -91,3 +91,91 @@ fn full_screen_animation_restores_all_primary_cells_and_cursor_after_resize() {
     terminal.write(b"\x1b[?1049l\x1b[?25h");
     assert_eq!(terminal.dump().unwrap(), before);
 }
+
+/// The primary screen that `mc` leaves behind under `ConPTY`: history, a prompt
+/// longer than 49 columns, a command that already wraps at 80, and the cursor
+/// on the final `$ ` row.
+fn conpty_terminal() -> Result<Terminal, v7_vt::Error> {
+    let mut terminal = Terminal::new(80, 25)?;
+    terminal.set_resize_pull_scrollback(false)?;
+    terminal.set_resize_defer_primary(true)?;
+    for n in 1..=34 {
+        terminal.write(format!("MC-PRE-{n:02}\r\n").as_bytes());
+    }
+    let prompt = b"Sal@DESKTOP-2OELN6F MSYS /c/v7/apps/fixture-mc/run2-msys2-voyager7/left\r\n";
+    terminal.write(prompt);
+    terminal.write(b"$ TERM=xterm-256color MC_PROFILE_ROOT=/c/v7/apps/fixture-mc/run2-msys2-voyager7/profile mc . ../right; echo MC-QUIT-$?\r\n\r\n");
+    terminal.write(b"$ echo SUBSHELL-OK\r\nSUBSHELL-OK\r\n\r\n");
+    terminal.write(prompt);
+    terminal.write(b"$ ");
+    Ok(terminal)
+}
+
+/// Conhost keeps its main buffer untouched while the alternate buffer is
+/// active. MSYS2's runtime then puts the cursor back with an absolute CUP
+/// after `mc` exits, so Voyager7's hidden primary must not move either.
+#[test]
+fn conpty_alternate_screen_resizes_leave_primary_rows_in_place() {
+    let mut terminal = conpty_terminal().unwrap();
+    let before = active(&terminal).unwrap();
+    assert_eq!(terminal.cursor_position().unwrap(), (2, 24));
+    // MSYS2 brackets mc's smcup/rmcup with mode 47.
+    terminal.write(b"\x1b[?47h\x1b[?1049h\x1b[H\x1b[2Jpanels");
+    for cols in [49, 105, 80] {
+        terminal.resize(cols, 25).unwrap();
+        terminal.write(b"\x1b[H\x1b[2Jpanels");
+    }
+    terminal.write(b"\x1b[?1049l\x1b[?47l\x1b[25;3H\r\nMC-QUIT-0");
+    let after = active(&terminal).unwrap();
+    assert_eq!(after[..24], before[1..], "{after:#?}");
+    assert_eq!(after[24], "MC-QUIT-0");
+}
+
+/// A deferred resize is one resize from the size the primary had when the
+/// alternate screen started, exactly like resizing without it.
+#[test]
+fn conpty_deferred_primary_resize_equals_a_direct_resize() {
+    let mut direct = conpty_terminal().unwrap();
+    direct.resize(49, 25).unwrap();
+    let mut deferred = conpty_terminal().unwrap();
+    deferred.write(b"\x1b[?1049h");
+    for cols in [105, 63, 49] {
+        deferred.resize(cols, 25).unwrap();
+    }
+    deferred.write(b"\x1b[?1049l");
+    assert_eq!(active(&deferred).unwrap(), active(&direct).unwrap());
+    assert_eq!(
+        deferred.cursor_position().unwrap(),
+        direct.cursor_position().unwrap()
+    );
+    let (direct_dump, deferred_dump) = (direct.dump().unwrap(), deferred.dump().unwrap());
+    let history = |dump: &str| text_rows(dump.split_once("scrollback rows=").unwrap().1);
+    assert_eq!(history(&deferred_dump), history(&direct_dump));
+}
+
+/// RIS from the alternate screen lands on a primary of the current size.
+#[test]
+fn conpty_reset_during_alternate_screen_uses_current_size() {
+    let mut terminal = conpty_terminal().unwrap();
+    terminal.write(b"\x1b[?1049h");
+    terminal.resize(49, 25).unwrap();
+    terminal.write(b"\x1bc");
+    terminal.write(&[b'x'; 60]);
+    let rows = active(&terminal).unwrap();
+    assert_eq!(rows[0], "x".repeat(49));
+    assert_eq!(rows[1], "x".repeat(11));
+    assert_eq!(terminal.cursor_position().unwrap(), (11, 1));
+}
+
+/// Turning deferral off applies a pending primary resize immediately.
+#[test]
+fn conpty_disabling_deferral_catches_up_the_primary() {
+    let mut direct = conpty_terminal().unwrap();
+    direct.resize(49, 25).unwrap();
+    let mut terminal = conpty_terminal().unwrap();
+    terminal.write(b"\x1b[?1049h");
+    terminal.resize(49, 25).unwrap();
+    terminal.set_resize_defer_primary(false).unwrap();
+    terminal.write(b"\x1b[?1049l");
+    assert_eq!(active(&terminal).unwrap(), active(&direct).unwrap());
+}
