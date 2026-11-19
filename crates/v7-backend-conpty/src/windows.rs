@@ -151,7 +151,7 @@ fn pipe() -> Result<(Handle, Handle), u32> {
 #[derive(Debug)]
 struct Shared {
     scraper: bool,
-    barrier: AtomicBool,
+    barrier: AtomicU8,
     bytes: Box<[AtomicU8]>,
     read: AtomicUsize,
     write: AtomicUsize,
@@ -391,7 +391,7 @@ impl ConPty {
             waiter: Handle::default(),
             shared: Box::new(Shared {
                 scraper,
-                barrier: AtomicBool::new(false),
+                barrier: AtomicU8::new(0),
                 bytes: (0..CAP).map(|_| AtomicU8::new(0)).collect(),
                 read: AtomicUsize::new(0),
                 write: AtomicUsize::new(0),
@@ -500,10 +500,10 @@ impl ConPty {
         }
         Ok(())
     }
-    /// Pause scraping and consume all bytes in the previous geometry before a resize.
+    /// Consume the previous geometry and report whether the viewport can reflow.
     /// # Errors
     /// Returns a broken channel or timeout if the agent cannot reach the barrier.
-    pub fn resize_barrier(&mut self, mut consume: impl FnMut(&[u8])) -> Result<(), u32> {
+    pub fn resize_barrier(&mut self, mut consume: impl FnMut(&[u8])) -> Result<bool, u32> {
         self.barrier(2, &[0], &mut consume)
     }
     /// Save a real-console snapshot while stopping at the same stream barrier.
@@ -514,29 +514,30 @@ impl ConPty {
         path: &str,
         mut consume: impl FnMut(&[u8]),
     ) -> Result<(), u32> {
-        self.barrier(3, path.as_bytes(), &mut consume)
+        self.barrier(3, path.as_bytes(), &mut consume).map(|_| ())
     }
     fn barrier(
         &mut self,
         kind: u8,
         payload: &[u8],
         consume: &mut impl FnMut(&[u8]),
-    ) -> Result<(), u32> {
+    ) -> Result<bool, u32> {
         if !self.is_scraper() {
-            return Ok(());
+            return Ok(true);
         }
-        self.shared.barrier.store(false, Ordering::Release);
+        self.shared.barrier.store(0, Ordering::Release);
         crate::scraper::send(self.input.0, kind, payload)?;
         let mut bytes = [0; 8192];
         for _ in 0..3000 {
             let count = self.drain(&mut bytes);
             consume(bytes.get(..count).ok_or(87_u32)?);
-            if self.shared.barrier.load(Ordering::Acquire)
+            let acknowledgement = self.shared.barrier.load(Ordering::Acquire);
+            if acknowledgement != 0
                 && count == 0
                 && self.shared.read.load(Ordering::Acquire)
                     == self.shared.write.load(Ordering::Acquire)
             {
-                return Ok(());
+                return Ok(acknowledgement == crate::scraper::VT_PAUSED);
             }
             if self.finished() {
                 return Err(109);
@@ -757,8 +758,8 @@ unsafe extern "system" fn reader(context: *mut core::ffi::c_void) -> u32 {
         assert_eq!(shared.bytes.len(), CAP);
         if shared.scraper && remaining == 0 {
             match scraper_frame(shared.output.0) {
-                Ok((1, 0)) => {
-                    shared.barrier.store(true, Ordering::Release);
+                Ok((kind @ (crate::scraper::NATIVE_PAUSED | crate::scraper::VT_PAUSED), 0)) => {
+                    shared.barrier.store(kind, Ordering::Release);
                     shared.wake();
                     continue;
                 }

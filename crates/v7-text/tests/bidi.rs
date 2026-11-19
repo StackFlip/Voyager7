@@ -63,6 +63,83 @@ fn wide_cell_is_an_indivisible_unit() {
     assert_eq!(row.logical_to_visual(), &[0, 5, 4, 2, 3, 1, 6]);
 }
 
+#[test]
+fn isolate_controls_can_share_terminal_cells() {
+    let mut row = RowLayout::new(8, 1024, 64);
+    let input = [
+        Cell {
+            text: "[\u{2067}",
+            width: 1,
+        },
+        Cell {
+            text: "ا",
+            width: 1,
+        },
+        Cell {
+            text: "ب\u{2069}",
+            width: 1,
+        },
+        Cell {
+            text: "]",
+            width: 1,
+        },
+    ];
+    row.resolve(
+        &input,
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context {
+            before: Some("[\u{2067}"),
+            after: Some(")\u{2069}"),
+        },
+    );
+    assert_eq!(row.logical_to_visual(), &[0, 2, 1, 3]);
+    assert_eq!(row.visual_to_logical(), &[0, 2, 1, 3]);
+
+    row.resolve(
+        &input,
+        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
+        v7_text::bidi::Context::default(),
+    );
+    let font = include_bytes!("fonts/CascadiaMono.ttf");
+    let mut engine = v7_text::Engine::new(&[font], v7_text::Limits::default()).unwrap();
+    let attrs = v7_text::Attrs::new().family(v7_text::Family::Name("Cascadia Mono"));
+    row.shape(&mut engine, &attrs, 16.0, 10);
+    for logical in 0..4 {
+        assert!(
+            row.glyphs()
+                .iter()
+                .any(|glyph| usize::from(glyph.logical_column) == logical)
+        );
+    }
+}
+
+#[test]
+fn isolate_brackets_stay_at_their_mapped_columns() {
+    use v7_text::bidi::{Base, Context, Mode};
+
+    let mut input = cells("Explicit RLI isolate: [العربية 123 (أ)] / LTR end");
+    let open = input.iter().position(|cell| cell.text == "[").unwrap();
+    let close = input.iter().position(|cell| cell.text == "]").unwrap();
+    input[open].text = "[\u{2067}";
+    input[close - 1].text = ")\u{2069}";
+    let mut row = RowLayout::new(80, 1024, 256);
+    row.resolve(&input, Mode::Implicit(Base::Ltr), Context::default());
+    let font = include_bytes!("fonts/CascadiaMono.ttf");
+    let mut engine = v7_text::Engine::new(&[font], v7_text::Limits::default()).unwrap();
+    let attrs = v7_text::Attrs::new().family(v7_text::Family::Name("Cascadia Mono"));
+    row.shape(&mut engine, &attrs, 16.0, 10);
+    for bracket in [open, close] {
+        let visual = row.logical_to_visual()[bracket];
+        assert_eq!(usize::from(visual), bracket);
+        let glyph = row
+            .glyphs()
+            .iter()
+            .find(|glyph| usize::from(glyph.logical_column) == bracket)
+            .unwrap();
+        assert_eq!(glyph.visual_column, visual);
+    }
+}
+
 // Exhaustive bounded property test: every length <= 5 over these bidi/width classes.
 #[test]
 fn maps_are_inverse_permutations() {
@@ -159,20 +236,6 @@ fn byte_cap_is_asserted_before_growth() {
     let mut row = RowLayout::new(8, 4, 64);
     row.resolve(
         &cells("ب"),
-        v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
-        v7_text::bidi::Context::default(),
-    );
-}
-
-#[test]
-#[should_panic(expected = "cell.text.graphemes(true)")]
-fn cells_must_be_single_graphemes() {
-    let mut row = RowLayout::new(8, 64, 64);
-    row.resolve(
-        &[Cell {
-            text: "ab",
-            width: 1,
-        }],
         v7_text::bidi::Mode::Implicit(v7_text::bidi::Base::Ltr),
         v7_text::bidi::Context::default(),
     );

@@ -559,13 +559,13 @@ fn pump(
             }
         }
         if pause_requested
-            && pause(
+            && let Some(acknowledgement) = pause(
                 console,
                 output,
                 &mut old,
                 &mut new,
                 &mut diff,
-                first,
+                (first, echo.is_some()),
                 hook.as_mut(),
             )?
         {
@@ -574,7 +574,7 @@ fn pump(
                 save_snapshot(console, &snapshot_request)?;
                 snapshot_request.clear();
             }
-            write(output, &[1, 0, 0, 0, 0])?;
+            write(output, &[acknowledgement, 0, 0, 0, 0])?;
             paused = true;
             pause_requested = false;
         }
@@ -700,28 +700,32 @@ fn pump(
         }
     }
 }
+pub(super) const NATIVE_PAUSED: u8 = 1;
+pub(super) const VT_PAUSED: u8 = 2;
+
 fn pause(
     console: HANDLE,
     output: HANDLE,
     old: &mut Snapshot,
     new: &mut Snapshot,
     diff: &mut Reconciler,
-    first: bool,
+    state: (bool, bool),
     hook: Option<&mut crate::scraper_hook::Hook>,
-) -> Result<bool, u32> {
+) -> Result<Option<u8>, u32> {
+    let (first, echoing) = state;
     let Some(hook) = hook.filter(|hook| hook.credit()) else {
         reconcile(console, output, old, new, diff, first)?;
-        return Ok(true);
+        return Ok(Some(NATIVE_PAUSED));
     };
     hook.pause(true)?;
     // SAFETY: The hook stays live and every path below releases this token before returning.
     let Some(token) = (unsafe { hook.hold()? }) else {
-        return Ok(false);
+        return Ok(None);
     };
-    let result: Result<bool, u32> = (|| {
+    let result: Result<Option<u8>, u32> = (|| {
         hook.drain(output, &mut diff.terminal, &mut diff.frames, true)?;
         if hook.barrier.is_some() {
-            return Ok(false);
+            return Ok(None);
         }
         if hook.take_resync() {
             diff.native_seeded = false;
@@ -734,13 +738,16 @@ fn pause(
             diff.native_seeded = true;
             hook.handoff = false;
         }
-        if !hook.ownership.vt() {
+        // Cooked input echo overlays an existing VT viewport even if the
+        // last writer has already left the hook's live owner list.
+        let vt = echoing || hook.ownership.vt();
+        if !vt {
             // SAFETY: The token acquired above protects the native capture and ledger throughout this callback.
             unsafe {
                 hook.capture_held(|ledger| capture_native(console, old, new, diff, ledger, first))?;
             }
         }
-        Ok(true)
+        Ok(Some(if vt { VT_PAUSED } else { NATIVE_PAUSED }))
     })();
     // SAFETY: This is the unique unreleased token from hold(), including the error paths in result.
     unsafe {
@@ -748,6 +755,14 @@ fn pause(
     }
     let ready = result?;
     finish_capture(output, old, new, diff)?;
+    if let Some(acknowledgement) = ready {
+        let reflow = acknowledgement == VT_PAUSED;
+        diff.terminal.set_resize_reflow(reflow);
+        // Match the UI terminal's cursor during VT-owned expansion.
+        diff.terminal
+            .set_resize_pull_scrollback(!reflow)
+            .map_err(|_| 87_u32)?;
+    }
     Ok(ready)
 }
 fn input_sample(

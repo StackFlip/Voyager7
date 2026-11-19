@@ -571,14 +571,8 @@ impl Presentation {
             .set_colors(&next.colors)
             .map_err(|_| String::from("colors failed"))?;
         input
-            .prepare_resize(terminal)
-            .map_err(|()| String::from("backend barrier failed"))?;
-        terminal
-            .resize(grid.0, grid.1)
-            .map_err(|_| String::from("grid resize failed"))?;
-        input
             .resize(grid.0, grid.1, terminal)
-            .map_err(|()| String::from("backend resize failed"))?;
+            .map_err(|()| String::from("terminal resize failed"))?;
         input.settings = next.interaction.clone();
         mouse.settings = next.interaction.clone();
         if let Some(backend) = &mut input.backend {
@@ -891,8 +885,6 @@ impl Presentation {
                 .map_err(|_| ())?;
             return Ok(true);
         }
-        input.prepare_resize(terminal)?;
-        terminal.resize(grid.0, grid.1).map_err(|_| ())?;
         input.resize(grid.0, grid.1, terminal)?;
         self.state.update(terminal).map_err(|_| ())?;
         self.screen = Screen::capture(&mut self.state)?;

@@ -7,7 +7,6 @@ use alloc::{string::String, vec::Vec};
 use unicode_bidi::{
     BidiClass, BidiDataSource, HardcodedBidiData, Level, ParagraphBidiInfo, bidi_class,
 };
-use unicode_segmentation::UnicodeSegmentation;
 
 /// Whether a row needs implicit bidirectional resolution (ADR 0006 fast path).
 #[must_use]
@@ -100,14 +99,17 @@ pub enum Mode {
     Implicit(Base),
 }
 
-/// One edge grapheme from each soft-wrap-linked neighbour, used only for shaping.
+/// One edge cell from each soft-wrap-linked neighbour, used only for shaping.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Context<'a> {
     pub before: Option<&'a str>,
     pub after: Option<&'a str>,
 }
 
-/// One extended grapheme cluster (or erased cell), occupying one or two columns.
+/// Text from one terminal cell, occupying one or two columns.
+///
+/// The VT grid supplies cell boundaries. A cell can include zero-width
+/// directional controls alongside its visible grapheme.
 #[derive(Clone, Copy, Debug)]
 pub struct Cell<'a> {
     pub text: &'a str,
@@ -266,7 +268,6 @@ impl RowLayout {
                     .chars()
                     .any(|c| matches!(bidi_class(c), BidiClass::B | BidiClass::S))
             );
-            assert!(cell.text.graphemes(true).take(2).count() <= 1);
             let text = if cell.text.is_empty() { " " } else { cell.text };
             assert!(self.text.len() + text.len() <= self.bytes_limit as usize);
             self.entries.push(Entry {
@@ -295,7 +296,6 @@ impl RowLayout {
         let after = context.after.unwrap_or("");
         for text in [before, after] {
             assert!(text.len() <= 256);
-            assert!(text.graphemes(true).take(2).count() <= 1);
             assert!(
                 !text
                     .chars()
@@ -400,9 +400,16 @@ impl RowLayout {
                 &mut self.shaped,
             );
         }
-        self.shaped
-            .glyphs
-            .retain(|g| g.0.start >= self.row_start && g.0.start < self.row_end);
+        // Directional controls affect shaping and BiDi, but their zero-width
+        // glyphs must not bind adjacent visual groups.
+        self.shaped.glyphs.retain(|glyph| {
+            glyph.0.start >= self.row_start
+                && glyph.0.start < self.row_end
+                && !self
+                    .text
+                    .get(glyph.0.start..glyph.0.end)
+                    .is_some_and(directional_controls_only)
+        });
         self.glyphs.clear();
         for source in self.shaped.glyphs() {
             let cluster = source.cluster();
@@ -452,16 +459,32 @@ impl RowLayout {
     }
 }
 
+fn directional_controls_only(text: &str) -> bool {
+    text.chars().all(|c| {
+        matches!(
+            c,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+    })
+}
+
 impl RowLayout {
+    // Shapers can start a glyph cluster inside a cell, for example at a
+    // directional control attached to its visible text.
+    fn group_cells(&self, start: usize, end: usize) -> &[Entry] {
+        let first = self
+            .entries
+            .partition_point(|entry| entry.byte <= start)
+            .saturating_sub(1);
+        let last = self.entries.partition_point(|entry| entry.byte < end);
+        self.entries.get(first..last).unwrap_or_default()
+    }
+
     // Leftmost visual column and right edge covered by the cells in `start..end`.
     fn group_columns(&self, start: usize, end: usize) -> (u16, u16) {
         let mut visual = u16::MAX;
         let mut right = 0;
-        for covered in self
-            .entries
-            .iter()
-            .filter(|e| e.byte >= start && e.byte < end)
-        {
+        for covered in self.group_cells(start, end) {
             let column = self
                 .logical_to_visual
                 .get(usize::from(covered.column))
@@ -521,18 +544,15 @@ impl RowLayout {
         kashida: bool,
     ) -> (f32, Option<(f32, f32)>) {
         let base = |entry: &Entry| self.text.get(entry.byte..).and_then(|t| t.chars().next());
-        let mut covered = self
-            .entries
-            .iter()
-            .filter(|e| e.byte >= start && e.byte < end);
-        let first = covered.next();
-        let last = covered.next_back().or(first).and_then(base);
-        let first = first.and_then(base);
+        let covered = self.group_cells(start, end);
+        let first_byte = covered.first().map_or(start, |entry| entry.byte);
+        let first = covered.first().and_then(base);
+        let last = covered.last().and_then(base);
         let previous = self
             .entries
             .iter()
             .rev()
-            .find(|e| e.byte < start)
+            .find(|e| e.byte < first_byte)
             .and_then(base)
             .or(self.context_before);
         let next = self

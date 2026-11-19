@@ -15,7 +15,6 @@ struct Tab {
     fixed_title: Option<String>,
     title_serial: u64,
     title_frozen: bool,
-    grid: (u16, u16),
 }
 impl Tab {
     fn new(
@@ -42,7 +41,6 @@ impl Tab {
             fixed_title: session.title.map(String::from),
             title_serial: 0,
             title_frozen: false,
-            grid: (scene.screen.cols, scene.screen.rows),
         })
     }
     fn title(&mut self, configured: Option<&str>, integrated_title: bool) {
@@ -206,13 +204,8 @@ impl Tabs {
         }
         let grid = resized_grid(size.0, size.1, geometry)?;
         for (index, tab) in self.items.iter_mut().enumerate() {
-            if tab.grid == grid {
-                continue;
-            }
-            changed |= index == self.active;
-            tab.grid = grid;
-            tab.terminal.resize(grid.0, grid.1).map_err(|_| ())?;
-            tab.input.resize(grid.0, grid.1, &mut tab.terminal)?;
+            let resized = tab.input.resize(grid.0, grid.1, &mut tab.terminal)?;
+            changed |= resized && index == self.active;
         }
         Ok(changed)
     }
@@ -273,7 +266,6 @@ impl LiveWindow {
                 fixed_title: session.title.map(String::from),
                 title_serial: 0,
                 title_frozen: false,
-                grid: (scene.screen.cols, scene.screen.rows),
             }],
             active: 0,
             capture: false,

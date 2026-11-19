@@ -119,6 +119,7 @@ pub struct SurfaceInput {
     pub settings: v7_core::interaction::Interaction,
     pub typed: bool,
     pub backend: Option<ConPty>,
+    grid: (u16, u16),
     encoder: v7_vt::key::Encoder,
     focused: bool,
     pub inspector: Option<alloc::boxed::Box<crate::inspector::Inspector>>,
@@ -164,6 +165,7 @@ impl SurfaceInput {
             settings: v7_core::interaction::Interaction::default(),
             typed: false,
             backend,
+            grid: (cols, rows),
             encoder: v7_vt::key::Encoder::new().map_err(|_| ())?,
             focused: window.focused(),
             inspector: None,
@@ -326,25 +328,28 @@ impl SurfaceInput {
         }
         Ok(())
     }
-    pub fn prepare_resize(&mut self, terminal: &mut v7_vt::Terminal) -> Result<(), ()> {
-        if let Some(backend) = &mut self.backend {
-            backend
-                .resize_barrier(|bytes| terminal.write(bytes))
-                .map_err(|_| ())?;
-        }
-        Ok(())
-    }
     pub fn resize(
         &mut self,
         cols: u16,
         rows: u16,
         terminal: &mut v7_vt::Terminal,
-    ) -> Result<(), ()> {
+    ) -> Result<bool, ()> {
+        if self.grid == (cols, rows) {
+            return Ok(false);
+        }
+        if let Some(backend) = &mut self.backend {
+            let reflow = backend
+                .resize_barrier(|bytes| terminal.write(bytes))
+                .map_err(|_| ())?;
+            terminal.set_resize_reflow(reflow);
+        }
+        terminal.resize(cols, rows).map_err(|_| ())?;
         if let Some(backend) = &mut self.backend {
             Backend::resize(backend, cols, rows).map_err(|_| ())?;
             replies(backend, terminal)?;
         }
-        Ok(())
+        self.grid = (cols, rows);
+        Ok(true)
     }
 }
 
