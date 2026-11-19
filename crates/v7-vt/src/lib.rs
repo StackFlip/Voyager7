@@ -132,6 +132,7 @@ impl Terminal {
         unsafe {
             check(ffi::ghostty_terminal_set(raw, 0, userdata))?;
             check(ffi::ghostty_terminal_set(raw, 1, reply as *const c_void))?;
+            check(ffi::ghostty_terminal_set(raw, 4, version as *const c_void))?;
             check(ffi::ghostty_terminal_set(
                 raw,
                 5,
@@ -333,6 +334,15 @@ struct Replies {
     title_serial: u64,
     clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
 }
+extern "C" fn version(_terminal: *mut c_void, _userdata: *mut c_void) -> ffi::StringView {
+    // Some clients use XTVERSION to infer graphics support from the emulator name.
+    const VERSION: &str = concat!("Voyager7 ", env!("CARGO_PKG_VERSION"));
+    ffi::StringView {
+        pointer: VERSION.as_ptr(),
+        len: VERSION.len(),
+    }
+}
+
 unsafe extern "C" fn reply(
     _terminal: *mut c_void,
     userdata: *mut c_void,

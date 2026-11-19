@@ -59,6 +59,12 @@ fn run() -> u32 {
         .skip(1)
         .any(|argument| argument == "--smoke");
     if !smoke {
+        if let Err(error) = platform::terminal_environment::initialize() {
+            platform::debug(&format!(
+                "Voyager7: terminal environment setup failed: {error}\n"
+            ));
+            return 1;
+        }
         return interactive(&arguments, start);
     }
     platform::smoke_check();

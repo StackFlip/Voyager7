@@ -20,6 +20,8 @@ extern crate std;
 
 #[cfg(any(windows, test))]
 mod command_line;
+#[cfg(any(windows, test))]
+pub mod terminal_environment;
 
 extern crate alloc;
 #[cfg(windows)]

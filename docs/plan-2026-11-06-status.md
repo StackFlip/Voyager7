@@ -582,3 +582,11 @@ All 20 measured runs failed both the 17 ms submission and 35 ms compositor limit
 Raw logs: `build/vm-desktop/timing/win10-{01..10}-{bundled,system}.log`. `runs.csv` records every original stage offset, derived interval, actual provider, host/QEMU readings and failures; `summary.json` records median/p90/max for every interval. Excluded logs are retained separately: `pilot/` (2, timing config initially shadowed the mouse fixture config), `search-affected/` (6, Search held foreground), `start-affected/` (1, Start flyout held foreground), and `before-load-metadata/` (12, restarted to satisfy per-run host metadata). Interrupted in-flight attempts are not samples. All ten reported pairs were collected afresh after both flyouts were dismissed and metadata was added.
 
 Validation: clean-export `cargo xtask lint` and `cargo test --workspace` pass; main-checkout attempts initially hit concurrent CLI formatting/generated-data work. Win7 imports pass for the executable and both helpers. One final default `cargo xtask vm-desktop` invocation (no retries): Win7 **32 PASS / 0 FAIL**, submission **14.675 ms**, host load **18.33 → 25.83**; Win10 **51 PASS / 1 FAIL**, observed **system** provider, submission **39.287 ms**, compositor **65.929 ms**, host load **25.83 → 21.25**. The default Win10 desktop gate failed on timing only (submit 39.287 ms, compositor 65.929 ms), under host load 25.83 → 21.25 from unrelated owner workloads; all functional assertions pass. Default logs remain `build/vm-desktop/{win7,win10}.log`. The default gate is **not clean** and must be rerun under quiet conditions by the orchestrator. The owner explicitly approved committing this measurement-only change with the timing failures documented.
+
+## Image protocol negotiation (2026-11-19)
+
+Voyager7 identifies itself in XTVERSION and clears inherited terminal branding
+that can cause clients to select an image adapter. The default build leaves Kitty
+graphics queries unanswered and omits sixel from DA1.
+
+When Kitty graphics support is added, re-test image preview in Yazi (and the other image-capable apps from docs/research-windows-tui-apps-2026-11-15.md) as an acceptance check.
