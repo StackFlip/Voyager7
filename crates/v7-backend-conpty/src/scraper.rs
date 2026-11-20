@@ -552,6 +552,9 @@ fn pump(
             first = false;
             hook.handoff = false;
         }
+        if let Some(hook) = &mut hook {
+            hook.release_unshown()?;
+        }
         if let Some(hook) = &mut hook
             && hook.pending_acquisition()
             && acquire_hook(console, output, &mut old, &mut new, &mut diff, first, hook)?.is_some()

@@ -18,6 +18,33 @@ pub fn opens_output(name: &[u16], access: u32) -> bool {
             && access & GENERIC_READ == 0)
 }
 
+/// Console APIs that write cells straight into a screen buffer. Unlike fills and
+/// scrolls, the hook does not mirror them into a VT stream (Far Manager draws its
+/// panels with `WriteConsoleOutputW`).
+#[must_use]
+pub fn writes_native_cells(api: &[u8]) -> bool {
+    matches!(
+        api,
+        b"WriteConsoleOutputW"
+            | b"WriteConsoleOutputA"
+            | b"WriteConsoleOutputCharacterW"
+            | b"WriteConsoleOutputCharacterA"
+            | b"WriteConsoleOutputAttribute"
+    )
+}
+
+/// The buffer a native write through a console output handle lands in: the
+/// handle's own identity, or the active buffer for a handle the hook never saw
+/// open (identity 0).
+#[must_use]
+pub fn native_target(identity: u64, active: Option<u64>) -> Option<u64> {
+    if identity == 0 {
+        active
+    } else {
+        Some(identity)
+    }
+}
+
 fn matches_ascii(name: &[u16], expected: &[u8]) -> bool {
     name.len() == expected.len()
         && name.iter().zip(expected).all(|(&unit, &byte)| {

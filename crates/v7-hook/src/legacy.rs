@@ -184,6 +184,25 @@ pub enum Plan {
 pub const fn replayable(unit: u16) -> bool {
     matches!(unit, 7 | 8 | 10 | 13 | 32..=126)
 }
+/// How the listener answers a producer that waits for an acquisition of `pending`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// Read the shown buffer, then renew its credit.
+    Capture,
+    /// Nothing of this buffer is on screen: release its ledger unread.
+    Release,
+}
+/// The listener reads only the active buffer, so any other buffer a producer
+/// writes to (a program's own `CreateConsoleScreenBuffer` before it is shown,
+/// or the original buffer behind it) is released, never left waiting.
+#[must_use]
+pub fn answer(pending: u64, active: Option<u64>) -> Answer {
+    if active == Some(pending) {
+        Answer::Capture
+    } else {
+        Answer::Release
+    }
+}
 /// Accessed only under the session call lock. A zero-filled mapping starts invalid.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -224,6 +243,14 @@ impl Ledger {
     pub fn invalidate(&mut self) {
         self.valid = 0;
         self.initialized = 0;
+    }
+    /// The listener does not read this buffer: forget its rows without capturing them.
+    /// Writes go out unpredicted until an acquisition of the shown buffer resets it.
+    pub fn release(&mut self) {
+        self.invalidate();
+        self.initialized = 1;
+        self.stream_limit = 0;
+        self.streamed = 0;
     }
     /// The listener verified that every row from its viewport through `limit_row`
     /// holds only what it already knows, and can replay processed wrapped text.

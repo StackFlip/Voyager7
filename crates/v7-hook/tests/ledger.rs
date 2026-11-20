@@ -185,3 +185,28 @@ fn utf8_byte_write_acquires_earlier_ascii_before_entering_vt() {
         Plan::Stream(3)
     );
 }
+
+#[test]
+fn the_listener_releases_a_buffer_it_does_not_show_without_reading_it() {
+    use v7_hook::legacy::{Answer, answer};
+    // Far Manager x64 writes to its own CreateConsoleScreenBuffer before showing it.
+    // The listener only reads the active buffer; waiting for a capture of the other
+    // one would stall every producer until their console calls fail with a timeout.
+    assert_eq!(answer(2, Some(1)), Answer::Release);
+    assert_eq!(answer(1, Some(2)), Answer::Release);
+    assert_eq!(answer(1, None), Answer::Release);
+    assert_eq!(answer(2, Some(2)), Answer::Capture);
+    let mut ledger = Ledger::new();
+    assert!(ledger.reset(80, 300, 0, 299, 3));
+    assert!(ledger.accepted(b"x\n"));
+    assert!(ledger.pending());
+    ledger.release();
+    // Released: no native control waits on it, and the next write goes out unpredicted
+    // instead of asking for another acquisition of an uninitialized ledger.
+    assert!(ledger.initialized() && !ledger.pending() && !ledger.streamed());
+    assert!(ledger.layout().is_none());
+    assert_eq!(ledger.prefix(b"x\n"), Prefix::Untrusted);
+    let mut fresh = Ledger::new();
+    fresh.release();
+    assert!(fresh.initialized() && !fresh.pending());
+}

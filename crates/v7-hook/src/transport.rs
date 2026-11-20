@@ -1177,8 +1177,14 @@ impl Endpoint {
     }
     #[must_use]
     pub fn legacy_pending(&self) -> bool {
+        self.legacy_pending_buffer().is_some()
+    }
+    /// The buffer whose acquisition producers are waiting for.
+    #[must_use]
+    pub fn legacy_pending_buffer(&self) -> Option<u64> {
         // SAFETY: Acquisition state is a mapped atomic independent of ledger ownership.
-        unsafe { (*self.acquisition).load(Ordering::Acquire) != 0 }
+        let buffer = unsafe { (*self.acquisition).load(Ordering::Acquire) };
+        (buffer != 0).then_some(u64::from(buffer))
     }
     /// Finish an acquisition while the listener owns the call lock. All waiting producers wake together.
     /// # Errors

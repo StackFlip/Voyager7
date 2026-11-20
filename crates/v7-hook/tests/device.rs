@@ -40,3 +40,33 @@ fn other_names_are_not_console_output() {
         assert!(!opens_output(&name(other), GENERIC_WRITE), "{other}");
     }
 }
+
+/// Native cell writes (Far Manager draws its panels with `WriteConsoleOutputW`) land
+/// in the handle's own buffer, or in the active one through a handle the hook never
+/// saw open. That buffer is handed back from an implicit VT stream first.
+#[test]
+fn native_cell_writes_hand_back_the_buffer_they_land_in() {
+    use v7_hook::device::{native_target, writes_native_cells};
+    assert_eq!(native_target(1, Some(1)), Some(1));
+    assert_eq!(native_target(2, Some(1)), Some(2));
+    assert_eq!(native_target(0, Some(3)), Some(3));
+    assert_eq!(native_target(0, None), None);
+    for api in [
+        "WriteConsoleOutputW",
+        "WriteConsoleOutputA",
+        "WriteConsoleOutputCharacterW",
+        "WriteConsoleOutputCharacterA",
+        "WriteConsoleOutputAttribute",
+    ] {
+        assert!(writes_native_cells(api.as_bytes()), "{api}");
+    }
+    // Fills and scrolls are mirrored into the VT stream as records instead.
+    for api in [
+        "FillConsoleOutputCharacterW",
+        "ScrollConsoleScreenBufferW",
+        "WriteConsoleW",
+        "WriteConsoleOutput",
+    ] {
+        assert!(!writes_native_cells(api.as_bytes()), "{api}");
+    }
+}

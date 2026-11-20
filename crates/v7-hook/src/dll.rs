@@ -3,6 +3,8 @@
 #[cfg(windows)]
 mod buffers;
 #[cfg(windows)]
+mod cells;
+#[cfg(windows)]
 mod directory;
 #[cfg(windows)]
 use v7_hook::{protocol, security, transport};

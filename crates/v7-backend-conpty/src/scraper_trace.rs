@@ -28,6 +28,14 @@ impl Trace {
         assert!(self.bytes.len() <= BYTES);
     }
 }
+impl Trace {
+    pub(super) fn released(&mut self, buffer: u64, active: Option<u64>) {
+        if self.path.is_empty() || self.bytes.len() + 192 > BYTES {
+            return;
+        }
+        let _ = writeln!(self.bytes, "released buffer={buffer} active={active:?}");
+    }
+}
 impl Drop for Trace {
     fn drop(&mut self) {
         if !self.path.is_empty() {

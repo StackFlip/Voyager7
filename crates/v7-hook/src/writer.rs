@@ -223,19 +223,29 @@ pub unsafe extern "system" fn wide(
 }
 /// A console output handle the hook never saw open has no buffer identity: on
 /// Win7, mode.com's ulib stream reaches the hook that way. Its write lands
-/// natively. If an implicit VT stream owns the active buffer, hand it back to
-/// native first, as for an unhooked child, so the scraper captures the write
-/// instead of the hidden console swallowing it.
+/// natively in the active buffer.
 fn release_unknown(runtime: &mut Runtime, entry: Option<crate::runtime::Handle>) {
-    if !runtime.active || !entry.is_some_and(|entry| entry.output() && entry.buffer == 0) {
+    if entry.is_some_and(|entry| entry.buffer == 0) {
+        release_implicit(runtime, entry);
+    }
+}
+/// A native write lands in conhost, which the scraper does not read while an
+/// implicit VT stream owns that buffer. Hand the buffer back to native first, as
+/// for an unhooked child, so the scraper captures the write instead of the
+/// hidden console swallowing it.
+pub(crate) fn release_implicit(runtime: &mut Runtime, entry: Option<crate::runtime::Handle>) {
+    let Some(entry) = entry.filter(|entry| entry.output()) else {
+        return;
+    };
+    if !runtime.active {
         return;
     }
     if let Some(endpoint) = runtime.endpoint.as_mut()
         && endpoint.implicit_vt()
-        && let Some(active) = endpoint.active_buffer()
-        && endpoint.implicit_active(active)
+        && let Some(buffer) = v7_hook::device::native_target(entry.buffer, endpoint.active_buffer())
+        && endpoint.implicit_active(buffer)
     {
-        let _ = endpoint.restore_native_output(active);
+        let _ = endpoint.restore_native_output(buffer);
     }
 }
 fn send<T>(

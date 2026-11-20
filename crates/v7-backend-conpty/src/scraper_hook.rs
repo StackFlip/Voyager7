@@ -4,6 +4,7 @@ use core::fmt::Write;
 use v7_hook::{
     initialization::Initialization,
     injector::{self, Loaded},
+    legacy::{Answer, answer},
     transport::{Endpoint, Error},
 };
 use windows_sys::Win32::{Foundation::HANDLE, System::Threading::GetCurrentProcessId};
@@ -194,6 +195,44 @@ impl Hook {
         unsafe { self.endpoint.release_held_call(token) }.map_err(|_| 109_u32)?;
         self.forward(output)?;
         drained.map(|_| None)
+    }
+    /// Answer producers waiting on a buffer this agent never reads (`legacy::answer`):
+    /// release its ledger unread. Left pending, every producer's console call times out.
+    pub(super) fn release_unshown(&mut self) -> Result<(), u32> {
+        let unshown = |endpoint: &Endpoint| {
+            endpoint
+                .legacy_pending_buffer()
+                .filter(|&buffer| answer(buffer, endpoint.active_buffer()) == Answer::Release)
+        };
+        if unshown(&self.endpoint).is_none() {
+            return Ok(());
+        }
+        // SAFETY: Every path below releases this token.
+        let Some(token) = (unsafe { self.endpoint.try_hold_call() }).map_err(|_| 109_u32)? else {
+            return Ok(());
+        };
+        // The request may have been answered, or its buffer shown, before the lock was taken.
+        let result = match unshown(&self.endpoint) {
+            Some(buffer) => {
+                self.trace.released(buffer, self.endpoint.active_buffer());
+                // SAFETY: The token above holds the call lock for this ledger access.
+                unsafe {
+                    self.endpoint.held_legacy(buffer, |ledger| {
+                        ledger.release();
+                        Ok(())
+                    })
+                }
+                .and_then(|()| self.endpoint.complete_legacy(buffer, 0))
+                .map_err(|error| match error {
+                    Error::OperatingSystem(code) => code,
+                    _ => 109,
+                })
+            }
+            None => Ok(()),
+        };
+        // SAFETY: This is the unique unreleased token acquired above.
+        let released = unsafe { self.endpoint.release_held_call(token) }.map_err(|_| 109_u32);
+        result.and(released)
     }
     /// Capture under the held lock, publish the outcome to waiting producers, release.
     #[allow(clippy::needless_pass_by_value)] // Consuming the proof rules out a second release.
