@@ -346,10 +346,10 @@ unsafe fn byte_write(
         runtime::access(|runtime| {
             let entry = runtime.handle(handle);
             let output = entry.is_some_and(crate::runtime::Handle::output);
+            let synchronous = v7_hook::device::takes_over_byte_write(!reserved.is_null());
             if output
-                && reserved.is_null()
+                && synchronous
                 && !text.is_null()
-                && (!file || !out.is_null())
                 && let Some(target) = entry.filter(|entry| entry.writable() && entry.vt)
                 && runtime.active
             {
@@ -372,7 +372,9 @@ unsafe fn byte_write(
             }
             release_unknown(runtime, entry);
             let mut accepted = 0;
-            let destination = if !file && out.is_null() {
+            // A synchronous console write may omit its count (Win32-OpenSSH does);
+            // count it here so its line feeds are still reported.
+            let destination = if out.is_null() && (!file || (output && synchronous)) {
                 &raw mut accepted
             } else {
                 out
@@ -383,12 +385,7 @@ unsafe fn byte_write(
                 WriteConsoleA(handle, text, count, destination, reserved)
             };
             let error = GetLastError();
-            if result != 0
-                && output
-                && reserved.is_null()
-                && !text.is_null()
-                && !destination.is_null()
-            {
+            if result != 0 && output && synchronous && !text.is_null() && !destination.is_null() {
                 let source = core::slice::from_raw_parts(text, (*destination).min(count) as usize);
                 runtime.notice(
                     Kind::LineFeeds,

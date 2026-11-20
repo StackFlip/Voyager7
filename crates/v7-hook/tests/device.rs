@@ -70,3 +70,17 @@ fn native_cell_writes_hand_back_the_buffer_they_land_in() {
         assert!(!writes_native_cells(api.as_bytes()), "{api}");
     }
 }
+
+/// Win32-OpenSSH writes every byte of remote output with
+/// `WriteFile(handle, buf, len, NULL, NULL)` (`processBuffer` in tnnet.c). Win7
+/// accepts a console write without a written-count pointer, so the hook must
+/// take that write over like any other synchronous one; left native, it lands in
+/// a hidden VT-owned buffer and ssh.exe shows nothing. Only an OVERLAPPED write
+/// stays native.
+#[test]
+fn a_console_write_without_a_count_is_still_taken_over() {
+    use v7_hook::device::takes_over_byte_write;
+    // WriteFile(h, buf, len, NULL, NULL) and WriteFile(h, buf, len, &count, NULL).
+    assert!(takes_over_byte_write(false));
+    assert!(!takes_over_byte_write(true));
+}

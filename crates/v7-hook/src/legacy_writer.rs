@@ -94,7 +94,8 @@ pub unsafe fn bytes(
     reserved: *mut c_void,
     file: bool,
 ) -> Option<i32> {
-    if text.is_null() || count == 0 || !reserved.is_null() || (file && out.is_null()) {
+    if text.is_null() || count == 0 || !v7_hook::device::takes_over_byte_write(!reserved.is_null())
+    {
         return None;
     }
     let entry = eligible(runtime, entry)?;

@@ -45,6 +45,18 @@ pub fn native_target(identity: u64, active: Option<u64>) -> Option<u64> {
     }
 }
 
+/// Whether the hook takes over a byte write (`WriteFile` or `WriteConsoleA`) to a
+/// console output handle: streams it as VT or accounts for it, instead of leaving
+/// it to conhost unseen.
+///
+/// Only an OVERLAPPED write stays native. A missing written-count pointer does
+/// not: Win7 accepts `WriteFile` on a console handle without one, and
+/// Win32-OpenSSH writes all remote output that way.
+#[must_use]
+pub fn takes_over_byte_write(overlapped: bool) -> bool {
+    !overlapped
+}
+
 fn matches_ascii(name: &[u16], expected: &[u8]) -> bool {
     name.len() == expected.len()
         && name.iter().zip(expected).all(|(&unit, &byte)| {
