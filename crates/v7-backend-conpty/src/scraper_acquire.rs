@@ -2,6 +2,16 @@
 use alloc::{string::String, vec::Vec};
 use v7_backend_scraper::{Cell, Diff, Hints, Snapshot, stream::Stream};
 use v7_hook::legacy::{History, Layout, ROW_CREDIT};
+/// What accounts for the rows that left the native viewport since the last frame.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Departed {
+    /// A trusted credit epoch: its layout predicts them.
+    Predicted(Layout),
+    /// Nothing predicts them; the read covers rows still retained above the window.
+    Retained,
+    /// Streamed text already scrolled them through the frame and the UI.
+    Replayed,
+}
 pub(super) struct Frames {
     previous: Snapshot,
     next: Snapshot,
@@ -65,13 +75,13 @@ impl Frames {
         diff: &'a mut Diff,
         old: &Snapshot,
         new: &Snapshot,
-        layout: Option<Layout>,
+        departed: Departed,
         first: bool,
     ) -> Result<&'a [u8], u32> {
         new.project(&mut self.next).map_err(|_| 87_u32)?;
         self.history.clear();
         let mut scroll = 0;
-        if let Some(layout) = layout
+        if let Departed::Predicted(layout) = departed
             && layout.advanced_rows() != 0
         {
             if first
@@ -93,6 +103,16 @@ impl Frames {
             .ok_or(13_u32)?;
             self.history(old, new, plan)?;
             scroll = -i32::from(plan.scroll_rows);
+        } else if !first
+            && matches!(departed, Departed::Retained | Departed::Predicted(_))
+            && let Some(rows) = v7_backend_scraper::acquisition::departed_rows(
+                old,
+                new,
+                u16::try_from(ROW_CREDIT).map_err(|_| 87_u32)?,
+            )
+        {
+            self.retained(new, rows)?;
+            scroll = -i32::from(rows);
         }
         let bytes = diff
             .emit(
@@ -129,6 +149,20 @@ impl Frames {
             .map_err(|_| 87_u32)?;
         self.shown.clone_from(&self.previous);
         Ok(bytes)
+    }
+    /// The `rows` buffer rows retained right above the new window, oldest first.
+    fn retained(&mut self, new: &Snapshot, rows: u16) -> Result<(), u32> {
+        let width = usize::from(new.viewport.columns());
+        if usize::from(rows) * width > self.history.capacity() {
+            return Err(87);
+        }
+        for row in new.viewport.top - rows..new.viewport.top {
+            let start =
+                usize::from(row) * usize::from(new.columns) + usize::from(new.viewport.left);
+            self.history
+                .extend_from_slice(new.cells.get(start..start + width).ok_or(87_u32)?);
+        }
+        Ok(())
     }
     fn history(&mut self, old: &Snapshot, new: &Snapshot, plan: History) -> Result<(), u32> {
         let width = usize::from(new.viewport.columns());

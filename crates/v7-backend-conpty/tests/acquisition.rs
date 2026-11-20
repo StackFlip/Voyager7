@@ -1,7 +1,7 @@
 extern crate alloc;
 #[path = "../src/scraper_acquire.rs"]
 mod acquisition;
-use acquisition::Frames;
+use acquisition::{Departed, Frames};
 use v7_backend_scraper::{Cell, Diff, Snapshot};
 use v7_hook::legacy::Layout;
 use v7_vt::Terminal;
@@ -17,7 +17,11 @@ fn three_thousand_lines_are_ordered_across_retained_and_overwritten_history() {
         let mut actual = Terminal::new(8, 4).unwrap();
         let mut model = Terminal::new(8, 4).unwrap();
         let mut oracle = Terminal::new(8, 4).unwrap();
-        actual.write(frames.emit(&mut diff, &old, &native, None, true).unwrap());
+        actual.write(
+            frames
+                .emit(&mut diff, &old, &native, Departed::Retained, true)
+                .unwrap(),
+        );
         model.write(frames.emit_model(&mut model_diff, true).unwrap());
         for start in (0..3000).step_by(batch) {
             let mut layout = Layout::new(8, 8, native.cursor.column, native.cursor.row).unwrap();
@@ -44,7 +48,7 @@ fn three_thousand_lines_are_ordered_across_retained_and_overwritten_history() {
             }
             actual.write(
                 frames
-                    .emit(&mut diff, &old, &native, Some(layout), false)
+                    .emit(&mut diff, &old, &native, Departed::Predicted(layout), false)
                     .unwrap(),
             );
             model.write(frames.emit_model(&mut model_diff, false).unwrap());
@@ -80,7 +84,7 @@ fn inconsistent_predicted_cursor_or_resize_never_becomes_a_scroll_hint() {
     let mut diff = Diff::new(1024 * 1024).unwrap();
     assert!(
         frames
-            .emit(&mut diff, &old, &new, Some(layout), false)
+            .emit(&mut diff, &old, &new, Departed::Predicted(layout), false)
             .is_err()
     );
 }
@@ -103,7 +107,7 @@ fn streamed_text_replays_in_order_and_stops_when_the_stream_closes() {
     let mut oracle = Terminal::new(8, 4).unwrap();
     actual.write(
         frames
-            .emit(&mut diff, &native, &native, None, true)
+            .emit(&mut diff, &native, &native, Departed::Replayed, true)
             .unwrap(),
     );
     assert!(frames.replay(b"lost\r\n").is_none());
@@ -128,4 +132,61 @@ fn streamed_text_replays_in_order_and_stops_when_the_stream_closes() {
     assert_eq!(rows(&mut actual), rows(&mut oracle));
     frames.end_stream();
     assert!(frames.replay(b"late\r\n").is_none());
+}
+
+/// Rows `rows` of an 8-column native buffer read `L{row}`.
+fn label_rows(native: &mut Snapshot, rows: core::ops::Range<u16>) {
+    for (row, cells) in native.cells.chunks_mut(8).enumerate() {
+        if !rows.contains(&u16::try_from(row).unwrap_or(u16::MAX)) {
+            continue;
+        }
+        for (cell, byte) in cells.iter_mut().zip(format!("L{row}").bytes()) {
+            cell.character = u16::from(byte);
+        }
+    }
+}
+#[test]
+fn rows_a_cooked_echo_scrolls_out_without_a_ledger_reach_history() {
+    // Bug 6: 200 numbered lines, then `echo DONE0` typed at the prompt. The Enter
+    // echo moves the window down one row with no hook write, so the capture has
+    // no layout. The row that left the top must still reach the UI's history.
+    let mut old = Snapshot::new(8, 64).unwrap();
+    label_rows(&mut old, 0..24);
+    old.viewport.top = 20;
+    old.viewport.bottom = 23;
+    old.cursor.row = 23;
+    let mut frames = Frames::new(8, 4).unwrap();
+    let mut diff = Diff::new(1024 * 1024).unwrap();
+    let mut actual = Terminal::new(8, 4).unwrap();
+    actual.write(
+        frames
+            .emit(&mut diff, &old, &old, Departed::Retained, true)
+            .unwrap(),
+    );
+    let mut new = old.clone();
+    label_rows(&mut new, 24..25);
+    new.viewport.top = 21;
+    new.viewport.bottom = 24;
+    new.cursor.row = 24;
+    actual.write(
+        frames
+            .emit(&mut diff, &old, &new, Departed::Retained, false)
+            .unwrap(),
+    );
+    let dump = actual.dump().unwrap();
+    let history = dump.split("scrollback rows=").nth(1).unwrap();
+    assert!(history.starts_with("1\n"), "{dump}");
+    assert!(history.contains("[L]:0 [2]:0 [0]:0 []:0"), "{dump}");
+    // Streamed text already moved the frame: nothing departs again.
+    let mut replayed = new.clone();
+    label_rows(&mut replayed, 25..26);
+    replayed.viewport.top = 22;
+    replayed.viewport.bottom = 25;
+    replayed.cursor.row = 25;
+    actual.write(
+        frames
+            .emit(&mut diff, &new, &replayed, Departed::Replayed, false)
+            .unwrap(),
+    );
+    assert!(actual.dump().unwrap().contains("scrollback rows=1\n"));
 }

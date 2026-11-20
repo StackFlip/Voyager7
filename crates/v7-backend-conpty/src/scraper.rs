@@ -1038,7 +1038,7 @@ fn reconcile_echo(
     Ok(true)
 }
 struct NativeCapture {
-    layout: Option<v7_hook::legacy::Layout>,
+    departed: crate::scraper_acquire::Departed,
     first: bool,
 }
 struct Reconciler {
@@ -1178,11 +1178,13 @@ fn capture_native(
     let retained = if streamed {
         u16::MAX
     } else {
-        layout.map_or(old.viewport.top, |layout| {
-            old.viewport
-                .top
-                .saturating_sub(u16::try_from(layout.scrolled()).unwrap_or(u16::MAX))
-        })
+        layout
+            .filter(|layout| layout.advanced_rows() != 0)
+            .map_or(unpredicted_top(old), |layout| {
+                old.viewport
+                    .top
+                    .saturating_sub(u16::try_from(layout.scrolled()).unwrap_or(u16::MAX))
+            })
     };
     read_steady(console, new, retained)?;
     diff.stages.mark(3);
@@ -1215,7 +1217,11 @@ fn capture_native(
     assert!(diff.pending_capture.is_none());
     if changed {
         diff.pending_capture = Some(NativeCapture {
-            layout: layout.filter(|_| !streamed),
+            departed: match layout {
+                _ if streamed => crate::scraper_acquire::Departed::Replayed,
+                Some(layout) => crate::scraper_acquire::Departed::Predicted(layout),
+                None => crate::scraper_acquire::Departed::Retained,
+            },
             first,
         });
     }
@@ -1314,13 +1320,13 @@ fn finish_capture(
     new: &mut Snapshot,
     diff: &mut Reconciler,
 ) -> Result<(), u32> {
-    let Some(NativeCapture { layout, first }) = diff.pending_capture.take() else {
+    let Some(NativeCapture { departed, first }) = diff.pending_capture.take() else {
         return Ok(());
     };
     trace_frame(&diff.trace, new, first, first)?;
-    let bytes = diff.frames.emit(&mut diff.diff, old, new, layout, first).inspect_err(|error| {
+    let bytes = diff.frames.emit(&mut diff.diff, old, new, departed, first).inspect_err(|error| {
         if !diff.trace.is_empty() {
-            let _ = v7_platform_windows::write_file(&format!("{}.prediction", diff.trace), format!("error={error} first={first} layout={layout:?} old={:?}/{:?} new={:?}/{:?}\r\n", old.viewport, old.cursor, new.viewport, new.cursor).as_bytes());
+            let _ = v7_platform_windows::write_file(&format!("{}.prediction", diff.trace), format!("error={error} first={first} departed={departed:?} old={:?}/{:?} new={:?}/{:?}\r\n", old.viewport, old.cursor, new.viewport, new.cursor).as_bytes());
         }
     })?;
     diff.stages.mark(4);
@@ -1348,7 +1354,7 @@ fn reconcile(
     if !first {
         fit_viewport(console, old)?;
     }
-    match read(console, new, old.viewport.top) {
+    match read(console, new, unpredicted_top(old)) {
         Ok(()) => {}
         Err(1237) => return Ok(true),
         Err(error) => return Err(error),
@@ -1370,7 +1376,13 @@ fn reconcile(
     if !changed {
         return Ok(false);
     }
-    let bytes = diff.frames.emit(&mut diff.diff, old, new, None, repaint)?;
+    let bytes = diff.frames.emit(
+        &mut diff.diff,
+        old,
+        new,
+        crate::scraper_acquire::Departed::Retained,
+        repaint,
+    )?;
     let mut header = [0; 5];
     header.get_mut(1..5).ok_or(87_u32)?.copy_from_slice(
         &u32::try_from(bytes.len())
@@ -1384,6 +1396,11 @@ fn reconcile(
     diff.native_seeded = true;
     core::mem::swap(old, new);
     Ok(true)
+}
+/// First buffer row to read when nothing predicts the rows that left the window:
+/// one window above the old top, where a shifted buffer retains them.
+fn unpredicted_top(old: &Snapshot) -> u16 {
+    old.viewport.top.saturating_sub(old.viewport.rows())
 }
 // The Surface owns viewport dimensions, as with ConPTY. Console applications may
 // resize their backing buffer, but a window resize must remain inside the Surface.
