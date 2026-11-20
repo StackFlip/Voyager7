@@ -580,7 +580,13 @@ impl Endpoint {
     pub fn restore_native_output(&mut self, buffer: u64, child: u32) -> Result<(), Error> {
         self.serialize_call(|endpoint| {
             // SAFETY: Mode entries stay mapped and contain only atomics.
-            let handoff = unsafe { (*endpoint.modes).unhooked_child(buffer) };
+            let handoff = unsafe {
+                if child == 0 {
+                    (*endpoint.modes).native_cells(buffer)
+                } else {
+                    (*endpoint.modes).unhooked_child(buffer)
+                }
+            };
             match handoff {
                 crate::modes::Handoff::Keep => {}
                 crate::modes::Handoff::Implicit => {
@@ -589,6 +595,8 @@ impl Endpoint {
                     unsafe { (*endpoint.modes).clear_implicit_vt(buffer) };
                 }
                 crate::modes::Handoff::Lend => {
+                    // SAFETY: Mode entries stay mapped and contain only atomics.
+                    let _ = unsafe { (*endpoint.modes).lend(buffer) };
                     endpoint.lend_output(buffer, child)?;
                     // An implicit stream that also ran on it has ended with the lend.
                     // SAFETY: The validated buffer entry is mapped for the lifetime of the endpoint.
@@ -618,6 +626,17 @@ impl Endpoint {
         }
     }
 
+    /// What a native cell write on this buffer needs first; see `Modes::native_cells`.
+    #[must_use]
+    pub fn native_cells(&self, identity: u64) -> crate::modes::Handoff {
+        // SAFETY: Mode entries stay mapped and contain only atomics.
+        unsafe { (*self.modes).native_cells(identity) }
+    }
+    /// The listener took a lent buffer back for VT: cell writes lend it again.
+    pub fn end_lend(&self, identity: u64) {
+        // SAFETY: Mode entries stay mapped and contain only atomics.
+        unsafe { (*self.modes).end_lend(identity) }
+    }
     #[must_use]
     pub fn implicit_active(&self, identity: u64) -> bool {
         // SAFETY: Mode entries stay mapped and contain only atomics.

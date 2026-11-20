@@ -18,6 +18,9 @@ pub(super) struct Barrier {
     pub(super) value: u64,
     /// A native output mode lent to this unhooked child for its lifetime, or 0.
     pub(super) child: u32,
+    /// The barrier lends a VT-owned buffer to native output (to `child`, or to
+    /// native cells when `child` is 0), keeping the owner's requested mode.
+    pub(super) lend: bool,
 }
 #[allow(clippy::struct_excessive_bools)] // Independent facts about the last drain.
 pub(super) struct Hook {
@@ -50,10 +53,13 @@ pub(super) struct Hook {
     holding: bool,
     /// The grid the agent's model took for DECCOLM or RIS; the hidden console follows.
     pub(super) columns: Option<(u16, u16)>,
-    /// A VT-owned buffer lent to native output while an unhooked child lives.
-    lent: Option<(u64, crate::windows::Handle)>,
-    /// The lent child exited: capture its final native screen before any later record.
+    /// A VT-owned buffer lent to native output: while an unhooked child lives,
+    /// or (no child) since a program drew native cells on it.
+    lent: Option<(u64, Option<crate::windows::Handle>)>,
+    /// The lend ends: capture the final native screen before any later record.
     pub(super) reclaim: bool,
+    /// The VT text that ends a cell lend, applied once the native screen is captured.
+    deferred: Option<v7_hook::protocol::Record>,
     /// The agent shows a screen buffer some program activated, not its primary.
     pub(super) alternate: bool,
 }
@@ -75,6 +81,7 @@ impl Barrier {
             } else {
                 0
             },
+            lend: record.kind == 13 && payload.len() == 12,
         })
     }
 }
@@ -180,6 +187,7 @@ impl Hook {
             columns: None,
             lent: None,
             reclaim: false,
+            deferred: None,
             alternate: false,
         })
     }
@@ -432,14 +440,24 @@ impl Hook {
                 self.reclaim = true;
                 break;
             }
-            let record = match self.endpoint.receive(0) {
-                Ok(Some(record)) => record,
-                Ok(None) | Err(Error::Timeout) => {
-                    empty = true;
-                    break;
+            let record = if let Some(record) = self.deferred.take() {
+                record
+            } else {
+                match self.endpoint.receive(0) {
+                    Ok(Some(record)) => record,
+                    Ok(None) | Err(Error::Timeout) => {
+                        empty = true;
+                        break;
+                    }
+                    Err(_) => return Err(109),
                 }
-                Err(_) => return Err(109),
             };
+            // VT text ends a cell lend; the cells drawn so far are read first.
+            if record.kind == 1 && self.cell_lent(record.buffer) {
+                self.deferred = Some(record);
+                self.reclaim = true;
+                break;
+            }
             if !replayed && !matches!(record.kind, 2..=4 | 15) {
                 self.replay(frames)?;
                 if !self.holding {
@@ -496,6 +514,11 @@ impl Hook {
         self.trace.record(record);
         let mut dirty = false;
         let payload = record.data.get(..record.length as usize).ok_or(87_u32)?;
+        // Native controls on a lent buffer act on cells the scraper reads anyway;
+        // replaying them as VT would take the buffer back from those cells.
+        if matches!(record.kind, 8..=11 | 14 | 16) && self.lent_buffer(record.buffer) {
+            return Ok(true);
+        }
         if record.kind != 1 || self.vt.len() + payload.len() > 65536 {
             self.flush_vt(output, terminal)?;
         }
@@ -723,6 +746,13 @@ impl Hook {
     }
     /// Keep `buffer` native while the unhooked `child` lives.
     pub(super) fn lend(&mut self, buffer: u64, child: u32) {
+        if child == 0 {
+            // A live child's lend already covers these cells and keeps its lifetime.
+            if !self.lent_to_live_child(buffer) {
+                self.lent = Some((buffer, None));
+            }
+            return;
+        }
         // SAFETY: Only synchronization access is requested; the handle pins the child's identity.
         let handle = unsafe {
             windows_sys::Win32::System::Threading::OpenProcess(
@@ -732,24 +762,48 @@ impl Hook {
             )
         };
         // A child that already exited needs no lend; its output is native already.
-        self.lent = (!handle.is_null()).then(|| (buffer, crate::windows::Handle(handle)));
+        self.lent = (!handle.is_null()).then(|| (buffer, Some(crate::windows::Handle(handle))));
+    }
+    fn lent_buffer(&self, buffer: u64) -> bool {
+        self.lent.as_ref().is_some_and(|(lent, _)| *lent == buffer)
+    }
+    fn cell_lent(&self, buffer: u64) -> bool {
+        self.lent
+            .as_ref()
+            .is_some_and(|(lent, child)| *lent == buffer && child.is_none())
+    }
+    /// The owner set its mode again: a cell lend ends with this barrier, which
+    /// reads the native screen before VT owns the buffer.
+    pub(super) fn end_cell_lend(&mut self, buffer: u64) {
+        if self.cell_lent(buffer) {
+            self.lent = None;
+            self.endpoint.end_lend(buffer);
+        }
     }
     /// The owner's VT mode barrier must not take `buffer` back from a live lent child.
     pub(super) fn lent_to_live_child(&self, buffer: u64) -> bool {
-        self.lent.as_ref().is_some_and(|(lent, _)| *lent == buffer) && !self.lent_exited()
+        self.lent
+            .as_ref()
+            .is_some_and(|(lent, child)| *lent == buffer && child.is_some())
+            && !self.lent_exited()
     }
     fn lent_exited(&self) -> bool {
-        self.lent.as_ref().is_some_and(|(_, child)| {
-            // SAFETY: The synchronization handle stays owned until the lend ends.
-            unsafe {
-                windows_sys::Win32::System::Threading::WaitForSingleObject(child.0, 0)
-                    == windows_sys::Win32::Foundation::WAIT_OBJECT_0
-            }
-        })
+        self.lent
+            .as_ref()
+            .and_then(|(_, child)| child.as_ref())
+            .is_some_and(|child| {
+                // SAFETY: The synchronization handle stays owned until the lend ends.
+                unsafe {
+                    windows_sys::Win32::System::Threading::WaitForSingleObject(child.0, 0)
+                        == windows_sys::Win32::Foundation::WAIT_OBJECT_0
+                }
+            })
     }
     /// The lent child's final screen was captured: later records apply as usual.
     pub(super) fn reclaimed(&mut self) {
-        self.lent = None;
+        if let Some((buffer, _)) = self.lent.take() {
+            self.endpoint.end_lend(buffer);
+        }
         self.reclaim = false;
     }
     pub(super) fn answer_barrier(&self, barrier: Barrier, result: u32) -> Result<(), u32> {

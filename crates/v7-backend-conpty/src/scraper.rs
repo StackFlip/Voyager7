@@ -912,10 +912,13 @@ fn hidden_barrier(
         6 => *echo = Some((barrier.process, barrier.buffer)),
         7 => *echo = None,
         _ => {
-            if barrier.value & 4 == 0 && barrier.child != 0 {
+            if barrier.lend {
                 hook.lend(barrier.buffer, barrier.child);
-            } else if barrier.value & 4 != 0 && hook.lent_to_live_child(barrier.buffer) {
-                return Ok(());
+            } else if barrier.value & 4 != 0 {
+                if hook.lent_to_live_child(barrier.buffer) {
+                    return Ok(());
+                }
+                hook.end_cell_lend(barrier.buffer);
             }
             return hook.applied_mode(barrier);
         }
@@ -1191,7 +1194,7 @@ fn output_mode(
             diff.frames.seed(old)?;
             diff.native_seeded = true;
         }
-        if barrier.child != 0 {
+        if barrier.lend {
             hook.lend(barrier.buffer, barrier.child);
         }
     } else {
@@ -1200,6 +1203,7 @@ fn output_mode(
             // unhooked child it started still draws native cells: stay native.
             return Ok(());
         }
+        hook.end_cell_lend(barrier.buffer);
         if !hook.ownership.vt() {
             reconcile(console, output, old, new, diff, false)?;
             diff.rendition.clear();

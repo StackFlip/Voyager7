@@ -5,6 +5,8 @@ pub const BUFFER_COUNT: usize = 256;
 const FEATURE_IMPLICIT_VT: u32 = 16;
 const FEATURE_SCRAPE_ONLY: u32 = 32;
 const MODE_IMPLICIT_VT: u32 = 8;
+/// The application's requested VT stays, but the buffer was lent to native cells.
+const MODE_LENT: u32 = 16;
 /// Session output policy chosen by the agent before any producer attaches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Output {
@@ -251,6 +253,35 @@ impl Modes {
             Handoff::Keep
         }
     }
+    /// A native cell write (`WriteConsoleOutput*`) on this buffer: those cells
+    /// never reach a VT stream, so a VT-owned buffer goes native first. Once lent,
+    /// later cell writes need no barrier until the owner sets its mode again.
+    #[must_use]
+    pub fn native_cells(&self, identity: u64) -> Handoff {
+        let lent = self
+            .entry(identity)
+            .is_some_and(|entry| entry.load(Ordering::Acquire) & MODE_LENT != 0);
+        match self.unhooked_child(identity) {
+            Handoff::Lend if lent => Handoff::Keep,
+            handoff => handoff,
+        }
+    }
+    /// Mark the buffer lent to native output; false if it already was.
+    pub fn lend(&self, identity: u64) -> bool {
+        self.entry(identity).is_some_and(|entry| {
+            entry
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |mode| {
+                    (mode & 2 != 0 && mode & MODE_LENT == 0).then_some(mode | MODE_LENT)
+                })
+                .is_ok()
+        })
+    }
+    /// The listener took the buffer back for VT.
+    pub fn end_lend(&self, identity: u64) {
+        if let Some(entry) = self.entry(identity) {
+            entry.fetch_and(!MODE_LENT, Ordering::AcqRel);
+        }
+    }
     #[must_use]
     pub fn output_vt(&self, identity: u64) -> Option<bool> {
         let mode = self.entry(identity)?.load(Ordering::Acquire);
@@ -446,6 +477,30 @@ mod tests {
         assert!(!scraped.set_options(id, true, false));
         assert_eq!(scraped.unhooked_child(id), Handoff::Keep);
         assert_eq!(Modes::new().unhooked_child(7), Handoff::Keep);
+    }
+    #[test]
+    fn native_cells_lend_an_explicit_vt_buffer_once_until_the_owner_sets_its_mode() {
+        // Vim 9 on Win7 enables VT processing, which the hook grants virtually,
+        // then draws with WriteConsoleOutputCharacterW: native cells VT never sees.
+        let modes = Modes::new();
+        let id = modes.allocate().unwrap();
+        modes.apply(Output::Implicit);
+        assert_eq!(modes.native_cells(id), Handoff::Keep);
+        assert!(modes.set_options(id, true, false));
+        assert_eq!(modes.native_cells(id), Handoff::Lend);
+        assert!(modes.lend(id));
+        assert!(!modes.lend(id));
+        // Lent: later cell writes need no barrier, the requested mode stays.
+        assert_eq!(modes.native_cells(id), Handoff::Keep);
+        assert_eq!(modes.output_vt(id), Some(true));
+        // An unhooked child still gets its own lend, for its lifetime.
+        assert_eq!(modes.unhooked_child(id), Handoff::Lend);
+        // The owner setting its mode again ends the lend.
+        assert!(modes.set_options(id, true, false));
+        assert_eq!(modes.native_cells(id), Handoff::Lend);
+        assert!(modes.lend(id));
+        modes.end_lend(id);
+        assert_eq!(modes.native_cells(id), Handoff::Lend);
     }
     #[test]
     fn agent_argument_selects_scrape_only_only_on_win7() {

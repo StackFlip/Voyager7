@@ -229,10 +229,10 @@ fn release_unknown(runtime: &mut Runtime, entry: Option<crate::runtime::Handle>)
         release_implicit(runtime, entry);
     }
 }
-/// A native write lands in conhost, which the scraper does not read while an
-/// implicit VT stream owns that buffer. Hand the buffer back to native first, as
-/// for an unhooked child, so the scraper captures the write instead of the
-/// hidden console swallowing it.
+/// A native write lands in conhost, which the scraper does not read while a VT
+/// stream owns that buffer. Hand the buffer back to native first, as for an
+/// unhooked child, so the scraper captures the write instead of the hidden
+/// console swallowing it.
 pub(crate) fn release_implicit(runtime: &mut Runtime, entry: Option<crate::runtime::Handle>) {
     let Some(entry) = entry.filter(|entry| entry.output()) else {
         return;
@@ -241,11 +241,18 @@ pub(crate) fn release_implicit(runtime: &mut Runtime, entry: Option<crate::runti
         return;
     }
     if let Some(endpoint) = runtime.endpoint.as_mut()
-        && endpoint.implicit_vt()
         && let Some(buffer) = v7_hook::device::native_target(entry.buffer, endpoint.active_buffer())
-        && endpoint.implicit_active(buffer)
     {
-        let _ = endpoint.restore_native_output(buffer, 0);
+        let release = match endpoint.native_cells(buffer) {
+            v7_hook::modes::Handoff::Keep => false,
+            v7_hook::modes::Handoff::Implicit => true,
+            // Requested VT (Vim 9 asks for it, then draws native cells): lend the
+            // shown buffer to native output. Cells in a hidden buffer show nowhere.
+            v7_hook::modes::Handoff::Lend => endpoint.active_buffer() == Some(buffer),
+        };
+        if release {
+            let _ = endpoint.restore_native_output(buffer, 0);
+        }
     }
 }
 fn send<T>(
