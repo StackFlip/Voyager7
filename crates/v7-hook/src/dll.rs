@@ -7,7 +7,7 @@ mod cells;
 #[cfg(windows)]
 mod directory;
 #[cfg(windows)]
-use v7_hook::{protocol, security, transport};
+use v7_hook::{protocol, security, transport, wait_set};
 #[cfg(windows)]
 mod grid;
 #[cfg(windows)]

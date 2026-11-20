@@ -127,13 +127,37 @@ pub unsafe fn install(
             b'a' + nibble - 10
         });
     }
-    // SAFETY: Static metadata and the current-process pseudo-handle outlive this process-lifetime lock.
-    let lock = crate::local_lock::SharedLock::new(
-        core::ptr::addr_of!(METADATA),
-        unsafe { windows_sys::Win32::System::Threading::GetCurrentProcess() },
-        &prefix,
-        true,
-    )?;
+    // The lock waits on its listener together with other handles, which a pseudo
+    // handle such as GetCurrentProcess() cannot join (v7_hook::wait_set): every
+    // contended call would then skip the hook. This real handle to our own process
+    // never signals while the lock is in use, and lives as long as the process.
+    // SAFETY: Opening our own process for SYNCHRONIZE has no side effects.
+    let own = unsafe {
+        windows_sys::Win32::System::Threading::OpenProcess(
+            windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        )
+    };
+    if own.is_null() {
+        // SAFETY: LastError is thread-local and was just set by OpenProcess.
+        return Err(v7_hook::transport::Error::OperatingSystem(unsafe {
+            windows_sys::Win32::Foundation::GetLastError()
+        }));
+    }
+    // SAFETY: Static metadata and the process-lifetime handle outlive this lock.
+    let lock =
+        match crate::local_lock::SharedLock::new(core::ptr::addr_of!(METADATA), own, &prefix, true)
+        {
+            Ok(lock) => lock,
+            Err(error) => {
+                // SAFETY: The handle was opened above and is not shared yet.
+                unsafe {
+                    windows_sys::Win32::Foundation::CloseHandle(own);
+                }
+                return Err(error);
+            }
+        };
     // SAFETY: Initialization is single-use, before any patched function is published.
     unsafe {
         (*SHARED.runtime.get()).write(Runtime {

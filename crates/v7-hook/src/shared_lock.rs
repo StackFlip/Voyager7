@@ -71,6 +71,10 @@ impl SharedLock {
         if length > 100 {
             return Err(Error::InvalidName);
         }
+        // Every owner wait puts the listener in a WaitForMultipleObjects set.
+        if !crate::wait_set::joins_wait_set(listener as isize) {
+            return Err(Error::OperatingSystem(6));
+        }
         let security = UserSecurity::current().map_err(Error::OperatingSystem)?;
         let mut result = Self {
             #[cfg(feature = "profiling")]
