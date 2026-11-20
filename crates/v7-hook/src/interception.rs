@@ -264,7 +264,11 @@ pub(crate) fn replacement(name: &[u8]) -> usize {
         return 0;
     }
     match name {
-        name if v7_hook::device::writes_native_cells(name) => crate::cells::replacement(name),
+        name if v7_hook::device::writes_native_cells(name)
+            || v7_hook::device::reads_native_cells(name) =>
+        {
+            crate::cells::replacement(name)
+        }
         b"SetConsoleWindowInfo" => window as *const () as usize,
         b"SetConsoleScreenBufferInfoEx" => screen_info as *const () as usize,
         b"ScrollConsoleScreenBufferW" => crate::scroll::wide as *const () as usize,

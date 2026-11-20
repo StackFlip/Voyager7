@@ -70,9 +70,9 @@ fn a_slot_is_recognized_only_by_its_own_original() {
         !originals.is_original(b"LoadLibraryA", 0),
         "unresolved is never an original"
     );
-    assert!(!originals.is_original(b"ReadConsoleOutputW", 0x1000));
+    assert!(!originals.is_original(b"PeekConsoleInputW", 0x1000));
     assert_eq!(
-        originals.get(b"ReadConsoleOutputW"),
+        originals.get(b"PeekConsoleInputW"),
         None,
         "an API the hook leaves alone"
     );
@@ -90,6 +90,16 @@ fn the_replaced_list_names_each_api_once_including_native_cell_writers() {
         b"WriteConsoleOutputAttribute",
     ] {
         assert!(v7_hook::device::writes_native_cells(api));
+        assert!(unique.contains(api), "{}", String::from_utf8_lossy(api));
+    }
+    for api in [
+        &b"ReadConsoleOutputW"[..],
+        b"ReadConsoleOutputA",
+        b"ReadConsoleOutputCharacterW",
+        b"ReadConsoleOutputCharacterA",
+        b"ReadConsoleOutputAttribute",
+    ] {
+        assert!(v7_hook::device::reads_native_cells(api));
         assert!(unique.contains(api), "{}", String::from_utf8_lossy(api));
     }
     // The loader entry points the patcher re-patches from: their slots must be recognized too.

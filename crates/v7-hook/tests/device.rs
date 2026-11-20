@@ -71,6 +71,37 @@ fn native_cell_writes_hand_back_the_buffer_they_land_in() {
     }
 }
 
+/// Native cell reads see conhost, which lacks every cell written as VT while a VT
+/// stream owns the buffer. Windows PowerShell 5.1's progress pane saves the cells
+/// under it with `ReadConsoleOutputW` and restores them when it hides: on Win7 the
+/// line printed after a progress loop came back blank. A read hands the buffer to
+/// native output first, as a cell write does, so conhost holds the terminal's cells.
+#[test]
+fn native_cell_reads_hand_the_buffer_to_native_output_first() {
+    use v7_hook::device::{reads_native_cells, writes_native_cells};
+    for api in [
+        "ReadConsoleOutputW",
+        "ReadConsoleOutputA",
+        "ReadConsoleOutputCharacterW",
+        "ReadConsoleOutputCharacterA",
+        "ReadConsoleOutputAttribute",
+    ] {
+        assert!(reads_native_cells(api.as_bytes()), "{api}");
+        assert!(!writes_native_cells(api.as_bytes()), "{api}");
+    }
+    // Input reads and the cursor query have their own replacements.
+    for api in [
+        "ReadConsoleW",
+        "ReadConsoleInputW",
+        "PeekConsoleInputW",
+        "GetConsoleScreenBufferInfo",
+        "WriteConsoleOutputW",
+        "ReadConsoleOutput",
+    ] {
+        assert!(!reads_native_cells(api.as_bytes()), "{api}");
+    }
+}
+
 /// Win32-OpenSSH writes every byte of remote output with
 /// `WriteFile(handle, buf, len, NULL, NULL)` (`processBuffer` in tnnet.c). Win7
 /// accepts a console write without a written-count pointer, so the hook must

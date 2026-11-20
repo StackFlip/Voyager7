@@ -57,6 +57,23 @@ pub fn takes_over_byte_write(overlapped: bool) -> bool {
     !overlapped
 }
 
+/// Console APIs that read cells straight from a screen buffer. Conhost lacks every
+/// cell written as VT while a VT stream owns the buffer, so the hook hands the
+/// buffer to native output first, as for a cell write: the agent copies the
+/// terminal's cells into conhost before the read (Windows PowerShell 5.1's
+/// progress pane saves and later restores the cells under it this way).
+#[must_use]
+pub fn reads_native_cells(api: &[u8]) -> bool {
+    matches!(
+        api,
+        b"ReadConsoleOutputW"
+            | b"ReadConsoleOutputA"
+            | b"ReadConsoleOutputCharacterW"
+            | b"ReadConsoleOutputCharacterA"
+            | b"ReadConsoleOutputAttribute"
+    )
+}
+
 fn matches_ascii(name: &[u16], expected: &[u8]) -> bool {
     name.len() == expected.len()
         && name.iter().zip(expected).all(|(&unit, &byte)| {
