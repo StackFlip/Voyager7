@@ -63,24 +63,16 @@ fn dispatch(
             })
             .map_err(failure)
     });
-    let result = if let Some(result) = result {
-        result
-    } else {
-        // SAFETY: Native validation still takes precedence if observation was disabled by recovery.
+    // Unobserved (lock refused, recovery disabled observation): this process's
+    // hooked calls all run natively now, so the native answer is the one to give.
+    let (result, error) = v7_hook::observation::outcome(result, || {
+        // SAFETY: Restore caller state before the native call; LastError is thread-local.
         unsafe {
             SetLastError(saved);
+            let result = native();
+            (result, GetLastError())
         }
-        let result = native();
-        if result == 0 {
-            Err(unsafe { GetLastError() })
-        } else {
-            Err(109)
-        }
-    };
-    let (result, error) = match result {
-        Ok(value) => value,
-        Err(error) => (0, error),
-    };
+    });
     // SAFETY: LastError is thread-local, including explicit timeout/transport failures.
     unsafe {
         SetLastError(error);

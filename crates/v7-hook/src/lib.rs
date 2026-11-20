@@ -25,6 +25,7 @@ pub mod device;
 pub mod imports;
 pub mod initialization;
 pub mod modes;
+pub mod observation;
 pub mod originals;
 
 #[cfg(windows)]
