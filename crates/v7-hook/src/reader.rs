@@ -6,10 +6,10 @@ use windows_sys::Win32::{
     Storage::FileSystem::ReadFile,
     System::{
         Console::{
-            CONSOLE_READCONSOLE_CONTROL, CONSOLE_SCREEN_BUFFER_INFO, COORD, GetConsoleMode,
-            GetConsoleScreenBufferInfo, GetStdHandle, INPUT_RECORD, ReadConsoleA,
-            ReadConsoleInputA, ReadConsoleInputW, ReadConsoleW, STD_OUTPUT_HANDLE,
-            SetConsoleCursorPosition,
+            CONSOLE_READCONSOLE_CONTROL, CONSOLE_SCREEN_BUFFER_INFO, COORD, ENABLE_LINE_INPUT,
+            GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, INPUT_RECORD, KEY_EVENT,
+            PeekConsoleInputW, ReadConsoleA, ReadConsoleInputA, ReadConsoleInputW, ReadConsoleW,
+            STD_OUTPUT_HANDLE, SetConsoleCursorPosition,
         },
         IO::OVERLAPPED,
     },
@@ -143,6 +143,141 @@ fn invoke(handle: HANDLE, observable: bool, native: impl FnOnce() -> i32) -> i32
     }
     result
 }
+/// Which native read a raw read is split into.
+#[derive(Clone, Copy)]
+enum Api {
+    File,
+    Narrow,
+    Wide,
+}
+/// A raw console read, issued one unit per native call (see `v7_hook::raw_read`).
+struct Raw {
+    handle: HANDLE,
+    api: Api,
+    control: *const CONSOLE_READCONSOLE_CONTROL,
+}
+impl v7_hook::raw_read::Console for Raw {
+    fn read_unit(&mut self, scratch: &mut [u8; v7_hook::raw_read::SCRATCH]) -> Result<usize, u32> {
+        let mut count = 0;
+        // SAFETY: One unit fits the scratch array; conhost's stray byte stays inside it too.
+        let result = unsafe {
+            match self.api {
+                Api::File => ReadFile(
+                    self.handle,
+                    scratch.as_mut_ptr(),
+                    1,
+                    &raw mut count,
+                    core::ptr::null_mut(),
+                ),
+                Api::Narrow => ReadConsoleA(
+                    self.handle,
+                    scratch.as_mut_ptr().cast(),
+                    1,
+                    &raw mut count,
+                    self.control,
+                ),
+                Api::Wide => ReadConsoleW(
+                    self.handle,
+                    scratch.as_mut_ptr().cast(),
+                    1,
+                    &raw mut count,
+                    self.control,
+                ),
+            }
+        };
+        if result == 0 {
+            // SAFETY: LastError is thread-local and was just set by the failed read.
+            return Err(unsafe { GetLastError() });
+        }
+        let size = if matches!(self.api, Api::Wide) { 2 } else { 1 };
+        Ok(count as usize * size)
+    }
+    fn ready(&mut self) -> bool {
+        // SAFETY: INPUT_RECORD is plain data; the peek writes at most the array's length.
+        unsafe {
+            let mut records: [INPUT_RECORD; 16] = core::mem::zeroed();
+            let mut count = 0;
+            if PeekConsoleInputW(self.handle, records.as_mut_ptr(), 16, &raw mut count) == 0 {
+                return false;
+            }
+            let records = records.get(..count as usize).unwrap_or_default();
+            v7_hook::raw_read::ready(records.iter().map(key))
+        }
+    }
+    fn skip_key_up(&mut self) -> bool {
+        // SAFETY: INPUT_RECORD is plain data; peek and read each write at most one record.
+        unsafe {
+            let mut record: INPUT_RECORD = core::mem::zeroed();
+            let mut count = 0;
+            if PeekConsoleInputW(self.handle, &raw mut record, 1, &raw mut count) == 0
+                || count != 1
+                || !key(&record).is_some_and(v7_hook::raw_read::skip)
+            {
+                return false;
+            }
+            ReadConsoleInputW(self.handle, &raw mut record, 1, &raw mut count) != 0 && count == 1
+        }
+    }
+}
+fn key(record: &INPUT_RECORD) -> Option<v7_hook::raw_read::Key> {
+    (u32::from(record.EventType) == KEY_EVENT).then(|| {
+        // SAFETY: The KEY_EVENT tag selects this union member.
+        let key = unsafe { record.Event.KeyEvent };
+        v7_hook::raw_read::Key {
+            down: key.bKeyDown != 0,
+            virtual_key: key.wVirtualKeyCode,
+            // SAFETY: Both union members are the same 16-bit storage.
+            character: unsafe { key.uChar.UnicodeChar },
+            state: key.dwControlKeyState,
+        }
+    })
+}
+/// Read a raw-mode console one unit at a time; None leaves the call to the native API.
+/// Win7 conhost corrupts a raw read that finds two or more characters already queued.
+fn raw(
+    handle: HANDLE,
+    api: Api,
+    buffer: *mut c_void,
+    count: u32,
+    read: *mut u32,
+    control: *const CONSOLE_READCONSOLE_CONTROL,
+) -> Option<i32> {
+    let mut mode = 0;
+    // SAFETY: The native API validates the handle; non-console handles fail here.
+    if count < 2
+        || buffer.is_null()
+        || read.is_null()
+        || unsafe { GetConsoleMode(handle, &raw mut mode) } == 0
+        || mode & ENABLE_LINE_INPUT != 0
+    {
+        return None;
+    }
+    let unit = if matches!(api, Api::Wide) { 2 } else { 1 };
+    let length = usize::try_from(count).ok()?.checked_mul(unit)?;
+    // SAFETY: The caller promises `count` units of writable memory at `buffer`.
+    let bytes = unsafe { core::slice::from_raw_parts_mut(buffer.cast::<u8>(), length) };
+    let mut console = Raw {
+        handle,
+        api,
+        control,
+    };
+    Some(match v7_hook::raw_read::read(&mut console, bytes, unit) {
+        Ok(total) => {
+            // SAFETY: Checked non-null above; the caller owns this output.
+            unsafe {
+                *read = u32::try_from(total / unit).unwrap_or(u32::MAX);
+            }
+            1
+        }
+        Err(error) => {
+            // SAFETY: LastError is thread-local.
+            unsafe {
+                SetLastError(error);
+            }
+            0
+        }
+    })
+}
 pub unsafe extern "system" fn wide(
     handle: HANDLE,
     buffer: *mut c_void,
@@ -155,7 +290,10 @@ pub unsafe extern "system" fn wide(
         invoke(
             handle,
             count != 0 && !buffer.is_null() && !read.is_null(),
-            || ReadConsoleW(handle, buffer, count, read, control),
+            || {
+                raw(handle, Api::Wide, buffer, count, read, control)
+                    .unwrap_or_else(|| ReadConsoleW(handle, buffer, count, read, control))
+            },
         )
     }
 }
@@ -171,7 +309,10 @@ pub unsafe extern "system" fn narrow(
         invoke(
             handle,
             count != 0 && !buffer.is_null() && !read.is_null(),
-            || ReadConsoleA(handle, buffer, count, read, control),
+            || {
+                raw(handle, Api::Narrow, buffer, count, read, control)
+                    .unwrap_or_else(|| ReadConsoleA(handle, buffer, count, read, control))
+            },
         )
     }
 }
@@ -187,7 +328,21 @@ pub unsafe extern "system" fn file(
         invoke(
             handle,
             overlapped.is_null() && count != 0 && !buffer.is_null() && !read.is_null(),
-            || ReadFile(handle, buffer, count, read, overlapped),
+            || {
+                if overlapped.is_null()
+                    && let Some(result) = raw(
+                        handle,
+                        Api::File,
+                        buffer.cast(),
+                        count,
+                        read,
+                        core::ptr::null(),
+                    )
+                {
+                    return result;
+                }
+                ReadFile(handle, buffer, count, read, overlapped)
+            },
         )
     }
 }

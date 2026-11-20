@@ -32,4 +32,5 @@ mod shared_lock;
 pub mod legacy;
 
 pub mod perf;
+pub mod raw_read;
 pub mod shell;

@@ -37,6 +37,19 @@ pub(crate) fn delivery(values: [u32; 6], mode: impl FnOnce() -> Option<u32>) -> 
     Delivery::Record
 }
 
+/// Virtual key and scan code for one UTF-16 unit of injected text (paste, terminal replies).
+pub(crate) fn text_key(unit: u16) -> (u32, u32) {
+    // Native line editors also inspect the virtual key, including PSReadLine. ESC stays a
+    // plain character: conhost drops VK_ESCAPE key-downs from ReadFile and ReadConsole, and
+    // the typed Esc key keeps its virtual key through win32-input-mode.
+    match unit {
+        13 => (13, 0x1c),
+        8 => (8, 0x0e),
+        9 => (9, 0x0f),
+        _ => (0, 0),
+    }
+}
+
 /// Build the native record after decoding a win32-input-mode sequence.
 pub(crate) fn key_record(values: [u32; 6]) -> Option<INPUT_RECORD> {
     let [vk, scan, character, down, state, repeat] = values;
@@ -59,7 +72,7 @@ pub(crate) fn key_record(values: [u32; 6]) -> Option<INPUT_RECORD> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Delivery, KEY_EVENT, delivery, key_record};
+    use super::{Delivery, KEY_EVENT, delivery, key_record, text_key};
     use v7_backend_scraper::input::fields;
 
     const CTRL_C_DOWN: &str = "67;46;3;1;8;1";
@@ -91,6 +104,18 @@ mod tests {
             assert_eq!(deliver("3;70;0;1;264;1", mode), Some(Delivery::Signal(1)));
             assert_eq!(deliver("3;70;3;0;264;1", mode), Some(Delivery::Record));
         }
+    }
+
+    #[test]
+    fn injected_escape_has_no_virtual_key() {
+        // Win7 conhost drops every VK_ESCAPE key-down from ReadFile and ReadConsole, so
+        // replies such as DA1 lost their ESC. As a plain character it reaches those readers.
+        assert_eq!(text_key(27), (0, 0));
+        // Keys a line editor acts on keep their virtual key.
+        assert_eq!(text_key(13), (13, 0x1c));
+        assert_eq!(text_key(8), (8, 0x0e));
+        assert_eq!(text_key(9), (9, 0x0f));
+        assert_eq!(text_key(u16::from(b'[')), (0, 0));
     }
 
     #[test]

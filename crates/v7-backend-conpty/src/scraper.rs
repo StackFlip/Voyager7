@@ -1603,14 +1603,7 @@ fn keys(keyboard: HANDLE, bytes: &[u8]) -> Result<(), u32> {
         // Paste and terminal replies use UTF-8 text. Keyboard events use win32-input-mode.
         let text = core::str::from_utf8(bytes.get(offset..).ok_or(87_u32)?).map_err(|_| 87_u32)?;
         for unit in text.encode_utf16() {
-            // Native line editors also inspect the virtual key, including PSReadLine.
-            let (key, scan) = match unit {
-                13 => (13, 0x1c),
-                27 => (27, 1),
-                8 => (8, 0x0e),
-                9 => (9, 0x0f),
-                _ => (0, 0),
-            };
+            let (key, scan) = crate::console_input::text_key(unit);
             record(keyboard, [key, scan, u32::from(unit), 1, 0, 1])?;
             record(keyboard, [key, scan, u32::from(unit), 0, 0, 1])?;
         }
