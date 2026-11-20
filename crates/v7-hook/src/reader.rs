@@ -2,7 +2,7 @@
 use core::ffi::c_void;
 use v7_hook::transport::Error;
 use windows_sys::Win32::{
-    Foundation::{GetLastError, HANDLE, SetLastError},
+    Foundation::{GetLastError, HANDLE, SetLastError, WAIT_OBJECT_0},
     Storage::FileSystem::ReadFile,
     System::{
         Console::{
@@ -12,6 +12,7 @@ use windows_sys::Win32::{
             STD_OUTPUT_HANDLE, SetConsoleCursorPosition,
         },
         IO::OVERLAPPED,
+        Threading::{INFINITE, WaitForSingleObject},
     },
 };
 fn error(error: Error) -> u32 {
@@ -192,31 +193,47 @@ impl v7_hook::raw_read::Console for Raw {
         let size = if matches!(self.api, Api::Wide) { 2 } else { 1 };
         Ok(count as usize * size)
     }
-    fn ready(&mut self) -> bool {
+    fn peek(
+        &mut self,
+        events: &mut [Option<v7_hook::raw_read::Key>; v7_hook::raw_read::PEEK],
+    ) -> Option<usize> {
         // SAFETY: INPUT_RECORD is plain data; the peek writes at most the array's length.
+        let mut records: [INPUT_RECORD; v7_hook::raw_read::PEEK] = unsafe { core::mem::zeroed() };
+        let mut count = 0;
+        let length = u32::try_from(records.len()).ok()?;
+        // SAFETY: The array holds `length` records; the native API validates the handle.
+        if unsafe { PeekConsoleInputW(self.handle, records.as_mut_ptr(), length, &raw mut count) }
+            == 0
+        {
+            return None;
+        }
+        let records = records.get(..count as usize)?;
+        for (slot, record) in events.iter_mut().zip(records) {
+            *slot = key(record);
+        }
+        Some(records.len())
+    }
+    fn discard(&mut self, count: usize) -> bool {
+        // SAFETY: INPUT_RECORD is plain data; the read writes at most the array's length.
+        let mut records: [INPUT_RECORD; v7_hook::raw_read::PEEK] = unsafe { core::mem::zeroed() };
+        let Some(wanted) = (1..=records.len())
+            .contains(&count)
+            .then(|| u32::try_from(count).ok())
+            .flatten()
+        else {
+            return false;
+        };
+        let mut read = 0;
+        // SAFETY: At most `wanted` records, which fit the array; the events were just peeked,
+        // so the read returns at once.
         unsafe {
-            let mut records: [INPUT_RECORD; 16] = core::mem::zeroed();
-            let mut count = 0;
-            if PeekConsoleInputW(self.handle, records.as_mut_ptr(), 16, &raw mut count) == 0 {
-                return false;
-            }
-            let records = records.get(..count as usize).unwrap_or_default();
-            v7_hook::raw_read::ready(records.iter().map(key))
+            ReadConsoleInputW(self.handle, records.as_mut_ptr(), wanted, &raw mut read) != 0
+                && read == wanted
         }
     }
-    fn skip_key_up(&mut self) -> bool {
-        // SAFETY: INPUT_RECORD is plain data; peek and read each write at most one record.
-        unsafe {
-            let mut record: INPUT_RECORD = core::mem::zeroed();
-            let mut count = 0;
-            if PeekConsoleInputW(self.handle, &raw mut record, 1, &raw mut count) == 0
-                || count != 1
-                || !key(&record).is_some_and(v7_hook::raw_read::skip)
-            {
-                return false;
-            }
-            ReadConsoleInputW(self.handle, &raw mut record, 1, &raw mut count) != 0 && count == 1
-        }
+    fn wait(&mut self) -> bool {
+        // SAFETY: A console input handle is signaled while its queue holds events.
+        unsafe { WaitForSingleObject(self.handle, INFINITE) == WAIT_OBJECT_0 }
     }
 }
 fn key(record: &INPUT_RECORD) -> Option<v7_hook::raw_read::Key> {
@@ -233,7 +250,8 @@ fn key(record: &INPUT_RECORD) -> Option<v7_hook::raw_read::Key> {
     })
 }
 /// Read a raw-mode console one unit at a time; None leaves the call to the native API.
-/// Win7 conhost corrupts a raw read that finds two or more characters already queued.
+/// Win7 conhost corrupts a raw read that finds two or more characters already queued, and
+/// drops the typed Esc key from it.
 fn raw(
     handle: HANDLE,
     api: Api,
@@ -244,7 +262,7 @@ fn raw(
 ) -> Option<i32> {
     let mut mode = 0;
     // SAFETY: The native API validates the handle; non-console handles fail here.
-    if count < 2
+    if count == 0
         || buffer.is_null()
         || read.is_null()
         || unsafe { GetConsoleMode(handle, &raw mut mode) } == 0
