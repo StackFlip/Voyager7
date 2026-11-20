@@ -135,6 +135,15 @@ impl Stream {
                 attributes: self.attributes,
             };
         }
+        // A blank in a pen with the default background looks like an erased cell
+        // and must stay one: written, it would reflow as text (see `Diff`).
+        if self.attributes & 0xC0F0 == self.defaults & 0xF0 {
+            if overwritten != 0 {
+                let _ = write!(output, "\x1b[{}G", overwritten + 1);
+            }
+            output.push_str("\x1b[K\r");
+            return;
+        }
         // The native row arrives as blanks in the pen. Write the same cells rather
         // than leave the terminal's unwritten ones: a blank and its repetitions.
         if overwritten != 0 {

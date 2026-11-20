@@ -52,11 +52,13 @@ impl Grid {
         let cursor = self.state.cursor;
         let pen = terminal.rendition().map_err(|_| 87_u32)?;
         let wrap = terminal.mode(7);
+        let mut touched = NO_ROWS;
         while let Some(row) = self.state.next_dirty_row().map_err(|_| 87_u32)? {
             self.bytes.clear();
             self.bytes.push_str("\x1b[?7l");
             self.row(row, fill)?;
             assert!(self.bytes.len() <= ROW_BYTES);
+            mark(&mut touched, row, self.bytes.len() > 5);
             terminal.write(self.bytes.as_bytes());
             send(self.bytes.as_bytes())?;
         }
@@ -71,7 +73,8 @@ impl Grid {
         .map_err(|_| 8_u32)?;
         terminal.write(self.bytes.as_bytes());
         send(self.bytes.as_bytes())?;
-        self.state.clean().map_err(|_| 87_u32)
+        self.state.clean().map_err(|_| 87_u32)?;
+        self.erase_padding(terminal, &touched, send)
     }
     pub(super) fn scroll(
         &mut self,
@@ -83,11 +86,13 @@ impl Grid {
         let cursor = self.state.cursor;
         let pen = terminal.rendition().map_err(|_| 87_u32)?;
         let wrap = terminal.mode(7);
+        let mut touched = NO_ROWS;
         for row in 0..self.state.row_count {
             self.bytes.clear();
             self.bytes.push_str("\x1b[?7l");
             self.scroll_row(row, scroll)?;
             assert!(self.bytes.len() <= ROW_BYTES);
+            mark(&mut touched, row, self.bytes.len() > 5);
             terminal.write(self.bytes.as_bytes());
             send(self.bytes.as_bytes())?;
         }
@@ -102,7 +107,8 @@ impl Grid {
         .map_err(|_| 8_u32)?;
         terminal.write(self.bytes.as_bytes());
         send(self.bytes.as_bytes())?;
-        self.state.clean().map_err(|_| 87_u32)
+        self.state.clean().map_err(|_| 87_u32)?;
+        self.erase_padding(terminal, &touched, send)
     }
     /// Erase the default blanks that end each viewport row before a VT-owned reflow.
     ///
@@ -115,6 +121,18 @@ impl Grid {
     pub(super) fn erase_trailing_blanks(
         &mut self,
         terminal: &mut Terminal,
+        send: impl FnMut(&[u8]) -> Result<(), u32>,
+    ) -> Result<(), u32> {
+        self.erase_padding(terminal, &[u64::MAX; 4], send)
+    }
+    /// `erase_trailing_blanks` for the rows set in `rows`. The native fills and
+    /// copies below paint default blanks as text, and so does acquisition; rows
+    /// that scroll into history keep that padding, where only this is erased
+    /// before the next VT-owned narrowing would reflow it.
+    fn erase_padding(
+        &mut self,
+        terminal: &mut Terminal,
+        rows: &Rows,
         mut send: impl FnMut(&[u8]) -> Result<(), u32>,
     ) -> Result<(), u32> {
         // Restoring the cursor afterwards would cancel a deferred wrap.
@@ -127,6 +145,9 @@ impl Grid {
         self.bytes.clear();
         let mut text = [0; 32];
         for row in 0..self.state.row_count {
+            if !marked(rows, row) {
+                continue;
+            }
             self.state.select_row(row).map_err(|_| 87_u32)?;
             // A soft-wrapped row continues on the next one; reflow keeps its cells.
             if self.state.row_flags().map_err(|_| 87_u32)? & 1 != 0 {
@@ -222,7 +243,10 @@ impl Grid {
             return Err(87);
         }
         terminal.write(self.bytes.as_bytes());
-        send(self.bytes.as_bytes())
+        send(self.bytes.as_bytes())?;
+        let mut touched = NO_ROWS;
+        mark(&mut touched, row, cells.len() >= 4);
+        self.erase_padding(terminal, &touched, send)
     }
     fn scroll_row(&mut self, row: u16, scroll: Scroll) -> Result<(), u32> {
         let dy = i32::from(scroll.destination[1]) - i32::from(scroll.source[1]);
@@ -343,6 +367,18 @@ impl Grid {
         Ok(())
     }
 }
+/// One bit per viewport row; a console window has at most 200.
+type Rows = [u64; 4];
+const NO_ROWS: Rows = [0; 4];
+fn mark(rows: &mut Rows, row: u16, set: bool) {
+    if set && let Some(word) = rows.get_mut(usize::from(row / 64)) {
+        *word |= 1 << (row % 64);
+    }
+}
+fn marked(rows: &Rows, row: u16) -> bool {
+    rows.get(usize::from(row / 64))
+        .is_some_and(|word| word & (1 << (row % 64)) != 0)
+}
 fn scalar(unit: u16) -> char {
     if unit < 32 || unit == 127 {
         ' '
@@ -413,9 +449,17 @@ mod tests {
             |_| Ok(()),
         )
         .unwrap();
+        // Default blanks that end a row are erased, not written: they look the
+        // same and do not reflow as text (padding_tests). Row 0 ends in the blue
+        // cells of the coloured fill, so its blanks up to them stay written.
         for row in 0..3 {
             for col in 0..8 {
-                assert_eq!(terminal.inspector_cell(col, row).unwrap().text, " ");
+                let coloured = row == 0 && col < 5;
+                assert_eq!(
+                    terminal.inspector_cell(col, row).unwrap().text,
+                    if coloured { " " } else { "" },
+                    "{col},{row}"
+                );
             }
         }
     }
@@ -447,7 +491,7 @@ mod scroll_tests {
             ColorSource::Rgb([12, 34, 56])
         );
         assert_eq!(terminal.inspector_cell(0, 1).unwrap().text, "t");
-        assert_eq!(terminal.inspector_cell(0, 2).unwrap().text, " ");
+        assert_eq!(terminal.inspector_cell(0, 2).unwrap().text, "");
         assert_eq!(terminal.cursor_position().unwrap(), (2, 1));
         grid.scroll(
             &mut terminal,
@@ -461,7 +505,7 @@ mod scroll_tests {
         .unwrap();
         for y in 0..3 {
             for x in 0..8 {
-                assert_eq!(terminal.inspector_cell(x, y).unwrap().text, " ");
+                assert_eq!(terminal.inspector_cell(x, y).unwrap().text, "");
             }
         }
     }
@@ -624,5 +668,75 @@ mod reflow_tests {
         assert_eq!(terminal.inspector_cell(1, 2).unwrap().text, "f");
         assert_eq!(terminal.inspector_cell(2, 2).unwrap().text, "");
         assert_eq!(terminal.cursor_position().unwrap(), (0, 0));
+    }
+}
+
+#[cfg(test)]
+mod padding_tests {
+    use super::{Fill, Grid, Scroll};
+    use alloc::{string::String, vec::Vec};
+    use v7_vt::Terminal;
+    fn ui(columns: u16, rows: u16) -> Terminal {
+        let mut terminal = Terminal::new(columns, rows).unwrap();
+        terminal.set_resize_pull_scrollback(false).unwrap();
+        terminal.set_resize_reflow(true);
+        terminal
+    }
+    fn wrapped(terminal: &Terminal) -> Vec<String> {
+        terminal
+            .dump()
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("row ") && line.contains(" wrap=1 "))
+            .map(String::from)
+            .collect()
+    }
+    /// cmd's `cls` (a whole-buffer scroll) and a whole-screen fill paint default
+    /// blanks. Rows that later scroll into history must not carry them as text,
+    /// or a VT-owned narrowing wraps each one into a blank continuation row.
+    #[test]
+    fn cleared_rows_reach_history_without_padding() {
+        let cls = Scroll {
+            source: [0, 0, 19, 7],
+            clip: [0, 0, 19, 7],
+            destination: [0, -8],
+            character: 32,
+            attributes: 7,
+            width: 20,
+            height: 8,
+            top: 0,
+            left: 0,
+        };
+        let fill = Fill {
+            column: 0,
+            row: 0,
+            count: 60,
+            width: 20,
+            top: 0,
+            value: 32,
+            attributes: false,
+        };
+        for clear in 0..2 {
+            let mut terminal = ui(20, 3);
+            terminal.write(b"first\r\nsecond\r\nthird\x1b[1;1H");
+            let mut grid = Grid::new(7).unwrap();
+            if clear == 0 {
+                grid.scroll(&mut terminal, cls, |_| Ok(())).unwrap();
+            } else {
+                grid.fill(&mut terminal, fill, |_| Ok(())).unwrap();
+            }
+            for x in 0..20 {
+                assert_eq!(terminal.inspector_cell(x, 0).unwrap().text.trim(), "");
+            }
+            terminal.write(b"\x1b[3;1Ha\r\nb\r\nc\r\nd");
+            assert_eq!(terminal.inspector_screen().scrollback_rows, 3);
+            terminal.resize(10, 3).unwrap();
+            assert_eq!(wrapped(&terminal), Vec::<String>::new(), "clear {clear}");
+            assert_eq!(
+                terminal.inspector_screen().scrollback_rows,
+                3,
+                "clear {clear}"
+            );
+        }
     }
 }

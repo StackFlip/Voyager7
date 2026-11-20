@@ -330,7 +330,17 @@ impl Diff {
             return Ok(());
         }
         let mut positioned = false;
+        let end = self.content_end(cells);
         for (x, cell) in cells.iter().enumerate() {
+            if x == end {
+                if previous.is_none_or(|old| old.get(end..) != cells.get(end..)) {
+                    if !positioned {
+                        write!(self, "\x1b[{};{}H", y + 1, x + 1)?;
+                    }
+                    self.erase_tail(cell.attributes & 0xC0FF, attributes)?;
+                }
+                break;
+            }
             let pair = cell.attributes & (LEADING | TRAILING) != 0
                 || (0xD800..=0xDFFF).contains(&cell.character)
                 || single_wide(cells, x)
@@ -445,9 +455,51 @@ impl Diff {
         for (byte, cell) in bytes.iter_mut().zip(cells) {
             *byte = cell.character.to_le_bytes()[0];
         }
-        let text = core::str::from_utf8(bytes.get(..cells.len()).ok_or(fmt::Error)?)
-            .map_err(|_| fmt::Error)?;
-        self.ascii_runs(text)
+        let end = self.content_end(cells);
+        let text =
+            core::str::from_utf8(bytes.get(..end).ok_or(fmt::Error)?).map_err(|_| fmt::Error)?;
+        self.ascii_runs(text)?;
+        if end < cells.len() {
+            self.erase_tail(style, attributes)?;
+        }
+        Ok(())
+    }
+    /// Whether `cell` shows only the default background, as an erased cell does.
+    fn plain_blank(&self, cell: Cell) -> bool {
+        cell.character <= 32
+            && cell.attributes & (LEADING | TRAILING | 0xC000) == 0
+            && cell.attributes & 0xF0 == self.default_attributes & 0xF0
+    }
+    /// The columns before a row's trailing default blanks.
+    ///
+    /// Conhost has no unwritten cells, so a short line is padded with blanks to the
+    /// console width. Written as text, that padding is text to the terminal: it
+    /// reflows when a VT-owned console narrows, and every row it carried into
+    /// history wraps into a blank continuation row. Erased cells look the same and
+    /// reflow like a shell's short line in Ghostty.
+    fn content_end(&self, cells: &[Cell]) -> usize {
+        let mut end = cells.len();
+        while end > 0
+            && cells
+                .get(end - 1)
+                .is_some_and(|&cell| self.plain_blank(cell))
+        {
+            end -= 1;
+        }
+        // A single-cell wide character draws over the blank after it.
+        if end > 0 && end < cells.len() && covers_next(cells, end - 1) {
+            end += 1;
+        }
+        end
+    }
+    /// Erase from the cursor to the end of the row with the background of `style`,
+    /// a style `plain_blank` accepts.
+    fn erase_tail(&mut self, style: u16, attributes: &mut Option<u16>) -> fmt::Result {
+        if *attributes != Some(style) {
+            self.sgr(style, *attributes)?;
+            *attributes = Some(style);
+        }
+        self.write_str("\x1b[K")
     }
     fn ascii_runs(&mut self, text: &str) -> fmt::Result {
         let bytes = text.as_bytes();

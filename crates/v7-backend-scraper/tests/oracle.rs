@@ -47,16 +47,21 @@ fn check(terminal: &mut Terminal, snapshot: &Snapshot) {
             } else {
                 char::from_u32(u32::from(cell.character)).unwrap_or('\u{fffd}')
             };
-            assert_eq!(
-                std::str::from_utf8(&text[..count]).unwrap(),
-                expected.to_string(),
-                "{x},{y}"
-            );
-            assert_eq!(
-                style.foreground,
-                expected_color(snapshot, cell.attributes & 15, true),
-                "fg {x},{y}"
-            );
+            // A blank showing only its background may arrive erased: it looks the
+            // same, and an erased cell has no foreground to compare.
+            let erased = count == 0 && expected == ' ';
+            if !erased {
+                assert_eq!(
+                    std::str::from_utf8(&text[..count]).unwrap(),
+                    expected.to_string(),
+                    "{x},{y}"
+                );
+                assert_eq!(
+                    style.foreground,
+                    expected_color(snapshot, cell.attributes & 15, true),
+                    "fg {x},{y}"
+                );
+            }
             assert_eq!(
                 style.background,
                 expected_color(snapshot, (cell.attributes >> 4) & 15, false),
@@ -745,9 +750,11 @@ fn replayed_console_text_matches_native_cells_and_keeps_every_scrolled_row() {
         .skip_while(|line| !line.starts_with("scrollback rows="))
         .filter(|line| line.starts_with("row "))
         .map(|line| {
+            // An erased cell between text reads as the blank it shows.
             line.split('[')
                 .skip(1)
                 .filter_map(|cell| cell.split(']').next())
+                .map(|cell| if cell.is_empty() { " " } else { cell })
                 .collect()
         })
         .collect();
@@ -857,4 +864,101 @@ fn single_cell_wide_character_keeps_every_neighbor() {
     let mut terminal = Terminal::new(4, 1).unwrap();
     terminal.write(diff.emit(None, &edge, Hints::default()).unwrap());
     assert_eq!(row0(&mut terminal, 4)[3], ("\u{FFFD}".to_owned(), 0));
+}
+
+/// The UI terminal after a VT-owned resize barrier: its resize reflows.
+fn reflowing(columns: u16, rows: u16) -> Terminal {
+    let mut terminal = Terminal::new(columns, rows).unwrap();
+    terminal.set_resize_pull_scrollback(false).unwrap();
+    terminal.set_resize_reflow(true);
+    terminal
+}
+fn lines(rows: &[&str], columns: u16) -> Vec<Cell> {
+    let mut cells = vec![Cell::default(); rows.len() * usize::from(columns)];
+    for (y, row) in rows.iter().enumerate() {
+        for (x, unit) in row.encode_utf16().enumerate() {
+            cells[y * usize::from(columns) + x].character = unit;
+        }
+    }
+    cells
+}
+fn screen(rows: &[&str], columns: u16) -> Snapshot {
+    let mut s = Snapshot::new(columns, u16::try_from(rows.len()).unwrap()).unwrap();
+    s.cells = lines(rows, columns);
+    s
+}
+/// Every row of the dump, screen and history, as (text, soft-wrapped).
+fn dump_rows(terminal: &Terminal) -> Vec<(String, bool)> {
+    terminal
+        .dump()
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("row "))
+        .map(|line| {
+            let text: String = line
+                .split('[')
+                .skip(1)
+                .filter_map(|cell| cell.split(']').next())
+                .collect();
+            (text.trim_end().to_owned(), line.contains(" wrap=1 "))
+        })
+        .collect()
+}
+/// Conhost has no unwritten cells: a short line arrives padded with blanks to the
+/// console width. Painted as text, that padding reflows like text when a VT-owned
+/// console narrows, and every history row gains a blank continuation row. A
+/// default blank must reach the terminal as an erased cell, as a shell's short
+/// line does in Ghostty, so only lines longer than the new width wrap.
+#[test]
+fn native_rows_reach_history_without_padding() {
+    for odd in ["kl", "k\u{e9}"] {
+        let first = screen(&["ab", "c\u{e9}", "ef"], 20);
+        let second = screen(&["ef", "gh", "ij"], 20);
+        let third = screen(&["st", "uv", "a long line of 18c"], 20);
+        let departing = lines(&["ef", "gh", "ij", odd, "mn", "op", "qr"], 20);
+        let mut diff = Diff::new(1 << 20).unwrap();
+        let mut terminal = reflowing(20, 3);
+        terminal.write(diff.emit(None, &first, Hints::default()).unwrap());
+        let scroll = Hints {
+            dy: Some(-2),
+            ..Hints::default()
+        };
+        terminal.write(diff.emit(Some(&first), &second, scroll).unwrap());
+        let long = Hints {
+            dy: Some(-7),
+            scrolled_out: Some(&departing),
+            ..Hints::default()
+        };
+        terminal.write(diff.emit(Some(&second), &third, long).unwrap());
+        let before = dump_rows(&terminal);
+        assert_eq!(before.len(), 12, "{before:?}");
+        terminal.resize(10, 3).unwrap();
+        let after = dump_rows(&terminal);
+        let wrapped: Vec<_> = after.iter().filter(|row| row.1).collect();
+        // Only the 18-character line wraps.
+        assert_eq!(wrapped, [&("a long lin".to_owned(), true)], "{after:?}");
+        assert_eq!(after.len(), 13, "{after:?}");
+    }
+}
+#[test]
+fn streamed_rows_reach_history_without_padding() {
+    use v7_backend_scraper::stream::Stream;
+    let mut frame = Snapshot::new(20, 3).unwrap();
+    let mut diff = Diff::new(1 << 20).unwrap();
+    let mut terminal = reflowing(20, 3);
+    terminal.write(diff.emit(None, &frame, Hints::default()).unwrap());
+    let mut stream = Stream::new(&frame, 7, 7).unwrap();
+    let mut vt = String::new();
+    stream
+        .write(
+            &mut frame,
+            b"l1\r\nl2\r\nl3\r\nl4\r\nl5\r\nl6\r\nl7",
+            &mut vt,
+        )
+        .unwrap();
+    terminal.write(vt.as_bytes());
+    terminal.resize(10, 3).unwrap();
+    let rows = dump_rows(&terminal);
+    assert!(rows.iter().all(|row| !row.1), "{rows:?}");
+    assert_eq!(rows.len(), 7, "{rows:?}");
 }
