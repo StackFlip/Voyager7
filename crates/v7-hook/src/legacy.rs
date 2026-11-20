@@ -192,12 +192,14 @@ pub enum Answer {
     /// Nothing of this buffer is on screen: release its ledger unread.
     Release,
 }
-/// The listener reads only the active buffer, so any other buffer a producer
-/// writes to (a program's own `CreateConsoleScreenBuffer` before it is shown,
-/// or the original buffer behind it) is released, never left waiting.
+/// `shown` is the buffer the listener reads through its ledger: its own primary
+/// buffer, or None while it shows a buffer some program activated (that one is
+/// scraped without a ledger). Any other buffer a producer writes to (a program's
+/// own `CreateConsoleScreenBuffer` before it is shown, or the primary hidden
+/// behind it) is released, never left waiting.
 #[must_use]
-pub fn answer(pending: u64, active: Option<u64>) -> Answer {
-    if active == Some(pending) {
+pub fn answer(pending: u64, shown: Option<u64>) -> Answer {
+    if shown == Some(pending) {
         Answer::Capture
     } else {
         Answer::Release

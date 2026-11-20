@@ -471,6 +471,7 @@ fn pump(
     let mut diff = Reconciler::new(diff, cols, rows)?;
     let mut metadata = crate::scraper_metadata::Metadata::new(output)?;
     let mut first = true;
+    let mut alternate = Alternate::new(cols, rows)?;
     if acquire(
         console,
         output,
@@ -500,9 +501,13 @@ fn pump(
         assert!(old.cells.len() <= v7_backend_scraper::CELLS_MAX);
         if let Some(hook) = &mut hook
             && hook.reclaim
-            && reclaim(console, output, &mut old, &mut new, &mut diff, first, hook)?
         {
-            first = false;
+            if alternate.shown() {
+                // The primary is repainted from native cells when it is shown again.
+                hook.reclaimed();
+            } else if reclaim(console, output, &mut old, &mut new, &mut diff, first, hook)? {
+                first = false;
+            }
         }
         if let Some(hook) = &mut hook {
             // SAFETY: The system clock is always available.
@@ -520,6 +525,7 @@ fn pump(
             }
         }
         if let Some(hook) = &mut hook
+            && !alternate.shown()
             && let Some(grid) = hook.columns
             && follow_columns(
                 console,
@@ -535,7 +541,20 @@ fn pump(
         if let Some(hook) = &mut hook
             && let Some(barrier) = hook.barrier.take()
         {
-            let result = if matches!(barrier.kind, 13 | 17) {
+            if alternate.shown() {
+                // The program may have switched back just before this barrier.
+                follow_screen(
+                    console,
+                    output,
+                    &mut alternate,
+                    &mut diff,
+                    Some(hook),
+                    &mut first,
+                )?;
+            }
+            let result = if alternate.shown() {
+                hidden_barrier(hook, &mut echo, barrier)
+            } else if matches!(barrier.kind, 13 | 17) {
                 output_mode(
                     console, output, &mut old, &mut new, &mut diff, hook, barrier,
                 )
@@ -548,6 +567,7 @@ fn pump(
         }
         if let Some(hook) = &mut hook
             && hook.handoff
+            && !alternate.shown()
         {
             diff.mirror
                 .apply(console, &mut diff.terminal, diff.diff.startup_attributes())?;
@@ -593,15 +613,25 @@ fn pump(
             }
         }
         if pause_requested
-            && let Some(acknowledgement) = pause(
-                console,
-                output,
-                &mut old,
-                &mut new,
-                &mut diff,
-                (first, echo.is_some(), snapshot_request.is_empty()),
-                hook.as_mut(),
-            )?
+            && let Some(acknowledgement) = if alternate.shown() {
+                Some(pause_alternate(
+                    console,
+                    output,
+                    &mut diff,
+                    hook.as_mut(),
+                    &mut alternate,
+                )?)
+            } else {
+                pause(
+                    console,
+                    output,
+                    &mut old,
+                    &mut new,
+                    &mut diff,
+                    (first, echo.is_some(), snapshot_request.is_empty()),
+                    hook.as_mut(),
+                )?
+            }
         {
             first = false;
             if !snapshot_request.is_empty() {
@@ -616,7 +646,7 @@ fn pump(
         let now = unsafe { GetTickCount64() };
         if active {
             clock.input(now);
-            if (!vt_owned || echo.is_some())
+            if (alternate.shown() || !vt_owned || echo.is_some())
                 && resized.is_none()
                 && !paused
                 && input_sample(
@@ -627,6 +657,7 @@ fn pump(
                     &mut diff,
                     (first, echo.is_some()),
                     hook.as_mut(),
+                    &mut alternate,
                 )?
             {
                 first = false;
@@ -642,14 +673,27 @@ fn pump(
                     .map_or((0, false), crate::scraper_hook::Hook::foreground),
             )?;
             if let Some((c, r)) = resized {
-                resize(console, c, r, false)?;
-                diff.resize(c, r)?;
-                old = blank_snapshot(c, r)?;
-                new = blank_snapshot(c, r)?;
+                resize_screens(
+                    console,
+                    (c, r),
+                    (&mut old, &mut new),
+                    &mut diff,
+                    &mut alternate,
+                    echo.is_some(),
+                )?;
                 first = true;
-                rebase_echo(console, &mut old, echo.is_some())?;
             }
-            let changed = if echo.is_some() {
+            let shown = follow_screen(
+                console,
+                output,
+                &mut alternate,
+                &mut diff,
+                hook.as_mut(),
+                &mut first,
+            )?;
+            let changed = if let Some(changed) = shown {
+                changed
+            } else if echo.is_some() {
                 reconcile_echo(console, output, &mut old, &mut new, &mut diff)?
             } else if vt_owned {
                 false
@@ -682,18 +726,22 @@ fn pump(
         } else if resized.is_some() {
             // Resize commands are rare reconfiguration; do not drop them during coalescing.
             let (c, r) = resized.ok_or(87_u32)?;
-            resize(console, c, r, false)?;
-            diff.resize(c, r)?;
-            old = blank_snapshot(c, r)?;
-            new = blank_snapshot(c, r)?;
+            resize_screens(
+                console,
+                (c, r),
+                (&mut old, &mut new),
+                &mut diff,
+                &mut alternate,
+                echo.is_some(),
+            )?;
             first = true;
-            rebase_echo(console, &mut old, echo.is_some())?;
         }
         if resume_producers && let Some(hook) = &mut hook {
             // Without a capture here (the console moved, or the lock was busy) the
             // requested acquisition stays pending and repaints on a later tick.
             if resized.is_some()
                 && !vt_owned
+                && !alternate.shown()
                 && acquire_hook(console, output, &mut old, &mut new, &mut diff, first, hook)?
                     .is_some()
             {
@@ -711,7 +759,7 @@ fn pump(
                 if let Some(hook) = &mut hook {
                     hook.drain(output, &mut diff.terminal, &mut diff.frames, true)?;
                 }
-                if !vt_owned {
+                if !vt_owned && !alternate.shown() {
                     acquire(
                         console,
                         output,
@@ -736,6 +784,167 @@ fn pump(
             );
             diff.stages.mark(1);
         }
+    }
+}
+/// A screen buffer some program activated, shown on the terminal's alternate
+/// screen while it stays active. Its cells are read without a ledger.
+struct Alternate {
+    screens: v7_backend_scraper::screen::Screens,
+    old: Snapshot,
+    new: Snapshot,
+    first: bool,
+    /// Last time the active buffer was checked while the primary was shown.
+    checked: u64,
+}
+impl Alternate {
+    fn new(cols: u16, rows: u16) -> Result<Self, u32> {
+        Ok(Self {
+            screens: v7_backend_scraper::screen::Screens::default(),
+            old: blank_snapshot(cols, rows)?,
+            new: blank_snapshot(cols, rows)?,
+            first: true,
+            checked: 0,
+        })
+    }
+    fn shown(&self) -> bool {
+        self.screens.alternate()
+    }
+    fn reset(&mut self, cols: u16, rows: u16) -> Result<(), u32> {
+        self.old = blank_snapshot(cols, rows)?;
+        self.new = blank_snapshot(cols, rows)?;
+        self.first = true;
+        Ok(())
+    }
+}
+/// How often the primary's tick looks for an activated buffer. A switch costs
+/// at most this long to appear; each look is a handful of console calls.
+const SCREEN_CHECK_MS: u64 = 32;
+/// Follow the console's active screen buffer onto the terminal's screens.
+/// Some(changed) while an activated buffer is shown (and was repainted this
+/// tick); None while the primary is shown and the caller scrapes it as usual.
+fn follow_screen(
+    console: HANDLE,
+    output: HANDLE,
+    alternate: &mut Alternate,
+    diff: &mut Reconciler,
+    hook: Option<&mut crate::scraper_hook::Hook>,
+    first: &mut bool,
+) -> Result<Option<bool>, u32> {
+    use v7_backend_scraper::screen::{ENTER, LEAVE, Step};
+    // SAFETY: The system clock is always available.
+    let now = unsafe { GetTickCount64() };
+    if !alternate.shown() && now.saturating_sub(alternate.checked) < SCREEN_CHECK_MS {
+        return Ok(None);
+    }
+    alternate.checked = now;
+    let (observed, active) = crate::scraper_screen::observe(console)?;
+    let step = alternate.screens.observe(observed);
+    if !matches!(step, Step::Primary | Step::Alternate) {
+        trace_note(
+            &diff.trace,
+            format_args!("screen {step:?} observed={observed:?}"),
+        )?;
+    }
+    match step {
+        Step::Primary => Ok(None),
+        Step::Enter => {
+            diff.frames.end_stream();
+            diff.terminal.write(ENTER);
+            send(output, 0, ENTER)?;
+            let (cols, rows) = diff.geometry;
+            alternate.reset(cols, rows)?;
+            if let Some(hook) = hook {
+                hook.alternate = true;
+            }
+            let active = active.ok_or(87_u32)?;
+            render_alternate(active.0, output, alternate, diff).map(Some)
+        }
+        Step::Alternate => match active {
+            Some(active) => render_alternate(active.0, output, alternate, diff).map(Some),
+            None => Ok(Some(false)),
+        },
+        Step::Leave => {
+            diff.terminal.write(LEAVE);
+            send(output, 0, LEAVE)?;
+            if let Some(hook) = hook {
+                hook.alternate = false;
+            }
+            // The primary was not resized while it was hidden.
+            resize(console, diff.geometry.0, diff.geometry.1, false)?;
+            diff.native_seeded = false;
+            *first = true;
+            Ok(None)
+        }
+    }
+}
+fn render_alternate(
+    active: HANDLE,
+    output: HANDLE,
+    alternate: &mut Alternate,
+    diff: &mut Reconciler,
+) -> Result<bool, u32> {
+    let (cols, rows) = diff.geometry;
+    // A buffer that refuses the terminal's size is drawn once it accepts it;
+    // read at another size it would resize the agent's model.
+    if crate::scraper_screen::fit(active, cols, rows).is_err() {
+        return Ok(false);
+    }
+    let first = alternate.first;
+    let changed = reconcile(
+        active,
+        output,
+        &mut alternate.old,
+        &mut alternate.new,
+        diff,
+        first,
+    )?;
+    alternate.first = false;
+    Ok(changed)
+}
+/// While an activated buffer is shown, the primary is neither read nor drawn:
+/// barriers only update ownership, and the primary is repainted when it returns.
+fn hidden_barrier(
+    hook: &mut crate::scraper_hook::Hook,
+    echo: &mut Option<(u32, u64)>,
+    barrier: crate::scraper_hook::Barrier,
+) -> Result<(), u32> {
+    match barrier.kind {
+        6 => *echo = Some((barrier.process, barrier.buffer)),
+        7 => *echo = None,
+        _ => {
+            if barrier.value & 4 == 0 && barrier.child != 0 {
+                hook.lend(barrier.buffer, barrier.child);
+            } else if barrier.value & 4 != 0 && hook.lent_to_live_child(barrier.buffer) {
+                return Ok(());
+            }
+            return hook.applied_mode(barrier);
+        }
+    }
+    Ok(())
+}
+/// A terminal resize. A hidden primary keeps its size until it is shown again;
+/// an activated buffer is fitted when it is next read.
+fn resize_screens(
+    console: HANDLE,
+    size: (u16, u16),
+    snapshots: (&mut Snapshot, &mut Snapshot),
+    diff: &mut Reconciler,
+    alternate: &mut Alternate,
+    echoing: bool,
+) -> Result<(), u32> {
+    let (cols, rows) = size;
+    let (old, new) = snapshots;
+    if !alternate.shown() {
+        resize(console, cols, rows, false)?;
+    }
+    diff.resize(cols, rows)?;
+    *old = blank_snapshot(cols, rows)?;
+    *new = blank_snapshot(cols, rows)?;
+    alternate.reset(cols, rows)?;
+    if alternate.shown() {
+        Ok(())
+    } else {
+        rebase_echo(console, old, echoing)
     }
 }
 /// The unhooked child a VT owner lent the screen to has exited. Capture its final
@@ -882,6 +1091,29 @@ fn pause(
     }
     Ok(ready)
 }
+/// Stop producers and show the activated buffer as it is before the UI resizes.
+/// Its screen does not reflow; the program redraws at the new size.
+fn pause_alternate(
+    console: HANDLE,
+    output: HANDLE,
+    diff: &mut Reconciler,
+    hook: Option<&mut crate::scraper_hook::Hook>,
+    alternate: &mut Alternate,
+) -> Result<u8, u32> {
+    if let Some(hook) = hook.filter(|hook| hook.credit()) {
+        hook.pause(true)?;
+        hook.drain(output, &mut diff.terminal, &mut diff.frames, true)?;
+    }
+    if let (_, Some(active)) = crate::scraper_screen::observe(console)? {
+        render_alternate(active.0, output, alternate, diff)?;
+    }
+    diff.terminal.set_resize_reflow(false);
+    diff.terminal
+        .set_resize_pull_scrollback(true)
+        .map_err(|_| 87_u32)?;
+    Ok(NATIVE_PAUSED)
+}
+#[allow(clippy::too_many_arguments)] // The primary's and the activated buffer's state stay explicit.
 fn input_sample(
     console: HANDLE,
     output: HANDLE,
@@ -890,12 +1122,25 @@ fn input_sample(
     diff: &mut Reconciler,
     modes: (bool, bool),
     mut hook: Option<&mut crate::scraper_hook::Hook>,
+    alternate: &mut Alternate,
 ) -> Result<bool, u32> {
     let (first, overlay) = modes;
     let started = v7_platform_windows::fonts::ticks();
+    // One handle for the whole sample, closed before the agent waits again.
+    let active = if alternate.shown() {
+        match crate::scraper_screen::observe(console)? {
+            (_, Some(active)) => Some(active),
+            // Switched back: the next tick shows the primary again.
+            _ => return Ok(false),
+        }
+    } else {
+        None
+    };
     // Bounded only to active input. Idle still blocks on the existing events.
     for _ in 0..2048 {
-        let changed = if overlay {
+        let changed = if let Some(active) = &active {
+            render_alternate(active.0, output, alternate, diff)?
+        } else if overlay {
             reconcile_echo(console, output, old, new, diff)?
         } else {
             acquire(console, output, old, new, diff, first, hook.as_deref_mut())?
@@ -1493,6 +1738,18 @@ fn fit_viewport(console: HANDLE, old: &Snapshot) -> Result<(), u32> {
         };
         if SetConsoleWindowInfo(console, 1, &raw const window) == 0 {
             return Err(GetLastError());
+        }
+    }
+    Ok(())
+}
+fn trace_note(trace: &str, note: core::fmt::Arguments<'_>) -> Result<(), u32> {
+    if !trace.is_empty() {
+        let mut log = v7_platform_windows::read_file(trace).unwrap_or_default();
+        let mut line = alloc::string::String::new();
+        let _ = writeln!(line, "ticks={} {note}", v7_platform_windows::fonts::ticks());
+        log.extend_from_slice(line.as_bytes());
+        if log.len() < 16 * 1024 * 1024 {
+            v7_platform_windows::write_file(trace, &log)?;
         }
     }
     Ok(())

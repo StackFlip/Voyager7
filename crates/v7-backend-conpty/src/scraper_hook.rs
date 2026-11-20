@@ -54,6 +54,8 @@ pub(super) struct Hook {
     lent: Option<(u64, crate::windows::Handle)>,
     /// The lent child exited: capture its final native screen before any later record.
     pub(super) reclaim: bool,
+    /// The agent shows a screen buffer some program activated, not its primary.
+    pub(super) alternate: bool,
 }
 impl Barrier {
     fn new(record: &v7_hook::protocol::Record, payload: &[u8]) -> Result<Self, u32> {
@@ -178,6 +180,7 @@ impl Hook {
             columns: None,
             lent: None,
             reclaim: false,
+            alternate: false,
         })
     }
     pub(super) fn credit(&self) -> bool {
@@ -195,7 +198,10 @@ impl Hook {
         terminal: &mut v7_vt::Terminal,
         frames: &mut crate::scraper_acquire::Frames,
     ) -> Result<Option<Held>, u32> {
-        let buffer = self.endpoint.active_buffer().ok_or(87_u32)?;
+        // An activated alternate buffer is scraped without a ledger.
+        let Some(buffer) = self.shown() else {
+            return Ok(None);
+        };
         // SAFETY: Every path below releases this token or passes it on in Held.
         let Some(token) = (unsafe { self.endpoint.try_hold_call() }).map_err(|_| 109_u32)? else {
             self.endpoint.profile_add(v7_hook::perf::ACQUIRE_BUSY, 1);
@@ -229,10 +235,11 @@ impl Hook {
     /// Answer producers waiting on a buffer this agent never reads (`legacy::answer`):
     /// release its ledger unread. Left pending, every producer's console call times out.
     pub(super) fn release_unshown(&mut self) -> Result<(), u32> {
+        let shown = self.shown();
         let unshown = |endpoint: &Endpoint| {
             endpoint
                 .legacy_pending_buffer()
-                .filter(|&buffer| answer(buffer, endpoint.active_buffer()) == Answer::Release)
+                .filter(|&buffer| answer(buffer, shown) == Answer::Release)
         };
         if unshown(&self.endpoint).is_none() {
             return Ok(());
@@ -244,7 +251,7 @@ impl Hook {
         // The request may have been answered, or its buffer shown, before the lock was taken.
         let result = match unshown(&self.endpoint) {
             Some(buffer) => {
-                self.trace.released(buffer, self.endpoint.active_buffer());
+                self.trace.released(buffer, shown);
                 // SAFETY: The token above holds the call lock for this ledger access.
                 unsafe {
                     self.endpoint.held_legacy(buffer, |ledger| {
@@ -339,7 +346,9 @@ impl Hook {
         &mut self,
         action: impl FnOnce(&mut v7_hook::legacy::Ledger) -> Result<bool, u32>,
     ) -> Result<bool, u32> {
-        let buffer = self.endpoint.active_buffer().ok_or(87_u32)?;
+        let Some(buffer) = self.shown() else {
+            return Ok(false);
+        };
         // SAFETY: The caller owns hold()'s token throughout this callback and keeps this hook live.
         let result = unsafe {
             self.endpoint.held_legacy(buffer, |ledger| {
@@ -706,6 +715,11 @@ impl Hook {
     ) -> Result<(), u32> {
         self.grid
             .erase_trailing_blanks(terminal, |bytes| crate::scraper::send(output, 0, bytes))
+    }
+    /// The buffer whose ledger the agent's captures renew: its own primary, or
+    /// none while it shows a buffer a program activated.
+    fn shown(&self) -> Option<u64> {
+        (!self.alternate).then_some(self.buffer)
     }
     /// Keep `buffer` native while the unhooked `child` lives.
     pub(super) fn lend(&mut self, buffer: u64, child: u32) {

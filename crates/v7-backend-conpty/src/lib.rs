@@ -49,5 +49,8 @@ mod scraper_trace;
 #[cfg(windows)]
 mod scraper_acquire;
 
+#[cfg(windows)]
+mod scraper_screen;
+
 #[cfg(any(windows, test))]
 mod scraper_window;

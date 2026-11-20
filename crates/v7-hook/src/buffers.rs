@@ -4,7 +4,7 @@ use core::ffi::c_void;
 use windows_sys::Win32::{
     Foundation::{GetLastError, HANDLE, INVALID_HANDLE_VALUE, SetLastError},
     Security::SECURITY_ATTRIBUTES,
-    Storage::FileSystem::{CreateFileA, CreateFileW},
+    Storage::FileSystem::{CreateFileA, CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE},
     System::Console::{CreateConsoleScreenBuffer, SetConsoleActiveScreenBuffer},
 };
 
@@ -15,6 +15,10 @@ pub unsafe extern "system" fn create(
     flags: u32,
     reserved: *const c_void,
 ) -> HANDLE {
+    // The agent follows the active buffer by opening CONOUT$, which a buffer
+    // created without sharing refuses once activated. Only a later CONOUT$ open
+    // of the same buffer, which now succeeds, can tell the difference.
+    let share = share | FILE_SHARE_READ | FILE_SHARE_WRITE;
     // SAFETY: Native creation validates arguments; only a successful new object receives an identity.
     unsafe {
         let handle = CreateConsoleScreenBuffer(access, share, security, flags, reserved);

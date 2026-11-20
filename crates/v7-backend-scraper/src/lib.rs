@@ -230,5 +230,6 @@ pub mod ownership;
 
 pub mod attributes;
 
+pub mod screen;
 pub mod stream;
 pub mod title;

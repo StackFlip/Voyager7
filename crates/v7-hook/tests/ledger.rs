@@ -196,6 +196,9 @@ fn the_listener_releases_a_buffer_it_does_not_show_without_reading_it() {
     assert_eq!(answer(1, Some(2)), Answer::Release);
     assert_eq!(answer(1, None), Answer::Release);
     assert_eq!(answer(2, Some(2)), Answer::Capture);
+    // Vim activated buffer 2: the listener scrapes it without a ledger and shows
+    // no ledger buffer, so Vim's writes and the hidden primary's are both released.
+    assert_eq!(answer(2, None), Answer::Release);
     let mut ledger = Ledger::new();
     assert!(ledger.reset(80, 300, 0, 299, 3));
     assert!(ledger.accepted(b"x\n"));

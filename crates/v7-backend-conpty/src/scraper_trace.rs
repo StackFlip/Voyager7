@@ -29,11 +29,11 @@ impl Trace {
     }
 }
 impl Trace {
-    pub(super) fn released(&mut self, buffer: u64, active: Option<u64>) {
+    pub(super) fn released(&mut self, buffer: u64, shown: Option<u64>) {
         if self.path.is_empty() || self.bytes.len() + 192 > BYTES {
             return;
         }
-        let _ = writeln!(self.bytes, "released buffer={buffer} active={active:?}");
+        let _ = writeln!(self.bytes, "released buffer={buffer} shown={shown:?}");
     }
 }
 impl Drop for Trace {
