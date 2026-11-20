@@ -320,6 +320,12 @@ impl Hook {
             Error::OperatingSystem(code) => code,
             _ => 109_u32,
         });
+        if result == Err(crate::scraper_settle::MOVED) {
+            // The console moved during the read: keep producers stopped until a
+            // later acquisition reads it. A failed completion would fail their calls.
+            self.endpoint.request_legacy(buffer).map_err(|_| 109_u32)?;
+            return result;
+        }
         self.endpoint
             .complete_legacy(buffer, result.as_ref().err().copied().unwrap_or(0))
             .map_err(|_| 109_u32)?;

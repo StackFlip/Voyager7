@@ -545,9 +545,7 @@ fn pump(
         {
             diff.mirror
                 .apply(console, &mut diff.terminal, diff.diff.startup_attributes())?;
-            read_steady(console, &mut old, new.viewport.top)?;
-            diff.frames.seed(&old)?;
-            diff.native_seeded = true;
+            seed_native(console, &mut old, new.viewport.top, &mut diff)?;
             first = false;
             hook.handoff = false;
         }
@@ -686,9 +684,13 @@ fn pump(
             rebase_echo(console, &mut old, echo.is_some())?;
         }
         if resume_producers && let Some(hook) = &mut hook {
-            if resized.is_some() && !vt_owned {
-                acquire_hook(console, output, &mut old, &mut new, &mut diff, first, hook)?
-                    .ok_or(1460_u32)?;
+            // Without a capture here (the console moved, or the lock was busy) the
+            // requested acquisition stays pending and repaints on a later tick.
+            if resized.is_some()
+                && !vt_owned
+                && acquire_hook(console, output, &mut old, &mut new, &mut diff, first, hook)?
+                    .is_some()
+            {
                 first = false;
                 finish_capture(output, &mut old, &mut new, &mut diff)?;
             }
@@ -798,21 +800,24 @@ fn pause(
         if hook.handoff {
             diff.mirror
                 .apply(console, &mut diff.terminal, diff.diff.startup_attributes())?;
-            read_steady(console, old, new.viewport.top)?;
-            diff.frames.seed(old)?;
-            diff.native_seeded = true;
+            seed_native(console, old, new.viewport.top, diff)?;
             hook.handoff = false;
         }
         // Cooked input echo overlays an existing VT viewport even if the
         // last writer has already left the hook's live owner list.
-        let vt = echoing || hook.ownership.vt();
-        if !vt {
+        let capture = if echoing || hook.ownership.vt() {
+            None
+        } else {
             // SAFETY: The token acquired above protects the native capture and ledger throughout this callback.
-            unsafe {
-                hook.capture_held(|ledger| capture_native(console, old, new, diff, ledger, first))?;
-            }
+            Some(unsafe {
+                hook.capture_held(|ledger| capture_native(console, old, new, diff, ledger, first))
+            })
+        };
+        let paused = crate::scraper_settle::paused(capture)?;
+        if paused.reseed {
+            diff.native_seeded = false;
         }
-        Ok(Some(if vt { VT_PAUSED } else { NATIVE_PAUSED }))
+        Ok(Some(if paused.vt { VT_PAUSED } else { NATIVE_PAUSED }))
     })();
     // SAFETY: This is the unique unreleased token from hold(), including the error paths in result.
     unsafe {
@@ -961,14 +966,29 @@ fn rebase_echo(console: HANDLE, old: &mut Snapshot, echoing: bool) -> Result<(),
     }
     Ok(())
 }
+/// Seed the native frame once VT hands the console back. If a program the hook
+/// does not reach moves the console meanwhile, the next acquisition repaints.
+fn seed_native(
+    console: HANDLE,
+    old: &mut Snapshot,
+    previous_top: u16,
+    diff: &mut Reconciler,
+) -> Result<(), u32> {
+    diff.native_seeded =
+        crate::scraper_settle::settled(read_steady(console, old, previous_top))?.is_some();
+    if diff.native_seeded {
+        diff.frames.seed(old)?;
+    }
+    Ok(())
+}
 fn read_steady(console: HANDLE, snapshot: &mut Snapshot, previous_top: u16) -> Result<(), u32> {
     for _ in 0..4 {
         match read(console, snapshot, previous_top) {
-            Err(1237) => {}
+            Err(crate::scraper_settle::MOVED) => {}
             result => return result,
         }
     }
-    Err(1237)
+    Err(crate::scraper_settle::MOVED)
 }
 fn reconcile_echo(
     console: HANDLE,
@@ -978,7 +998,9 @@ fn reconcile_echo(
     diff: &mut Reconciler,
 ) -> Result<bool, u32> {
     diff.stages.mark(2);
-    read_steady(console, new, old.viewport.top)?;
+    if crate::scraper_settle::settled(read_steady(console, new, old.viewport.top))?.is_none() {
+        return Ok(false);
+    }
     diff.stages.mark(3);
     let geometry = (new.viewport.columns(), new.viewport.rows());
     if geometry != (old.viewport.columns(), old.viewport.rows()) {

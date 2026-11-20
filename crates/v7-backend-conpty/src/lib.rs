@@ -23,6 +23,8 @@ pub use scraper::{agent, probe};
 mod scraper_fit;
 #[cfg(any(windows, test))]
 mod scraper_font;
+#[cfg(any(windows, test))]
+mod scraper_settle;
 #[cfg(windows)]
 mod scraper_wake;
 
