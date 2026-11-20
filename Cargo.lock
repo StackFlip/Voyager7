@@ -391,6 +391,7 @@ name = "v7-backend-conpty"
 version = "0.0.0"
 dependencies = [
  "v7-backend-scraper",
+ "v7-core",
  "v7-hook",
  "v7-platform-windows",
  "v7-vt",

@@ -169,6 +169,11 @@ impl SurfaceInput {
             terminal.set_resize_reflow(!backend.is_scraper());
             if backend.is_scraper() {
                 terminal.cmd_directory.enabled = true;
+                // The Win7 agent resizes its hidden console for DECCOLM in band;
+                // the window follows the forwarded mode switch here.
+                terminal
+                    .enable_column_resize_requests(false)
+                    .map_err(|_| ())?;
             } else {
                 // Conhost resizes its main buffer only when the alternate
                 // buffer ends; follow it so absolute moves after exit agree.
@@ -363,9 +368,10 @@ impl SurfaceInput {
         // ConPTY has already processed DECCOLM at its new width. Sending
         // another resize could race with the next mode switch.
         // RIS is the exception: OpenConsole resets the mode but keeps its width.
+        // The Win7 agent follows both itself, ordered after the switch.
         let grid = (request.columns, request.rows);
-        if request.reset
-            && let Some(backend) = &mut self.backend
+        if let Some(backend) = &mut self.backend
+            && v7_core::column_resize::host_resizes_pty(request.reset, backend.is_scraper())
         {
             Backend::resize(backend, grid.0, grid.1).map_err(|_| ())?;
         }

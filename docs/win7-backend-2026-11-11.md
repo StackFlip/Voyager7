@@ -1667,6 +1667,18 @@ only disabled implicit activation and applications that enabled VT still got
 the VT stream. An empty value restores the default. Config reload applies the
 policy to new tabs. ConPTY and the Windows 10 scraper path are unaffected.
 
+DECCOLM in the hook's VT stream follows the ConPTY behavior. The agent's own
+terminal model reports the mode-40 switch or a RIS from 132 columns after the
+record that contains it. The agent stops draining at that record and resizes
+the hidden console under the call lock, with the same native resize, model
+resize and snapshot reset as a host resize. A producer that holds the call
+lock defers the resize to a later tick while draining continues. The host only
+fits its window, as for bundled ConPTY, and never sends its own resize for it.
+A producer's own native call made before the agent reaches the switch still
+sees the old width, because VT records are asynchronous. Cygwin 3.4.10 on Win7
+emulates escape sequences through console calls and writes no VT, so vttest's
+132-column screens stay at 80 columns, as in plain conhost.
+
 The hook covers x64 console programs it attaches to. The scraper alone cannot
 recover escape sequences from console cells. A known unhooked child such as
 WOW64 starts after the implicit stream hands its viewport back to conhost,

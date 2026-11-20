@@ -513,6 +513,19 @@ fn pump(
             }
         }
         if let Some(hook) = &mut hook
+            && let Some(grid) = hook.columns
+            && follow_columns(
+                console,
+                (&mut old, &mut new),
+                &mut diff,
+                echo.is_some(),
+                hook,
+                grid,
+            )?
+        {
+            first = true;
+        }
+        if let Some(hook) = &mut hook
             && let Some(barrier) = hook.barrier.take()
         {
             let result = if matches!(barrier.kind, 13 | 17) {
@@ -712,6 +725,41 @@ fn pump(
             diff.stages.mark(1);
         }
     }
+}
+/// DECCOLM or RIS changed the agent's model width: resize the hidden console
+/// as the host resize barrier does, under the call lock so no producer touches
+/// the console meanwhile. A producer holding the lock defers this to a later
+/// tick; draining continues so that producer can finish. True when resized.
+fn follow_columns(
+    console: HANDLE,
+    snapshots: (&mut Snapshot, &mut Snapshot),
+    diff: &mut Reconciler,
+    echoing: bool,
+    hook: &mut crate::scraper_hook::Hook,
+    grid: (u16, u16),
+) -> Result<bool, u32> {
+    let Some((cols, rows)) = v7_core::column_resize::agent_console(grid, diff.geometry) else {
+        hook.columns = None;
+        return Ok(false);
+    };
+    // SAFETY: The token is released below on every path while the hook stays live.
+    let Some(token) = (unsafe { hook.hold() })? else {
+        return Ok(false);
+    };
+    let (old, new) = snapshots;
+    let result = (|| {
+        resize(console, cols, rows, false)?;
+        diff.resize(cols, rows)?;
+        *old = blank_snapshot(cols, rows)?;
+        *new = blank_snapshot(cols, rows)?;
+        rebase_echo(console, old, echoing)
+    })();
+    // SAFETY: This is the unique token taken above.
+    let released = unsafe { hook.release(token) };
+    result?;
+    released?;
+    hook.columns = None;
+    Ok(true)
 }
 pub(super) const NATIVE_PAUSED: u8 = 1;
 pub(super) const VT_PAUSED: u8 = 2;
@@ -1003,6 +1051,10 @@ impl Reconciler {
     fn new(diff: Diff, cols: u16, rows: u16) -> Result<Self, u32> {
         let mut terminal = v7_vt::Terminal::new(cols, rows).map_err(|_| 8_u32)?;
         terminal.set_resize_reflow(false);
+        // Hooked VT output can switch DECCOLM; the hidden console follows it.
+        terminal
+            .enable_column_resize_requests(false)
+            .map_err(|_| 87_u32)?;
         Ok(Self {
             model: diff.fork().map_err(|_| 8_u32)?,
             terminal,

@@ -45,6 +45,8 @@ pub(super) struct Hook {
     empty: bool,
     /// This hook owns the call lock; replayed text waits for its release.
     holding: bool,
+    /// The grid the agent's model took for DECCOLM or RIS; the hidden console follows.
+    pub(super) columns: Option<(u16, u16)>,
 }
 /// Proof that the call lock is held and everything published under it was handed over.
 pub(super) struct Held {
@@ -145,6 +147,7 @@ impl Hook {
             resync: false,
             empty: true,
             holding: false,
+            columns: None,
         })
     }
     pub(super) fn credit(&self) -> bool {
@@ -294,6 +297,9 @@ impl Hook {
             terminal.write(&self.vt);
             crate::scraper::send(output, 0, &self.vt)?;
             self.vt.clear();
+            if let Some(request) = terminal.take_column_resize_request() {
+                self.columns = Some((request.columns, request.rows));
+            }
         }
         Ok(())
     }
@@ -352,8 +358,11 @@ impl Hook {
                 }
                 replayed = true;
             }
+            let switching = self.columns.is_none();
             dirty |= self.consume(&record, output, terminal)?;
-            if self.barrier.is_some() {
+            // Stop at the record that switched columns, so the hidden console
+            // follows before any later record is applied.
+            if self.barrier.is_some() || (switching && self.columns.is_some()) {
                 break;
             }
         }
