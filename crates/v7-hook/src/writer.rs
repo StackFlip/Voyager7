@@ -245,7 +245,7 @@ pub(crate) fn release_implicit(runtime: &mut Runtime, entry: Option<crate::runti
         && let Some(buffer) = v7_hook::device::native_target(entry.buffer, endpoint.active_buffer())
         && endpoint.implicit_active(buffer)
     {
-        let _ = endpoint.restore_native_output(buffer);
+        let _ = endpoint.restore_native_output(buffer, 0);
     }
 }
 fn send<T>(

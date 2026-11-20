@@ -498,6 +498,12 @@ fn pump(
     // Intentional process lifetime loop: one bounded command batch and snapshot per frame.
     loop {
         assert!(old.cells.len() <= v7_backend_scraper::CELLS_MAX);
+        if let Some(hook) = &mut hook
+            && hook.reclaim
+            && reclaim(console, output, &mut old, &mut new, &mut diff, first, hook)?
+        {
+            first = false;
+        }
         if let Some(hook) = &mut hook {
             // SAFETY: The system clock is always available.
             let now = unsafe { GetTickCount64() };
@@ -732,6 +738,43 @@ fn pump(
         }
     }
 }
+/// The unhooked child a VT owner lent the screen to has exited. Capture its final
+/// native screen (an MSYS pager restores the saved one) before applying any record
+/// its parent wrote afterwards. False while a producer holds the call lock.
+fn reclaim(
+    console: HANDLE,
+    output: HANDLE,
+    old: &mut Snapshot,
+    new: &mut Snapshot,
+    diff: &mut Reconciler,
+    first: bool,
+    hook: &mut crate::scraper_hook::Hook,
+) -> Result<bool, u32> {
+    // SAFETY: The token is released below on every path while the hook stays live.
+    let Some(token) = (unsafe { hook.hold() })? else {
+        return Ok(false);
+    };
+    let vt = hook.ownership.vt();
+    let result = if vt {
+        Ok(false)
+    } else {
+        // SAFETY: The token acquired above protects the capture and ledger throughout.
+        unsafe {
+            hook.capture_held(|ledger| capture_native(console, old, new, diff, ledger, first))
+        }
+    };
+    // SAFETY: This is the unique token taken above.
+    let released = unsafe { hook.release(token) };
+    // The console moved during the read: reclaim on a later tick.
+    let captured = crate::scraper_settle::settled(result)?;
+    released?;
+    if captured.is_none() {
+        return Ok(false);
+    }
+    finish_capture(output, old, new, diff)?;
+    hook.reclaimed();
+    Ok(!vt)
+}
 /// DECCOLM or RIS changed the agent's model width: resize the hidden console
 /// as the host resize barrier does, under the call lock so no producer touches
 /// the console meanwhile. A producer holding the lock defers this to a later
@@ -791,7 +834,7 @@ fn pause(
     };
     let result: Result<Option<u8>, u32> = (|| {
         hook.drain(output, &mut diff.terminal, &mut diff.frames, true)?;
-        if hook.barrier.is_some() {
+        if hook.barrier.is_some() || hook.reclaim {
             return Ok(None);
         }
         if hook.take_resync() {
@@ -893,12 +936,25 @@ fn output_mode(
         }
     }
     if barrier.value & 4 == 0 {
-        diff.mirror
-            .apply(console, &mut diff.terminal, diff.diff.startup_attributes())?;
-        read_steady(console, old, new.viewport.top)?;
-        diff.frames.seed(old)?;
-        diff.native_seeded = true;
+        // Only VT text the hidden console lacks needs mirroring. A buffer that is
+        // native already (a second unhooked child lent the screen) keeps its
+        // frames, or native changes not yet emitted would be lost.
+        if hook.ownership.vt() || hook.handoff {
+            diff.mirror
+                .apply(console, &mut diff.terminal, diff.diff.startup_attributes())?;
+            read_steady(console, old, new.viewport.top)?;
+            diff.frames.seed(old)?;
+            diff.native_seeded = true;
+        }
+        if barrier.child != 0 {
+            hook.lend(barrier.buffer, barrier.child);
+        }
     } else {
+        if hook.lent_to_live_child(barrier.buffer) {
+            // The owner re-asserts VT (nu does right after spawning) while the
+            // unhooked child it started still draws native cells: stay native.
+            return Ok(());
+        }
         if !hook.ownership.vt() {
             reconcile(console, output, old, new, diff, false)?;
             diff.rendition.clear();

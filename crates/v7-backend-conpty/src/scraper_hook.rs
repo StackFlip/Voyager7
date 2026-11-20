@@ -16,6 +16,8 @@ pub(super) struct Barrier {
     pub(super) buffer: u64,
     pub(super) sequence: u64,
     pub(super) value: u64,
+    /// A native output mode lent to this unhooked child for its lifetime, or 0.
+    pub(super) child: u32,
 }
 #[allow(clippy::struct_excessive_bools)] // Independent facts about the last drain.
 pub(super) struct Hook {
@@ -48,6 +50,31 @@ pub(super) struct Hook {
     holding: bool,
     /// The grid the agent's model took for DECCOLM or RIS; the hidden console follows.
     pub(super) columns: Option<(u16, u16)>,
+    /// A VT-owned buffer lent to native output while an unhooked child lives.
+    lent: Option<(u64, crate::windows::Handle)>,
+    /// The lent child exited: capture its final native screen before any later record.
+    pub(super) reclaim: bool,
+}
+impl Barrier {
+    fn new(record: &v7_hook::protocol::Record, payload: &[u8]) -> Result<Self, u32> {
+        let word = |range: core::ops::Range<usize>| payload.get(range).ok_or(87_u32);
+        Ok(Self {
+            kind: record.kind,
+            process: record.process,
+            buffer: record.buffer,
+            sequence: record.sequence,
+            value: if record.kind == 13 {
+                u64::from_le_bytes(word(0..8)?.try_into().map_err(|_| 87_u32)?)
+            } else {
+                0
+            },
+            child: if record.kind == 13 && payload.len() == 12 {
+                u32::from_le_bytes(word(8..12)?.try_into().map_err(|_| 87_u32)?)
+            } else {
+                0
+            },
+        })
+    }
 }
 /// Proof that the call lock is held and everything published under it was handed over.
 pub(super) struct Held {
@@ -149,6 +176,8 @@ impl Hook {
             empty: true,
             holding: false,
             columns: None,
+            lent: None,
+            reclaim: false,
         })
     }
     pub(super) fn credit(&self) -> bool {
@@ -179,11 +208,12 @@ impl Hook {
         for _ in 0..64 {
             drained = self.drain(output, terminal, frames, true).map(|_| {
                 self.barrier.is_none()
+                    && !self.reclaim
                     && !self.handoff
                     && self.empty
                     && !self.endpoint.text_pending()
             });
-            if drained != Ok(false) || self.barrier.is_some() || self.handoff {
+            if drained != Ok(false) || self.barrier.is_some() || self.reclaim || self.handoff {
                 break;
             }
         }
@@ -380,7 +410,7 @@ impl Hook {
         frames: &mut crate::scraper_acquire::Frames,
         flush: bool,
     ) -> Result<bool, u32> {
-        if self.barrier.is_some() {
+        if self.barrier.is_some() || self.reclaim {
             return Ok(true);
         }
         let (mut dirty, line_feeds) = self.endpoint.take_legacy_activity();
@@ -388,6 +418,11 @@ impl Hook {
         let mut empty = false;
         let mut replayed = false;
         for _ in 0..256 {
+            // Records after the lent child's exit follow its last native output.
+            if self.lent_exited() {
+                self.reclaim = true;
+                break;
+            }
             let record = match self.endpoint.receive(0) {
                 Ok(Some(record)) => record,
                 Ok(None) | Err(Error::Timeout) => {
@@ -479,19 +514,7 @@ impl Hook {
                 dirty = true;
             }
             3 | 15 => dirty = true,
-            6 | 7 | 13 | 17 => {
-                self.barrier = Some(Barrier {
-                    kind: record.kind,
-                    process: record.process,
-                    buffer: record.buffer,
-                    sequence: record.sequence,
-                    value: if record.kind == 13 {
-                        u64::from_le_bytes(payload.try_into().map_err(|_| 87_u32)?)
-                    } else {
-                        0
-                    },
-                });
-            }
+            6 | 7 | 13 | 17 => self.barrier = Some(Barrier::new(record, payload)?),
             16 => {
                 self.grid.native_cells(terminal, payload, |bytes| {
                     crate::scraper::send(output, 0, bytes)
@@ -683,6 +706,37 @@ impl Hook {
     ) -> Result<(), u32> {
         self.grid
             .erase_trailing_blanks(terminal, |bytes| crate::scraper::send(output, 0, bytes))
+    }
+    /// Keep `buffer` native while the unhooked `child` lives.
+    pub(super) fn lend(&mut self, buffer: u64, child: u32) {
+        // SAFETY: Only synchronization access is requested; the handle pins the child's identity.
+        let handle = unsafe {
+            windows_sys::Win32::System::Threading::OpenProcess(
+                windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE,
+                0,
+                child,
+            )
+        };
+        // A child that already exited needs no lend; its output is native already.
+        self.lent = (!handle.is_null()).then(|| (buffer, crate::windows::Handle(handle)));
+    }
+    /// The owner's VT mode barrier must not take `buffer` back from a live lent child.
+    pub(super) fn lent_to_live_child(&self, buffer: u64) -> bool {
+        self.lent.as_ref().is_some_and(|(lent, _)| *lent == buffer) && !self.lent_exited()
+    }
+    fn lent_exited(&self) -> bool {
+        self.lent.as_ref().is_some_and(|(_, child)| {
+            // SAFETY: The synchronization handle stays owned until the lend ends.
+            unsafe {
+                windows_sys::Win32::System::Threading::WaitForSingleObject(child.0, 0)
+                    == windows_sys::Win32::Foundation::WAIT_OBJECT_0
+            }
+        })
+    }
+    /// The lent child's final screen was captured: later records apply as usual.
+    pub(super) fn reclaimed(&mut self) {
+        self.lent = None;
+        self.reclaim = false;
     }
     pub(super) fn answer_barrier(&self, barrier: Barrier, result: u32) -> Result<(), u32> {
         self.endpoint

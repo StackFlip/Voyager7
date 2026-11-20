@@ -573,18 +573,49 @@ impl Endpoint {
         Ok(())
     }
 
-    /// Flush VT and seed conhost before a child that cannot attach to the hook starts.
+    /// Flush VT and seed conhost before `child`, which cannot attach to the hook,
+    /// writes native cells (0: a write through a handle the hook never saw).
     /// # Errors
     /// Returns a listener error, transport failure or timeout.
-    pub fn restore_native_output(&mut self, buffer: u64) -> Result<(), Error> {
+    pub fn restore_native_output(&mut self, buffer: u64, child: u32) -> Result<(), Error> {
         self.serialize_call(|endpoint| {
-            if endpoint.implicit_active(buffer) && endpoint.buffer_mode(buffer) == Some(false) {
-                endpoint.mode_applied(buffer, 0, 0)?;
-                // SAFETY: The validated buffer entry is mapped for the lifetime of the endpoint.
-                unsafe { (*endpoint.modes).clear_implicit_vt(buffer) };
+            // SAFETY: Mode entries stay mapped and contain only atomics.
+            let handoff = unsafe { (*endpoint.modes).unhooked_child(buffer) };
+            match handoff {
+                crate::modes::Handoff::Keep => {}
+                crate::modes::Handoff::Implicit => {
+                    endpoint.mode_applied(buffer, 0, 0)?;
+                    // SAFETY: The validated buffer entry is mapped for the lifetime of the endpoint.
+                    unsafe { (*endpoint.modes).clear_implicit_vt(buffer) };
+                }
+                crate::modes::Handoff::Lend => {
+                    endpoint.lend_output(buffer, child)?;
+                    // An implicit stream that also ran on it has ended with the lend.
+                    // SAFETY: The validated buffer entry is mapped for the lifetime of the endpoint.
+                    unsafe { (*endpoint.modes).clear_implicit_vt(buffer) };
+                }
             }
             Ok(())
         })
+    }
+    /// Hand an explicitly VT-owned buffer to native output for the lifetime of
+    /// `child`, which the hook cannot attach to. The requested mode stays, so the
+    /// owner's own writes still convert; the listener keeps the buffer native
+    /// while `child` lives, whatever mode barriers the owner sends meanwhile.
+    fn lend_output(&mut self, buffer: u64, child: u32) -> Result<(), Error> {
+        let mut record = Self::barrier(crate::protocol::Kind::OutputMode, buffer);
+        record.length = 12;
+        record
+            .data
+            .get_mut(8..12)
+            .ok_or(Error::Protocol(ProtocolError::Corrupt))?
+            .copy_from_slice(&child.to_le_bytes());
+        let result = self.request(&record)?;
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(Error::OperatingSystem(u32::try_from(result).unwrap_or(13)))
+        }
     }
 
     #[must_use]

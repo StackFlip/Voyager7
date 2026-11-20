@@ -138,7 +138,7 @@ fn propagated(
                 }
             }
             if !matches!(loaded, Ok(injector::Loaded::Acknowledged)) {
-                restore_native_output(configuration);
+                restore_native_output(configuration, (*information).dwProcessId);
             }
             #[cfg(feature = "profiling")]
             crate::runtime::access(|runtime| {
@@ -160,15 +160,15 @@ fn propagated(
         result
     }
 }
-fn restore_native_output(configuration: &Initialization) {
+/// The child writes native cells the hook never sees: hand its output buffer to
+/// native, from an implicit stream or from an application that requested VT.
+fn restore_native_output(configuration: &Initialization, child: u32) {
     crate::runtime::access(|runtime| {
         if let Some(endpoint) = runtime.endpoint.as_mut()
-            && endpoint.implicit_vt()
             && let Some(buffer) = endpoint.active_buffer()
             && configuration.inherited_buffers.contains(&buffer)
-            && endpoint.implicit_active(buffer)
         {
-            let _ = endpoint.restore_native_output(buffer);
+            let _ = endpoint.restore_native_output(buffer, child);
         }
     });
 }

@@ -28,6 +28,19 @@ impl Output {
         }
     }
 }
+/// What a buffer's VT owner does when it starts a child the hook cannot attach to
+/// (MSYS/Cygwin programs, WOW64 children): that child writes native cells, which
+/// the scraper only reads while the buffer is native-owned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handoff {
+    /// The buffer is native already, or VT can never own it.
+    Keep,
+    /// An implicit VT stream owns it: end that stream.
+    Implicit,
+    /// The application requested VT: lend the screen to native output while
+    /// keeping the requested mode, so the owner's next mode barrier reclaims it.
+    Lend,
+}
 /// Atomics contain integers only and are naturally aligned in the shared mapping.
 #[derive(Debug)]
 #[repr(C)]
@@ -228,6 +241,17 @@ impl Modes {
             .is_some_and(|entry| entry.load(Ordering::Acquire) & MODE_IMPLICIT_VT != 0)
     }
     #[must_use]
+    pub fn unhooked_child(&self, identity: u64) -> Handoff {
+        if self.implicit_vt() && self.implicit_active(identity) && self.get(identity) == Some(false)
+        {
+            Handoff::Implicit
+        } else if !self.scrape_only() && self.get(identity) == Some(true) {
+            Handoff::Lend
+        } else {
+            Handoff::Keep
+        }
+    }
+    #[must_use]
     pub fn output_vt(&self, identity: u64) -> Option<bool> {
         let mode = self.entry(identity)?.load(Ordering::Acquire);
         (mode & 2 != 0).then_some(mode & (1 | MODE_IMPLICIT_VT) != 0)
@@ -396,6 +420,32 @@ mod tests {
         assert!(!explicit.activate_implicit_vt(id));
         assert!(explicit.set_options(id, true, false));
         assert_eq!(explicit.output_vt(id), Some(true));
+    }
+    #[test]
+    fn an_unhooked_child_gets_native_output_from_any_vt_owner() {
+        // Bug 8: nu (explicit VT) starts Git's MSYS less, which the hook cannot
+        // attach to. Its native writes are only visible once the buffer is native.
+        let implicit = Modes::new();
+        let id = implicit.allocate().unwrap();
+        implicit.apply(Output::Implicit);
+        assert_eq!(implicit.unhooked_child(id), Handoff::Keep);
+        assert!(implicit.activate_implicit_vt(id));
+        assert_eq!(implicit.unhooked_child(id), Handoff::Implicit);
+        let explicit = Modes::new();
+        let id = explicit.allocate().unwrap();
+        explicit.apply(Output::Implicit);
+        assert!(explicit.set_options(id, true, false));
+        assert_eq!(explicit.unhooked_child(id), Handoff::Lend);
+        // Lending keeps the owner's requested mode: its next mode barrier reclaims.
+        assert_eq!(explicit.output_vt(id), Some(true));
+        assert!(explicit.set_options(id, false, false));
+        assert_eq!(explicit.unhooked_child(id), Handoff::Keep);
+        let scraped = Modes::new();
+        let id = scraped.allocate().unwrap();
+        scraped.apply(Output::ScrapeOnly);
+        assert!(!scraped.set_options(id, true, false));
+        assert_eq!(scraped.unhooked_child(id), Handoff::Keep);
+        assert_eq!(Modes::new().unhooked_child(7), Handoff::Keep);
     }
     #[test]
     fn agent_argument_selects_scrape_only_only_on_win7() {
