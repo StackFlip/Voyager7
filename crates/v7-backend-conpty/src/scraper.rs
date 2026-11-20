@@ -18,11 +18,10 @@ use windows_sys::{
         System::{
             Console::{
                 CONSOLE_CURSOR_INFO, CONSOLE_SCREEN_BUFFER_INFO, CONSOLE_SCREEN_BUFFER_INFOEX,
-                COORD, CTRL_C_EVENT, GenerateConsoleCtrlEvent, GetConsoleCursorInfo,
-                GetConsoleMode, GetConsoleScreenBufferInfo, GetConsoleScreenBufferInfoEx,
-                ReadConsoleOutputW, SMALL_RECT, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
-                SetConsoleCtrlHandler, SetConsoleScreenBufferSize, SetConsoleWindowInfo,
-                WriteConsoleInputW,
+                COORD, GenerateConsoleCtrlEvent, GetConsoleCursorInfo, GetConsoleMode,
+                GetConsoleScreenBufferInfo, GetConsoleScreenBufferInfoEx, ReadConsoleOutputW,
+                SMALL_RECT, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
+                SetConsoleScreenBufferSize, SetConsoleWindowInfo, WriteConsoleInputW,
             },
             JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -1620,10 +1619,16 @@ fn keys(keyboard: HANDLE, bytes: &[u8]) -> Result<(), u32> {
     Ok(())
 }
 fn record(keyboard: HANDLE, values: [u32; 6]) -> Result<(), u32> {
-    let [_, _, character, down, _, _] = values;
-    if character == 3 && down != 0 {
+    let mode = || {
+        let mut mode = 0;
+        // SAFETY: The console input handle is live; the mode is the console's current input mode.
+        (unsafe { GetConsoleMode(keyboard, &raw mut mode) } != 0).then_some(mode)
+    };
+    if let crate::console_input::Delivery::Signal(event) =
+        crate::console_input::delivery(values, mode)
+    {
         // SAFETY: Agent and child share this console; agent ignores the broadcast.
-        if unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) } == 0 {
+        if unsafe { GenerateConsoleCtrlEvent(event, 0) } == 0 {
             return Err(unsafe { GetLastError() });
         }
         return Ok(());
