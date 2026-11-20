@@ -563,7 +563,7 @@ unsafe fn apply_imports(entry: &Module, image: &mut Mapped) -> (u32, u32) {
         }
         return (0, 1);
     };
-    let mut page: Option<(usize, u32)> = None;
+    let mut page: Option<Protected> = None;
     // SAFETY: Import data is copied out before each slot write; the module stays pinned throughout.
     let result = imports::visit(image, |name, offset| unsafe {
         let address = replacement(name);
@@ -577,8 +577,8 @@ unsafe fn apply_imports(entry: &Module, image: &mut Mapped) -> (u32, u32) {
         };
         destination.copy_from_slice(name);
         let originals = native_addresses(terminated.as_ptr());
-        let slot = (entry.base as usize + offset) as *mut core::sync::atomic::AtomicUsize;
-        let current = (*slot).load(Ordering::Acquire);
+        let slot = (entry.base as usize + offset) as *mut u8;
+        let current = v7_hook::slot::load(slot);
         if current == address {
             slots += 1;
             return;
@@ -591,19 +591,16 @@ unsafe fn apply_imports(entry: &Module, image: &mut Mapped) -> (u32, u32) {
             failures += 1;
             return;
         }
-        if (*slot)
-            .compare_exchange(current, address, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        if v7_hook::slot::exchange(slot, current, address).is_err() {
             failures += 1;
         } else {
             slots += 1;
         }
     });
-    // SAFETY: Every modified slot lies in this one page; its original
-    // protection was obtained before the first write to that page.
+    // SAFETY: Every modified slot lies in this one range; its original
+    // protection was obtained before the first write to it.
     unsafe {
-        if !restore_page(page, page_size) {
+        if !restore_page(page) {
             failures += 1;
         }
         ReleaseMutex(lock);
@@ -615,7 +612,14 @@ unsafe fn apply_imports(entry: &Module, image: &mut Mapped) -> (u32, u32) {
 }
 
 // Page protection is shared by neighboring IAT slots. The caller owns LOCK
-// throughout selection and restoration; imports::visit guarantees slot alignment.
+// throughout selection and restoration. A slot is 4-byte aligned at least, so it
+// may straddle two pages of the same section (imports::slot_pages).
+#[derive(Clone, Copy)]
+struct Protected {
+    base: usize,
+    length: usize,
+    previous: u32,
+}
 unsafe fn native_page_size() -> Option<usize> {
     let mut system: windows_sys::Win32::System::SystemInformation::SYSTEM_INFO =
         unsafe { core::mem::zeroed() };
@@ -625,29 +629,49 @@ unsafe fn native_page_size() -> Option<usize> {
     let size = system.dwPageSize as usize;
     (size.is_power_of_two() && size >= 8).then_some(size)
 }
-unsafe fn restore_page(page: Option<(usize, u32)>, size: usize) -> bool {
-    page.is_none_or(|(base, previous)| {
+unsafe fn restore_page(page: Option<Protected>) -> bool {
+    page.is_none_or(|range| {
         let mut ignored = 0;
-        // SAFETY: The caller retains this pinned image page and its original protection.
-        unsafe { VirtualProtect(base as *mut c_void, size, previous, &raw mut ignored) != 0 }
+        // SAFETY: The caller retains this pinned image range and its original protection.
+        unsafe {
+            VirtualProtect(
+                range.base as *mut c_void,
+                range.length,
+                range.previous,
+                &raw mut ignored,
+            ) != 0
+        }
     })
 }
-unsafe fn protect_page(page: &mut Option<(usize, u32)>, size: usize, slot: usize) -> bool {
-    let base = slot & !(size - 1);
-    if page.is_some_and(|(current, _)| current == base) {
+unsafe fn protect_page(page: &mut Option<Protected>, size: usize, slot: usize) -> bool {
+    let (base, length) = imports::slot_pages(slot, size);
+    if page.is_some_and(|range| range.base <= base && base + length <= range.base + range.length) {
         return true;
     }
     // SAFETY: The caller exclusively owns page protection changes under LOCK.
-    if !unsafe { restore_page(*page, size) } {
+    if !unsafe { restore_page(*page) } {
         return false;
     }
     *page = None;
     let mut previous = 0;
-    // SAFETY: The aligned eight-byte slot is wholly inside a pinned image page.
-    if unsafe { VirtualProtect(slot as *mut c_void, 8, PAGE_READWRITE, &raw mut previous) } == 0 {
+    // SAFETY: The slot's pages lie wholly inside one section of a pinned image, so
+    // they share one protection, which `previous` restores.
+    if unsafe {
+        VirtualProtect(
+            base as *mut c_void,
+            length,
+            PAGE_READWRITE,
+            &raw mut previous,
+        )
+    } == 0
+    {
         return false;
     }
-    *page = Some((base, previous));
+    *page = Some(Protected {
+        base,
+        length,
+        previous,
+    });
     true
 }
 

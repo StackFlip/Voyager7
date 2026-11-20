@@ -62,7 +62,18 @@ impl<I: Image> Bounded<'_, I> {
     }
 }
 
-/// Visit named imports and their aligned, image-relative IAT slots.
+/// The pages, as `(first page, length)`, that a write to the 8-byte IAT slot at
+/// `slot` touches. GNU ld places PE32+ thunk tables on 4-byte boundaries, so a slot
+/// can straddle two pages.
+#[must_use]
+pub fn slot_pages(slot: usize, page_size: usize) -> (usize, usize) {
+    let first = slot & !(page_size - 1);
+    let last = (slot + 7) & !(page_size - 1);
+    (first, last - first + page_size)
+}
+
+/// Visit named imports and their image-relative IAT slots, which are 4-byte aligned
+/// at least (see [`slot_pages`]).
 /// # Errors
 /// Rejects malformed images, missing original thunks, and unterminated tables.
 pub fn visit<I: Image>(image: &mut I, mut import: impl FnMut(&[u8], usize)) -> Result<(), Error> {
@@ -123,7 +134,8 @@ fn thunks<I: Image>(
     slots: usize,
     import: &mut impl FnMut(&[u8], usize),
 ) -> Result<(), Error> {
-    if !names.is_multiple_of(8) || !slots.is_multiple_of(8) || slots == 0 {
+    // The loader accepts 4-byte aligned tables, and GNU ld emits them.
+    if !names.is_multiple_of(4) || !slots.is_multiple_of(4) || slots == 0 {
         return Err(Error::InvalidImage);
     }
     for index in 0..65536 {
@@ -218,6 +230,32 @@ mod tests {
             visit(&mut image.as_slice(), |_, _| {}),
             Err(Error::MissingNames)
         );
+    }
+    #[test]
+    fn gnu_ld_four_byte_aligned_thunk_tables_are_visited() {
+        // msys-2.0.dll and cygwin1.dll: two descriptors plus the terminator take
+        // 0x3c bytes, so GNU ld starts both thunk tables 4 bytes past an 8-byte
+        // boundary (KERNEL32 names at RVA 0x2f703c, slots at 0x2f7bf4). The
+        // Windows loader binds such tables; the walker must reach them too.
+        let mut image = fixture();
+        put(&mut image, 320, 404);
+        put(&mut image, 336, 452);
+        put(&mut image, 404, 512);
+        put(&mut image, 400, 0);
+        let mut found = std::vec::Vec::new();
+        assert_eq!(
+            visit(&mut image.as_slice(), |name, slot| found
+                .push((name.to_vec(), slot))),
+            Ok(())
+        );
+        assert_eq!(found, [(b"WriteFile".to_vec(), 452)]);
+    }
+    #[test]
+    fn a_slot_across_a_page_boundary_covers_both_pages() {
+        assert_eq!(slot_pages(0x1000, 0x1000), (0x1000, 0x1000));
+        assert_eq!(slot_pages(0x1ff8, 0x1000), (0x1000, 0x1000));
+        assert_eq!(slot_pages(0x1004, 0x1000), (0x1000, 0x1000));
+        assert_eq!(slot_pages(0x1ffc, 0x1000), (0x1000, 0x2000));
     }
     #[test]
     fn ordinal_is_skipped_and_unaligned_slots_are_rejected() {

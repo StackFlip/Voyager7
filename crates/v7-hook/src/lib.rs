@@ -34,3 +34,5 @@ pub mod legacy;
 pub mod perf;
 pub mod raw_read;
 pub mod shell;
+#[cfg(target_arch = "x86_64")]
+pub mod slot;
