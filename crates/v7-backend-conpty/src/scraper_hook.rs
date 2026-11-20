@@ -350,6 +350,16 @@ impl Hook {
         // SAFETY: The caller provides this hook's sole unreleased token.
         unsafe { self.endpoint.release_held_call(token).map_err(|_| 109_u32) }
     }
+    /// A producer owns the call lock and waits for this agent to answer a round
+    /// trip (cursor query, mode or echo barrier) queued behind the records the
+    /// agent holds back. It touches neither the console nor the ledger until that
+    /// answer, so the agent may act under its lock, as it does for barriers.
+    pub(super) fn producer_waiting(&mut self) -> Result<bool, u32> {
+        self.endpoint.awaiting_reply().map_err(|_| 109_u32)
+    }
+    /// # Safety
+    /// The call lock stays held for the whole capture: by this hook's `hold()`
+    /// token, or by a producer that `producer_waiting` showed blocked on a reply.
     pub(super) unsafe fn capture_held(
         &mut self,
         action: impl FnOnce(&mut v7_hook::legacy::Ledger) -> Result<bool, u32>,

@@ -950,9 +950,10 @@ fn resize_screens(
         rebase_echo(console, old, echoing)
     }
 }
-/// The unhooked child a VT owner lent the screen to has exited. Capture its final
-/// native screen (an MSYS pager restores the saved one) before applying any record
-/// its parent wrote afterwards. False while a producer holds the call lock.
+/// The unhooked child a VT owner lent the screen to has exited, or VT text ended a
+/// cell lend. Capture the final native screen (an MSYS pager restores the saved
+/// one) before applying any record its parent wrote afterwards. False while a
+/// producer holds the call lock for anything but a reply from this agent.
 fn reclaim(
     console: HANDLE,
     output: HANDLE,
@@ -963,20 +964,26 @@ fn reclaim(
     hook: &mut crate::scraper_hook::Hook,
 ) -> Result<bool, u32> {
     // SAFETY: The token is released below on every path while the hook stays live.
-    let Some(token) = (unsafe { hook.hold() })? else {
+    let token = unsafe { hook.hold() }?;
+    // The draining stopped for this capture, so a producer that took the call lock
+    // for a round trip (PowerShell asks for the cursor right after the text that
+    // ended a progress pane's cell lend) waits for an answer queued behind it.
+    // Waiting for its lock would time its call out: capture under its lock instead.
+    if token.is_none() && !hook.producer_waiting()? {
         return Ok(false);
-    };
+    }
     let vt = hook.ownership.vt();
     let result = if vt {
         Ok(false)
     } else {
-        // SAFETY: The token acquired above protects the capture and ledger throughout.
+        // SAFETY: The call lock is held throughout, by the token above or by a
+        // producer blocked on a reply this agent sends only after the capture.
         unsafe {
             hook.capture_held(|ledger| capture_native(console, old, new, diff, ledger, first))
         }
     };
-    // SAFETY: This is the unique token taken above.
-    let released = unsafe { hook.release(token) };
+    // SAFETY: This is the unique token taken above, if any.
+    let released = token.map_or(Ok(()), |token| unsafe { hook.release(token) });
     // The console moved during the read: reclaim on a later tick.
     let captured = crate::scraper_settle::settled(result)?;
     released?;

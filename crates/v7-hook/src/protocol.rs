@@ -79,6 +79,13 @@ impl Record {
     pub const fn requires_reply(&self) -> bool {
         matches!(self.kind, 5 | 6 | 7 | 13 | 15 | 17)
     }
+    /// A round trip whose sender holds the session call lock until the listener
+    /// answers it: cursor query, echo begin/end, output mode, implicit VT. A credit
+    /// request (`LegacyAcquire`) is not one: its sender released the lock first.
+    #[must_use]
+    pub const fn holds_call_lock(&self) -> bool {
+        matches!(self.kind, 5 | 6 | 7 | 13 | 17)
+    }
     #[must_use]
     pub const fn empty(kind: Kind) -> Self {
         Self {
@@ -315,6 +322,28 @@ impl<const N: usize> Queue<N> {
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
         self.tail += 1;
         Ok(Some(record))
+    }
+
+    /// Whether a committed, unconsumed record is a round trip that holds the call
+    /// lock (`Record::holds_call_lock`). Its sender cannot touch the console until
+    /// the listener answers, so the listener may act under that sender's lock, as it
+    /// does for the barrier itself, instead of waiting for a lock it alone can free.
+    /// # Errors
+    /// Returns `Corrupt` for an invalid committed header.
+    pub fn awaiting_reply(&self) -> Result<bool, Error> {
+        self.validate()?;
+        for sequence in self.tail..self.head {
+            let slot = usize::try_from(sequence % N as u64).map_err(|_| Error::Corrupt)?;
+            if self
+                .records
+                .get(slot)
+                .ok_or(Error::Corrupt)?
+                .holds_call_lock()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Called under the session mutex before closing the listener's resources.

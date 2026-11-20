@@ -1366,6 +1366,17 @@ impl Endpoint {
         }
     }
 
+    /// Whether a producer holds the call lock while it waits for this listener to
+    /// answer a round trip still in the queue (`Queue::awaiting_reply`).
+    /// # Errors
+    /// Returns the wrong role, or queue ownership and corruption failures.
+    pub fn awaiting_reply(&mut self) -> Result<bool, Error> {
+        if !self.listener {
+            return Err(Error::WrongRole);
+        }
+        self.with_queue(|queue| queue.awaiting_reply().map_err(Error::Protocol))
+    }
+
     /// Drain one notice. A single agent owns consumption and coalesces reconciliation.
     /// # Errors
     /// Returns corruption/OS errors. Timeout is normal when a polling deadline expires.
