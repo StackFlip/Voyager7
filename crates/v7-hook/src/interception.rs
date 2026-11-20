@@ -27,6 +27,8 @@ use windows_sys::Win32::{
 
 use v7_hook::initialization::Initialization;
 static INITIALIZED: AtomicU32 = AtomicU32::new(0);
+/// Filled before the first patch; the patcher never resolves an export under LOCK.
+static ORIGINALS: v7_hook::originals::Originals = v7_hook::originals::Originals::new();
 static LOCK: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::AtomicPtr::new(null_mut());
 
 /// Measurement builds only: which wrappers stay unhooked for a decomposition run.
@@ -86,6 +88,9 @@ pub unsafe extern "system" fn Voyager7HookInitialize(argument: *mut Initializati
     {
         return 2;
     }
+    // SAFETY: Resolved here, in the injected initialization thread, outside every hook
+    // lock and before any slot points at a replacement.
+    unsafe { resolve_originals() };
     let mut names = config.names.iter();
     let borrowed = Names {
         mapping: names.next().map_or(&[], |n| terminated(n)),
@@ -322,7 +327,7 @@ unsafe extern "system" fn resolve(
             let address = replacement(bytes);
             // Replace only the actual kernel32 API, never an unrelated DLL's same-named export.
             if address != 0
-                && native_addresses(name).contains(&original.map_or(0, |f| f as *const () as usize))
+                && ORIGINALS.is_original(bytes, original.map_or(0, |f| f as *const () as usize))
             {
                 SetLastError(error);
                 return Some(core::mem::transmute::<
@@ -565,18 +570,18 @@ unsafe fn apply_imports(entry: &Module, image: &mut Mapped) -> (u32, u32) {
     };
     let mut page: Option<Protected> = None;
     // SAFETY: Import data is copied out before each slot write; the module stays pinned throughout.
+    // Nothing below may take the loader lock (GetModuleHandle, GetProcAddress): a thread
+    // that holds it waits for LOCK when a DLL's initialization calls LoadLibrary.
     let result = imports::visit(image, |name, offset| unsafe {
         let address = replacement(name);
         if address == 0 {
             return;
         }
-        let mut terminated = [0; 257];
-        let Some(destination) = terminated.get_mut(..name.len()) else {
+        let Some(originals) = ORIGINALS.get(name) else {
+            // A replacement missing from v7_hook::originals::REPLACED.
             failures += 1;
             return;
         };
-        destination.copy_from_slice(name);
-        let originals = native_addresses(terminated.as_ptr());
         let slot = (entry.base as usize + offset) as *mut u8;
         let current = v7_hook::slot::load(slot);
         if current == address {
@@ -675,19 +680,22 @@ unsafe fn protect_page(page: &mut Option<Protected>, size: usize, slot: usize) -
     true
 }
 
-unsafe fn native_addresses(name: *const u8) -> [usize; 2] {
-    // SAFETY: Both libraries are already resident system modules. The caller supplies a terminated export name.
+/// Look up every replaced API's kernel32 and kernelbase export once.
+/// # Safety
+/// Call before the first patch, holding no hook lock: both lookups take the loader lock.
+unsafe fn resolve_originals() {
+    // SAFETY: Both libraries are already resident system modules; names arrive terminated.
     unsafe {
-        let mut addresses = [0; 2];
-        for (destination, library) in addresses.iter_mut().zip([
-            windows_sys::w!("kernel32.dll"),
-            windows_sys::w!("kernelbase.dll"),
-        ]) {
-            let module = GetModuleHandleW(library);
-            if !module.is_null() {
-                *destination = GetProcAddress(module, name).map_or(0, |f| f as *const () as usize);
-            }
-        }
-        addresses
+        let modules = [
+            GetModuleHandleW(windows_sys::w!("kernel32.dll")),
+            GetModuleHandleW(windows_sys::w!("kernelbase.dll")),
+        ];
+        ORIGINALS.fill(|library, name| {
+            modules
+                .get(library)
+                .filter(|module| !module.is_null())
+                .and_then(|module| GetProcAddress(*module, name.as_ptr()))
+                .map_or(0, |f| f as *const () as usize)
+        });
     }
 }
