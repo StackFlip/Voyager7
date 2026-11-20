@@ -311,7 +311,8 @@ impl ConPty {
         Self::start_configured(command, cols, rows, window, flags, preference, true)
     }
 
-    /// Start a backend with the Win7 hook's implicit VT policy.
+    /// Start a backend with the Win7 hook's VT policy: `win7_vt` true takes
+    /// VT ownership implicitly, false is scraper-only (never VT ownership).
     ///
     /// # Errors
     /// Returns a backend startup error if no selected provider starts.

@@ -306,7 +306,7 @@ fn extension(key: &str) -> Option<&'static str> {
             "Voyager7 legacy PSReadLine compatibility: true (default) rewrites exactly ESC[37m immediately followed by ESC[40m to SGR 39;49, only for the active bundled ConPTY provider. false preserves all bytes. Empty resets to true.\n",
         ),
         "v7-win7-vt" => Some(
-            "Interpret VT escape sequences from hooked Windows 7 console output (true by default). False restores native rendering for programs that do not enable VT. Applies to new tabs. ConPTY is unaffected.",
+            "Interpret VT escape sequences from hooked Windows 7 console output (true by default). False is scraper-only: the hook never takes VT ownership, even for programs that enable VT, and native console cells are shown, escape characters included. Applies to new tabs. ConPTY and the Windows 10 scraper are unaffected.\n",
         ),
         "v7-conpty" => Some(
             "Voyager7 backend: scraper forces the hidden-console agent. auto uses it when the system ConPTY API is absent. ConPTY auto (default) or bundled tries conpty.dll and OpenConsole.exe next to the executable on build 17763+; any startup failure falls back to system. system uses kernel32 only. Flags are zero.\n",

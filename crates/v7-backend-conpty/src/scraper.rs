@@ -230,7 +230,10 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
         keyboard.0,
         console.0,
         (diff.startup_attributes(), diff.startup_cursor_size()),
-        args.get(7).is_some_and(|s| s == "vt") && crate::windows::is_win7(),
+        v7_hook::modes::Output::from_agent(
+            args.get(7).map(alloc::string::String::as_str),
+            crate::windows::is_win7(),
+        ),
     )?;
     pump(
         input,
@@ -247,7 +250,7 @@ fn start_shell(
     keyboard: HANDLE,
     console: HANDLE,
     defaults: (u16, Option<u32>),
-    implicit_vt: bool,
+    output: v7_hook::modes::Output,
 ) -> Result<(Handle, Option<crate::scraper_hook::Hook>), u32> {
     let mut line: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
     let mut prepared = [0_u16; 4096];
@@ -288,7 +291,7 @@ fn start_shell(
             process.dwProcessId,
             console,
             defaults,
-            implicit_vt,
+            output,
         );
         if ResumeThread(thread.0) == u32::MAX {
             TerminateProcess(child.0, 1);

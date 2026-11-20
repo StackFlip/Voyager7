@@ -535,9 +535,17 @@ impl Endpoint {
         unsafe { (*self.modes).output_vt(identity) }
     }
 
-    pub fn enable_implicit_vt(&self) {
-        // SAFETY: This listener publishes the feature before starting any producers.
-        unsafe { (*self.modes).enable_implicit_vt() }
+    /// Publish the session output policy before starting any producers.
+    pub fn apply_output(&self, output: crate::modes::Output) {
+        // SAFETY: The feature word is atomic and mapped for the lifetime of the endpoint.
+        unsafe { (*self.modes).apply(output) }
+    }
+
+    /// `v7-win7-vt = false`: producers never take VT ownership.
+    #[must_use]
+    pub fn scrape_only(&self) -> bool {
+        // SAFETY: The feature word is atomic and mapped for the lifetime of the endpoint.
+        unsafe { (*self.modes).scrape_only() }
     }
 
     #[must_use]

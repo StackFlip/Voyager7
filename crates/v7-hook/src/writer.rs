@@ -22,7 +22,13 @@ pub unsafe extern "system" fn set_mode(handle: HANDLE, requested: u32) -> i32 {
             let output = entry.is_some_and(|entry| entry.output() && entry.buffer != 0)
                 && runtime.endpoint.is_some()
                 && runtime.active;
-            let virtual_vt = output && requested & 4 != 0;
+            // Scrape-only leaves the VT bit to conhost, which rejects it on Win7.
+            let virtual_vt = output
+                && requested & 4 != 0
+                && !runtime
+                    .endpoint
+                    .as_ref()
+                    .is_some_and(v7_hook::transport::Endpoint::scrape_only);
             if output
                 && runtime
                     .endpoint

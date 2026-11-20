@@ -58,9 +58,9 @@ impl Hook {
         pid: u32,
         console: HANDLE,
         defaults: (u16, Option<u32>),
-        implicit_vt: bool,
+        output: v7_hook::modes::Output,
     ) -> Option<Self> {
-        let result = Self::start(process, thread, pid, console, defaults, implicit_vt);
+        let result = Self::start(process, thread, pid, console, defaults, output);
         let diagnostic = v7_platform_windows::fonts::environment("V7_SCRAPER_DIAGNOSTIC");
         if !diagnostic.is_empty() {
             let status = match &result {
@@ -95,15 +95,13 @@ impl Hook {
         pid: u32,
         console: HANDLE,
         defaults: (u16, Option<u32>),
-        implicit_vt: bool,
+        output: v7_hook::modes::Output,
     ) -> Result<Self, String> {
         let (endpoint, names) = Endpoint::listen().map_err(|e| format!("endpoint {e:?}"))?;
         endpoint.enable_legacy_activity();
         endpoint.enable_integration();
         endpoint.enable_legacy_credit();
-        if implicit_vt {
-            endpoint.enable_implicit_vt();
-        }
+        endpoint.apply_output(output);
         let identity = endpoint
             .allocate_buffer()
             .ok_or_else(|| String::from("buffer registry full"))?;

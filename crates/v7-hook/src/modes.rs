@@ -3,7 +3,31 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 /// Cap covers distinct output buffers; handle aliases reuse an existing identity.
 pub const BUFFER_COUNT: usize = 256;
 const FEATURE_IMPLICIT_VT: u32 = 16;
+const FEATURE_SCRAPE_ONLY: u32 = 32;
 const MODE_IMPLICIT_VT: u32 = 8;
+/// Session output policy chosen by the agent before any producer attaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Output {
+    /// Producers own VT only when the application enables it (Windows 10 scraper).
+    Explicit,
+    /// Win7 default: an escape or UTF-8 write hands the buffer to the VT stream.
+    Implicit,
+    /// Win7 `v7-win7-vt = false`: never take VT ownership; the scraper reads
+    /// every write from native console cells, as on a plain Win7 conhost.
+    ScrapeOnly,
+}
+impl Output {
+    /// Map the agent's command-line policy word. Only Win7 lacks native VT, so
+    /// only Win7 implicit or scrape-only policies change producer ownership.
+    #[must_use]
+    pub fn from_agent(argument: Option<&str>, win7: bool) -> Self {
+        match (win7, argument) {
+            (false, _) => Self::Explicit,
+            (true, Some("vt")) => Self::Implicit,
+            (true, _) => Self::ScrapeOnly,
+        }
+    }
+}
 /// Atomics contain integers only and are naturally aligned in the shared mapping.
 #[derive(Debug)]
 #[repr(C)]
@@ -61,6 +85,21 @@ impl Modes {
     #[must_use]
     pub fn integrated(&self) -> bool {
         self.features.load(Ordering::Acquire) & 4 != 0
+    }
+    /// Publish the session policy; call once before starting any producers.
+    pub fn apply(&self, output: Output) {
+        match output {
+            Output::Explicit => {}
+            Output::Implicit => self.enable_implicit_vt(),
+            Output::ScrapeOnly => {
+                self.features
+                    .fetch_or(FEATURE_SCRAPE_ONLY, Ordering::Release);
+            }
+        }
+    }
+    #[must_use]
+    pub fn scrape_only(&self) -> bool {
+        self.features.load(Ordering::Acquire) & FEATURE_SCRAPE_ONLY != 0
     }
     pub fn enable_implicit_vt(&self) {
         self.features
@@ -157,6 +196,9 @@ impl Modes {
         let Some(entry) = self.entry(identity) else {
             return false;
         };
+        if enabled && self.scrape_only() {
+            return false;
+        }
         let requested = 2 | u32::from(enabled) | (u32::from(enabled && no_return) << 2);
         entry
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |mode| {
@@ -324,6 +366,44 @@ mod tests {
         assert_eq!(modes.take_legacy(), (true, 0));
         assert_eq!(modes.take_legacy(), (false, 0));
         assert!(!modes.legacy_notify(id, 1 << 20));
+    }
+    #[test]
+    fn scrape_only_never_publishes_vt_ownership() {
+        let modes = Modes::new();
+        let id = modes.allocate().unwrap();
+        modes.apply(Output::ScrapeOnly);
+        assert!(modes.scrape_only());
+        assert!(!modes.implicit_vt());
+        assert!(!modes.set_options(id, true, true));
+        assert!(!modes.activate_implicit_vt(id));
+        assert_eq!(modes.output_vt(id), Some(false));
+        assert!(!modes.no_return(id));
+        assert!(modes.set(id, false));
+        assert_eq!(modes.get(id), Some(false));
+    }
+    #[test]
+    fn output_policy_keeps_vt_ownership_outside_scrape_only() {
+        let implicit = Modes::new();
+        let id = implicit.allocate().unwrap();
+        implicit.apply(Output::Implicit);
+        assert!(!implicit.scrape_only());
+        assert!(implicit.activate_implicit_vt(id));
+        assert_eq!(implicit.output_vt(id), Some(true));
+        let explicit = Modes::new();
+        let id = explicit.allocate().unwrap();
+        explicit.apply(Output::Explicit);
+        assert!(!explicit.scrape_only());
+        assert!(!explicit.activate_implicit_vt(id));
+        assert!(explicit.set_options(id, true, false));
+        assert_eq!(explicit.output_vt(id), Some(true));
+    }
+    #[test]
+    fn agent_argument_selects_scrape_only_only_on_win7() {
+        assert_eq!(Output::from_agent(Some("vt"), true), Output::Implicit);
+        assert_eq!(Output::from_agent(Some("native"), true), Output::ScrapeOnly);
+        assert_eq!(Output::from_agent(None, true), Output::ScrapeOnly);
+        assert_eq!(Output::from_agent(Some("vt"), false), Output::Explicit);
+        assert_eq!(Output::from_agent(Some("native"), false), Output::Explicit);
     }
     #[test]
     fn delayed_wrap_is_shared_only_with_vt() {

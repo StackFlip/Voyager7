@@ -205,10 +205,13 @@ Voyager7-only keys use `v7-`: `v7-bidi = implicit|off`,
 compatibility for bundled ConPTY only), `v7-bidi-base = auto|ltr|rtl` and `v7-conpty = auto|bundled|system|scraper`
 (defaults: implicit, auto, auto). CLI forms include `--v7-bidi=off`.
 `v7-win7-vt = true|false` defaults to true. It interprets VT escape sequences
-from hooked Windows 7 console output. Set it to false for the legacy behavior,
-where applications must enable VT themselves. A reload applies to new tabs.
-ConPTY is unaffected. The scraper displays native cells for WOW64 and
-scraper-only processes, including any escape characters they print.
+from hooked Windows 7 console output. Set it to false for scraper-only output:
+the hook never takes VT ownership, even when an application enables VT, and the
+console's native cells are shown, including any escape characters printed
+(as plain Win7 conhost does). Input, resize, title and directory tracking still
+go through the hook. Use it to tell VT-path bugs from scraper bugs, or as an
+escape hatch. A reload applies to new tabs. ConPTY and the Windows 10 scraper
+are unaffected. The scraper also displays native cells for WOW64 processes.
 Unprefixed extension names are unknown keys; there are no legacy aliases.
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
 report and exits. See [ADR 0009](docs/adr/0009-config-superset-of-ghostty.md) for

@@ -1655,10 +1655,17 @@ advertising VT input to PSReadLine-style applications. The hook tracks implicit
 output interpretation separately and leaves input modes unchanged. [Microsoft console output modes](https://learn.microsoft.com/en-us/windows/console/setconsolemode)
 describe the separate input and output flags.
 
-Use `v7-win7-vt = false` or `--v7-win7-vt=false` to restore native output for
-applications that leave VT disabled. An empty value restores the default.
-Config reload applies the policy to new tabs. ConPTY and the Windows 10 scraper
-path are unaffected.
+Use `v7-win7-vt = false` or `--v7-win7-vt=false` for scraper-only output.
+The hook never takes VT ownership: implicit activation is off, and
+`SetConsoleMode` with `ENABLE_VIRTUAL_TERMINAL_PROCESSING` goes to conhost
+unvirtualized, where Win7 rejects it as it does without Voyager7. Every write
+lands natively and the scraper reads it from console cells, so VT applications
+show their escape characters. The hook still handles input, resize barriers,
+titles, the working directory and native row credit. This separates VT-path
+bugs from scraper bugs and is a user escape hatch. Before 2026-11-20, false
+only disabled implicit activation and applications that enabled VT still got
+the VT stream. An empty value restores the default. Config reload applies the
+policy to new tabs. ConPTY and the Windows 10 scraper path are unaffected.
 
 The hook covers x64 console programs it attaches to. The scraper alone cannot
 recover escape sequences from console cells. A known unhooked child such as

@@ -52,8 +52,12 @@ of the Voyager7 extension.
 
 `v7-win7-vt = true|false` defaults to true and resets to true on an empty
 value. It interprets escape sequences from hooked Windows 7 console writes
-without altering the application's reported console mode. Reload applies the
-policy to new tabs. ConPTY is unaffected. See the
+without altering the application's reported console mode. False is
+scraper-only: the hook never takes VT ownership, so a request to enable VT
+output reaches Win7 conhost and fails there as it does natively, and the
+scraper shows native cells. The hook keeps its input, resize, title and
+directory duties. Reload applies the policy to new tabs. ConPTY and the
+Windows 10 scraper are unaffected. See the
 [Windows 7 backend notes](../win7-backend-2026-11-11.md#default-vt-output-on-windows-7).
 
 ## Selection and clipboard policy
