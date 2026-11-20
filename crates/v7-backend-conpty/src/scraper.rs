@@ -207,6 +207,8 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
     diagnostic_host();
     let console = console_file(w!("CONOUT$"))?;
     let keyboard = console_file(w!("CONIN$"))?;
+    // Before any program writes: a raster face would turn non-OEM text into `?`.
+    let _ = crate::scraper_font::keep_unicode(console.0);
     resize(console.0, cols, rows, true)?;
     // SAFETY: Retain the pipes privately; descendants receive console handles only.
     unsafe {

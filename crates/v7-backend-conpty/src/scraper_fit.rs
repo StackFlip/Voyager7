@@ -14,16 +14,11 @@ use windows_sys::Win32::{
     },
 };
 
-/// `TMPF_TRUETYPE` in a font's pitch-and-family byte: the face scales to any height.
-const TRUETYPE: u32 = 4;
+use crate::scraper_font::{LUCIDA_CONSOLE, TRUETYPE};
 /// Heights tried for a scalable face, tallest first, so the least change that fits wins.
 const HEIGHTS: [i16; 9] = [12, 10, 8, 6, 5, 4, 3, 2, 1];
 /// Cell sizes of the raster console font below its common 8x12.
 const RASTER: [(i16, i16); 2] = [(6, 8), (4, 6)];
-/// Present on every supported Windows; used when the current face cannot shrink enough.
-const FALLBACK: &[u16] = &[
-    76, 117, 99, 105, 100, 97, 32, 67, 111, 110, 115, 111, 108, 101, 0,
-];
 
 fn fits(console: HANDLE, cols: i16, rows: i16) -> bool {
     // SAFETY: Live console output handle; the call returns a zero size on failure.
@@ -60,7 +55,7 @@ pub(super) fn window(console: HANDLE, cols: i16, rows: i16) -> Result<(), u32> {
         font.FontFamily = 0x36;
         font.FontWeight = 400;
         font.FaceName = [0; 32];
-        for (target, unit) in font.FaceName.iter_mut().zip(FALLBACK) {
+        for (target, unit) in font.FaceName.iter_mut().zip(LUCIDA_CONSOLE) {
             *target = *unit;
         }
         font.dwFontSize.Y = i16::MAX;

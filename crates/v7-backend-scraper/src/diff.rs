@@ -332,7 +332,10 @@ impl Diff {
         let mut positioned = false;
         for (x, cell) in cells.iter().enumerate() {
             let pair = cell.attributes & (LEADING | TRAILING) != 0
-                || (0xD800..=0xDFFF).contains(&cell.character);
+                || (0xD800..=0xDFFF).contains(&cell.character)
+                || single_wide(cells, x)
+                || x.checked_sub(1)
+                    .is_some_and(|left| single_wide(cells, left));
             let neighbor_changed = pair
                 && (previous.and_then(|s| s.get(x.saturating_sub(1)))
                     != cells.get(x.saturating_sub(1))
@@ -341,7 +344,10 @@ impl Diff {
                 positioned = false;
                 continue;
             }
-            if cell.attributes & TRAILING != 0 {
+            if cell.attributes & TRAILING != 0
+                || x.checked_sub(1)
+                    .is_some_and(|left| covers_next(cells, left))
+            {
                 continue;
             }
             if (0xDC00..=0xDFFF).contains(&cell.character)
@@ -378,7 +384,13 @@ impl Diff {
                 || ((0xD800..=0xDBFF).contains(&cell.character)
                     && (0xDC00..=0xDFFF).contains(&next.character))
         });
-        let span = if pair { 2 } else { 1 };
+        let span = if pair || covers_next(cells, x) { 2 } else { 1 };
+        // A single-cell wide character with text after it has no column to grow into.
+        let point = if single_wide(cells, x) && span == 1 {
+            '\u{FFFD}'
+        } else {
+            point
+        };
         let width = usize::from(v7_vt::codepoint_width(point));
         let mut bytes = [0; 4];
         if width == 0 {
@@ -540,6 +552,25 @@ fn ascii_style(cells: &[Cell]) -> Option<u16> {
                 && cell.attributes & (LEADING | TRAILING) == 0
         })
         .then_some(style)
+}
+/// A wide character conhost keeps in one cell: a TrueType face with a non-DBCS
+/// code page stores it without LEADING/TRAILING.
+fn single_wide(cells: &[Cell], x: usize) -> bool {
+    cells.get(x).is_some_and(|cell| {
+        cell.attributes & (LEADING | TRAILING) == 0
+            && !(0xD800..=0xDFFF).contains(&cell.character)
+            && v7_vt::codepoint_width(scalar(cells, x)) == 2
+    })
+}
+/// Whether the single-cell wide character at `x` may draw over the blank after it,
+/// which looks the same and keeps every later column in place.
+fn covers_next(cells: &[Cell], x: usize) -> bool {
+    single_wide(cells, x)
+        && cells.get(x + 1).is_some_and(|next| {
+            next.character == 32
+                && next.attributes & (LEADING | TRAILING) == 0
+                && next.attributes & 0xC0FF == cells.get(x).map_or(0, |c| c.attributes) & 0xC0FF
+        })
 }
 fn scalar(cells: &[Cell], x: usize) -> char {
     assert!(x < cells.len());

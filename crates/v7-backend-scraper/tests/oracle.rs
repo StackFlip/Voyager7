@@ -777,3 +777,84 @@ fn replay_follows_wrap_carriage_return_backspace_and_a_coloured_pen() {
         );
     }
 }
+
+/// Text and width flag of each cell in row 0, as `RenderState` reports them.
+fn row0(terminal: &mut Terminal, columns: u16) -> Vec<(String, u32)> {
+    let mut state = RenderState::new().unwrap();
+    state.update(terminal).unwrap();
+    state.select_row(0).unwrap();
+    (0..columns)
+        .map(|x| {
+            let mut text = [0; 16];
+            let (count, wide, _) = state.cell(x, &mut text).unwrap();
+            (
+                core::str::from_utf8(&text[..count]).unwrap().to_owned(),
+                wide,
+            )
+        })
+        .collect()
+}
+
+/// Win7 conhost with a TrueType face and a non-DBCS code page keeps a CJK
+/// character in one cell, without LEADING/TRAILING. Its glyph may cover a
+/// following blank; next to other text it is replaced so no neighbour is lost.
+#[test]
+fn single_cell_wide_character_keeps_every_neighbor() {
+    let row = |text: &[u16]| {
+        let mut s = Snapshot::new(8, 2).unwrap();
+        for (cell, &unit) in s.cells.iter_mut().zip(text) {
+            cell.character = unit;
+        }
+        s
+    };
+    let a = u16::from(b'a');
+    let b = u16::from(b'b');
+    let blank = Snapshot::new(8, 2).unwrap();
+    // Before a blank: the glyph takes the blank's column, later columns stay put.
+    let spaced = row(&[a, 0x4E2D, 32, b]);
+    // Before text: one replacement column, the neighbour survives.
+    let crowded = row(&[a, 0x4E2D, b, b]);
+    for (old, new, expected) in [
+        (
+            &blank,
+            &spaced,
+            [("a", 0), ("\u{4E2D}", 1), ("", 2), ("b", 0)],
+        ),
+        (
+            &blank,
+            &crowded,
+            [("a", 0), ("\u{FFFD}", 0), ("b", 0), ("b", 0)],
+        ),
+        // Only the neighbour changes: the wide cell must be redrawn to match.
+        (
+            &spaced,
+            &crowded,
+            [("a", 0), ("\u{FFFD}", 0), ("b", 0), ("b", 0)],
+        ),
+        (
+            &crowded,
+            &spaced,
+            [("a", 0), ("\u{4E2D}", 1), ("", 2), ("b", 0)],
+        ),
+    ] {
+        let mut diff = Diff::new(65536).unwrap();
+        let mut terminal = Terminal::new(8, 2).unwrap();
+        terminal.write(diff.emit(None, old, Hints::default()).unwrap());
+        terminal.write(diff.emit(Some(old), new, Hints::default()).unwrap());
+        let cells = row0(&mut terminal, 8);
+        for (x, (text, wide)) in expected.iter().enumerate() {
+            assert_eq!(
+                (cells[x].0.as_str(), cells[x].1),
+                (*text, *wide),
+                "column {x}: {cells:?}"
+            );
+        }
+    }
+    // The last column has no room for a second cell.
+    let mut edge = Snapshot::new(4, 1).unwrap();
+    edge.cells[3].character = 0x4E2D;
+    let mut diff = Diff::new(65536).unwrap();
+    let mut terminal = Terminal::new(4, 1).unwrap();
+    terminal.write(diff.emit(None, &edge, Hints::default()).unwrap());
+    assert_eq!(row0(&mut terminal, 4)[3], ("\u{FFFD}".to_owned(), 0));
+}
