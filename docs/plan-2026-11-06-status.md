@@ -589,4 +589,10 @@ Voyager7 identifies itself in XTVERSION and clears inherited terminal branding
 that can cause clients to select an image adapter. The default build leaves Kitty
 graphics queries unanswered and omits sixel from DA1.
 
+Since 2026-11-21 it also exports its own identity, as Ghostty does:
+`COLORTERM=truecolor`, `TERM_PROGRAM=Voyager7` and `TERM_PROGRAM_VERSION`.
+No tool maps that name to an image adapter, so they still probe. `TERM` stays
+unset on Windows. Without `COLORTERM`, Claude Code and Codex over SSH drew in
+16 colours (pink mascot, no composer band).
+
 When Kitty graphics support is added, re-test image preview in Yazi (and the other image-capable apps from docs/research-windows-tui-apps-2026-11-15.md) as an acceptance check.

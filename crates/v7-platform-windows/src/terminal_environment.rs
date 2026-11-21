@@ -1,13 +1,22 @@
 //! Terminal metadata for shells launched by the interactive application.
 
+/// What Voyager7 tells its children about itself, as Ghostty does with its own name.
+/// `COLORTERM` is the only common way to learn about 24-bit colour: terminfo has no
+/// such capability for `xterm-256color`, and SSH forwards no `TERM` beyond its name.
+/// Without it Claude Code and Codex fall back to 256 or 16 colours. The program name
+/// is one no tool maps to a graphics protocol, so image tools still probe (XTVERSION).
+const IDENTITY: [(&str, &str); 3] = [
+    ("COLORTERM", "truecolor"),
+    ("TERM_PROGRAM", "Voyager7"),
+    ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
+];
+
 fn prepare<A, E>(term: &str, mut apply: A) -> Result<(), E>
 where
     A: FnMut(&'static str, Option<&'static str>) -> Result<(), E>,
 {
     // Recognized terminal brands can select a graphics adapter before probing.
     for name in [
-        "TERM_PROGRAM",
-        "TERM_PROGRAM_VERSION",
         "KITTY_WINDOW_ID",
         "GHOSTTY_RESOURCES_DIR",
         "WT_SESSION",
@@ -26,10 +35,13 @@ where
     ) {
         apply("TERM", Some("xterm-256color"))?;
     }
+    for (name, value) in IDENTITY {
+        apply(name, Some(value))?;
+    }
     Ok(())
 }
 
-/// Reset the launching emulator's graphics hints before starting any Backend.
+/// Replace the launching emulator's identity with Voyager7's before starting any Backend.
 /// # Errors
 /// Returns the Windows error if an environment update fails.
 #[cfg(windows)]
@@ -66,7 +78,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn shells_inherit_color_without_the_outer_emulators_graphics_identity() {
+    fn shells_see_voyager7_instead_of_the_outer_emulator() {
         let mut environment = BTreeMap::from([
             ("TERM", "xterm-ghostty"),
             ("TERM_PROGRAM", "ghostty"),
@@ -74,7 +86,7 @@ mod tests {
             ("KITTY_WINDOW_ID", "42"),
             ("GHOSTTY_RESOURCES_DIR", "outer"),
             ("WT_SESSION", "outer"),
-            ("COLORTERM", "truecolor"),
+            ("COLORTERM", "24bit"),
             ("PROMPT", "$P$G"),
         ]);
         prepare("xterm-ghostty", |name, value| {
@@ -91,8 +103,29 @@ mod tests {
             BTreeMap::from([
                 ("TERM", "xterm-256color"),
                 ("COLORTERM", "truecolor"),
+                ("TERM_PROGRAM", "Voyager7"),
+                ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
                 ("PROMPT", "$P$G"),
             ]),
         );
+    }
+
+    #[test]
+    fn a_plain_windows_launch_gains_truecolor() {
+        // Explorer and cmd set none of these; TUIs over SSH (SendEnv COLORTERM) need them.
+        let mut environment = BTreeMap::from([("PATH", "C:\\Windows")]);
+        prepare("", |name, value| {
+            if let Some(value) = value {
+                environment.insert(name, value);
+            } else {
+                environment.remove(name);
+            }
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+        assert_eq!(environment.get("COLORTERM"), Some(&"truecolor"));
+        assert_eq!(environment.get("TERM_PROGRAM"), Some(&"Voyager7"));
+        // TERM stays unset: Windows ports pick their own defaults from it.
+        assert_eq!(environment.get("TERM"), None);
     }
 }
