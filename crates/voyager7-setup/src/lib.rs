@@ -186,13 +186,13 @@ pub const fn product(test_build: bool) -> Product {
 /// terminal font, emoji font, Start menu shortcut, PATH, modern console host
 /// and the Nerd Font symbols font.
 pub const CHOICES: usize = 6;
-/// The choice slot of the optional Cascadia Mono NF font, the only component
-/// that starts unchecked.
+/// The choice slot of the optional Cascadia Mono NF font. It starts checked
+/// like the others; `/nonerdfont` opts out.
 pub const NERD_FONT: usize = 5;
 /// Payload categories: 0 core, 1 terminal font, 2 emoji font, 3 modern
 /// console host, 4 Nerd Font symbols.
 pub const CATEGORIES: usize = 5;
-const DEFAULT_CHOICES: [bool; CHOICES] = [true, true, true, true, true, false];
+const DEFAULT_CHOICES: [bool; CHOICES] = [true; CHOICES];
 /// Per-choice command-line opt-outs, in choice order.
 const OPT_OUTS: [&str; CHOICES] = [
     "/nofonts",
@@ -220,7 +220,8 @@ pub fn installs(category: u8, choices: &[bool; CHOICES]) -> bool {
 }
 /// Choices from the saved registry value, then opt-out and opt-in flags, then
 /// an explicit `/choices=` digit string. A slot missing from an older, shorter
-/// saved value keeps its default, so an upgrade leaves the Nerd Font off.
+/// saved value keeps its default, so upgrading a five-choice install adds the
+/// Nerd Font; a saved `0` in its slot keeps it off.
 #[must_use]
 pub fn choices<S: AsRef<str>>(saved: &str, args: &[S]) -> [bool; CHOICES] {
     let flag = |name: &str| args.iter().any(|a| a.as_ref() == name);
@@ -512,12 +513,18 @@ mod tests {
         assert_eq!(NERD_FONT, CHOICES - 1);
     }
     #[test]
-    fn nerd_font_is_unchecked_by_default_and_others_checked() {
+    fn every_choice_including_the_nerd_font_is_checked_by_default() {
         let none: [&str; 0] = [];
-        assert_eq!(choices("", &none), [true, true, true, true, true, false]);
-        // A 0.x install saved five choices: the new slot keeps its default.
+        assert_eq!(choices("", &none), [true; CHOICES]);
+        // A 0.x install saved five choices: the new slot takes its default.
+        assert_eq!(choices("11111", &none), [true; CHOICES]);
         assert_eq!(
-            choices("11111", &none),
+            choices("01010", &none),
+            [false, true, false, true, false, true]
+        );
+        // A saved opt-out is retained on upgrade.
+        assert_eq!(
+            choices("111110", &none),
             [true, true, true, true, true, false]
         );
         assert_eq!(
@@ -528,8 +535,12 @@ mod tests {
     #[test]
     fn flags_and_explicit_choices_override_saved() {
         assert_eq!(
-            choices("", &["setup.exe", "/nerdfont", "/noemoji"]),
-            [true, false, true, true, true, true]
+            choices("", &["setup.exe", "/nonerdfont", "/noemoji"]),
+            [true, false, true, true, true, false]
+        );
+        assert_eq!(
+            choices("111110", &["setup.exe", "/nerdfont"]),
+            [true; CHOICES]
         );
         assert_eq!(
             choices("111111", &["setup.exe", "/nonerdfont"]),

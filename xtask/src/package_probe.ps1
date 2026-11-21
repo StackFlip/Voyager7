@@ -71,7 +71,7 @@ try {
  $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($config))
  Setup "/S /D=$target"
  foreach ($file in @('voyager7.exe','voyager7.com','uninstall.exe','fonts\CascadiaMono.ttf','fonts\NotoColorEmoji.ttf','fonts\NotoEmoji-Regular.ttf','fonts\LICENSE','NOTICE','LICENSE')) { Check (Test-Path "$target\$file") "installed $file" }
- Check (!(Test-Path "$target\fonts\CascadiaMonoNF.ttf")) 'Nerd Font off by default'
+ Check (Test-Path "$target\fonts\CascadiaMonoNF.ttf") 'Nerd Font on by default'
  Copy-Item "$target\uninstall.exe" "$base\uninstall.exe" -Force
  Check ((Test-Path "$target\conpty.dll") -eq $modern) 'OS-gated ConPTY DLL'
  Check ((Test-Path "$target\OpenConsole.exe") -eq $modern) 'OS-gated modern console host'
@@ -127,7 +127,7 @@ try {
  foreach ($window in $windows) { $null = $window.CloseMainWindow(); $window.WaitForExit() }
  Setup "/S /D=$target"
  Check ([Convert]::ToBase64String([IO.File]::ReadAllBytes($config)) -eq $before) 'upgrade preserves config'
- $expectedChoices = '111100'; if ($modern) { $expectedChoices = '111110' }
+ $expectedChoices = '111101'; if ($modern) { $expectedChoices = '111111' }
  Check ((Get-ItemProperty $key).Choices -eq $expectedChoices) 'upgrade preserves choices'
  $p = Start-Process "$target\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
  Check ($p.ExitCode -eq 0) 'uninstall exit'
@@ -137,7 +137,7 @@ try {
  Check (!(Test-Path $key)) 'uninstall key removed'
  Check (!(((Get-ItemProperty 'HKCU:\Environment').Path -split ';') -contains $target)) 'PATH removed'
  Check ([Convert]::ToBase64String([IO.File]::ReadAllBytes($config)) -eq $before) 'uninstall preserves config'
- Setup "/S /D=$target\ /nofonts /noemoji /noshortcut /nopath /noconpty"
+ Setup "/S /D=$target\ /nofonts /noemoji /noshortcut /nopath /noconpty /nonerdfont"
  Check (!(Test-Path "$target\fonts\CascadiaMono.ttf")) 'terminal font opt out'
  Check (!(Test-Path "$target\fonts\NotoColorEmoji.ttf")) 'emoji opt out'
  Check (!(Test-Path $shortcut)) 'shortcut opt out'

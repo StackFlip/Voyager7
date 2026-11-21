@@ -106,7 +106,7 @@ var inherited = sh.Environment('PROCESS')('PATH');
 try {
     var cmd = install('CURRENTUSER', userDest, '');
     run(cmd); links(peruser, userDest);
-    assert(!fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font installed by default');
+    assert(fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font not installed by default');
     pathType(userEnv); stringTypes('HKCU');
     copiedUninstall('HKCU',userDest,peruser,userEnv);
     // Legacy expandable strings must load and be rewritten by upgrade.
@@ -126,13 +126,13 @@ try {
     run(cmd); links(peruser,userDest);
     run(cmd+' /noshortcut'); assert(noLinks(peruser), 'user disabled shortcut cleanup');
     run(cmd+' /choices=11111'); links(peruser,userDest);
-    // The optional Nerd Font: opt in, retained on upgrade, opt out removes it.
+    // The Nerd Font (checked by default): opt out removes it and is retained, opt in restores it.
+    run(cmd+' /nonerdfont');
+    assert(!fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf') && !fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF-LICENSE.txt'), 'Nerd Font opt-out removes the files');
+    assert(sh.RegRead('HKCU\\'+key+'\\Choices').charAt(5) === '0', 'Nerd Font opt-out saved');
+    run(cmd); assert(!fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font opt-out retained');
     run(cmd+' /nerdfont');
-    assert(fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf') && fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF-LICENSE.txt'), 'Nerd Font opt-in');
-    assert(sh.RegRead('HKCU\\'+key+'\\Choices').charAt(5) === '1', 'Nerd Font choice saved');
-    run(cmd); assert(fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font choice retained');
-    run(cmd+' /nonerdfont'); assert(!fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font opt-out removes the file');
-    run(cmd+' /nerdfont');
+    assert(fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf') && fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF-LICENSE.txt'), 'Nerd Font opt-in restores it');
     seedLayouts(peruser,userDest);
     sh.RegWrite('HKCU\\'+key+'\\InstallLocation',userDest.toUpperCase()+'\\','REG_SZ');
     run(quote(userDest+'\\uninstall.exe')+' /S '+quote('/D='+root+'\\ignored'));
@@ -154,7 +154,7 @@ try {
     seedLayouts(common,allDest);
     run(cmd+' /nofonts /noemoji /noconpty'); links(common,allDest);
     run(cmd);
-    assert(sh.RegRead('HKLM\\'+key+'\\Choices') === '001100', 'retained choices');
+    assert(sh.RegRead('HKLM\\'+key+'\\Choices') === '001101', 'retained choices');
     run(cmd+' /noshortcut /nopath');
     assert(noLinks(common), 'disabled common shortcut remains');
     assert(sh.RegRead(machineEnv+'\\Path').toLowerCase().indexOf(allDest.toLowerCase())<0, 'disabled system PATH remains');

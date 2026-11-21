@@ -107,12 +107,13 @@ view offers Launch Voyager7 and Finish. Uninstall shows its location read-only.
 Component sizes come from inflating the payload once when the dialog opens. The
 terminal and emoji font groups, Start menu shortcut and user PATH default on.
 “Nerd Font symbols (Cascadia Mono NF)” is offered beside the terminal font and
-defaults off: Microsoft's Nerd Font build of the same Cascadia Mono v2407.24
+is checked by default too (`/nonerdfont` opts out): Microsoft's Nerd Font build of the same Cascadia Mono v2407.24
 release (`ttf/CascadiaMonoNF.ttf` from the already pinned ZIP, 2,526,924 bytes,
 SHA-256 pinned too), with its own copy of the OFL as
 `fonts/CascadiaMonoNF-LICENSE.txt`. It is payload category 4 (0 core, 1 terminal
 font, 2 emoji font, 3 modern console host); the retained choices string gains a
-sixth digit, and a five-digit value from an older install leaves it off. When
+sixth digit; a five-digit value from an older install takes the default, so
+the upgrade adds it, and a saved `0` keeps it off. When
 installed, it is the fallback for Nerd Font symbols right after the configured
 family and Consolas (see `v7_text::discovery::candidates`), and
 `font-family = "Cascadia Mono NF"` selects it as the primary. The portable ZIP
@@ -124,7 +125,7 @@ status, or offer Retry/Cancel in the dialog.
 `/S` suppresses setup UI; `/ALLUSERS` selects machine scope and `/CURRENTUSER`
 selects the default user scope (the two flags together are invalid). UAC may still
 require consent for a non-elevated silent machine operation. `/D=<absolute directory>`, `/nofonts`, `/noemoji`,
-`/noshortcut`, `/nopath`, `/noconpty`, `/nonerdfont` and the opt-in `/nerdfont`
+`/noshortcut`, `/nopath`, `/noconpty`, `/nonerdfont` and `/nerdfont`
 override defaults or retained choices. Quote
 the complete `/D=...` argument when it contains spaces. Exit 0 means success, 13 malformed
 payload, 87 invalid arguments/destination, and other values are Windows errors

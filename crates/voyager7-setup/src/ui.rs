@@ -1070,11 +1070,11 @@ fn preview(window: HWND, shared: &Shared) {
         }
         command(window, shared, ALL_USERS);
     }
-    if requested == "nerdfont" {
-        // Tick the Nerd Font box as a click would, so the capture shows the
+    if requested == "nonerdfont" {
+        // Clear the Nerd Font box as a click would, so the capture shows the
         // updated space total.
         unsafe {
-            SendDlgItemMessageW(window, NERD_FONT, BM_SETCHECK, 1, 0);
+            SendDlgItemMessageW(window, NERD_FONT, BM_SETCHECK, 0, 0);
         }
         command(window, shared, NERD_FONT);
     }

@@ -258,9 +258,9 @@ Python 3 and curl). Outputs go to `dist/`:
 
 - Run `Voyager7-Setup.exe` for a per-user install, defaulting to
   `%LOCALAPPDATA%\Programs\Voyager7`. Fonts, a Start menu shortcut and user PATH
-  are enabled by default. The optional Nerd Font symbols component (Microsoft's
-  Cascadia Mono NF) is off by default; with it, prompt icons from fish, starship
-  and the like render with no config change. On Windows 10 build 17763 or later, the recommended
+  are enabled by default. The Nerd Font symbols component (Microsoft's
+  Cascadia Mono NF) is checked by default too, so prompt icons from fish, starship
+  and the like render with no config change; untick it to leave it out. On Windows 10 build 17763 or later, the recommended
   modern console host is enabled too. Updates retain your choices and settings.
   Uninstall through Programs and Features / Apps & Features; settings are kept
   unless you explicitly select their removal. Alpha packages are unsigned.
@@ -281,7 +281,7 @@ existing environment.
 
 Silent install: `Voyager7-Setup.exe /S`, optionally followed by a quoted
 `"/D=C:\path to\Voyager7"`, `/nofonts`, `/noemoji`, `/noshortcut`, `/nopath`,
-`/noconpty`, or `/nerdfont` to add the optional Nerd Font symbols. Silent uninstall: `uninstall.exe /S`; add `/settings` only to
+`/noconpty`, or `/nonerdfont` to leave out the Nerd Font symbols (`/nerdfont` adds them back). Silent uninstall: `uninstall.exe /S`; add `/settings` only to
 remove the known user config files too. See
 [ADR 0011](docs/adr/0011-windows-packaging.md) for scope and alpha limits.
 

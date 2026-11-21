@@ -60,7 +60,7 @@ notice += b'\nCascadia Mono NF 2407.24 (optional Nerd Font symbols component): C
 notice += b'\n' + (root / 'licenses/Third-party.txt').read_bytes()
 files[3] = ('NOTICE', 0, notice)
 # Categories: 0 core, 1 terminal font, 2 emoji font, 3 ConPTY, 4 Nerd Font
-# symbols (setup leaves 4 unchecked by default; the portable ZIP carries it).
+# symbols (setup checks 4 by default, /nonerdfont opts out; the portable ZIP carries it).
 font_categories = {'CascadiaMono.ttf': 1, 'LICENSE': 1, 'CascadiaMonoNF.ttf': 4, 'CascadiaMonoNF-LICENSE.txt': 4,
                    'NotoColorEmoji.ttf': 2, 'NotoEmoji-Regular.ttf': 2, 'NotoEmoji-OFL.txt': 2, 'NotoEmoji-Mono-OFL.txt': 2}
 fonts_dir = sorted((root / 'build/sidecar/fonts').iterdir())
