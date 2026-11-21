@@ -2,7 +2,7 @@
 //!
 //! The notice is a captionless card pinned to the terminal's top-right corner.
 //! It never takes activation or keyboard focus: `WS_EX_NOACTIVATE`,
-//! `SW_SHOWNOACTIVATE` and `MA_NOACTIVATE`, and its two actions and close glyph
+//! `SW_SHOWNOACTIVATE` and `MA_NOACTIVATE`, and its actions and close glyph
 //! are painted and hit-tested rather than focusable child buttons.
 use crate::look::{self, Look, wide};
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -85,6 +85,9 @@ pub struct Notice<'a> {
     pub hint: &'a str,
     /// Offer "Open configuration file".
     pub open: bool,
+    /// Offer "Don't show again". The owner then reports
+    /// `Events::notice_hidden` and the app remembers the choice.
+    pub hideable: bool,
     pub severity: Severity,
 }
 /// At most this many diagnostics are listed; the rest are counted.
@@ -100,6 +103,17 @@ enum Target {
     Close,
     Open,
     Dismiss,
+    Hide,
+}
+/// Posted to the owner by "Don't show again"; the window reports it as
+/// `Events::notice_hidden`.
+pub(crate) const WM_NOTICE_HIDDEN: u32 = 0x8006;
+const fn label(target: Target) -> &'static str {
+    match target {
+        Target::Open => "Open configuration file",
+        Target::Hide => "Don't show again",
+        Target::Dismiss | Target::Close => "Dismiss",
+    }
 }
 struct State {
     look: Look,
@@ -110,6 +124,7 @@ struct State {
     more: usize,
     hint: String,
     open: bool,
+    hideable: bool,
     icon: u16,
     hover: Option<Target>,
     targets: Vec<(Target, RECT)>,
@@ -197,6 +212,7 @@ fn state(notice: &Notice<'_>) -> State {
         entries,
         hint: notice.hint.into(),
         open: notice.open,
+        hideable: notice.hideable,
         icon: match notice.severity {
             Severity::Error => look::ICON_ERROR,
             Severity::Warning => look::ICON_WARNING,
@@ -377,11 +393,18 @@ fn click(window: HWND, state: &State, l: LPARAM) {
     };
     // SAFETY: The owner and notice are live windows on this thread.
     unsafe {
-        if target == Target::Open {
-            let owner = windows_sys::Win32::UI::WindowsAndMessaging::GetWindow(window, 4);
-            PostMessageW(owner, WM_SYSCOMMAND, 0x1020, 0);
-        } else {
-            DestroyWindow(window);
+        let owner = windows_sys::Win32::UI::WindowsAndMessaging::GetWindow(window, 4);
+        match target {
+            Target::Open => {
+                PostMessageW(owner, WM_SYSCOMMAND, 0x1020, 0);
+            }
+            Target::Hide => {
+                PostMessageW(owner, WM_NOTICE_HIDDEN, 0, 0);
+                DestroyWindow(window);
+            }
+            Target::Dismiss | Target::Close => {
+                DestroyWindow(window);
+            }
         }
     }
 }
@@ -464,12 +487,15 @@ fn arrange(state: &mut State, width: i32) -> i32 {
     ));
     let mut right = width - f.pad.0;
     let middle = footer_top + f.footer / 2;
-    let mut actions = alloc::vec![(Target::Dismiss, "Dismiss")];
-    if state.open {
-        actions.push((Target::Open, "Open configuration file"));
+    let mut actions = alloc::vec![Target::Dismiss];
+    if state.hideable {
+        actions.push(Target::Hide);
     }
-    for (target, label) in actions {
-        let text = Look::width(look.body, label);
+    if state.open {
+        actions.push(Target::Open);
+    }
+    for target in actions {
+        let text = Look::width(look.body, label(target));
         let rect = RECT {
             left: right - text,
             top: middle - look.unit.1 / 2 - 2,
@@ -632,13 +658,8 @@ fn action(dc: HDC, state: &State, target: Target, rect: &RECT) {
         look::text(dc, state.glyphs, look::ink(!hot), rect, "r", centered);
         return;
     }
-    let label = if target == Target::Open {
-        "Open configuration file"
-    } else {
-        "Dismiss"
-    };
     let link = look::sys(COLOR_HOTLIGHT);
-    look::text(dc, look.body, link, rect, label, look::LINE);
+    look::text(dc, look.body, link, rect, label(target), look::LINE);
     if hot {
         let baseline = rect.bottom - 2;
         let underline = RECT {

@@ -44,6 +44,7 @@ const SURFACE: u32 = 8;
 const CLIENT_RESIZE: u32 = 16;
 const FOCUS: u32 = 32;
 const BACKEND_WAKE: u32 = 64;
+const NOTICE_HIDDEN: u32 = 128;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Events(u32);
 impl Events {
@@ -78,6 +79,11 @@ impl Events {
     #[must_use]
     pub fn surface(&self) -> bool {
         self.0 & SURFACE != 0
+    }
+    /// "Don't show again" was chosen on a notice offering it.
+    #[must_use]
+    pub fn notice_hidden(&self) -> bool {
+        self.0 & NOTICE_HIDDEN != 0
     }
 }
 /// Cursor cell, surface top and client size.
@@ -1278,6 +1284,10 @@ unsafe fn window_message(
             }
             0x8003 => {
                 state.damage.fetch_or(SURFACE, Ordering::Relaxed);
+                0
+            }
+            crate::config_ui::WM_NOTICE_HIDDEN => {
+                state.damage.fetch_or(NOTICE_HIDDEN, Ordering::Relaxed);
                 0
             }
             WM_TIMER if word == CARET_TIMER => {

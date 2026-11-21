@@ -152,6 +152,7 @@ fn prepare(
     Ok(None)
 }
 fn gpu_notice(window: &mut platform::Window, renderer: &Renderer) {
+    use v7_core::app_state::{self, GpuNotice};
     let strip_notice = window.graphics_software_notice();
     if renderer.software_notice.replace(false) || strip_notice {
         renderer.software_rendering();
@@ -159,6 +160,19 @@ fn gpu_notice(window: &mut platform::Window, renderer: &Renderer) {
         // A machine with no Direct3D 11 hardware starts in software rendering:
         // nothing was reset, and saying so sends people after a driver fault.
         let reset = renderer.reset.get() || window.graphics_software_reset();
+        let notice = if reset {
+            GpuNotice::DriverReset
+        } else {
+            GpuNotice::NoHardware
+        };
+        // Hiding the notice never changes rendering: software rendering is
+        // already selected above. Only a hideable notice reads the file.
+        if notice.hideable() {
+            let state = state_path().and_then(|(_, path)| platform::read_file(&path).ok());
+            if !app_state::shows(notice, state.as_deref()) {
+                return;
+            }
+        }
         window.config_notice(Some(&platform::Notice {
             heading: if reset {
                 "Graphics driver reset"
@@ -173,8 +187,33 @@ fn gpu_notice(window: &mut platform::Window, renderer: &Renderer) {
             lines: "",
             hint: "",
             open: false,
+            hideable: notice.hideable(),
             severity: platform::Severity::Warning,
         }));
+    }
+}
+/// `(directory, file)` of the per-user state file under `%LOCALAPPDATA%`,
+/// beside the font cache; None without a local profile directory.
+fn state_path() -> Option<(String, String)> {
+    let root = platform::fonts::environment("LOCALAPPDATA");
+    if root.is_empty() {
+        return None;
+    }
+    let directory = format!("{root}\\Voyager7");
+    let file = format!("{directory}\\{}", v7_core::app_state::FILE);
+    Some((directory, file))
+}
+/// "Don't show again" on the software rendering notice. A failure only means
+/// the notice shows again next launch.
+fn hide_software_notice() {
+    let Some((directory, path)) = state_path() else {
+        return;
+    };
+    let previous = platform::read_file(&path).ok();
+    let bytes = v7_core::app_state::hide_software_notice(previous.as_deref());
+    platform::fonts::create_directory(&directory);
+    if let Err(code) = platform::write_file(&path, &bytes) {
+        platform::debug(&format!("state: cannot write {path}: {code}\n"));
     }
 }
 fn configure_window(
@@ -2418,6 +2457,7 @@ fn failure_notice(
         lines: error,
         hint: if reload { &hint } else { "" },
         open: reload,
+        hideable: false,
         severity: if reload {
             platform::Severity::Warning
         } else {
@@ -2453,6 +2493,7 @@ fn reload_notice(window: &mut platform::Window, diagnostics: &str, restart: bool
         lines: &lines,
         hint: "",
         open: warnings,
+        hideable: false,
         severity: platform::Severity::Information,
     }));
 }

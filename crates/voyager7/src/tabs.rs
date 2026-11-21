@@ -350,6 +350,9 @@ impl LiveWindow {
         let arguments = platform::arguments();
         let diagnostic = diagnostic_path(&arguments);
         events.merge(window.events());
+        if events.notice_hidden() {
+            super::hide_software_notice();
+        }
         if diagnostic.is_some() && events.surface() {
             let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
             diagnostic_write(&mut tab.terminal, &arguments)?;
