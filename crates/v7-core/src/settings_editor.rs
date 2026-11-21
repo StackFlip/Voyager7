@@ -95,6 +95,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         | "v7-tab-animations"
         | "v7-legacy-default-colors"
         | "v7-win7-vt"
+        | "v7-font-antialias"
         | "selection-clear-on-typing"
         | "selection-clear-on-copy"
         | "mouse-reporting"
@@ -341,7 +342,7 @@ pub fn defaults_entries() -> Vec<(String, String)> {
     // Only settings Voyager7 implements are effective defaults (ADR 0010).
     let interaction = crate::interaction::Interaction::default();
     let text = format!(
-        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nv7-legacy-default-colors=true\nv7-win7-vt=true\nv7-tab-animations=true\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\n",
+        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nv7-legacy-default-colors=true\nv7-win7-vt=true\nv7-font-antialias=true\nv7-tab-animations=true\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\n",
         interaction.clear_typing,
         interaction.clear_copy,
         interaction.reporting,

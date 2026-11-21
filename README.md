@@ -212,6 +212,12 @@ console's native cells are shown, including any escape characters printed
 go through the hook. Use it to tell VT-path bugs from scraper bugs, or as an
 escape hatch. A reload applies to new tabs. ConPTY and the Windows 10 scraper
 are unaffected. The scraper also displays native cells for WOW64 processes.
+`v7-font-antialias = true|false` defaults to true. False is a nostalgia mode
+with the crisp, pixelated look of the classic Windows console, with any font:
+every glyph pixel is fully on or off. Shaping, Arabic, bidi and CJK work as
+usual, thin strokes keep at least one pixel, box drawing and Powerline sprites
+are aliased too, and the shades ░▒▓ become dither patterns. Colour emoji are
+unchanged. Reload applies it to all tabs.
 Unprefixed extension names are unknown keys; there are no legacy aliases.
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
 report and exits. See [ADR 0009](docs/adr/0009-config-superset-of-ghostty.md) for

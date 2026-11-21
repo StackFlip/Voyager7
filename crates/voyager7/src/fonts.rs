@@ -88,6 +88,7 @@ impl Fallback {
             self.checked.clear();
             let mut next = self.for_viewport(screen, &mut mapped)?;
             next.set_raster_hinting(engine.raster_hinting());
+            next.set_raster_antialias(engine.raster_antialias());
             *engine = next;
             changed = true;
         }
@@ -388,6 +389,19 @@ pub fn covers(index: &Index, data: &[u8], face: u32, cluster: &str) -> bool {
 }
 
 pub fn configured(
+    screen: &Screen,
+    path: &str,
+    config: &v7_core::font_config::FontConfig,
+) -> Result<(Engine, Fallback), ()> {
+    let (mut engine, fallback) = configured_family(screen, path, config)?;
+    engine.set_raster_antialias(if config.antialias {
+        v7_text::RasterAntialias::Enabled
+    } else {
+        v7_text::RasterAntialias::Disabled
+    });
+    Ok((engine, fallback))
+}
+fn configured_family(
     screen: &Screen,
     path: &str,
     config: &v7_core::font_config::FontConfig,

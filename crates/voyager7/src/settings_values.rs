@@ -151,6 +151,8 @@ impl Settings {
             ("window-show-tab-bar", "never") => self.tab_bar = "never",
             ("v7-legacy-default-colors", "" | "true") => self.legacy_default_colors = true,
             ("v7-legacy-default-colors", "false") => self.legacy_default_colors = false,
+            ("v7-font-antialias", "" | "true") => self.font.antialias = true,
+            ("v7-font-antialias", "false") => self.font.antialias = false,
             ("v7-win7-vt", "" | "true") => self.win7_vt = true,
             ("v7-win7-vt", "false") => self.win7_vt = false,
             ("v7-conpty", "auto" | "") => self.conpty = "auto",
@@ -171,6 +173,7 @@ impl Settings {
                 | "v7-bidi-base"
                 | "v7-conpty"
                 | "v7-legacy-default-colors"
+                | "v7-font-antialias"
                 | "v7-win7-vt",
                 _,
             ) => {

@@ -62,3 +62,28 @@ fn font_change_changes_grid_without_using_goldens() {
     assert!(grid(font.size).cell_width_px().0 > grid(12.0).cell_width_px().0);
     assert!(parse(b"font-size=NaN").is_err());
 }
+#[test]
+fn font_antialias_switch_is_a_reloadable_font_setting() {
+    assert!(parse(b"").unwrap().font.antialias);
+    let off = parse(b"v7-font-antialias = false\n").unwrap();
+    assert!(!off.font.antialias);
+    assert!(off.diagnostics.is_empty(), "{}", off.diagnostics);
+    // Empty resets to the default; anything but a boolean rejects the reload.
+    assert!(
+        parse(b"v7-font-antialias=false\nv7-font-antialias=\n")
+            .unwrap()
+            .font
+            .antialias
+    );
+    let error = parse(b"v7-font-antialias = off\n").err().unwrap();
+    assert!(error.contains("v7-font-antialias"), "{error}");
+    assert!(v7_core::settings_editor::valid(
+        "v7-font-antialias",
+        "false"
+    ));
+    assert!(!v7_core::settings_editor::valid("v7-font-antialias", "no"));
+    assert!(
+        v7_core::settings_editor::defaults_entries()
+            .contains(&("v7-font-antialias".into(), "true".into()))
+    );
+}

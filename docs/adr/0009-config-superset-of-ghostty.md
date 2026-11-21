@@ -60,6 +60,21 @@ directory duties. Reload applies the policy to new tabs. ConPTY and the
 Windows 10 scraper are unaffected. See the
 [Windows 7 backend notes](../win7-backend-2026-11-11.md#default-vt-output-on-windows-7).
 
+`v7-font-antialias = true|false` defaults to true and resets to true on an
+empty value. Ghostty's closest setting is the `monochrome` flag of
+`freetype-load-flags`, which applies only to FreeType builds, also changes the
+hinting mode, and is not implemented by Voyager7 (it warns as unsupported).
+Whether to accept it as an alias is an open owner decision. False draws every monochrome glyph mask fully on or off, for the classic
+console look with any font. Glyphs are still shaped by the font, so Arabic
+joining, bidi and CJK are unaffected; colour emoji keep their artwork. A pixel
+is lit at 50% coverage or more, and a dropout rule keeps one pixel of strokes
+thinner than a pixel. Box-drawing and Powerline sprites follow the setting;
+shades U+2591..U+2593 become 2x2 dither patterns. It is a font setting: reload
+applies it to every tab, and glyph and row caches are keyed on it. Window chrome
+(tab strip, caption) keeps anti-aliased text. If Ghostty later adds a key that
+disables glyph antialiasing, accept it with Ghostty's semantics per the rule
+above.
+
 ## Selection and clipboard policy
 
 This decision supersedes ADR 0008's defaults and clearing policy. Selection is

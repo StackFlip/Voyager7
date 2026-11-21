@@ -1089,6 +1089,7 @@ struct Scratch {
     run: GlyphRun,
     bitmap: Bitmap,
 }
+type RasterPolicy = (v7_text::RasterHinting, v7_text::RasterAntialias);
 #[derive(Debug)]
 struct Frame {
     selection: crate::selection::Selection,
@@ -1110,10 +1111,12 @@ struct Frame {
     sprite_uv: Vec<(char, [f32; 4])>,
     decoration_uv: [Option<[f32; 4]>; 6],
     sprite_mask: Vec<u8>,
+    // Sprite masks above follow the engine's antialias policy at build time.
+    aliased_sprites: bool,
     weight: u16,
     rows: Vec<Vec<Instance>>,
     scratch: Option<Scratch>,
-    cache: Vec<(Glyph, u16, v7_text::RasterHinting, Raster)>,
+    cache: Vec<(Glyph, u16, RasterPolicy, Raster)>,
     atlas: Vec<u8>,
     color_atlas: Vec<u8>,
     color_position: [u32; 3],
@@ -1160,6 +1163,7 @@ impl Frame {
             sprite_uv: Vec::with_capacity(164),
             decoration_uv: [None; 6],
             sprite_mask: vec![0; 65536],
+            aliased_sprites: false,
             weight: 400,
             rows: (0..screen.rows)
                 .map(|_| Vec::with_capacity(layout.row_instances as usize))
@@ -1243,16 +1247,8 @@ impl Frame {
         let memory_before = platform::allocation_bytes();
         self.paragraphs(screen)?;
         let mut scratch = self.scratch.take().ok_or(())?;
-        let size = if let Some(size) = self.shape_size {
-            size
-        } else {
-            let metrics = engine.font_metrics(attrs, 16.0).ok_or(())?;
-            let size = 16.0 * f32::from(u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
-                / metrics.advance;
-            engine.configure_simple_text(attrs, size);
-            self.shape_size = Some(size);
-            size
-        };
+        let size = self.shape_size(geometry, engine, attrs)?;
+        let aliased = self.aliased_sprites;
         for row in 0..screen.rows {
             if !self.dirty.get(usize::from(row)).copied().ok_or(())? {
                 continue;
@@ -1270,9 +1266,10 @@ impl Frame {
                 *self.bases.get(usize::from(row)).ok_or(())? == Base::Rtl,
             ));
             assert!(scratch.key.len() < scratch.key.capacity());
-            scratch.key.push(u8::from(
-                engine.raster_hinting() == v7_text::RasterHinting::Enabled,
-            ));
+            scratch.key.push(
+                u8::from(engine.raster_hinting() == v7_text::RasterHinting::Enabled)
+                    | u8::from(aliased) << 1,
+            );
             let origin = -2.0
                 * f32::from(row)
                 * f32::from(u16::try_from(geometry.cell_height_px().0).map_err(|_| ())?)
@@ -1306,6 +1303,28 @@ impl Frame {
         self.assemble(screen, geometry)?;
         crate::memory::text_growth(memory_before);
         Ok(())
+    }
+    /// Shaping size for this Frame, and sprite masks synced to the antialias policy.
+    fn shape_size(
+        &mut self,
+        geometry: Geometry,
+        engine: &mut Engine,
+        attrs: &Attrs<'_>,
+    ) -> Result<f32, ()> {
+        let aliased = engine.raster_antialias() == v7_text::RasterAntialias::Disabled;
+        if self.aliased_sprites != aliased {
+            self.aliased_sprites = aliased;
+            self.sprite_uv.clear();
+        }
+        if let Some(size) = self.shape_size {
+            return Ok(size);
+        }
+        let metrics = engine.font_metrics(attrs, 16.0).ok_or(())?;
+        let size = 16.0 * f32::from(u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
+            / metrics.advance;
+        engine.configure_simple_text(attrs, size);
+        self.shape_size = Some(size);
+        Ok(size)
     }
     fn paragraphs(&mut self, screen: &Screen) -> Result<(), ()> {
         let dirty = &mut self.dirty;
@@ -1880,8 +1899,9 @@ impl Frame {
         }
         Ok(())
     }
-    // Frame fixes physical size, variation defaults, hinting and integer raster origin.
-    // Cache keys include face, glyph and weight/style; monochrome color is applied in the shader.
+    // Frame fixes physical size, variation defaults and integer raster origin.
+    // Cache keys include face, glyph, weight/style, hinting and antialias; monochrome
+    // color is applied in the shader.
     fn raster(
         &mut self,
         engine: &mut Engine,
@@ -1889,9 +1909,10 @@ impl Frame {
         size: f32,
         bitmap: &mut Bitmap,
     ) -> Result<Raster, ()> {
-        if let Some((_, _, _, raster)) = self.cache.iter().find(|(key, weight, hinting, _)| {
+        let policy = (engine.raster_hinting(), engine.raster_antialias());
+        if let Some((_, _, _, raster)) = self.cache.iter().find(|(key, weight, cached, _)| {
             *weight == self.weight
-                && *hinting == engine.raster_hinting()
+                && *cached == policy
                 && key.font_id() == glyph.font_id()
                 && key.glyph_id() == glyph.glyph_id()
         }) {
@@ -1915,7 +1936,7 @@ impl Frame {
             color: bitmap.format() == BitmapFormat::Rgba,
         };
         self.cache
-            .push((glyph.clone(), self.weight, engine.raster_hinting(), raster));
+            .push((glyph.clone(), self.weight, policy, raster));
         Ok(raster)
     }
     fn backgrounds(&mut self, screen: &Screen, geometry: Geometry, row: u16) -> Result<(), ()> {
@@ -2003,10 +2024,19 @@ impl Frame {
             *uv
         } else {
             let mut mask = core::mem::take(&mut self.sprite_mask);
-            let data = mask
-                .get_mut(..usize::from(width) * usize::from(height))
-                .ok_or(())?;
+            let size = usize::from(width) * usize::from(height);
+            if self.aliased_sprites && mask.len() < size * 2 {
+                mask.resize(size * 2, 0);
+            }
+            let (data, spare) = mask.split_at_mut_checked(size).ok_or(())?;
             v7_text::sprite::rasterize(character, width, height, data);
+            let data = if self.aliased_sprites {
+                let aliased = spare.get_mut(..size).ok_or(())?;
+                v7_text::sprite::alias(character, data, width, aliased);
+                aliased
+            } else {
+                data
+            };
             let uv = self.insert_data(u32::from(width), u32::from(height), data, false)?;
             self.sprite_mask = mask;
             self.sprite_uv.push((character, uv));

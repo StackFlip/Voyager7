@@ -136,3 +136,11 @@ fn entries_record_their_source_line() {
     );
     assert_eq!(config.location(2), None);
 }
+
+#[test]
+fn font_antialias_switch_is_a_known_extension() {
+    let mut config = Config::default();
+    config.file("config", b"v7-font-antialias=false\nfont-antialias=false\n");
+    config.classify(v7_core::config::EXTENSION_KEYS);
+    assert_eq!(config.diagnostics, ["font-antialias: unknown key"]);
+}

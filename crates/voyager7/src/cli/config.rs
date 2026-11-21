@@ -171,9 +171,10 @@ fn validate(config: &mut Config) {
             "window-show-tab-bar" => ["", "auto", "always", "never"].contains(&val.as_str()),
             k if v7_core::font_config::KEYS.contains(&k) => font.set(k, &val),
             "v7-bidi" => ["", "implicit", "off"].contains(&val.as_str()),
-            "v7-tab-animations" | "v7-legacy-default-colors" | "v7-win7-vt" => {
-                ["", "true", "false"].contains(&val.as_str())
-            }
+            "v7-tab-animations"
+            | "v7-legacy-default-colors"
+            | "v7-win7-vt"
+            | "v7-font-antialias" => ["", "true", "false"].contains(&val.as_str()),
             "v7-conpty" => ["", "auto", "bundled", "system", "scraper"].contains(&val.as_str()),
             "v7-bidi-base" => ["", "auto", "ltr", "rtl"].contains(&val.as_str()),
             k if v7_core::colors::KEYS.contains(&k) => colors.set(k, &val),
@@ -307,6 +308,9 @@ fn extension(key: &str) -> Option<&'static str> {
         ),
         "v7-win7-vt" => Some(
             "Interpret VT escape sequences from hooked Windows 7 console output (true by default). False is scraper-only: the hook never takes VT ownership, even for programs that enable VT, and native console cells are shown, escape characters included. Applies to new tabs. ConPTY and the Windows 10 scraper are unaffected.\n",
+        ),
+        "v7-font-antialias" => Some(
+            "Anti-alias glyphs (true by default). false is a nostalgia mode with the crisp, pixelated look of the classic Windows console: every pixel of a glyph is fully on or off, with any font, so shaping, Arabic, bidi and CJK keep working. Thin strokes keep at least one pixel. Colour emoji are unchanged; box-drawing and Powerline sprites are aliased too. Reload applies it. Empty resets to true.\n",
         ),
         "v7-conpty" => Some(
             "Voyager7 backend: scraper forces the hidden-console agent. auto uses it when the system ConPTY API is absent. ConPTY auto (default) or bundled tries conpty.dll and OpenConsole.exe next to the executable on build 17763+; any startup failure falls back to system. system uses kernel32 only. Flags are zero.\n",

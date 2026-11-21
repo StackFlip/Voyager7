@@ -8,6 +8,8 @@ pub struct FontConfig {
     pub families: Vec<String>,
     pub size: f32,
     pub features: Vec<(String, u32)>,
+    /// `v7-font-antialias`: false draws monochrome glyph masks fully on or off.
+    pub antialias: bool,
 }
 impl Default for FontConfig {
     fn default() -> Self {
@@ -16,6 +18,7 @@ impl Default for FontConfig {
             families: Vec::new(),
             size: 12.0,
             features: Vec::new(),
+            antialias: true,
         }
     }
 }
