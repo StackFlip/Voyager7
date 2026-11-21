@@ -591,6 +591,32 @@ fn native_echo_overlay_preserves_vt_prompt_and_truecolor() {
     assert_eq!(state.cursor.row, 2);
 }
 
+/// Windows PowerShell 5.1 on Win7 (no `PSReadLine`) writes its prompt as VT, so conhost's
+/// row holds only the cooked echo. Ctrl+L echoes `^L`; Backspace erases it and leaves the
+/// whole native row blank. The overlay must clear just those two cells: erasing from the
+/// row's (now zero) content end wiped the VT prompt, which plain conhost keeps.
+#[test]
+fn native_echo_erasing_the_whole_input_keeps_the_vt_prompt() {
+    let mut terminal = Terminal::new(16, 4).unwrap();
+    terminal.write(b"\x1b[3;1HPS C:/> ^L");
+    let mut old = Snapshot::new(16, 8).unwrap();
+    old.viewport.top = 2;
+    old.viewport.bottom = 5;
+    old.cursor.column = 10;
+    old.cursor.row = 4;
+    let mut new = old.clone();
+    for (x, byte) in [(8, b'^'), (9, b'L')] {
+        old.cells[4 * 16 + x].character = u16::from(byte);
+    }
+    new.cursor.column = 8;
+    let mut diff = Diff::new(65536).unwrap();
+    terminal.write(diff.emit_overlay(&old, &new, 0).unwrap());
+    assert_eq!(dump_rows(&terminal)[2].0, "PS C:/>");
+    let mut state = RenderState::new().unwrap();
+    state.update(&mut terminal).unwrap();
+    assert_eq!((state.cursor.column, state.cursor.row), (8, 2));
+}
+
 #[test]
 fn native_echo_scroll_preserves_vt_history_instead_of_native_blank_rows() {
     let mut terminal = Terminal::new(4, 3).unwrap();

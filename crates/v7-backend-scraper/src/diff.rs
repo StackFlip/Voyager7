@@ -333,11 +333,17 @@ impl Diff {
         let end = self.content_end(cells);
         for (x, cell) in cells.iter().enumerate() {
             if x == end {
-                if previous.is_none_or(|old| old.get(end..) != cells.get(end..)) {
-                    if !positioned {
-                        write!(self, "\x1b[{};{}H", y + 1, x + 1)?;
+                // Erase from the first blank that changed. Unchanged blanks stay: in an echo
+                // overlay the terminal holds VT text there that conhost never saw.
+                let from = previous.map_or(Some(end), |old| {
+                    (end..cells.len()).find(|&i| old.get(i) != cells.get(i))
+                });
+                if let Some(from) = from {
+                    if !positioned || from != end {
+                        write!(self, "\x1b[{};{}H", y + 1, from + 1)?;
                     }
-                    self.erase_tail(cell.attributes & 0xC0FF, attributes)?;
+                    let blank = cells.get(from).ok_or(fmt::Error)?;
+                    self.erase_tail(blank.attributes & 0xC0FF, attributes)?;
                 }
                 break;
             }
