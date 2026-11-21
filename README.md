@@ -111,7 +111,7 @@ Each step is test-first per [docs/testing.md](docs/testing.md).
    borders, Powerline, emoji presentation and fallback, sizes and scales. Discovery walks the
    font folders, the registry Fonts key and the `fonts` sidecar folder; fallback order is
    configured family (default Cascadia Mono from the sidecar, then Consolas), user
-   fallback list, platform per-script list, any installed font, other sidecar fonts last. Explicit families and system emoji preference win; Noto sidecars are last resorts. Windows 7 uses Noto Color before monochrome symbols when no system color emoji font exists.
+   fallback list, the optional Cascadia Mono NF sidecar for Nerd Font symbols, platform per-script list, any installed font, other sidecar fonts last. Explicit families and system emoji preference win; Noto sidecars are last resorts. Windows 7 uses Noto Color before monochrome symbols when no system color emoji font exists.
 
 4. **Renderer.** Win32 window, D3D11 backend with the feature-level chain and WARP, the frame
    builder, fed from a `.vt` file. One instanced draw per pass. WARP offscreen goldens on the
@@ -258,13 +258,16 @@ Python 3 and curl). Outputs go to `dist/`:
 
 - Run `Voyager7-Setup.exe` for a per-user install, defaulting to
   `%LOCALAPPDATA%\Programs\Voyager7`. Fonts, a Start menu shortcut and user PATH
-  are enabled by default. On Windows 10 build 17763 or later, the recommended
+  are enabled by default. The optional Nerd Font symbols component (Microsoft's
+  Cascadia Mono NF) is off by default; with it, prompt icons from fish, starship
+  and the like render with no config change. On Windows 10 build 17763 or later, the recommended
   modern console host is enabled too. Updates retain your choices and settings.
   Uninstall through Programs and Features / Apps & Features; settings are kept
   unless you explicitly select their removal. Alpha packages are unsigned.
 - Extract `voyager7-<version>-win64.zip` to use the portable package. Keep
   `voyager7.com` beside `voyager7.exe`, the optional `fonts/` directory, and the
-  included license notices. The modern `conpty.dll` and `OpenConsole.exe` are
+  included license notices. `fonts/CascadiaMonoNF.ttf` adds Nerd Font symbols;
+  delete it to fall back to system fonts for them. The modern `conpty.dll` and `OpenConsole.exe` are
   optional Windows 10 1809+ sidecars; older Windows uses its supported backend.
 - `voyager7-<version>-win64-standalone-min.exe` is the bare executable, without
   bundled fonts or ConPTY. The standalone-full executable is still pending.
@@ -278,7 +281,7 @@ existing environment.
 
 Silent install: `Voyager7-Setup.exe /S`, optionally followed by a quoted
 `"/D=C:\path to\Voyager7"`, `/nofonts`, `/noemoji`, `/noshortcut`, `/nopath`,
-or `/noconpty`. Silent uninstall: `uninstall.exe /S`; add `/settings` only to
+`/noconpty`, or `/nerdfont` to add the optional Nerd Font symbols. Silent uninstall: `uninstall.exe /S`; add `/settings` only to
 remove the known user config files too. See
 [ADR 0011](docs/adr/0011-windows-packaging.md) for scope and alpha limits.
 

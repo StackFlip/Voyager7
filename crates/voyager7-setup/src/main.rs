@@ -32,9 +32,10 @@ fn run() -> u32 {
             && !a
                 .strip_prefix("/waitpid=")
                 .is_some_and(|s| s.parse::<u32>().is_ok_and(|pid| pid > 0))
-            && !(a
-                .strip_prefix("/choices=")
-                .is_some_and(|s| s.len() == 5 && s.bytes().all(|b| b == b'0' || b == b'1')))
+            && !(a.strip_prefix("/choices=").is_some_and(|s| {
+                (5..=voyager7_setup::CHOICES).contains(&s.len())
+                    && s.bytes().all(|b| b == b'0' || b == b'1')
+            }))
             && !matches!(
                 a.as_str(),
                 "/ALLUSERS"
@@ -45,6 +46,8 @@ fn run() -> u32 {
                     | "/noshortcut"
                     | "/nopath"
                     | "/noconpty"
+                    | "/nerdfont"
+                    | "/nonerdfont"
                     | "/settings"
             )
     }) {

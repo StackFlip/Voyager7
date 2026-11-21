@@ -51,19 +51,21 @@ const BROWSE: i32 = 12;
 const SETTINGS: i32 = 20;
 const CONPTY: i32 = 24;
 const LAUNCH: i32 = 25;
+/// The Nerd Font check box: choice 5 cannot use ID 25, which is Launch.
+const NERD_FONT: i32 = 26;
 const PROGRESS: i32 = 30;
 const JUST_ME: i32 = 40;
 const ALL_USERS: i32 = 41;
 const SUBTITLE: i32 = 50;
 const HEADINGS: [i32; 3] = [51, 52, 53];
-/// Size labels of the font, emoji and console host components.
-const SIZE_LABELS: [i32; 3] = [55, 56, 57];
+/// Size labels of the component rows, in row order.
+const SIZE_LABELS: [i32; 4] = [55, 56, 57, 60];
 const SETTINGS_HINT: i32 = 58;
 const SPACE: i32 = 59;
 const PATH_HINT: i32 = 61;
 /// Controls of the options view, hidden while installing and when done.
-const OPTION_IDS: [i32; 17] = [
-    11, 12, 20, 21, 22, 23, 24, 40, 41, 51, 52, 53, 55, 56, 57, 58, 59,
+const OPTION_IDS: [i32; 19] = [
+    11, 12, 20, 21, 22, 23, 24, 26, 40, 41, 51, 52, 53, 55, 56, 57, 58, 59, 60,
 ];
 
 // Dialog-unit metrics (Windows UX guidelines: 7 DLU minimum margin, 14 DLU
@@ -104,7 +106,7 @@ struct State {
     uninstall: bool,
     finished: bool,
     /// Installed bytes of the core files and each optional payload category.
-    sizes: Option<[usize; 4]>,
+    sizes: Option<[usize; voyager7_setup::CATEGORIES]>,
 }
 struct Shared {
     look: Look,
@@ -278,7 +280,7 @@ fn command(window: HWND, shared: &Shared, id: i32) {
             }
         }
         BROWSE => browse(window),
-        20 | 21 | CONPTY => {
+        20 | 21 | CONPTY | NERD_FONT => {
             if let Ok(state) = shared.state.try_borrow() {
                 space(window, &state);
             }
@@ -553,6 +555,7 @@ fn components(window: HWND, look: &Look, state: &State, top: i32) -> i32 {
     let mut y = top + look.unit.1 + look.y(RELATED_GAP);
     let rows = [
         (20, "&Terminal font (Cascadia Mono)", 1),
+        (NERD_FONT, "&Nerd Font symbols (Cascadia Mono NF)", 4),
         (21, "&Emoji font (Noto)", 2),
         (CONPTY, "&Modern console host (recommended)", 3),
     ];
@@ -561,8 +564,9 @@ fn components(window: HWND, look: &Look, state: &State, top: i32) -> i32 {
         if id == CONPTY && !util::modern_console() {
             continue;
         }
-        let choice = if id == CONPTY { 4 } else { category - 1 };
-        let on = state.options.choices.get(choice).copied().unwrap_or(false);
+        let on = voyager7_setup::category_choice(category)
+            .and_then(|choice| state.options.choices.get(choice).copied())
+            .unwrap_or(false);
         let width = right - left - look.x(SIZE_COLUMN + RELATED_GAP);
         let group = if index == 0 { WS_GROUP } else { 0 };
         checkbox(
@@ -574,7 +578,10 @@ fn components(window: HWND, look: &Look, state: &State, top: i32) -> i32 {
             id,
             on,
         );
-        if let Some(bytes) = state.sizes.and_then(|sizes| sizes.get(category).copied()) {
+        if let Some(bytes) = state
+            .sizes
+            .and_then(|sizes| sizes.get(usize::from(category)).copied())
+        {
             let column = look.x(SIZE_COLUMN);
             let rect = [
                 right - column,
@@ -1002,12 +1009,7 @@ fn space(window: HWND, state: &State) {
     let Some(sizes) = state.sizes else {
         return;
     };
-    let mut total = sizes[0];
-    for (id, category) in [(20, 1), (21, 2), (CONPTY, 3)] {
-        if checked(window, id) {
-            total += sizes.get(category).copied().unwrap_or(0);
-        }
-    }
+    let total = voyager7_setup::required(&sizes, &checked_choices(window));
     set_text(
         window,
         SPACE,
@@ -1023,20 +1025,28 @@ fn megabytes(bytes: usize) -> String {
     }
 }
 /// Installed bytes per payload category: the core files plus `uninstall.exe`,
-/// then the terminal font, emoji font and modern console host groups.
-fn component_sizes() -> Option<[usize; 4]> {
+/// then the terminal font, emoji font, modern console host and Nerd Font groups.
+fn component_sizes() -> Option<[usize; voyager7_setup::CATEGORIES]> {
     let bytes = v7_platform_windows::read_file(&util::own_path()).ok()?;
     let (stub, compressed) = voyager7_setup::payload(&bytes).ok()?;
     let data = install::decode(compressed).ok()?;
-    let mut sizes = [stub.len(), 0, 0, 0];
-    voyager7_setup::records(&data, |_, category, content| {
-        if let Some(size) = sizes.get_mut(usize::from(category)) {
-            *size += content.len();
-        }
-        Ok(())
-    })
-    .ok()?;
-    Some(sizes)
+    voyager7_setup::component_sizes(stub.len(), &data).ok()
+}
+/// The check box of each install choice, in choice order.
+fn choice_id(choice: usize) -> i32 {
+    if choice == voyager7_setup::NERD_FONT {
+        NERD_FONT
+    } else {
+        20 + i32::try_from(choice).unwrap_or(0)
+    }
+}
+/// The current check box states, in choice order.
+fn checked_choices(window: HWND) -> [bool; voyager7_setup::CHOICES] {
+    let mut choices = [false; voyager7_setup::CHOICES];
+    for (index, choice) in choices.iter_mut().enumerate() {
+        *choice = checked(window, choice_id(index));
+    }
+    choices
 }
 fn read_options(window: HWND, state: &mut State) {
     let mut buffer = vec![0; 32768];
@@ -1045,9 +1055,7 @@ fn read_options(window: HWND, state: &mut State) {
     if state.uninstall {
         state.options.settings = checked(window, SETTINGS);
     } else {
-        for (index, choice) in state.options.choices.iter_mut().enumerate() {
-            *choice = checked(window, 20 + i32::try_from(index).unwrap_or(0));
-        }
+        state.options.choices = checked_choices(window);
     }
 }
 
@@ -1061,6 +1069,14 @@ fn preview(window: HWND, shared: &Shared) {
             SendDlgItemMessageW(window, ALL_USERS, BM_SETCHECK, 1, 0);
         }
         command(window, shared, ALL_USERS);
+    }
+    if requested == "nerdfont" {
+        // Tick the Nerd Font box as a click would, so the capture shows the
+        // updated space total.
+        unsafe {
+            SendDlgItemMessageW(window, NERD_FONT, BM_SETCHECK, 1, 0);
+        }
+        command(window, shared, NERD_FONT);
     }
     if requested == "install" {
         command(window, shared, OK);

@@ -106,6 +106,7 @@ var inherited = sh.Environment('PROCESS')('PATH');
 try {
     var cmd = install('CURRENTUSER', userDest, '');
     run(cmd); links(peruser, userDest);
+    assert(!fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font installed by default');
     pathType(userEnv); stringTypes('HKCU');
     copiedUninstall('HKCU',userDest,peruser,userEnv);
     // Legacy expandable strings must load and be rewritten by upgrade.
@@ -125,11 +126,18 @@ try {
     run(cmd); links(peruser,userDest);
     run(cmd+' /noshortcut'); assert(noLinks(peruser), 'user disabled shortcut cleanup');
     run(cmd+' /choices=11111'); links(peruser,userDest);
+    // The optional Nerd Font: opt in, retained on upgrade, opt out removes it.
+    run(cmd+' /nerdfont');
+    assert(fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf') && fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF-LICENSE.txt'), 'Nerd Font opt-in');
+    assert(sh.RegRead('HKCU\\'+key+'\\Choices').charAt(5) === '1', 'Nerd Font choice saved');
+    run(cmd); assert(fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font choice retained');
+    run(cmd+' /nonerdfont'); assert(!fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font opt-out removes the file');
+    run(cmd+' /nerdfont');
     seedLayouts(peruser,userDest);
     sh.RegWrite('HKCU\\'+key+'\\InstallLocation',userDest.toUpperCase()+'\\','REG_SZ');
     run(quote(userDest+'\\uninstall.exe')+' /S '+quote('/D='+root+'\\ignored'));
     WScript.Sleep(1500);
-    assert(!exists('HKCU\\'+key) && noLinks(peruser) && !fs.FileExists(userDest+'\\uninstall.exe'), 'user uninstall leftovers');
+    assert(!exists('HKCU\\'+key) && noLinks(peruser) && !fs.FileExists(userDest+'\\uninstall.exe') && !fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'user uninstall leftovers');
     cmd = install('ALLUSERS', allDest, '');
     run(cmd); links(common, allDest);
     pathType(machineEnv); stringTypes('HKLM');
@@ -146,7 +154,7 @@ try {
     seedLayouts(common,allDest);
     run(cmd+' /nofonts /noemoji /noconpty'); links(common,allDest);
     run(cmd);
-    assert(sh.RegRead('HKLM\\'+key+'\\Choices') === '00110', 'retained choices');
+    assert(sh.RegRead('HKLM\\'+key+'\\Choices') === '001100', 'retained choices');
     run(cmd+' /noshortcut /nopath');
     assert(noLinks(common), 'disabled common shortcut remains');
     assert(sh.RegRead(machineEnv+'\\Path').toLowerCase().indexOf(allDest.toLowerCase())<0, 'disabled system PATH remains');

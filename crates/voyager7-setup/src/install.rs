@@ -39,7 +39,7 @@ impl Scope {
 pub struct Options {
     pub directory: String,
     pub scope: Scope,
-    pub choices: [bool; 5],
+    pub choices: [bool; voyager7_setup::CHOICES],
     pub settings: bool,
     pub cleanup_parent: u32,
 }
@@ -71,24 +71,9 @@ impl Options {
             } else {
                 previous
             },
-            choices: [true; 5],
+            choices: voyager7_setup::choices(&saved, args),
             settings: args.iter().any(|a| a == "/settings"),
         };
-        for (index, flag) in [
-            "/nofonts",
-            "/noemoji",
-            "/noshortcut",
-            "/nopath",
-            "/noconpty",
-        ]
-        .iter()
-        .enumerate()
-        {
-            if let Some(choice) = result.choices.get_mut(index) {
-                *choice = saved.as_bytes().get(index).is_none_or(|b| *b != b'0')
-                    && !args.iter().any(|a| a == flag);
-            }
-        }
         result.directory = voyager7_setup::operation_directory(
             &own,
             &result.directory,
@@ -97,11 +82,6 @@ impl Options {
                 .next_back(),
         )
         .to_string();
-        if let Some(flags) = args.iter().find_map(|a| a.strip_prefix("/choices=")) {
-            for (choice, flag) in result.choices.iter_mut().zip(flags.bytes()) {
-                *choice = flag == b'1';
-            }
-        }
         if let Some(choice) = result.choices.get_mut(4) {
             *choice &= util::modern_console();
         }
@@ -151,17 +131,7 @@ pub fn execute(
     records(&data, |name, category, content| {
         visited += content.len();
         progress(10 + u32::try_from(visited * 80 / data.len().max(1)).unwrap_or(80));
-        if category == 0
-            || options
-                .choices
-                .get(if category == 3 {
-                    4
-                } else {
-                    usize::from(category - 1)
-                })
-                .copied()
-                .unwrap_or(false)
-        {
+        if voyager7_setup::installs(category, &options.choices) {
             v7_platform_windows::write_file(&format!("{path}\\{name}"), content)?;
             installed_bytes += content.len();
         } else {
@@ -324,6 +294,8 @@ fn remove(options: &Options) -> Result<(), u32> {
         "LICENSE",
         "NOTICE",
         "fonts\\CascadiaMono.ttf",
+        "fonts\\CascadiaMonoNF.ttf",
+        "fonts\\CascadiaMonoNF-LICENSE.txt",
         "fonts\\NotoColorEmoji.ttf",
         "fonts\\NotoEmoji-Regular.ttf",
         "fonts\\LICENSE",

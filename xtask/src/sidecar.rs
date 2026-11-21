@@ -25,12 +25,23 @@ for path, expected in [(archive, archive_sha), (license_path, license_sha)]:
     if actual != expected:
         sys.exit(f'SHA-256 mismatch for {path}: {actual}; remove it and retry')
 # Verify both inputs before writing any shipping output; extract named members only.
-font = zipfile.ZipFile(archive).read('ttf/CascadiaMono.ttf')
+with zipfile.ZipFile(archive) as release:
+    font = release.read('ttf/CascadiaMono.ttf')
+    # Microsoft's Nerd Font build of the same face, for the optional component.
+    nerd = release.read('ttf/CascadiaMonoNF.ttf')
+nerd_sha = hashlib.sha256(nerd).hexdigest()
+if len(nerd) != 2526924 or nerd_sha != '5b12cbef13b6de9e773f585917783583d40d944a2578c3dae99b5e4fd913a14e':
+    sys.exit(f'CascadiaMonoNF.ttf mismatch: {len(nerd)} bytes, SHA-256 {nerd_sha}')
 output = pathlib.Path('build/sidecar/fonts')
 output.mkdir(parents=True, exist_ok=True)
+license = pathlib.Path(license_path).read_bytes()
 (output / 'CascadiaMono.ttf').write_bytes(font)
-(output / 'LICENSE').write_bytes(pathlib.Path(license_path).read_bytes())
+(output / 'LICENSE').write_bytes(license)
+(output / 'CascadiaMonoNF.ttf').write_bytes(nerd)
+# Its own copy of the same OFL text: the component can be chosen without the plain font.
+(output / 'CascadiaMonoNF-LICENSE.txt').write_bytes(license)
 print(f'Cascadia Mono v2407.24 variable (wght 200..700): {len(font)} bytes')
+print(f'Cascadia Mono NF v2407.24 variable: {len(nerd)} bytes; SHA-256 {nerd_sha}')
 print(f'archive SHA-256: {archive_sha}')
 ",
         )

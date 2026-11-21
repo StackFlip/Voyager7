@@ -71,6 +71,7 @@ try {
  $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($config))
  Setup "/S /D=$target"
  foreach ($file in @('voyager7.exe','voyager7.com','uninstall.exe','fonts\CascadiaMono.ttf','fonts\NotoColorEmoji.ttf','fonts\NotoEmoji-Regular.ttf','fonts\LICENSE','NOTICE','LICENSE')) { Check (Test-Path "$target\$file") "installed $file" }
+ Check (!(Test-Path "$target\fonts\CascadiaMonoNF.ttf")) 'Nerd Font off by default'
  Copy-Item "$target\uninstall.exe" "$base\uninstall.exe" -Force
  Check ((Test-Path "$target\conpty.dll") -eq $modern) 'OS-gated ConPTY DLL'
  Check ((Test-Path "$target\OpenConsole.exe") -eq $modern) 'OS-gated modern console host'
@@ -126,7 +127,7 @@ try {
  foreach ($window in $windows) { $null = $window.CloseMainWindow(); $window.WaitForExit() }
  Setup "/S /D=$target"
  Check ([Convert]::ToBase64String([IO.File]::ReadAllBytes($config)) -eq $before) 'upgrade preserves config'
- $expectedChoices = '11110'; if ($modern) { $expectedChoices = '11111' }
+ $expectedChoices = '111100'; if ($modern) { $expectedChoices = '111110' }
  Check ((Get-ItemProperty $key).Choices -eq $expectedChoices) 'upgrade preserves choices'
  $p = Start-Process "$target\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
  Check ($p.ExitCode -eq 0) 'uninstall exit'
@@ -142,10 +143,10 @@ try {
  Check (!(Test-Path $shortcut)) 'shortcut opt out'
  Check (!(Test-Path "$target\conpty.dll")) '/noconpty DLL absent'
  Check (!(Test-Path "$target\OpenConsole.exe")) '/noconpty host absent'
- Check ((Get-ItemProperty $key).Choices -eq '00000') 'options saved'
+ Check ((Get-ItemProperty $key).Choices -eq '000000') 'options saved'
  Setup "/S /D=$target\"
  Check ((Get-ItemProperty $key).InstallLocation.EndsWith('\')) 'trailing separator destination retained'
- Check ((Get-ItemProperty $key).Choices -eq '00000') 'upgrade preserves disabled choices'
+ Check ((Get-ItemProperty $key).Choices -eq '000000') 'upgrade preserves disabled choices'
  $uninstallDialog = Start-Gui "$target\uninstall.exe"
  Start-Sleep -Seconds 1
  $uninstallDialog.Refresh()

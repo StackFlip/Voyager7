@@ -157,6 +157,98 @@ pub fn swap_icon_groups(image: &mut [u8]) -> Result<(), u32> {
         .copy_from_slice(&a.to_le_bytes());
     Ok(())
 }
+/// Install choices, in the order the registry `Choices` value stores them:
+/// terminal font, emoji font, Start menu shortcut, PATH, modern console host
+/// and the Nerd Font symbols font.
+pub const CHOICES: usize = 6;
+/// The choice slot of the optional Cascadia Mono NF font, the only component
+/// that starts unchecked.
+pub const NERD_FONT: usize = 5;
+/// Payload categories: 0 core, 1 terminal font, 2 emoji font, 3 modern
+/// console host, 4 Nerd Font symbols.
+pub const CATEGORIES: usize = 5;
+const DEFAULT_CHOICES: [bool; CHOICES] = [true, true, true, true, true, false];
+/// Per-choice command-line opt-outs, in choice order.
+const OPT_OUTS: [&str; CHOICES] = [
+    "/nofonts",
+    "/noemoji",
+    "/noshortcut",
+    "/nopath",
+    "/noconpty",
+    "/nonerdfont",
+];
+/// The choice that selects an optional payload category; the core has none.
+#[must_use]
+pub const fn category_choice(category: u8) -> Option<usize> {
+    match category {
+        1 => Some(0),
+        2 => Some(1),
+        3 => Some(4),
+        4 => Some(NERD_FONT),
+        _ => None,
+    }
+}
+/// Whether a record of this category is installed under these choices.
+#[must_use]
+pub fn installs(category: u8, choices: &[bool; CHOICES]) -> bool {
+    category_choice(category).is_none_or(|choice| choices.get(choice).copied().unwrap_or(false))
+}
+/// Choices from the saved registry value, then opt-out and opt-in flags, then
+/// an explicit `/choices=` digit string. A slot missing from an older, shorter
+/// saved value keeps its default, so an upgrade leaves the Nerd Font off.
+#[must_use]
+pub fn choices<S: AsRef<str>>(saved: &str, args: &[S]) -> [bool; CHOICES] {
+    let flag = |name: &str| args.iter().any(|a| a.as_ref() == name);
+    let mut result = DEFAULT_CHOICES;
+    for (index, choice) in result.iter_mut().enumerate() {
+        if let Some(byte) = saved.as_bytes().get(index) {
+            *choice = *byte != b'0';
+        }
+        if OPT_OUTS.get(index).is_some_and(|name| flag(name)) {
+            *choice = false;
+        }
+    }
+    if flag("/nerdfont")
+        && let Some(choice) = result.get_mut(NERD_FONT)
+    {
+        *choice = true;
+    }
+    if let Some(digits) = args
+        .iter()
+        .find_map(|a| a.as_ref().strip_prefix("/choices="))
+    {
+        for (choice, digit) in result.iter_mut().zip(digits.bytes()) {
+            *choice = digit == b'1';
+        }
+    }
+    result
+}
+/// Installed bytes per payload category: the core files plus `stub` (the
+/// uninstaller), then each optional category.
+/// # Errors
+/// Returns `ERROR_INVALID_DATA` for a malformed payload.
+pub fn component_sizes(stub: usize, data: &[u8]) -> Result<[usize; CATEGORIES], u32> {
+    let mut sizes = [0; CATEGORIES];
+    if let Some(core) = sizes.first_mut() {
+        *core = stub;
+    }
+    records(data, |_, category, content| {
+        if let Some(size) = sizes.get_mut(usize::from(category)) {
+            *size += content.len();
+        }
+        Ok(())
+    })?;
+    Ok(sizes)
+}
+/// Space an install with these choices needs.
+#[must_use]
+pub fn required(sizes: &[usize; CATEGORIES], choices: &[bool; CHOICES]) -> usize {
+    (0_u8..)
+        .zip(sizes)
+        .filter(|(category, _)| installs(*category, choices))
+        .map(|(_, size)| size)
+        .sum()
+}
 /// Visit a maximum of 64 validated archive records.
 /// # Errors
 /// Rejects truncated data, unsafe paths, unknown categories and excess records.
@@ -191,7 +283,7 @@ pub fn records(
             || name.contains("..")
             || name.contains([':', '/', '\0'])
             || name.starts_with('\\')
-            || category > 3
+            || usize::from(category) >= CATEGORIES
         {
             return Err(13);
         }
@@ -213,7 +305,10 @@ pub fn records(
 #[cfg(test)]
 mod tests {
     extern crate std;
-    use super::{payload, records, swap_icon_groups};
+    use super::{
+        CATEGORIES, CHOICES, NERD_FONT, category_choice, choices, component_sizes, payload,
+        records, required, swap_icon_groups,
+    };
     use std::vec::Vec;
     /// A minimal PE32+ image: one section holding a resource tree with icon
     /// groups 1 and 2 (and one named entry, which must be skipped).
@@ -360,5 +455,87 @@ mod tests {
         for length in 1..record.len() {
             assert!(records(record.get(..length).unwrap_or(&[]), |_, _, _| Ok(())).is_err());
         }
+    }
+
+    fn sized(category: u8, size: usize) -> Vec<u8> {
+        let name = std::format!("f{category}");
+        let mut result = Vec::from(u16::try_from(name.len()).unwrap_or(0).to_le_bytes());
+        result.extend(u32::try_from(size).unwrap_or(0).to_le_bytes());
+        result.push(category);
+        result.extend(name.as_bytes());
+        result.extend(std::vec![0_u8; size]);
+        result
+    }
+    #[test]
+    fn nerd_font_is_category_four_and_five_is_rejected() {
+        assert!(
+            records(&sized(4, 3), |_, category, _| {
+                assert_eq!(category, 4);
+                Ok(())
+            })
+            .is_ok()
+        );
+        assert!(records(&sized(5, 3), |_, _, _| Ok(())).is_err());
+    }
+    #[test]
+    fn categories_map_to_their_choices() {
+        assert_eq!(category_choice(0), None);
+        assert_eq!(category_choice(1), Some(0));
+        assert_eq!(category_choice(2), Some(1));
+        assert_eq!(category_choice(3), Some(4));
+        assert_eq!(category_choice(4), Some(NERD_FONT));
+        assert_eq!(NERD_FONT, CHOICES - 1);
+    }
+    #[test]
+    fn nerd_font_is_unchecked_by_default_and_others_checked() {
+        let none: [&str; 0] = [];
+        assert_eq!(choices("", &none), [true, true, true, true, true, false]);
+        // A 0.x install saved five choices: the new slot keeps its default.
+        assert_eq!(
+            choices("11111", &none),
+            [true, true, true, true, true, false]
+        );
+        assert_eq!(
+            choices("010101", &none),
+            [false, true, false, true, false, true]
+        );
+    }
+    #[test]
+    fn flags_and_explicit_choices_override_saved() {
+        assert_eq!(
+            choices("", &["setup.exe", "/nerdfont", "/noemoji"]),
+            [true, false, true, true, true, true]
+        );
+        assert_eq!(
+            choices("111111", &["setup.exe", "/nonerdfont"]),
+            [true, true, true, true, true, false]
+        );
+        assert_eq!(
+            choices("111111", &["setup.exe", "/choices=10101"]),
+            [true, false, true, false, true, true]
+        );
+        assert_eq!(
+            choices("", &["setup.exe", "/choices=000001"]),
+            [false, false, false, false, false, true]
+        );
+    }
+    #[test]
+    fn sizes_sum_per_category_and_total_follows_choices() {
+        let mut data = sized(0, 10);
+        for (category, size) in [(1, 20), (2, 30), (3, 40), (4, 50), (1, 5)] {
+            data.extend(sized(category, size));
+        }
+        let sizes = component_sizes(100, &data).unwrap_or([0; CATEGORIES]);
+        assert_eq!(sizes, [110, 25, 30, 40, 50]);
+        assert_eq!(required(&sizes, &[false; CHOICES]), 110);
+        assert_eq!(
+            required(&sizes, &[true, true, true, true, true, false]),
+            110 + 25 + 30 + 40
+        );
+        assert_eq!(
+            required(&sizes, &[false, false, true, true, false, true]),
+            110 + 50
+        );
+        assert!(component_sizes(0, &sized(5, 1)).is_err());
     }
 }

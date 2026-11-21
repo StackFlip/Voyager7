@@ -53,13 +53,20 @@ for name, expected in [('conpty.dll', 'feeef341d891643c62d30b6b07800bc70f0bc148f
     files.append((name, 3, data))
 files.append(('Microsoft-ConPTY-MIT.txt', 3, (conpty / 'LICENSE.txt').read_bytes()))
 notice = files[3][2] + b'\nMicrosoft.Windows.Console.ConPTY 1.25.260930003: Copyright (c) Microsoft Corporation, MIT. See Microsoft-ConPTY-MIT.txt.\n'
+# The optional component's own notice; Microsoft ships it under Cascadia's OFL.
+notice += b'\nCascadia Mono NF 2407.24 (optional Nerd Font symbols component): Copyright (c) 2019 - Present, Microsoft Corporation, SIL Open Font License 1.1; see fonts/CascadiaMonoNF-LICENSE.txt. Its symbols come from the Nerd Fonts project (https://github.com/ryanoasis/nerd-fonts) and the icon sets it collects, as built into the font by Microsoft.\n'
 # Every other bundled third-party component: libghostty-vt's own dependencies,
 # the Rust crates (cosmic-text and its tree) and the licence texts they need.
 notice += b'\n' + (root / 'licenses/Third-party.txt').read_bytes()
 files[3] = ('NOTICE', 0, notice)
-for path in sorted((root / 'build/sidecar/fonts').iterdir()):
-    category = 1 if path.name in ('CascadiaMono.ttf', 'LICENSE') else 2
-    files.append(('fonts/' + path.name, category, path.read_bytes()))
+# Categories: 0 core, 1 terminal font, 2 emoji font, 3 ConPTY, 4 Nerd Font
+# symbols (setup leaves 4 unchecked by default; the portable ZIP carries it).
+font_categories = {'CascadiaMono.ttf': 1, 'LICENSE': 1, 'CascadiaMonoNF.ttf': 4, 'CascadiaMonoNF-LICENSE.txt': 4,
+                   'NotoColorEmoji.ttf': 2, 'NotoEmoji-Regular.ttf': 2, 'NotoEmoji-OFL.txt': 2, 'NotoEmoji-Mono-OFL.txt': 2}
+fonts_dir = sorted((root / 'build/sidecar/fonts').iterdir())
+if sorted(p.name for p in fonts_dir) != sorted(font_categories): raise SystemExit('unexpected sidecar fonts: ' + ', '.join(p.name for p in fonts_dir))
+for path in fonts_dir:
+    files.append(('fonts/' + path.name, font_categories[path.name], path.read_bytes()))
 # Win7 Notepad shows LF-only text as one line; shipped text files use CRLF.
 def crlf(name, data):
     text = name.split('/')[-1] in ('LICENSE', 'NOTICE') or name.endswith('.txt')
@@ -81,15 +88,16 @@ stub = pe((release / 'voyager7-setup.exe').read_bytes())
 for fonts, output in [(True, dist / 'Voyager7-Setup.exe'), (False, root / 'build/Voyager7-Setup-nofonts.exe')]:
     raw = bytearray()
     for name, category, data in files:
-        if category in (1, 2) and not fonts: continue
+        if category in (1, 2, 4) and not fonts: continue
         name = name.replace('/', chr(92)).encode()
         raw += struct.pack('<HIB', len(name), len(data), category) + name + data
     if len(raw) > 32 * 1024 * 1024: raise SystemExit('payload exceeds decoder cap')
     packed = zlib.compress(raw, 9)
-    if len(stub) + len(packed) + 16 > 16 * 1024 * 1024: raise SystemExit('setup exceeds file reader cap')
+    setup = len(stub) + len(packed) + 16
+    if setup > 16 * 1024 * 1024: raise SystemExit(f'setup {setup} bytes exceeds the 16 MiB file reader cap by {setup - 16 * 1024 * 1024}')
     output.write_bytes(stub + packed + struct.pack('<Q', len(packed)) + b'V7PKG001')
     xz = lzma.compress(raw, preset=9 | lzma.PRESET_EXTREME)
-    print(f'fonts={fonts}: raw {len(raw)}, deflate {len(packed)}, xz -9e {len(xz)}, stub {len(stub)}')
+    print(f'fonts={fonts}: raw {len(raw)}, deflate {len(packed)}, xz -9e {len(xz)}, stub {len(stub)}; setup {setup} bytes, {16 * 1024 * 1024 - setup} under the file reader cap')
 for path in sorted(dist.iterdir()):
     print(f'{path}: {path.stat().st_size} bytes sha256={hashlib.sha256(path.read_bytes()).hexdigest()}')
 ";
