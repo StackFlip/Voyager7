@@ -29,6 +29,32 @@ pub fn rasterize(character: char, width: u16, height: u16, out: &mut [u8]) -> bo
     true
 }
 
+/// Alias a mask from [`rasterize`] into `out` for `v7-font-antialias = false`.
+/// Shades U+2591..U+2593 become 2x2 ordered dither patterns (25, 50 and 75%
+/// lit), as on a classic console; other sprites use [`crate::alias::alias_mask`].
+/// The pattern restarts in each cell, so odd cell sizes show a seam between
+/// adjacent shade cells.
+pub fn alias(character: char, mask: &[u8], width: u16, out: &mut [u8]) {
+    if !matches!(u32::from(character), 0x2591..=0x2593) {
+        crate::alias::alias_mask(mask, usize::from(width), out);
+        return;
+    }
+    let width = usize::from(width).max(1);
+    for (index, (pixel, value)) in out.iter_mut().zip(mask).enumerate() {
+        let bayer = match (index / width % 2, index % width % 2) {
+            (0, 0) => 0,
+            (0, _) => 2,
+            (_, 0) => 3,
+            _ => 1,
+        };
+        *pixel = if u32::from(*value) * 4 > bayer * 255 + 127 {
+            255
+        } else {
+            0
+        };
+    }
+}
+
 fn coverage(cp: u32, x: i32, y: i32, width: i32, height: i32) -> u8 {
     if (0x2580..=0x259f).contains(&cp) {
         return shapes::block(cp, x, y, width, height);

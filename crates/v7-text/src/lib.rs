@@ -14,6 +14,7 @@ pub use cosmic_text::{Attrs, Family, FeatureTag, FontFeatures, fontdb};
 use cosmic_text::{Buffer, FontSystem, Hinting, LayoutGlyph, Metrics, Shaping, SwashCache, Wrap};
 pub use unicode_segmentation::UnicodeSegmentation;
 
+pub mod alias;
 pub mod bidi;
 mod bitmap;
 pub mod compose;
@@ -155,6 +156,15 @@ pub enum RasterHinting {
     Disabled,
 }
 
+/// Coverage policy for monochrome glyph masks. `Disabled` thresholds every
+/// pixel to fully on or off ([`alias::alias_mask`]); colour bitmaps are kept.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RasterAntialias {
+    #[default]
+    Enabled,
+    Disabled,
+}
+
 /// Text Engine with no font discovery. Font bytes are copied only at construction.
 #[derive(Debug)]
 pub struct Engine {
@@ -165,6 +175,7 @@ pub struct Engine {
     font_bytes: usize,
     cluster_families: Vec<(String, String)>,
     raster_hinting: RasterHinting,
+    raster_antialias: RasterAntialias,
     simple: Option<simple::SimpleText>,
 }
 
@@ -202,6 +213,7 @@ impl Engine {
             font_bytes: fonts_bytes,
             cluster_families: Vec::new(),
             raster_hinting: RasterHinting::default(),
+            raster_antialias: RasterAntialias::default(),
             simple: None,
         })
     }

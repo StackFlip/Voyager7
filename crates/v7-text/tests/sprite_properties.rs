@@ -206,3 +206,62 @@ fn rounded_corners_join_light_lines_with_identical_edge_coverage() {
         }
     }
 }
+
+#[test]
+fn aliased_shades_are_ordered_dither_patterns() {
+    for (character, lit) in [('░', 1), ('▒', 2), ('▓', 3)] {
+        let (width, height) = (8_u16, 16_u16);
+        let mut mask = vec![0; usize::from(width) * usize::from(height)];
+        assert!(v7_text::sprite::rasterize(
+            character, width, height, &mut mask
+        ));
+        let mut out = vec![7; mask.len()];
+        v7_text::sprite::alias(character, &mask, width, &mut out);
+        assert!(out.iter().all(|v| *v == 0 || *v == 255));
+        // Every 2x2 block lights the same number of pixels.
+        for y in (0..usize::from(height)).step_by(2) {
+            for x in (0..usize::from(width)).step_by(2) {
+                let w = usize::from(width);
+                let block = [
+                    out[y * w + x],
+                    out[y * w + x + 1],
+                    out[(y + 1) * w + x],
+                    out[(y + 1) * w + x + 1],
+                ];
+                assert_eq!(
+                    block.iter().map(|v| usize::from(*v == 255)).sum::<usize>(),
+                    lit,
+                    "{character}"
+                );
+            }
+        }
+    }
+    // The medium shade is a checkerboard.
+    let mut mask = vec![0; 4];
+    v7_text::sprite::rasterize('▒', 2, 2, &mut mask);
+    let mut out = vec![0; 4];
+    v7_text::sprite::alias('▒', &mask, 2, &mut out);
+    assert_eq!(out, [255, 0, 0, 255]);
+}
+
+#[test]
+fn aliased_sprites_are_binary_and_keep_their_lines() {
+    for cp in (0x2500..=0x259f).chain(0xe0b0..=0xe0b3) {
+        let character = char::from_u32(cp).unwrap();
+        for (width, height) in [(6_u16, 12_u16), (9, 17), (24, 48)] {
+            let mut mask = vec![0; usize::from(width) * usize::from(height)];
+            v7_text::sprite::rasterize(character, width, height, &mut mask);
+            let mut out = vec![7; mask.len()];
+            v7_text::sprite::alias(character, &mask, width, &mut out);
+            assert!(out.iter().all(|v| *v == 0 || *v == 255), "U+{cp:04X}");
+            // Pixels that were fully covered stay lit, so straight lines and
+            // blocks keep their exact cell-edge geometry.
+            for (a, m) in out.iter().zip(&mask) {
+                assert!(*m < 255 || *a == 255, "U+{cp:04X}");
+            }
+            if mask.iter().any(|v| *v >= 64) {
+                assert!(out.contains(&255), "U+{cp:04X} {width}x{height} vanished");
+            }
+        }
+    }
+}

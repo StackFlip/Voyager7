@@ -120,7 +120,15 @@ impl Engine {
                 u64::from(out.width) * u64::from(out.height) * channels,
                 image.data.len() as u64
             );
-            out.data.extend_from_slice(&image.data);
+            if out.format == BitmapFormat::Alpha
+                && self.raster_antialias == crate::RasterAntialias::Disabled
+            {
+                // swash keeps the anti-aliased mask cached; only the copy is aliased.
+                out.data.resize(image.data.len(), 0);
+                crate::alias::alias_mask(&image.data, out.width as usize, &mut out.data);
+            } else {
+                out.data.extend_from_slice(&image.data);
+            }
         }
     }
 }

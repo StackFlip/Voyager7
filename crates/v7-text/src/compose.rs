@@ -63,7 +63,7 @@ pub struct Compositor {
     bitmap: Bitmap,
 }
 impl Compositor {
-    /// Allocate an image of at most 4096x8192 pixels (128 MiB), plus 320 KiB scratch.
+    /// Allocate an image of at most 4096x8192 pixels (128 MiB), plus 384 KiB scratch.
     /// # Panics
     /// Panics for zero dimensions or width above 4096 or height above 8192.
     #[must_use]
@@ -76,7 +76,8 @@ impl Compositor {
             width,
             height,
             rgba: vec![0; usize::from(width) * usize::from(height) * 4],
-            mask: vec![0; 256 * 256],
+            // A sprite mask and, when antialiasing is off, its aliased copy.
+            mask: vec![0; 2 * 256 * 256],
             bitmap: Bitmap::new(256 * 256 * 4),
         }
     }
@@ -112,7 +113,13 @@ impl Compositor {
             let (x, y) = origin(index, grid);
             match cell.content {
                 Content::Empty => {}
-                Content::Sprite(character) => self.sprite(character, x, y, grid, cell.fg),
+                Content::Sprite(character) => self.sprite(
+                    character,
+                    (x, y),
+                    grid,
+                    cell.fg,
+                    engine.raster_antialias() == crate::RasterAntialias::Disabled,
+                ),
                 Content::Glyph(glyph) => self.overlay_glyph(engine, glyph, (x, y), grid, cell.fg),
             }
         }
@@ -149,21 +156,35 @@ impl Compositor {
         }
     }
 
-    fn sprite(&mut self, character: char, x: i32, y: i32, grid: Grid, fg: [u8; 4]) {
+    fn sprite(
+        &mut self,
+        character: char,
+        (x, y): (i32, i32),
+        grid: Grid,
+        fg: [u8; 4],
+        aliased: bool,
+    ) {
         let count = usize::from(grid.cell_width) * usize::from(grid.cell_height);
-        assert!(count <= self.mask.len());
+        assert!(count * 2 <= self.mask.len());
+        let (mask, spare) = self.mask.split_at_mut(count);
         assert!(sprite::rasterize(
             character,
             grid.cell_width,
             grid.cell_height,
-            self.mask.get_mut(..count).unwrap_or(&mut [])
+            mask
         ));
+        let offset = if aliased {
+            sprite::alias(character, mask, grid.cell_width, spare);
+            count
+        } else {
+            0
+        };
         for dy in 0..grid.cell_height {
             for dx in 0..grid.cell_width {
                 let index = usize::from(dy) * usize::from(grid.cell_width) + usize::from(dx);
-                assert!(index < self.mask.len());
+                assert!(offset + index < self.mask.len());
                 let mut color = fg;
-                color[3] = multiply(fg[3], self.mask.get(index).copied().unwrap_or(0));
+                color[3] = multiply(fg[3], self.mask.get(offset + index).copied().unwrap_or(0));
                 self.pixel(x + i32::from(dx), y + i32::from(dy), color);
             }
         }
