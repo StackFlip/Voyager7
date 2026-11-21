@@ -84,3 +84,31 @@ fn rounded(cp: u32, x: i32, y: i32, width: i32, height: i32, thickness: i32) -> 
     let outer = radius + thickness / 2;
     distance >= inner * inner && distance <= outer * outer
 }
+
+/// A filled isosceles triangle centred in the cell, pointing left, right, up or down
+/// (U+23F4..U+23F7). Its side is three quarters of the cell width, capped at half its
+/// height, about the size of Segoe UI Symbol's glyph in a terminal cell.
+pub(super) fn medium_triangle(cp: u32, x: i32, y: i32, width: i32, height: i32) -> bool {
+    let side = (width * 3 / 4).min(height / 2).max(1);
+    // Depth along the pointing axis: side * sqrt(3) / 2.
+    let depth = (side * 13 / 15).max(1);
+    let horizontal = matches!(cp, 0x23f4 | 0x23f5);
+    let (along, across, length, extent) = if horizontal {
+        (x, y, width, height)
+    } else {
+        (y, x, height, width)
+    };
+    let start = (length - depth) / 2;
+    let offset = along - start;
+    if !(0..=depth).contains(&offset) {
+        return false;
+    }
+    // Distance from the base: the apex is at the far end for right and down.
+    let from_base = if matches!(cp, 0x23f5 | 0x23f7) {
+        offset
+    } else {
+        depth - offset
+    };
+    let half = i64::from(side) * i64::from(depth - from_base) / (2 * i64::from(depth));
+    i64::from((2 * across - extent).abs()) <= 2 * half
+}

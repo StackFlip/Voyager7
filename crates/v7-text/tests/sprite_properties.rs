@@ -265,3 +265,46 @@ fn aliased_sprites_are_binary_and_keep_their_lines() {
         }
     }
 }
+
+#[test]
+fn medium_triangles_are_last_resort_sprites_pointing_their_way() {
+    use v7_text::sprite::rasterize_fallback;
+    for width in 6..=24_u16 {
+        for height in 12..=48_u16 {
+            let (w, h) = (usize::from(width), usize::from(height));
+            for (character, direction) in [('⏴', 0), ('⏵', 1), ('⏶', 2), ('⏷', 3)] {
+                let mut mask = vec![0; w * h];
+                // Fonts that have these keep them: the ordinary sprite set excludes them.
+                assert!(!rasterize(character, width, height, &mut mask));
+                assert!(rasterize_fallback(character, width, height, &mut mask));
+                assert!(mask.contains(&255), "{character} {width}x{height}");
+                // Ink per column (left/right) or row (up/down), from the base to the apex.
+                let ink = |i: usize| -> u32 {
+                    if direction < 2 {
+                        (0..h).map(|y| u32::from(mask[y * w + i])).sum()
+                    } else {
+                        (0..w).map(|x| u32::from(mask[i * w + x])).sum()
+                    }
+                };
+                let lines: Vec<u32> = (0..if direction < 2 { w } else { h }).map(ink).collect();
+                let first = lines.iter().position(|&v| v > 0).unwrap();
+                let last = lines.iter().rposition(|&v| v > 0).unwrap();
+                let (base, apex) = if direction % 2 == 1 {
+                    (first, last)
+                } else {
+                    (last, first)
+                };
+                assert!(lines[base] > lines[apex], "{character} {width}x{height}");
+                // Centred: the ink starts no further from one edge than the other ends.
+                let total = lines.len();
+                assert!(
+                    first.abs_diff(total - 1 - last) <= 1,
+                    "{character} {width}x{height}"
+                );
+            }
+            let mut mask = vec![0; w * h];
+            assert!(!rasterize_fallback('▶', width, height, &mut mask));
+            assert!(!rasterize_fallback('─', width, height, &mut mask));
+        }
+    }
+}

@@ -55,6 +55,41 @@ pub fn alias(character: char, mask: &[u8], width: u16, out: &mut [u8]) {
     }
 }
 
+/// Rasterize a character that only a last-resort sprite draws: one the shaper found in
+/// no installed or bundled face. Windows 7 has no font with the medium triangles
+/// U+23F4..U+23F7 (Claude Code's `⏵⏵ auto mode on`); Linux finds them through
+/// fontconfig and Windows 10 in Segoe UI Symbol, so a face wins whenever there is one.
+/// Same contract as [`rasterize`].
+/// # Panics
+/// Panics for zero/oversized dimensions or an incorrectly sized output slice.
+pub fn rasterize_fallback(character: char, width: u16, height: u16, out: &mut [u8]) -> bool {
+    assert!(width > 0);
+    assert!(height > 0);
+    assert!(width <= 256);
+    assert!(height <= 256);
+    assert_eq!(out.len(), usize::from(width) * usize::from(height));
+    out.fill(0);
+    let cp = u32::from(character);
+    if !matches!(cp, 0x23f4..=0x23f7) {
+        return false;
+    }
+    let (width, height) = (i32::from(width), i32::from(height));
+    for (index, pixel) in out.iter_mut().enumerate() {
+        let x = i32::try_from(index % usize::try_from(width).unwrap_or(1)).unwrap_or(0);
+        let y = i32::try_from(index / usize::try_from(width).unwrap_or(1)).unwrap_or(0);
+        let mut count = 0_u16;
+        for dy in [1, 3, 5, 7] {
+            for dx in [1, 3, 5, 7] {
+                if shapes::medium_triangle(cp, x * 8 + dx, y * 8 + dy, width * 8, height * 8) {
+                    count += 1;
+                }
+            }
+        }
+        *pixel = u8::try_from((count * 255 + 8) / 16).unwrap_or(255);
+    }
+    true
+}
+
 fn coverage(cp: u32, x: i32, y: i32, width: i32, height: i32) -> u8 {
     if (0x2580..=0x259f).contains(&cp) {
         return shapes::block(cp, x, y, width, height);

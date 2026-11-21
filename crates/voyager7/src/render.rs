@@ -1876,6 +1876,16 @@ impl Frame {
                 .find(|(byte, _)| *byte <= glyph.cluster().start as usize)
                 .ok_or(())?
                 .1;
+            if glyph.glyph_id() == 0 {
+                let range = glyph.cluster();
+                let cluster = scratch
+                    .text
+                    .get(range.start as usize..range.end as usize)
+                    .unwrap_or_default();
+                if self.fallback_sprite(cluster, color, (col, row), geometry)? {
+                    continue;
+                }
+            }
             let baseline = geometry.glyph_baseline(Cell {
                 column: Column(col),
                 row: Row(row),
@@ -2018,6 +2028,33 @@ impl Frame {
         let Some(character) = source.text.chars().next().filter(|ch| is_sprite(*ch)) else {
             return Ok(false);
         };
+        self.draw_sprite(character, source.foreground, (column, row), geometry)
+    }
+    /// Draw a last-resort sprite for a cluster no face could shape (glyph id 0).
+    fn fallback_sprite(
+        &mut self,
+        cluster: &str,
+        color: [u8; 3],
+        cell: (u16, u16),
+        geometry: Geometry,
+    ) -> Result<bool, ()> {
+        let mut characters = cluster.chars();
+        let (Some(character), None) = (characters.next(), characters.next()) else {
+            return Ok(false);
+        };
+        let mut probe = [0_u8; 1];
+        if !v7_text::sprite::rasterize_fallback(character, 1, 1, &mut probe) {
+            return Ok(false);
+        }
+        self.draw_sprite(character, color, cell, geometry)
+    }
+    fn draw_sprite(
+        &mut self,
+        character: char,
+        color: [u8; 3],
+        (column, row): (u16, u16),
+        geometry: Geometry,
+    ) -> Result<bool, ()> {
         let width = u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?;
         let height = u16::try_from(geometry.cell_height_px().0).map_err(|_| ())?;
         let uv = if let Some((_, uv)) = self.sprite_uv.iter().find(|(ch, _)| *ch == character) {
@@ -2029,7 +2066,9 @@ impl Frame {
                 mask.resize(size * 2, 0);
             }
             let (data, spare) = mask.split_at_mut_checked(size).ok_or(())?;
-            v7_text::sprite::rasterize(character, width, height, data);
+            if !v7_text::sprite::rasterize(character, width, height, data) {
+                v7_text::sprite::rasterize_fallback(character, width, height, data);
+            }
             let data = if self.aliased_sprites {
                 let aliased = spare.get_mut(..size).ok_or(())?;
                 v7_text::sprite::alias(character, data, width, aliased);
@@ -2046,7 +2085,7 @@ impl Frame {
             column: Column(column),
             row: Row(row),
         });
-        self.solid_rect(rect, uv, source.foreground);
+        self.solid_rect(rect, uv, color);
         Ok(true)
     }
     fn solid_rect(&mut self, rect: v7_core::PhysicalRect, uv: [f32; 4], color: [u8; 3]) {
