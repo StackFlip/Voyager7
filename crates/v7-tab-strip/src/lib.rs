@@ -347,6 +347,23 @@ impl Widget {
     }
 }
 
+/// Whether a title has a character that no face in `engine` draws, shaped as
+/// `Widget` shapes titles. The Windows hosts load only Segoe UI, which lacks
+/// symbols such as Claude Code's ✳; they add a symbol face once when this is true.
+#[must_use]
+pub fn needs_symbols(engine: &mut Engine, model: &[Model]) -> bool {
+    let mut run = GlyphRun::new(512);
+    let attrs = Attrs::new().family(Family::SansSerif);
+    model
+        .iter()
+        .filter(|(_, title, _)| !title.is_ascii())
+        .any(|(_, title, _)| {
+            let text: String = title.chars().take(256).collect();
+            engine.shape(&text, &attrs, 12.0, &mut run);
+            !run.missing_clusters().is_empty()
+        })
+}
+
 impl Widget {
     #[allow(clippy::too_many_lines)] // Bounded atlas packing transaction.
     fn text(&mut self, engine: &mut Engine) {

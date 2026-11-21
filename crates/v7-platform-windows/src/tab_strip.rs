@@ -28,6 +28,13 @@ enum Graphics {
     Hardware,
     Software,
 }
+/// The strip's engine starts with Segoe UI alone; a symbol face is mapped at most once.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Symbols {
+    #[default]
+    Pending,
+    Tried,
+}
 #[derive(Debug, Default)]
 pub(crate) struct Strip {
     pub height: u32,
@@ -50,6 +57,8 @@ pub(crate) struct Strip {
     caption_glyphs: Option<crate::caption::Glyphs>,
     caption_label: Option<crate::caption::Label>,
     caption_font_tried: bool,
+    /// Whether Segoe UI Symbol joined the engine yet, for titles Segoe UI can't draw.
+    symbols: Symbols,
     glass_surface: Option<crate::glass::Surface>,
     glass_bitmap: Vec<u8>,
     /// Windows 7 application button state: hovered, pressed.
@@ -289,7 +298,22 @@ impl Strip {
             row.x = crate::glass::slot(owner, chrome) as f32;
             row.width = (row.width - row.x).max(0.0);
         }
-        let mut atlas_changed = widget.update(tabs, row, unit, self.engine.as_mut().ok_or(8_u32)?);
+        let engine = self.engine.as_mut().ok_or(8_u32)?;
+        if self.symbols == Symbols::Pending
+            && widget.model.as_slice() != tabs
+            && v7_tab_strip::needs_symbols(engine, tabs)
+        {
+            // Mapped once, only when a title needs it: ✳ and similar symbols are in
+            // Segoe UI Symbol on Windows 7 and later, never in Segoe UI.
+            self.symbols = Symbols::Tried;
+            if let Ok(data) = crate::fonts::map(&alloc::format!(
+                "{}\\Fonts\\seguisym.ttf",
+                crate::fonts::environment("WINDIR")
+            )) {
+                let _ = engine.add_font(data);
+            }
+        }
+        let mut atlas_changed = widget.update(tabs, row, unit, engine);
         if caption && !self.caption_font_tried {
             self.caption_font_tried = true;
             self.caption_glyphs = crate::caption::Glyphs::load();

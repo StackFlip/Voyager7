@@ -258,3 +258,26 @@ fn new_tab_button_is_a_plate_on_the_tab_baseline() {
         "hover brightens"
     );
 }
+
+#[test]
+fn titles_a_face_cannot_draw_ask_for_symbols_once_added_they_do_not() {
+    let mut engine = Engine::new(
+        &[include_bytes!("../../v7-text/tests/fonts/Latin.ttf")],
+        Limits::default(),
+    )
+    .unwrap_or_else(|_| unreachable!());
+    let tab = |title: &str| vec![(1_u64, title.to_owned(), true)];
+    assert!(!v7_tab_strip::needs_symbols(&mut engine, &tab("Voyager7")));
+    // Claude Code's title: the strip's only face has no U+2733.
+    assert!(v7_tab_strip::needs_symbols(
+        &mut engine,
+        &tab("\u{2733} Claude Code")
+    ));
+    assert!(v7_tab_strip::needs_symbols(&mut engine, &tab("السلام")));
+    engine
+        .add_font(std::sync::Arc::new(
+            include_bytes!("../../v7-text/tests/fonts/Arabic.ttf").to_vec(),
+        ))
+        .unwrap_or_else(|_| unreachable!());
+    assert!(!v7_tab_strip::needs_symbols(&mut engine, &tab("السلام")));
+}
