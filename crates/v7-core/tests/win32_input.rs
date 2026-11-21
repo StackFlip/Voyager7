@@ -105,3 +105,14 @@ fn paste_sends_adjacent_surrogate_key_downs() {
         );
     }
 }
+
+#[test]
+fn kitty_keyboard_is_offered_only_where_encoded_keys_reach_the_program() {
+    use v7_core::win32_input::offers_kitty_keyboard;
+    // Bundled ConPTY (win32-input-mode in, CSI u out) and Linux: as Ghostty.
+    assert!(offers_kitty_keyboard(false, false));
+    // Inbox conhost drops CSI u input.
+    assert!(!offers_kitty_keyboard(false, true));
+    // Win7 agent: console key records, re-encoded as legacy bytes by the program.
+    assert!(!offers_kitty_keyboard(true, false));
+}

@@ -6,6 +6,19 @@ use crate::input::{Action, Sides, Text, WindowsKey};
 use alloc::{borrow::Cow, collections::TryReserveError, string::String};
 use core::fmt::Write;
 
+/// Whether the terminal may answer `CSI ? u` and encode keys with the kitty protocol.
+///
+/// Only a backend that passes the terminal's encoded bytes to the program can
+/// deliver CSI u keys. Inbox conhost parses none (dd62918). The Win7 agent
+/// (`console_input`) queues console key records, which the program, or a relay
+/// such as ssh.exe or Plink, turns into legacy bytes itself. Codex took the reply
+/// over ssh.exe as support and offered Shift+Enter for a newline, which then
+/// arrived as a plain CR and sent the message.
+#[must_use]
+pub const fn offers_kitty_keyboard(console_input: bool, inbox: bool) -> bool {
+    !console_input && !inbox
+}
+
 /// Encode a resolved keyboard event without consuming `AltGr`'s synthetic modifiers.
 /// Returns None if output capacity is insufficient. UTF-16 pairs are separate records.
 pub fn encode(input: WindowsKey<'_>, output: &mut [u8]) -> Option<usize> {

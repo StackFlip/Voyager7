@@ -167,6 +167,12 @@ impl SurfaceInput {
         };
         if let Some(backend) = &mut backend {
             terminal.set_resize_reflow(!backend.is_scraper());
+            // Keys reach the Win7 agent as console records and inbox conhost
+            // parses no CSI u, so neither may answer CSI ? u (win32_input).
+            terminal.set_kitty_keyboard(v7_core::win32_input::offers_kitty_keyboard(
+                backend.is_scraper(),
+                backend.is_inbox(),
+            ));
             if backend.is_scraper() {
                 terminal.cmd_directory.enabled = true;
                 // The Win7 agent resizes its hidden console for DECCOLM in band;
@@ -181,9 +187,6 @@ impl SurfaceInput {
                 terminal
                     .enable_column_resize_requests(backend.is_inbox())
                     .map_err(|_| ())?;
-                // Inbox conhost neither requests win32-input-mode nor parses
-                // CSI u input, so kitty-encoded keys would be lost there.
-                terminal.set_kitty_keyboard(!backend.is_inbox());
                 // Inbox conhost forwards XTVERSION but types a DCS reply into
                 // the console input after answering DA1 itself, so it reaches
                 // the shell as text once the client stops reading.
