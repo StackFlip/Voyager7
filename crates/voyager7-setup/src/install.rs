@@ -29,9 +29,17 @@ impl Scope {
     }
     pub fn default_directory(self) -> String {
         if self == Self::AllUsers {
-            format!("{}\\Voyager7", util::env("ProgramW6432"))
+            format!(
+                "{}\\{}",
+                util::env("ProgramW6432"),
+                registry::PRODUCT_FOLDER
+            )
         } else {
-            format!("{}\\Programs\\Voyager7", util::env("LOCALAPPDATA"))
+            format!(
+                "{}\\Programs\\{}",
+                util::env("LOCALAPPDATA"),
+                registry::PRODUCT_FOLDER
+            )
         }
     }
 }

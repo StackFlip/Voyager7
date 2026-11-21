@@ -157,6 +157,31 @@ pub fn swap_icon_groups(image: &mut [u8]) -> Result<(), u32> {
         .copy_from_slice(&a.to_le_bytes());
     Ok(())
 }
+/// The names one setup build owns: its uninstall registration, Start menu
+/// folder and default install folder under Program Files or
+/// `%LOCALAPPDATA%\\Programs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Product {
+    pub folder: &'static str,
+    pub key: &'static str,
+}
+/// A test build (`VOYAGER7_SETUP_TEST_ID` set at build time) owns separate
+/// names, so running one by hand can never install into the real product's
+/// folder or register over it.
+#[must_use]
+pub const fn product(test_build: bool) -> Product {
+    if test_build {
+        Product {
+            folder: "Voyager7-Acceptance",
+            key: r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Voyager7-Acceptance",
+        }
+    } else {
+        Product {
+            folder: "Voyager7",
+            key: r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Voyager7",
+        }
+    }
+}
 /// Install choices, in the order the registry `Choices` value stores them:
 /// terminal font, emoji font, Start menu shortcut, PATH, modern console host
 /// and the Nerd Font symbols font.
@@ -307,7 +332,7 @@ mod tests {
     extern crate std;
     use super::{
         CATEGORIES, CHOICES, NERD_FONT, category_choice, choices, component_sizes, payload,
-        records, required, swap_icon_groups,
+        product, records, required, swap_icon_groups,
     };
     use std::vec::Vec;
     /// A minimal PE32+ image: one section holding a resource tree with icon
@@ -537,5 +562,15 @@ mod tests {
             110 + 50
         );
         assert!(component_sizes(0, &sized(5, 1)).is_err());
+    }
+    #[test]
+    fn test_builds_never_share_the_product_folder_or_registration() {
+        let (real, test) = (product(false), product(true));
+        assert_eq!(real.folder, "Voyager7");
+        assert_ne!(test.folder, real.folder);
+        assert_ne!(test.key, real.key);
+        for names in [real, test] {
+            assert_eq!(names.key.rsplit('\\').next(), Some(names.folder));
+        }
     }
 }

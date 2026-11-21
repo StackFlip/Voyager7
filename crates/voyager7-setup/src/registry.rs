@@ -10,14 +10,10 @@ use windows_sys::Win32::{
         HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
     },
 };
-pub const KEY: &str = match option_env!("VOYAGER7_SETUP_TEST_ID") {
-    Some(_) => r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Voyager7-Acceptance",
-    None => r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Voyager7",
-};
-pub const PRODUCT_FOLDER: &str = match option_env!("VOYAGER7_SETUP_TEST_ID") {
-    Some(_) => "Voyager7-Acceptance",
-    None => "Voyager7",
-};
+const PRODUCT: voyager7_setup::Product =
+    voyager7_setup::product(option_env!("VOYAGER7_SETUP_TEST_ID").is_some());
+pub const KEY: &str = PRODUCT.key;
+pub const PRODUCT_FOLDER: &str = PRODUCT.folder;
 
 pub fn read(scope: Scope, key: &str, name: &str) -> String {
     read_root(root(scope), key, name)

@@ -11,6 +11,9 @@ Env: WIN7VM_DOMAIN (default win7), WIN7VM_URI (default qemu:///system).
 cmd gotchas: qemu-ga passes `"` to cmd.exe as `\"`, which cmd does not unescape, so never quote
 paths in exec command lines (use paths without spaces). `if exist X a & b` puts b inside the if,
 so prefer one command per exec.
+The exit code qemu-ga reports keeps only the low 8 bits: setup's 1638 (another scope already
+has the product) comes back as 102, and 1618 as 82. For the full code, push a .cmd that echoes
+the errorlevel and exec that (never put a percent sign in an exec line: it has crashed qemu-ga).
 Don't run binaries expected to fail to load: the loader error once took qemu-ga down.
 """
 import base64, json, os, subprocess, sys, time
