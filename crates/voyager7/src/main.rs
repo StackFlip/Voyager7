@@ -82,25 +82,14 @@ fn run() -> u32 {
     }
 }
 fn interactive(arguments: &[String], start: i64) -> u32 {
-    let surface_args: alloc::vec::Vec<_> = arguments
-        .iter()
-        .skip(1)
-        .filter(|a| {
-            a.starts_with("--command=")
-                || a.starts_with("--working-directory=")
-                || a.starts_with("--title=")
-        })
-        .cloned()
-        .collect();
+    // Everything that names the command must travel: a second process hands
+    // these to the running instance instead of opening its own window.
+    let surface_args = v7_core::launch::surface_arguments(arguments);
     let Ok(options) = instances::Options::parse(&surface_args) else {
         return 1;
     };
-    let shell = arguments
-        .iter()
-        .position(|a| a == "--shell")
-        .and_then(|i| arguments.get(i + 1))
-        .cloned()
-        .unwrap_or_else(platform::shell);
+    // `--shell` arrives as `options.command` through `surface_arguments`.
+    let shell = platform::shell();
     let font = arguments
         .iter()
         .position(|a| a == "--font")
