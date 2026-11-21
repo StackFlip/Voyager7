@@ -411,3 +411,137 @@ fn real_noto_flags_reject_a_face_with_only_component_glyphs() {
         );
     }
 }
+
+fn nerd_index(nerd: bool) -> Index {
+    let mut faces = vec![
+        ("Cascadia Mono", true),
+        ("Consolas", false),
+        ("Segoe UI Symbol", false),
+        ("Wingdings", false),
+        ("Noto Emoji", true),
+        ("Cascadia Mono NF", true),
+        ("Noto Color Emoji", true),
+        ("Segoe UI Emoji", false),
+    ];
+    if !nerd {
+        faces.retain(|(family, _)| *family != "Cascadia Mono NF");
+    }
+    Index {
+        signature: 0,
+        faces: faces
+            .into_iter()
+            .map(|(family, sidecar)| Face {
+                family: family.into(),
+                path: format!("{family}.ttf"),
+                index: 0,
+                style: 400,
+                coverage: [u64::MAX; 4],
+                sidecar,
+            })
+            .collect(),
+    }
+}
+fn families(index: &Index, cluster: &str, configured: &str) -> Vec<String> {
+    candidates(index, cluster, configured, &[])
+        .into_iter()
+        .filter_map(|i| index.faces.get(i).map(|face| face.family.clone()))
+        .collect()
+}
+
+#[test]
+fn nerd_font_sidecar_follows_the_primary_for_nerd_font_symbols() {
+    let index = nerd_index(true);
+    // Powerline branch, Font Awesome folder and bolt, a Seti icon, a Material
+    // Design icon in plane 15 and the IEC power symbol.
+    for cluster in [
+        "\u{e0a0}",
+        "\u{f07c}",
+        "\u{f0e7}",
+        "\u{e5ff}",
+        "\u{f0001}",
+        "\u{23fb}",
+    ] {
+        let order = families(&index, cluster, "Cascadia Mono");
+        assert_eq!(
+            order.get(..4),
+            Some(
+                [
+                    "Cascadia Mono",
+                    "Consolas",
+                    "Cascadia Mono NF",
+                    "Segoe UI Emoji"
+                ]
+                .map(String::from)
+                .as_slice()
+            ),
+            "{cluster:?}"
+        );
+    }
+    // Text and emoji the primary lacks keep their earlier order.
+    let absent = nerd_index(false);
+    for cluster in ["A", "😀", "⚡", "♥", "日"] {
+        let mut order = families(&index, cluster, "Cascadia Mono");
+        order.retain(|family| family != "Cascadia Mono NF");
+        assert_eq!(
+            order,
+            families(&absent, cluster, "Cascadia Mono"),
+            "{cluster}"
+        );
+    }
+}
+
+#[test]
+fn nerd_font_absent_leaves_symbol_fallback_unchanged() {
+    let index = nerd_index(false);
+    assert_eq!(
+        families(&index, "\u{e0a0}", "Cascadia Mono"),
+        [
+            "Cascadia Mono",
+            "Consolas",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+            "Wingdings",
+            "Noto Emoji",
+            "Noto Color Emoji"
+        ]
+    );
+}
+
+#[test]
+fn configured_nerd_font_family_is_the_primary() {
+    let index = nerd_index(true);
+    for cluster in ["A", "\u{e0a0}"] {
+        assert_eq!(
+            families(&index, cluster, "cascadia mono nf")
+                .first()
+                .map(String::as_str),
+            Some("Cascadia Mono NF")
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires cargo xtask sidecar; real upstream font, not an approved golden fixture"]
+fn real_nerd_font_sidecar_is_named_and_covers_prompt_symbols() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/sidecar/fonts");
+    let data = std::fs::read(root.join("CascadiaMonoNF.ttf")).unwrap();
+    let faces = v7_text::discovery::inspect(&data, "CascadiaMonoNF.ttf", true);
+    assert_eq!(faces.len(), 1);
+    assert_eq!(faces[0].family, "Cascadia Mono NF");
+    assert_eq!(faces[0].style, 400);
+    for cluster in [
+        "\u{e0a0}",
+        "\u{f07c}",
+        "\u{f0e7}",
+        "\u{e5ff}",
+        "\u{f0001}",
+        "A",
+    ] {
+        assert!(
+            v7_text::discovery::supports(&data, 0, cluster),
+            "{cluster:?}"
+        );
+    }
+    let plain = std::fs::read(root.join("CascadiaMono.ttf")).unwrap();
+    assert!(!v7_text::discovery::supports(&plain, 0, "\u{e0a0}"));
+}

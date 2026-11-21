@@ -131,6 +131,9 @@ pub fn platform_families(cluster: &str) -> &'static [&'static str] {
     }
 }
 /// Configured family, Consolas and explicit user fallbacks remain authoritative.
+/// A Cascadia Mono NF sidecar (the optional installer component) comes next for
+/// Nerd Font symbols, as Ghostty's built-in symbols font does, so a prompt's
+/// icons never land on Wingdings or Segoe MDL2 Assets first.
 /// Emoji then uses installed Segoe UI Emoji. With a Noto sidecar but no system
 /// color face, Noto Color Emoji precedes monochrome platform fonts (Win7).
 /// Otherwise emoji tries the platform list, then Noto Color Emoji, then other
@@ -154,6 +157,9 @@ pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]
         append_family(index, cluster, family, false, &mut out);
     }
     let emoji = emoji_presentation(cluster);
+    if !emoji && nerd_font_symbol(cluster) {
+        append_family(index, cluster, NERD_FONT_FAMILY, true, &mut out);
+    }
     let noto = index
         .faces
         .iter()
@@ -196,6 +202,21 @@ pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]
         append_family(index, cluster, family, true, &mut out);
     }
     out
+}
+/// The family name of the bundled Nerd Font sidecar, `fonts/CascadiaMonoNF.ttf`.
+pub const NERD_FONT_FAMILY: &str = "Cascadia Mono NF";
+/// Code points where Nerd Fonts place their icons: the Private Use Areas
+/// (Powerline, Font Awesome, Devicons, Seti, Codicons, Material Design in
+/// plane 15 and so on) and the IEC power symbols. Its ♥ and ⚡ are emoji and
+/// keep the emoji fallback.
+#[must_use]
+pub fn nerd_font_symbol(cluster: &str) -> bool {
+    cluster.chars().any(|c| {
+        matches!(
+            c as u32,
+            0xe000..=0xf8ff | 0xf_0000..=0x10_fffd | 0x23fb..=0x23fe | 0x2b58
+        )
+    })
 }
 fn append_family(index: &Index, cluster: &str, family: &str, sidecar: bool, out: &mut Vec<usize>) {
     for (i, face) in index.faces.iter().enumerate() {
