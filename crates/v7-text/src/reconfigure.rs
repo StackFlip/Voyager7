@@ -55,6 +55,7 @@ impl Engine {
             bitmap_font: None,
             grid_scratch: alloc::vec::Vec::new(),
             simple: None,
+            scale: crate::nerd_font::Scale::new(),
         };
         Ok(engine)
     }

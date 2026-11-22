@@ -461,10 +461,10 @@ dependencies = [
  "libm",
  "miniz_oxide 0.8.9",
  "png",
+ "swash",
  "ttf-parser",
  "unicode-bidi",
  "unicode-segmentation",
- "zeno",
 ]
 
 [[package]]

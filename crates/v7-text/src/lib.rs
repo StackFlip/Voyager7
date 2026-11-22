@@ -171,6 +171,7 @@ pub struct Engine {
     bitmap_font: Option<alloc::sync::Arc<nostalgia::BitmapFont>>,
     grid_scratch: Vec<u8>,
     simple: Option<simple::SimpleText>,
+    scale: nerd_font::Scale,
 }
 
 impl Engine {
@@ -210,6 +211,7 @@ impl Engine {
             bitmap_font: None,
             grid_scratch: Vec::new(),
             simple: None,
+            scale: nerd_font::Scale::new(),
         })
     }
 

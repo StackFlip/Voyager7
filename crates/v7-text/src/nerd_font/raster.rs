@@ -1,16 +1,34 @@
 //! Drawing a glyph under a [`Constraint`]: Ghostty's `FreeType` path
-//! (`src/font/face/freetype.zig`, `renderGlyph`) on swash outlines and zeno.
+//! (`src/font/face/freetype.zig`, `renderGlyph`) on swash's own outline
+//! renderer, so no second rasterizer is linked.
 use super::{Constraint, GlyphSize, GridMetrics, Size};
 use crate::{Bitmap, BitmapFormat, Engine, Glyph};
-use cosmic_text::{CacheKey, CacheKeyFlags};
-use zeno::{Command, Format, Mask, Origin, Point, Transform};
+use cosmic_text::CacheKeyFlags;
+use swash::scale::{Render, ScaleContext, Source};
+use swash::zeno::{Angle, Format, Point, Transform, Verb};
+
+/// swash's scaler state for constrained glyphs, kept across calls.
+pub(crate) struct Scale(ScaleContext);
+
+impl Scale {
+    pub(crate) fn new() -> Self {
+        Self(ScaleContext::new())
+    }
+}
+
+impl core::fmt::Debug for Scale {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.pad("Scale { .. }")
+    }
+}
 
 impl Engine {
     /// Rasterize `glyph` resized and aligned by `constraint` within `width`
     /// cells of `metrics`. Unlike [`Engine::rasterize`], the placement is
     /// relative to the cell's pen origin (its left edge on the baseline): the
     /// shaped x position and offsets do not apply. Outlines are unhinted, as in
-    /// Ghostty, since hinting does not survive the resize.
+    /// Ghostty, since hinting does not survive the resize. Results are not
+    /// cached here; the Renderer caches its atlas entries.
     ///
     /// Returns false, with `out` empty, when the glyph has no outline (bitmap
     /// strikes); draw it with [`Engine::rasterize`] instead. A blank outline
@@ -29,63 +47,77 @@ impl Engine {
         assert!(size_px > 0.0);
         assert!(size_px <= f32::from(self.limits.size_px));
         assert!(self.fonts.db().face(glyph.font_id()).is_some());
-        let (key, _, _) = CacheKey::new(
-            glyph.font_id(),
-            glyph.glyph_id(),
-            size_px,
-            (0.0, 0.0),
-            glyph.0.font_weight,
-            glyph.0.cache_key_flags | CacheKeyFlags::DISABLE_HINTING,
-        );
-        let commands = &mut self.cache.outline_command_cache;
-        if !commands.contains_key(&key) && commands.len() >= self.limits.raster_entries as usize {
-            commands.clear();
-        }
         out.data.clear();
         out.left = 0;
         out.top = 0;
         out.width = 0;
         out.height = 0;
         out.format = BitmapFormat::Alpha;
-        let Some(commands) = self.cache.get_outline_commands(&mut self.fonts, key) else {
+        let weight = glyph.0.font_weight;
+        let Some(font) = self.fonts.get_font(glyph.font_id(), weight) else {
             return false;
         };
-        let Some(transform) = place(commands, constraint, width, metrics) else {
+        let face = font.as_swash();
+        let mut builder = self.scale.0.builder(face).size(size_px).hint(false);
+        let tag = swash::Tag::from_be_bytes(*b"wght");
+        if let Some(axis) = face.variations().find_by_tag(tag) {
+            let value = f32::from(weight.0).clamp(axis.min_value(), axis.max_value());
+            builder =
+                builder.normalized_coords(face.variations().normalized_coords([(tag, value)]));
+        }
+        let mut scaler = builder.build();
+        let Some(mut outline) = scaler.scale_outline(glyph.glyph_id()) else {
+            return false;
+        };
+        // cosmic-text's synthetic italic, applied before measuring.
+        let skew = glyph
+            .0
+            .cache_key_flags
+            .contains(CacheKeyFlags::FAKE_ITALIC)
+            .then(|| Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0)));
+        if let Some(skew) = &skew {
+            outline.transform(skew);
+        }
+        let Some(transform) = place(
+            outline.points(),
+            outline.verbs(),
+            constraint,
+            width,
+            metrics,
+        ) else {
             return true;
         };
-        let limit = out.limit as usize;
-        let data = &mut out.data;
-        let mut fits = true;
-        let mut mask = Mask::new(commands);
-        mask.format(Format::Alpha)
-            .origin(Origin::BottomLeft)
+        let transform = skew.map_or(transform, |skew| skew.then(&transform));
+        let Some(image) = Render::new(&[Source::Outline])
+            .format(Format::Alpha)
             .transform(Some(transform))
-            .inspect(|format, w, h| {
-                let bytes = format.buffer_size(w, h);
-                fits = bytes <= limit;
-                if fits {
-                    data.resize(bytes, 0);
-                }
-            });
-        assert!(fits, "constrained glyph exceeds the bitmap cap");
-        let placement = mask.render_into(data, None);
-        out.left = placement.left;
-        out.top = placement.top;
-        out.width = placement.width;
-        out.height = placement.height;
+            .render(&mut scaler, glyph.glyph_id())
+        else {
+            return false;
+        };
+        assert!(
+            image.data.len() <= out.limit as usize,
+            "constrained glyph exceeds the bitmap cap"
+        );
+        out.data.extend_from_slice(&image.data);
+        out.left = image.placement.left;
+        out.top = image.placement.top;
+        out.width = image.placement.width;
+        out.height = image.placement.height;
         true
     }
 }
 
-/// The outline transform that moves `commands` (pixels, y up from the
+/// The outline transform that moves an outline (pixels, y up from the
 /// baseline) to their constrained box, or `None` for a blank outline.
 fn place(
-    commands: &[Command],
+    points: &[Point],
+    verbs: &[Verb],
     constraint: &Constraint,
     width: u8,
     metrics: &GridMetrics,
 ) -> Option<Transform> {
-    let (min, max) = bounds(commands)?;
+    let (min, max) = bounds(points, verbs)?;
     let rect = GlyphSize {
         width: f64::from(max.x - min.x),
         height: f64::from(max.y - min.y),
@@ -124,27 +156,31 @@ fn place(
 
 /// The exact bounding box of an outline (curve extrema, not control points),
 /// like `FT_Outline_Get_BBox`; `None` when it has no points.
-fn bounds(commands: &[Command]) -> Option<(Point, Point)> {
+fn bounds(points: &[Point], verbs: &[Verb]) -> Option<(Point, Point)> {
     let mut extent: Option<(Point, Point)> = None;
     let mut add = |p: Point| {
         let (lo, hi) = extent.get_or_insert((p, p));
         *lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
         *hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
     };
+    let mut points = points.iter().copied();
     let mut current = Point::ZERO;
     let mut start = Point::ZERO;
-    for command in commands {
-        match *command {
-            Command::MoveTo(p) => {
+    for verb in verbs {
+        match verb {
+            Verb::MoveTo => {
+                let p = points.next()?;
                 add(p);
                 start = p;
                 current = p;
             }
-            Command::LineTo(p) => {
+            Verb::LineTo => {
+                let p = points.next()?;
                 add(p);
                 current = p;
             }
-            Command::QuadTo(c, p) => {
+            Verb::QuadTo => {
+                let (c, p) = (points.next()?, points.next()?);
                 for t in [
                     quad_extremum(current.x, c.x, p.x),
                     quad_extremum(current.y, c.y, p.y),
@@ -157,7 +193,8 @@ fn bounds(commands: &[Command]) -> Option<(Point, Point)> {
                 add(p);
                 current = p;
             }
-            Command::CurveTo(c1, c2, p) => {
+            Verb::CurveTo => {
+                let (c1, c2, p) = (points.next()?, points.next()?, points.next()?);
                 let roots = cubic_extrema(current.x, c1.x, c2.x, p.x)
                     .into_iter()
                     .chain(cubic_extrema(current.y, c1.y, c2.y, p.y));
@@ -167,7 +204,7 @@ fn bounds(commands: &[Command]) -> Option<(Point, Point)> {
                 add(p);
                 current = p;
             }
-            Command::Close => current = start,
+            Verb::Close => current = start,
         }
     }
     extent

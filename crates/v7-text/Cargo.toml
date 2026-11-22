@@ -10,7 +10,7 @@ harfrust = { version = "=0.5.2", default-features = false }
 cosmic-text = { version = "=0.19.0", default-features = false, features = ["no_std", "swash"] }
 
 libm = { version = "=0.2.16", default-features = false }
-zeno = { version = "=0.3.3", default-features = false, features = ["eval", "libm"] }
+swash = { version = "=0.2.10", default-features = false, features = ["render", "scale", "libm"] }
 ttf-parser = { version = "=0.25.1", default-features = false, features = ["no-std-float", "opentype-layout", "variable-fonts"] }
 miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }
 unicode-bidi = { version = "=0.3.18", default-features = false, features = ["hardcoded-data"] }
