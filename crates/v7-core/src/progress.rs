@@ -204,35 +204,49 @@ pub fn window(active: Option<Shown>, background: &[Option<Shown>]) -> Option<Sho
     None
 }
 
-/// `ConEmu`'s title progress: a title that starts with `[N%]` or `{N%}`, N one
-/// to three ASCII digits up to 100, then the end of the title or whitespace.
-/// Far Manager writes `{35%} 7z.exe …`; `ConEmu`'s cmd example is
-/// `title [35%] your title`. Anything else, including a marker after other
-/// text, is an ordinary title.
+/// `ConEmu`'s title progress: a title that starts or ends with `[N%]` or
+/// `{N%}`, N one to three ASCII digits up to 100, set apart from the rest of
+/// the title by whitespace. Far Manager writes `{35%} 7z.exe …`; `ConEmu`'s cmd
+/// example is `title [35%] your title`; `copying [35%]` works too. A marker in
+/// the middle of the title, or glued to other text, is an ordinary title.
 #[must_use]
 pub fn title(title: &str) -> Option<u8> {
     let bytes = title.as_bytes();
-    let close = match bytes.first()? {
+    let leading = (4..=6).find_map(|len| {
+        if bytes.get(len).is_some_and(|b| !b.is_ascii_whitespace()) {
+            return None;
+        }
+        marker(bytes.get(..len)?)
+    });
+    leading.or_else(|| {
+        (4..=6).find_map(|len| {
+            let start = bytes.len().checked_sub(len)?;
+            let before = bytes.get(start.checked_sub(1)?)?;
+            if !before.is_ascii_whitespace() {
+                return None;
+            }
+            marker(bytes.get(start..)?)
+        })
+    })
+}
+/// Exactly `[N%]` or `{N%}`.
+fn marker(bytes: &[u8]) -> Option<u8> {
+    let (open, inner) = bytes.split_first()?;
+    let close = match open {
         b'[' => b']',
         b'{' => b'}',
         _ => return None,
     };
-    let rest = bytes.get(1..)?;
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if !(1..=3).contains(&digits) {
-        return None;
-    }
-    if rest.get(digits) != Some(&b'%') || rest.get(digits + 1) != Some(&close) {
-        return None;
-    }
-    if rest
-        .get(digits + 2)
-        .is_some_and(|b| !b.is_ascii_whitespace())
-    {
+    let (last, inner) = inner.split_last()?;
+    let (percent, digits) = inner.split_last()?;
+    if *last != close || *percent != b'%' || !(1..=3).contains(&digits.len()) {
         return None;
     }
     let mut value = 0_u16;
-    for digit in rest.get(..digits)? {
+    for digit in digits {
+        if !digit.is_ascii_digit() {
+            return None;
+        }
         value = value * 10 + u16::from(digit - b'0');
     }
     u8::try_from(value).ok().filter(|v| *v <= 100)

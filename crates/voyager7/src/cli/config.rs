@@ -312,7 +312,7 @@ fn extension(key: &str) -> Option<&'static str> {
             "Mirror program progress (OSC 9;4, or a [N%] title with v7-title-progress) on the taskbar button (true by default), as ConEmu and Windows Terminal do on Windows 7 and later. The button follows the active tab, else the most urgent background tab: an error, then one running, then one paused. Off when progress-style is false. Reload applies it. Empty resets to true.\n",
         ),
         "v7-title-progress" => Some(
-            "Read ConEmu's title progress (true by default): a title that starts with [N%] or {N%}, N a whole number from 0 to 100, followed by a space or the end of the title, shows as that percentage, like OSC 9;4;1;N. An OSC 9;4 report wins over the title; the progress ends when the title loses the marker. Off when progress-style is false. Reload applies it. Empty resets to true.\n",
+            "Read ConEmu's title progress (true by default): a title that starts or ends with [N%] or {N%}, N a whole number from 0 to 100, set apart from the rest of the title by a space, shows as that percentage, like OSC 9;4;1;N. An OSC 9;4 report wins over the title; the progress ends when the title loses the marker. Off when progress-style is false. Reload applies it. Empty resets to true.\n",
         ),
         "v7-legacy-default-colors" => Some(
             "Voyager7 legacy PSReadLine compatibility: true (default) rewrites exactly ESC[37m immediately followed by ESC[40m to SGR 39;49, only for the active bundled ConPTY provider. false preserves all bytes. Empty resets to true.\n",

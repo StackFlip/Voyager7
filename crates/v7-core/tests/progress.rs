@@ -172,7 +172,7 @@ fn the_window_shows_the_active_tab_or_the_most_urgent_background_tab() {
 }
 
 #[test]
-fn title_progress_accepts_only_a_leading_bracketed_percentage() {
+fn title_progress_accepts_a_bracketed_percentage_at_either_end() {
     for (text, value) in [
         ("[35%] your title", 35),
         ("{35%} C:\\Arch\\7z.exe a", 35),
@@ -180,6 +180,9 @@ fn title_progress_accepts_only_a_leading_bracketed_percentage() {
         ("[100%] done", 100),
         ("{7%}\tcopying", 7),
         ("[005%] padded", 5),
+        ("build [35%]", 35),
+        ("copying files {80%}", 80),
+        ("[10%] both ends [90%]", 10),
     ] {
         assert_eq!(title(text), Some(value), "{text}");
     }
@@ -187,7 +190,10 @@ fn title_progress_accepts_only_a_leading_bracketed_percentage() {
         "",
         "35% done",
         " [35%] leading space",
-        "build [35%]",
+        "build[35%] glued",
+        "build[35%]",
+        "a [35%] b middle",
+        "build [35%] ",
         "[35 %] spaced",
         "[ 35%] spaced",
         "[35%]x glued",

@@ -222,8 +222,9 @@ unchanged. Reload applies it to all tabs.
 progress on the taskbar button (Windows 7 and later): the active tab, else the
 most urgent background tab (error, then running, then paused).
 `v7-title-progress = true|false` defaults to true. It reads ConEmu's title
-progress: a title that starts with `[N%]` or `{N%}` (N a whole number from 0 to
-100, then a space or the end of the title) shows as that percentage. An OSC 9;4
+progress: a title that starts or ends with `[N%]` or `{N%}` (N a whole number
+from 0 to 100, set apart from the rest of the title by a space) shows as that
+percentage, so both `[35%] copying` and `copying [35%]` work. An OSC 9;4
 report wins over the title. Both are off when Ghostty's `progress-style` is false.
 Unprefixed extension names are unknown keys; there are no legacy aliases.
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
