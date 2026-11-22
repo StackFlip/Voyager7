@@ -183,15 +183,18 @@ pub const fn product(test_build: bool) -> Product {
     }
 }
 /// Install choices, in the order the registry `Choices` value stores them:
-/// terminal font, emoji font, Start menu shortcut, PATH, modern console host
-/// and the Nerd Font symbols font.
-pub const CHOICES: usize = 6;
+/// terminal font, emoji font, Start menu shortcut, PATH, modern console host,
+/// the Nerd Font symbols font and the nostalgia pixel font.
+pub const CHOICES: usize = 7;
 /// The choice slot of the optional Cascadia Mono NF font. It starts checked
 /// like the others; `/nonerdfont` opts out.
 pub const NERD_FONT: usize = 5;
+/// The choice slot of the optional ANAKRON pixel font (`v7-nostalgia`). It
+/// starts checked; `/noanakron` opts out and `/anakron` opts back in.
+pub const NOSTALGIA_FONT: usize = 6;
 /// Payload categories: 0 core, 1 terminal font, 2 emoji font, 3 modern
-/// console host, 4 Nerd Font symbols.
-pub const CATEGORIES: usize = 5;
+/// console host, 4 Nerd Font symbols, 5 nostalgia pixel font (ANAKRON).
+pub const CATEGORIES: usize = 6;
 const DEFAULT_CHOICES: [bool; CHOICES] = [true; CHOICES];
 /// Per-choice command-line opt-outs, in choice order.
 const OPT_OUTS: [&str; CHOICES] = [
@@ -201,7 +204,18 @@ const OPT_OUTS: [&str; CHOICES] = [
     "/nopath",
     "/noconpty",
     "/nonerdfont",
+    "/noanakron",
 ];
+/// Command-line opt-ins for the optional font components, and their slots.
+const OPT_INS: [(&str, usize); 2] = [("/nerdfont", NERD_FONT), ("/anakron", NOSTALGIA_FONT)];
+/// Whether `argument` is one of setup's plain switches (not `/D=`,
+/// `/choices=` or `/waitpid=`, which carry values).
+#[must_use]
+pub fn known_flag(argument: &str) -> bool {
+    matches!(argument, "/ALLUSERS" | "/CURRENTUSER" | "/S" | "/settings")
+        || OPT_OUTS.contains(&argument)
+        || OPT_INS.iter().any(|(name, _)| *name == argument)
+}
 /// The choice that selects an optional payload category; the core has none.
 #[must_use]
 pub const fn category_choice(category: u8) -> Option<usize> {
@@ -210,6 +224,7 @@ pub const fn category_choice(category: u8) -> Option<usize> {
         2 => Some(1),
         3 => Some(4),
         4 => Some(NERD_FONT),
+        5 => Some(NOSTALGIA_FONT),
         _ => None,
     }
 }
@@ -220,8 +235,8 @@ pub fn installs(category: u8, choices: &[bool; CHOICES]) -> bool {
 }
 /// Choices from the saved registry value, then opt-out and opt-in flags, then
 /// an explicit `/choices=` digit string. A slot missing from an older, shorter
-/// saved value keeps its default, so upgrading a five-choice install adds the
-/// Nerd Font; a saved `0` in its slot keeps it off.
+/// saved value keeps its default, so upgrading a five- or six-choice install
+/// adds the newer optional fonts; a saved `0` in a slot keeps it off.
 #[must_use]
 pub fn choices<S: AsRef<str>>(saved: &str, args: &[S]) -> [bool; CHOICES] {
     let flag = |name: &str| args.iter().any(|a| a.as_ref() == name);
@@ -234,10 +249,12 @@ pub fn choices<S: AsRef<str>>(saved: &str, args: &[S]) -> [bool; CHOICES] {
             *choice = false;
         }
     }
-    if flag("/nerdfont")
-        && let Some(choice) = result.get_mut(NERD_FONT)
-    {
-        *choice = true;
+    for (name, slot) in OPT_INS {
+        if flag(name)
+            && let Some(choice) = result.get_mut(slot)
+        {
+            *choice = true;
+        }
     }
     if let Some(digits) = args
         .iter()
@@ -332,8 +349,8 @@ pub fn records(
 mod tests {
     extern crate std;
     use super::{
-        CATEGORIES, CHOICES, NERD_FONT, category_choice, choices, component_sizes, payload,
-        product, records, required, swap_icon_groups,
+        CATEGORIES, CHOICES, NERD_FONT, NOSTALGIA_FONT, category_choice, choices, component_sizes,
+        payload, product, records, required, swap_icon_groups,
     };
     use std::vec::Vec;
     /// A minimal PE32+ image: one section holding a resource tree with icon
@@ -493,15 +510,18 @@ mod tests {
         result
     }
     #[test]
-    fn nerd_font_is_category_four_and_five_is_rejected() {
-        assert!(
-            records(&sized(4, 3), |_, category, _| {
-                assert_eq!(category, 4);
-                Ok(())
-            })
-            .is_ok()
-        );
-        assert!(records(&sized(5, 3), |_, _, _| Ok(())).is_err());
+    fn nostalgia_font_is_category_five_and_six_is_rejected() {
+        for category in [4, 5] {
+            assert!(
+                records(&sized(category, 3), |_, seen, _| {
+                    assert_eq!(seen, category);
+                    Ok(())
+                })
+                .is_ok()
+            );
+        }
+        assert_eq!(CATEGORIES, 6);
+        assert!(records(&sized(6, 3), |_, _, _| Ok(())).is_err());
     }
     #[test]
     fn categories_map_to_their_choices() {
@@ -510,33 +530,42 @@ mod tests {
         assert_eq!(category_choice(2), Some(1));
         assert_eq!(category_choice(3), Some(4));
         assert_eq!(category_choice(4), Some(NERD_FONT));
-        assert_eq!(NERD_FONT, CHOICES - 1);
+        assert_eq!(category_choice(5), Some(NOSTALGIA_FONT));
+        assert_eq!(category_choice(6), None);
+        assert_eq!((NERD_FONT, NOSTALGIA_FONT), (5, 6));
+        assert_eq!(NOSTALGIA_FONT, CHOICES - 1);
     }
     #[test]
-    fn every_choice_including_the_nerd_font_is_checked_by_default() {
+    fn every_choice_including_both_optional_fonts_is_checked_by_default() {
         let none: [&str; 0] = [];
         assert_eq!(choices("", &none), [true; CHOICES]);
-        // A 0.x install saved five choices: the new slot takes its default.
+        // A 0.x install saved five choices: both new slots take their default.
         assert_eq!(choices("11111", &none), [true; CHOICES]);
         assert_eq!(
             choices("01010", &none),
-            [false, true, false, true, false, true]
+            [false, true, false, true, false, true, true]
         );
-        // A saved opt-out is retained on upgrade.
+        // A six-choice install (before ANAKRON became a file) gains it, and
+        // keeps its saved Nerd Font opt-out.
         assert_eq!(
             choices("111110", &none),
-            [true, true, true, true, true, false]
+            [true, true, true, true, true, false, true]
         );
         assert_eq!(
             choices("010101", &none),
-            [false, true, false, true, false, true]
+            [false, true, false, true, false, true, true]
+        );
+        // A saved ANAKRON opt-out is retained on upgrade.
+        assert_eq!(
+            choices("1111110", &none),
+            [true, true, true, true, true, true, false]
         );
     }
     #[test]
     fn flags_and_explicit_choices_override_saved() {
         assert_eq!(
             choices("", &["setup.exe", "/nonerdfont", "/noemoji"]),
-            [true, false, true, true, true, false]
+            [true, false, true, true, true, false, true]
         );
         assert_eq!(
             choices("111110", &["setup.exe", "/nerdfont"]),
@@ -544,35 +573,80 @@ mod tests {
         );
         assert_eq!(
             choices("111111", &["setup.exe", "/nonerdfont"]),
-            [true, true, true, true, true, false]
+            [true, true, true, true, true, false, true]
         );
         assert_eq!(
             choices("111111", &["setup.exe", "/choices=10101"]),
-            [true, false, true, false, true, true]
+            [true, false, true, false, true, true, true]
         );
         assert_eq!(
             choices("", &["setup.exe", "/choices=000001"]),
-            [false, false, false, false, false, true]
+            [false, false, false, false, false, true, true]
         );
+        assert_eq!(
+            choices("", &["setup.exe", "/choices=0000000"]),
+            [false; CHOICES]
+        );
+    }
+    #[test]
+    fn anakron_switches_opt_out_and_back_in() {
+        assert_eq!(
+            choices("", &["setup.exe", "/noanakron"]),
+            [true, true, true, true, true, true, false]
+        );
+        assert_eq!(
+            choices("1111110", &["setup.exe", "/anakron"]),
+            [true; CHOICES]
+        );
+        assert_eq!(
+            choices("1111111", &["setup.exe", "/noanakron", "/nonerdfont"]),
+            [true, true, true, true, true, false, false]
+        );
+        // Opting out of the terminal font leaves the nostalgia font alone.
+        assert_eq!(
+            choices("", &["setup.exe", "/nofonts"]),
+            [false, true, true, true, true, true, true]
+        );
+    }
+    #[test]
+    fn flags_are_recognised_by_the_argument_check() {
+        for flag in [
+            "/nerdfont",
+            "/nonerdfont",
+            "/anakron",
+            "/noanakron",
+            "/nofonts",
+        ] {
+            assert!(super::known_flag(flag), "{flag}");
+        }
+        assert!(!super::known_flag("/nonostalgia"));
     }
     #[test]
     fn sizes_sum_per_category_and_total_follows_choices() {
         let mut data = sized(0, 10);
-        for (category, size) in [(1, 20), (2, 30), (3, 40), (4, 50), (1, 5)] {
+        for (category, size) in [(1, 20), (2, 30), (3, 40), (4, 50), (5, 60), (1, 5)] {
             data.extend(sized(category, size));
         }
         let sizes = component_sizes(100, &data).unwrap_or([0; CATEGORIES]);
-        assert_eq!(sizes, [110, 25, 30, 40, 50]);
+        assert_eq!(sizes, [110, 25, 30, 40, 50, 60]);
         assert_eq!(required(&sizes, &[false; CHOICES]), 110);
         assert_eq!(
-            required(&sizes, &[true, true, true, true, true, false]),
+            required(&sizes, &[true, true, true, true, true, false, false]),
             110 + 25 + 30 + 40
         );
         assert_eq!(
-            required(&sizes, &[false, false, true, true, false, true]),
+            required(&sizes, &[false, false, true, true, false, true, false]),
             110 + 50
         );
-        assert!(component_sizes(0, &sized(5, 1)).is_err());
+        assert_eq!(
+            required(&sizes, &[false, false, false, false, false, false, true]),
+            110 + 60
+        );
+        assert_eq!(
+            required(&sizes, &[true; CHOICES]),
+            110 + 25 + 30 + 40 + 50 + 60
+        );
+        assert!(component_sizes(0, &sized(6, 1)).is_err());
     }
     #[test]
     fn test_builds_never_share_the_product_folder_or_registration() {

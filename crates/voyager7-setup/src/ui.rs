@@ -53,19 +53,22 @@ const CONPTY: i32 = 24;
 const LAUNCH: i32 = 25;
 /// The Nerd Font check box: choice 5 cannot use ID 25, which is Launch.
 const NERD_FONT: i32 = 26;
+/// The nostalgia pixel font (ANAKRON) check box, choice 6.
+const NOSTALGIA_FONT: i32 = 27;
 const PROGRESS: i32 = 30;
 const JUST_ME: i32 = 40;
 const ALL_USERS: i32 = 41;
 const SUBTITLE: i32 = 50;
 const HEADINGS: [i32; 3] = [51, 52, 53];
-/// Size labels of the component rows, in row order.
-const SIZE_LABELS: [i32; 4] = [55, 56, 57, 60];
+/// Size labels of the component rows (terminal font, Nerd Font, emoji,
+/// console host, nostalgia font); IDs are stable, not in row order.
+const SIZE_LABELS: [i32; 5] = [55, 56, 57, 60, 62];
 const SETTINGS_HINT: i32 = 58;
 const SPACE: i32 = 59;
 const PATH_HINT: i32 = 61;
 /// Controls of the options view, hidden while installing and when done.
-const OPTION_IDS: [i32; 19] = [
-    11, 12, 20, 21, 22, 23, 24, 26, 40, 41, 51, 52, 53, 55, 56, 57, 58, 59, 60,
+const OPTION_IDS: [i32; 21] = [
+    11, 12, 20, 21, 22, 23, 24, 26, 27, 40, 41, 51, 52, 53, 55, 56, 57, 58, 59, 60, 62,
 ];
 
 // Dialog-unit metrics (Windows UX guidelines: 7 DLU minimum margin, 14 DLU
@@ -280,7 +283,7 @@ fn command(window: HWND, shared: &Shared, id: i32) {
             }
         }
         BROWSE => browse(window),
-        20 | 21 | CONPTY | NERD_FONT => {
+        20 | 21 | CONPTY | NERD_FONT | NOSTALGIA_FONT => {
             if let Ok(state) = shared.state.try_borrow() {
                 space(window, &state);
             }
@@ -554,12 +557,13 @@ fn components(window: HWND, look: &Look, state: &State, top: i32) -> i32 {
     let right = look.x(WIDTH - MARGIN);
     let mut y = top + look.unit.1 + look.y(RELATED_GAP);
     let rows = [
-        (20, "&Terminal font (Cascadia Mono)", 1),
-        (NERD_FONT, "&Nerd Font symbols (Cascadia Mono NF)", 4),
-        (21, "&Emoji font (Noto)", 2),
-        (CONPTY, "&Modern console host (recommended)", 3),
+        (20, "&Terminal font (Cascadia Mono)", 1, 55),
+        (NERD_FONT, "&Nerd Font symbols (Cascadia Mono NF)", 4, 56),
+        (21, "&Emoji font (Noto)", 2, 57),
+        (NOSTALGIA_FONT, "N&ostalgia pixel font (ANAKRON)", 5, 62),
+        (CONPTY, "&Modern console host (recommended)", 3, 60),
     ];
-    for (index, (id, text, category)) in rows.into_iter().enumerate() {
+    for (index, (id, text, category, label)) in rows.into_iter().enumerate() {
         // Older systems neither offer nor install the console host.
         if id == CONPTY && !util::modern_console() {
             continue;
@@ -589,7 +593,6 @@ fn components(window: HWND, look: &Look, state: &State, top: i32) -> i32 {
                 column,
                 look.unit.1,
             ];
-            let id = SIZE_LABELS.get(index).copied().unwrap_or(0);
             control(
                 window,
                 look.body,
@@ -597,7 +600,7 @@ fn components(window: HWND, look: &Look, state: &State, top: i32) -> i32 {
                 &megabytes(bytes),
                 SS_RIGHT,
                 rect,
-                id,
+                label,
             );
         }
         y += look.y(ROW);
@@ -1025,7 +1028,8 @@ fn megabytes(bytes: usize) -> String {
     }
 }
 /// Installed bytes per payload category: the core files plus `uninstall.exe`,
-/// then the terminal font, emoji font, modern console host and Nerd Font groups.
+/// then the terminal font, emoji font, modern console host, Nerd Font and
+/// nostalgia font groups.
 fn component_sizes() -> Option<[usize; voyager7_setup::CATEGORIES]> {
     let bytes = v7_platform_windows::read_file(&util::own_path()).ok()?;
     let (stub, compressed) = voyager7_setup::payload(&bytes).ok()?;
@@ -1036,6 +1040,8 @@ fn component_sizes() -> Option<[usize; voyager7_setup::CATEGORIES]> {
 fn choice_id(choice: usize) -> i32 {
     if choice == voyager7_setup::NERD_FONT {
         NERD_FONT
+    } else if choice == voyager7_setup::NOSTALGIA_FONT {
+        NOSTALGIA_FONT
     } else {
         20 + i32::try_from(choice).unwrap_or(0)
     }
@@ -1070,13 +1076,15 @@ fn preview(window: HWND, shared: &Shared) {
         }
         command(window, shared, ALL_USERS);
     }
-    if requested == "nonerdfont" {
-        // Clear the Nerd Font box as a click would, so the capture shows the
-        // updated space total.
-        unsafe {
-            SendDlgItemMessageW(window, NERD_FONT, BM_SETCHECK, 0, 0);
+    for (view, id) in [("nonerdfont", NERD_FONT), ("noanakron", NOSTALGIA_FONT)] {
+        if requested == view {
+            // Clear the box as a click would, so the capture shows the
+            // updated space total.
+            unsafe {
+                SendDlgItemMessageW(window, id, BM_SETCHECK, 0, 0);
+            }
+            command(window, shared, id);
         }
-        command(window, shared, NERD_FONT);
     }
     if requested == "install" {
         command(window, shared, OK);

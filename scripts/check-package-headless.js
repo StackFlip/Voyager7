@@ -107,12 +107,19 @@ try {
     var cmd = install('CURRENTUSER', userDest, '');
     run(cmd); links(peruser, userDest);
     assert(fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font not installed by default');
+    assert(fs.FileExists(userDest+'\\fonts\\anakron-8x12.v7bf.z') && fs.FileExists(userDest+'\\fonts\\ANAKRON-OFL.txt'), 'ANAKRON not installed by default');
+    assert(!fs.FileExists(userDest+'\\ANAKRON-OFL.txt'), 'ANAKRON notice outside fonts');
     pathType(userEnv); stringTypes('HKCU');
     copiedUninstall('HKCU',userDest,peruser,userEnv);
     // Legacy expandable strings must load and be rewritten by upgrade.
     sh.RegWrite('HKCU\\'+key+'\\InstallLocation', userDest+'\\', 'REG_EXPAND_SZ');
     sh.RegWrite('HKCU\\'+key+'\\Choices', '11111', 'REG_EXPAND_SZ');
+    // A build that embedded ANAKRON left its notice in the install root.
+    var retired = fs.CreateTextFile(userDest+'\\ANAKRON-OFL.txt',true); retired.WriteLine('old'); retired.Close();
     run(root+'\\setup.exe /S /CURRENTUSER'); stringTypes('HKCU');
+    assert(!fs.FileExists(userDest+'\\ANAKRON-OFL.txt'), 'upgrade removes the retired root ANAKRON notice');
+    var upgraded = sh.RegRead('HKCU\\'+key+'\\Choices');
+    assert(upgraded.length === 7 && upgraded.substr(5) === '11', 'five-choice upgrade adds both optional fonts');
     assert(fs.FileExists(userDest+'\\fonts\\CascadiaMono.ttf') && fs.FileExists(userDest+'\\fonts\\NotoColorEmoji.ttf'), 'full font files');
     assert(exists('HKCU\\'+key), 'HKCU missing');
     assert(sh.RegRead(userEnv+'\\Path').toLowerCase().indexOf(userDest.toLowerCase())>=0, 'user PATH missing');
@@ -133,11 +140,18 @@ try {
     run(cmd); assert(!fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font opt-out retained');
     run(cmd+' /nerdfont');
     assert(fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf') && fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF-LICENSE.txt'), 'Nerd Font opt-in restores it');
+    // The nostalgia font (checked by default): the same opt-out, retention and opt-in.
+    run(cmd+' /noanakron');
+    assert(!fs.FileExists(userDest+'\\fonts\\anakron-8x12.v7bf.z') && !fs.FileExists(userDest+'\\fonts\\ANAKRON-OFL.txt'), 'ANAKRON opt-out removes the files');
+    assert(sh.RegRead('HKCU\\'+key+'\\Choices').charAt(6) === '0', 'ANAKRON opt-out saved');
+    run(cmd); assert(!fs.FileExists(userDest+'\\fonts\\anakron-8x12.v7bf.z'), 'ANAKRON opt-out retained');
+    run(cmd+' /anakron');
+    assert(fs.FileExists(userDest+'\\fonts\\anakron-8x12.v7bf.z') && fs.FileExists(userDest+'\\fonts\\ANAKRON-OFL.txt'), 'ANAKRON opt-in restores it');
     seedLayouts(peruser,userDest);
     sh.RegWrite('HKCU\\'+key+'\\InstallLocation',userDest.toUpperCase()+'\\','REG_SZ');
     run(quote(userDest+'\\uninstall.exe')+' /S '+quote('/D='+root+'\\ignored'));
     WScript.Sleep(1500);
-    assert(!exists('HKCU\\'+key) && noLinks(peruser) && !fs.FileExists(userDest+'\\uninstall.exe') && !fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'user uninstall leftovers');
+    assert(!exists('HKCU\\'+key) && noLinks(peruser) && !fs.FileExists(userDest+'\\uninstall.exe') && !fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf') && !fs.FileExists(userDest+'\\fonts\\anakron-8x12.v7bf.z'), 'user uninstall leftovers');
     cmd = install('ALLUSERS', allDest, '');
     run(cmd); links(common, allDest);
     pathType(machineEnv); stringTypes('HKLM');
@@ -154,7 +168,7 @@ try {
     seedLayouts(common,allDest);
     run(cmd+' /nofonts /noemoji /noconpty'); links(common,allDest);
     run(cmd);
-    assert(sh.RegRead('HKLM\\'+key+'\\Choices') === '001101', 'retained choices');
+    assert(sh.RegRead('HKLM\\'+key+'\\Choices') === '0011011', 'retained choices');
     run(cmd+' /noshortcut /nopath');
     assert(noLinks(common), 'disabled common shortcut remains');
     assert(sh.RegRead(machineEnv+'\\Path').toLowerCase().indexOf(allDest.toLowerCase())<0, 'disabled system PATH remains');

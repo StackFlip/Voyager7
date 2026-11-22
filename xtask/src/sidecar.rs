@@ -14,6 +14,7 @@ pub fn sidecar() -> TaskResult {
     fetch(LICENSE, LICENSE_PATH)?;
     noto()?;
     conpty()?;
+    anakron()?;
     run(Command::new("python3")
         .arg("-c")
         .arg(
@@ -109,6 +110,24 @@ print(f'{name}: {len(data)} bytes; SHA-256 {actual}')
             name,
             hash,
         ]))?;
+    }
+    Ok(())
+}
+
+/// ANAKRON, the `v7-nostalgia` pixel font: the checked-in table that
+/// `cargo xtask anakron` packs from the pinned BDF, and its OFL notice. Both
+/// ship in `fonts\` (the optional nostalgia font component); the exe loads the
+/// table from there when nostalgia turns on.
+fn anakron() -> TaskResult {
+    let output = Path::new("build/sidecar/fonts");
+    fs::create_dir_all(output)?;
+    for (source, name) in [
+        (crate::anakron::TABLE, crate::anakron::SIDECAR_TABLE),
+        (crate::anakron::NOTICE, crate::anakron::SIDECAR_NOTICE),
+    ] {
+        let data = fs::read(source)?;
+        fs::write(output.join(name), &data)?;
+        println!("{name}: {} bytes", data.len());
     }
     Ok(())
 }

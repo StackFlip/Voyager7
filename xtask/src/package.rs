@@ -52,11 +52,8 @@ for name, expected in [('conpty.dll', 'feeef341d891643c62d30b6b07800bc70f0bc148f
     if hashlib.sha256(data).hexdigest() != expected: raise SystemExit('ConPTY hash mismatch: ' + name)
     files.append((name, 3, data))
 files.append(('Microsoft-ConPTY-MIT.txt', 3, (conpty / 'LICENSE.txt').read_bytes()))
-# ANAKRON is built into voyager7.exe (v7-nostalgia), so its OFL notice is core.
-# The exe prints the same text: voyager7 +explain-config v7-nostalgia-font.
-files.append(('ANAKRON-OFL.txt', 0, (root / 'crates/v7-text/data/ANAKRON-OFL.txt').read_bytes()))
 notice = files[3][2] + b'\nMicrosoft.Windows.Console.ConPTY 1.25.260930003: Copyright (c) Microsoft Corporation, MIT. See Microsoft-ConPTY-MIT.txt.\n'
-notice += b'\nANAKRON 8x12 bitmap font (v7-nostalgia, built into voyager7.exe): Copyright 2025 The ANAKRON Project Authors (https://github.com/molarmanful/anakron), SIL Open Font License 1.1; see ANAKRON-OFL.txt.\n'
+notice += b'\nANAKRON 8x12 bitmap font (v7-nostalgia; optional nostalgia pixel font component, fonts/anakron-8x12.v7bf.z): Copyright 2025 The ANAKRON Project Authors (https://github.com/molarmanful/anakron), SIL Open Font License 1.1; see fonts/ANAKRON-OFL.txt.\n'
 # The optional component's own notice; Microsoft ships it under Cascadia's OFL.
 notice += b'\nCascadia Mono NF 2407.24 (optional Nerd Font symbols component): Copyright (c) 2019 - Present, Microsoft Corporation, SIL Open Font License 1.1; see fonts/CascadiaMonoNF-LICENSE.txt. Its symbols come from the Nerd Fonts project (https://github.com/ryanoasis/nerd-fonts) and the icon sets it collects, as built into the font by Microsoft.\n'
 # Every other bundled third-party component: libghostty-vt's own dependencies,
@@ -64,8 +61,11 @@ notice += b'\nCascadia Mono NF 2407.24 (optional Nerd Font symbols component): C
 notice += b'\n' + (root / 'licenses/Third-party.txt').read_bytes()
 files[3] = ('NOTICE', 0, notice)
 # Categories: 0 core, 1 terminal font, 2 emoji font, 3 ConPTY, 4 Nerd Font
-# symbols (setup checks 4 by default, /nonerdfont opts out; the portable ZIP carries it).
+# symbols (setup checks 4 by default, /nonerdfont opts out; the portable ZIP carries it),
+# 5 ANAKRON, the v7-nostalgia pixel font (checked by default, /noanakron opts out;
+# in the ZIP, never in standalone-min, which then draws nostalgia with Terminal).
 font_categories = {'CascadiaMono.ttf': 1, 'LICENSE': 1, 'CascadiaMonoNF.ttf': 4, 'CascadiaMonoNF-LICENSE.txt': 4,
+                   'anakron-8x12.v7bf.z': 5, 'ANAKRON-OFL.txt': 5,
                    'NotoColorEmoji.ttf': 2, 'NotoEmoji-Regular.ttf': 2, 'NotoEmoji-OFL.txt': 2, 'NotoEmoji-Mono-OFL.txt': 2}
 fonts_dir = sorted((root / 'build/sidecar/fonts').iterdir())
 if sorted(p.name for p in fonts_dir) != sorted(font_categories): raise SystemExit('unexpected sidecar fonts: ' + ', '.join(p.name for p in fonts_dir))
@@ -92,7 +92,7 @@ stub = pe((release / 'voyager7-setup.exe').read_bytes())
 for fonts, output in [(True, dist / 'Voyager7-Setup.exe'), (False, root / 'build/Voyager7-Setup-nofonts.exe')]:
     raw = bytearray()
     for name, category, data in files:
-        if category in (1, 2, 4) and not fonts: continue
+        if category in (1, 2, 4, 5) and not fonts: continue
         name = name.replace('/', chr(92)).encode()
         raw += struct.pack('<HIB', len(name), len(data), category) + name + data
     if len(raw) > 32 * 1024 * 1024: raise SystemExit('payload exceeds decoder cap')

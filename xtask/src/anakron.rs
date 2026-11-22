@@ -11,8 +11,11 @@ use v7_text::nostalgia::BitmapFont;
 const COMMIT: &str = "6308ba734086d8e50780ce114cf17a718df0a2a7";
 const BDF_SHA: &str = "d792885acf2043beb7e16bd0a85fce498e3e072e2ce828c750d14b074474f119";
 const LICENSE_SHA: &str = "40517c13f97004143349125aec4dddbe1323039d2946e75d78956bd34eec952d";
-const TABLE: &str = "crates/v7-text/data/anakron-8x12.v7bf.z";
-const NOTICE: &str = "crates/v7-text/data/ANAKRON-OFL.txt";
+pub const TABLE: &str = "crates/v7-text/data/anakron-8x12.v7bf.z";
+pub const NOTICE: &str = "crates/v7-text/data/ANAKRON-OFL.txt";
+/// Their names in the `fonts` folder beside the exe.
+pub const SIDECAR_TABLE: &str = "anakron-8x12.v7bf.z";
+pub const SIDECAR_NOTICE: &str = "ANAKRON-OFL.txt";
 
 pub fn anakron(check: bool) -> TaskResult {
     let directory = "build/anakron-6308ba7";

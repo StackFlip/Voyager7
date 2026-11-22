@@ -117,7 +117,13 @@ the upgrade adds it, and a saved `0` keeps it off. When
 installed, it is the fallback for Nerd Font symbols right after the configured
 family and Consolas (see `v7_text::discovery::candidates`), and
 `font-family = "Cascadia Mono NF"` selects it as the primary. The portable ZIP
-carries it; standalone-min does not. Choices and installation directory
+carries it; standalone-min does not. “Nostalgia pixel font (ANAKRON)” follows
+the same pattern as category 5 (checked by default, `/noanakron` opts out and
+`/anakron` back in): `fonts/anakron-8x12.v7bf.z`, the `v7-nostalgia` bitmap
+table, with `fonts/ANAKRON-OFL.txt`; the choices string gains a seventh digit,
+and a shorter saved value leaves it at its default. Without it nostalgia draws
+with the Terminal raster font. Builds that embedded ANAKRON left
+`ANAKRON-OFL.txt` in the install root; install and uninstall delete it. Choices and installation directory
 are retained in the selected scope's Uninstall registration on upgrade.
 No terminal is silently killed: locked executables fail silently with a nonzero
 status, or offer Retry/Cancel in the dialog.
@@ -125,8 +131,8 @@ status, or offer Retry/Cancel in the dialog.
 `/S` suppresses setup UI; `/ALLUSERS` selects machine scope and `/CURRENTUSER`
 selects the default user scope (the two flags together are invalid). UAC may still
 require consent for a non-elevated silent machine operation. `/D=<absolute directory>`, `/nofonts`, `/noemoji`,
-`/noshortcut`, `/nopath`, `/noconpty`, `/nonerdfont` and `/nerdfont`
-override defaults or retained choices. Quote
+`/noshortcut`, `/nopath`, `/noconpty`, `/nonerdfont`, `/nerdfont`,
+`/noanakron` and `/anakron` override defaults or retained choices. Quote
 the complete `/D=...` argument when it contains spaces. Exit 0 means success, 13 malformed
 payload, 87 invalid arguments/destination, and other values are Windows errors
 (e.g. 32 for an executable still running). GUI Cancel closes the dialog.

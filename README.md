@@ -348,14 +348,17 @@ Python 3 and curl). Outputs go to `dist/`:
   `%LOCALAPPDATA%\Programs\Voyager7`. Fonts, a Start menu shortcut and user PATH
   are enabled by default. The Nerd Font symbols component (Microsoft's
   Cascadia Mono NF) is checked by default too, so prompt icons from fish, starship
-  and the like render with no config change; untick it to leave it out. On Windows 10 build 17763 or later, the recommended
+  and the like render with no config change; untick it to leave it out. The
+  Nostalgia pixel font component (ANAKRON, for `v7-nostalgia`) is checked by
+  default as well. On Windows 10 build 17763 or later, the recommended
   modern console host is enabled too. Updates retain your choices and settings.
   Uninstall through Programs and Features / Apps & Features; settings are kept
   unless you explicitly select their removal. Alpha packages are unsigned.
 - Extract `voyager7-<version>-win64.zip` to use the portable package. Keep
   `voyager7.com` beside `voyager7.exe`, the optional `fonts/` directory, and the
   included license notices. `fonts/CascadiaMonoNF.ttf` adds Nerd Font symbols;
-  delete it to fall back to system fonts for them. The modern `conpty.dll` and `OpenConsole.exe` are
+  delete it to fall back to system fonts for them. `fonts/anakron-8x12.v7bf.z`
+  is the nostalgia pixel font; without it nostalgia uses Terminal. The modern `conpty.dll` and `OpenConsole.exe` are
   optional Windows 10 1809+ sidecars; older Windows uses its supported backend.
 - `voyager7-<version>-win64-standalone-min.exe` is the bare executable, without
   bundled fonts or ConPTY. The standalone-full executable is still pending.
@@ -369,7 +372,8 @@ existing environment.
 
 Silent install: `Voyager7-Setup.exe /S`, optionally followed by a quoted
 `"/D=C:\path to\Voyager7"`, `/nofonts`, `/noemoji`, `/noshortcut`, `/nopath`,
-`/noconpty`, or `/nonerdfont` to leave out the Nerd Font symbols (`/nerdfont` adds them back). Silent uninstall: `uninstall.exe /S`; add `/settings` only to
+`/noconpty`, `/nonerdfont` to leave out the Nerd Font symbols (`/nerdfont` adds them back),
+or `/noanakron` to leave out the nostalgia pixel font (`/anakron` adds it back). Silent uninstall: `uninstall.exe /S`; add `/settings` only to
 remove the known user config files too. See
 [ADR 0011](docs/adr/0011-windows-packaging.md) for scope and alpha limits.
 

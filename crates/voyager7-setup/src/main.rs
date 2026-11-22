@@ -36,20 +36,7 @@ fn run() -> u32 {
                 (5..=voyager7_setup::CHOICES).contains(&s.len())
                     && s.bytes().all(|b| b == b'0' || b == b'1')
             }))
-            && !matches!(
-                a.as_str(),
-                "/ALLUSERS"
-                    | "/CURRENTUSER"
-                    | "/S"
-                    | "/nofonts"
-                    | "/noemoji"
-                    | "/noshortcut"
-                    | "/nopath"
-                    | "/noconpty"
-                    | "/nerdfont"
-                    | "/nonerdfont"
-                    | "/settings"
-            )
+            && !voyager7_setup::known_flag(a)
     }) {
         return 87;
     }

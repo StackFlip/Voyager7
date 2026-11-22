@@ -147,6 +147,8 @@ pub fn execute(
         }
         Ok(())
     })?;
+    // ANAKRON now ships in fonts\ with its own notice; drop the old copy.
+    util::delete(&format!("{path}\\{RETIRED_ANAKRON_NOTICE}"));
     write_uninstaller(path, stub)?;
     shortcut(
         options.scope,
@@ -280,6 +282,8 @@ fn shortcut(scope: Scope, directory: &str, enabled: bool) -> Result<(), u32> {
     // The installed stub recognizes its uninstall.exe filename; no args needed.
     crate::shortcut::save(&format!("{directory}\\uninstall.exe"), &uninstaller)
 }
+/// Where builds that embedded ANAKRON put its notice (the install root).
+const RETIRED_ANAKRON_NOTICE: &str = "ANAKRON-OFL.txt";
 fn remove(options: &Options) -> Result<(), u32> {
     let path = &options.directory;
     // Recheck under the setup lock, including after elevation. A moved/copied
@@ -299,12 +303,14 @@ fn remove(options: &Options) -> Result<(), u32> {
         "v7-hook.dll",
         "OpenConsole.exe",
         "Microsoft-ConPTY-MIT.txt",
-        "ANAKRON-OFL.txt",
+        RETIRED_ANAKRON_NOTICE,
         "LICENSE",
         "NOTICE",
         "fonts\\CascadiaMono.ttf",
         "fonts\\CascadiaMonoNF.ttf",
         "fonts\\CascadiaMonoNF-LICENSE.txt",
+        "fonts\\anakron-8x12.v7bf.z",
+        "fonts\\ANAKRON-OFL.txt",
         "fonts\\NotoColorEmoji.ttf",
         "fonts\\NotoEmoji-Regular.ttf",
         "fonts\\LICENSE",
