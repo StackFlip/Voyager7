@@ -440,3 +440,56 @@ fn every_listed_action_round_trips_through_its_label() {
         assert_eq!(Action::parse(&action.label()), Some(*action), "{action:?}");
     }
 }
+
+#[test]
+fn title_actions_parse_like_ghostty() {
+    use v7_core::manual_title::TitleTarget;
+    // Ghostty's void actions take no parameter.
+    for (name, target) in [
+        ("prompt_surface_title", TitleTarget::Surface),
+        ("prompt_tab_title", TitleTarget::Tab),
+        ("prompt_window_title", TitleTarget::Window),
+    ] {
+        assert_eq!(Action::parse(name), Some(Action::PromptTitle(target)));
+        assert_eq!(Action::PromptTitle(target).label(), name);
+        assert!(Action::parse(&format!("{name}:x")).is_none());
+    }
+    // `[]const u8` actions need the colon; the text after it is verbatim,
+    // colons, `=` and spaces included, and may be empty.
+    for name in ["set_surface_title", "set_tab_title", "set_window_title"] {
+        assert!(Action::parse(name).is_none(), "{name}");
+    }
+    let mut b = Bindings::default();
+    assert!(b.set("ctrl+shift+e=set_tab_title:Build: release=1 "));
+    let tab = b.action(event(Key::E, 3)).unwrap();
+    assert_eq!(tab, Action::SetTitle(TitleTarget::Tab, 0));
+    assert_eq!(b.title(tab), Some("Build: release=1 "));
+    assert_eq!(b.action_label(tab), "set_tab_title:Build: release=1 ");
+    assert!(b.set("ctrl+shift+r=set_surface_title:"));
+    let surface = b.action(event(Key::R, 3)).unwrap();
+    assert!(matches!(surface, Action::SetTitle(TitleTarget::Surface, _)));
+    assert_eq!(b.title(surface), Some(""));
+    assert_eq!(b.action_label(surface), "set_surface_title:");
+    assert!(b.set("ctrl+shift+w=set_window_title:Ünïcode ✓"));
+    let window = b.action(event(Key::W, 3)).unwrap();
+    assert!(matches!(window, Action::SetTitle(TitleTarget::Window, _)));
+    assert_eq!(b.title(window), Some("Ünïcode ✓"));
+    // Titles and text: payloads share the table without mixing.
+    assert!(b.set("ctrl+shift+x=text:Build: release=1 "));
+    let text = b.action(event(Key::X, 3)).unwrap();
+    assert!(matches!(text, Action::Text(_)));
+    assert_eq!(b.text(tab), None);
+    assert_eq!(b.title(text), None);
+    assert_eq!(b.text(text), Some(&b"Build: release=1 "[..]));
+    assert!(b.set("ctrl+shift+e=prompt_tab_title"));
+    assert_eq!(
+        b.action(event(Key::E, 3)),
+        Some(Action::PromptTitle(TitleTarget::Tab))
+    );
+    // Ghostty binds none of them by default.
+    assert!(
+        Bindings::default()
+            .entries()
+            .all(|(_, a)| !matches!(a, Action::PromptTitle(_) | Action::SetTitle(..)))
+    );
+}

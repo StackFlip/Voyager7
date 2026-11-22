@@ -1,6 +1,7 @@
 //! Bounded local Ghostty keybind actions. Unsupported syntax is diagnosed.
 extern crate alloc;
 use crate::input::{Event, Key};
+use crate::manual_title::TitleTarget;
 use alloc::{format, string::String, vec::Vec};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -68,6 +69,11 @@ pub enum Action {
     GotoWindow(bool),
     /// `write_screen_file`, `write_scrollback_file`, `write_selection_file`.
     WriteFile(WriteFile),
+    /// `prompt_surface_title`, `prompt_tab_title`, `prompt_window_title`.
+    PromptTitle(TitleTarget),
+    /// `set_surface_title:`, `set_tab_title:`, `set_window_title:`; the title
+    /// lives in [`Bindings::title`].
+    SetTitle(TitleTarget, u16),
 }
 /// What a `write_*_file` action writes, what it does with the path, and the format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,7 +300,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 #[derive(Debug, Clone)]
 pub struct Bindings {
     table: Vec<(Trigger, u16, Action, String)>,
-    /// `text:`/`csi:`/`esc:` payloads: the bytes to send and the action as written.
+    /// `text:`/`csi:`/`esc:` bytes and `set_*_title:` titles, each with the
+    /// action as written.
     texts: Vec<(Vec<u8>, String)>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,8 +365,13 @@ impl Bindings {
         let Some((key, mods)) = trigger_key(trigger) else {
             return false;
         };
-        if let Action::Text(_) = action {
-            let Some(bytes) = text_bytes(name) else {
+        if let Action::Text(_) | Action::SetTitle(..) = action {
+            let bytes = if let Action::SetTitle(..) = action {
+                name.split_once(':')
+                    .map_or_else(Vec::new, |(_, t)| t.as_bytes().to_vec())
+            } else if let Some(bytes) = text_bytes(name) {
+                bytes
+            } else {
                 return false;
             };
             let index = if let Some(i) = self.texts.iter().position(|(_, n)| n == name) {
@@ -371,7 +383,11 @@ impl Bindings {
                 self.texts.push((bytes, name.into()));
                 self.texts.len() - 1
             };
-            action = Action::Text(u16::try_from(index).unwrap_or(u16::MAX));
+            let index = u16::try_from(index).unwrap_or(u16::MAX);
+            action = match action {
+                Action::SetTitle(target, _) => Action::SetTitle(target, index),
+                _ => Action::Text(index),
+            };
         }
         self.table.retain(|(k, m, _, _)| *k != key || *m != mods);
         if name != "unbind" {
@@ -428,10 +444,21 @@ impl Bindings {
             .get(usize::from(index))
             .map(|(b, _)| b.as_slice())
     }
-    /// The action as a configuration would write it, `text:` payloads included.
+    /// The title a `set_*_title:` action sets; it may be empty.
+    #[must_use]
+    pub fn title(&self, action: Action) -> Option<&str> {
+        let Action::SetTitle(_, index) = action else {
+            return None;
+        };
+        self.texts
+            .get(usize::from(index))
+            .and_then(|(b, _)| core::str::from_utf8(b).ok())
+    }
+    /// The action as a configuration would write it, `text:` and
+    /// `set_*_title:` payloads included.
     #[must_use]
     pub fn action_label(&self, action: Action) -> String {
-        if let Action::Text(index) = action
+        if let Action::Text(index) | Action::SetTitle(_, index) = action
             && let Some((_, name)) = self.texts.get(usize::from(index))
         {
             return name.clone();
@@ -559,6 +586,10 @@ impl Action {
             "write_selection_file" => {
                 Self::WriteFile(WriteFile::parse(WriteSource::Selection, value)?)
             }
+            // Ghostty takes the text after the colon verbatim, even empty.
+            "set_surface_title" => Self::SetTitle(TitleTarget::Surface, 0),
+            "set_tab_title" => Self::SetTitle(TitleTarget::Tab, 0),
+            "set_window_title" => Self::SetTitle(TitleTarget::Window, 0),
             _ => return None,
         })
     }
@@ -579,6 +610,7 @@ impl Action {
                 | Self::Text(_)
                 | Self::GotoWindow(_)
                 | Self::WriteFile(_)
+                | Self::SetTitle(..)
         )
     }
     /// The action as a configuration writes it. `Text` needs
@@ -653,6 +685,9 @@ impl Action {
         Self::ScrollPageLines(1),
         Self::JumpToPrompt(-1),
         Self::CopyTitle,
+        Self::PromptTitle(TitleTarget::Surface),
+        Self::PromptTitle(TitleTarget::Tab),
+        Self::PromptTitle(TitleTarget::Window),
         Self::ToggleMaximize,
         Self::ToggleFullscreen,
         Self::ToggleFloatOnTop,
@@ -727,6 +762,12 @@ impl Action {
             Self::ToggleFloatOnTop => "toggle_window_float_on_top",
             Self::ToggleMouseReporting => "toggle_mouse_reporting",
             Self::WriteFile(w) => w.name(),
+            Self::PromptTitle(TitleTarget::Surface) => "prompt_surface_title",
+            Self::PromptTitle(TitleTarget::Tab) => "prompt_tab_title",
+            Self::PromptTitle(TitleTarget::Window) => "prompt_window_title",
+            Self::SetTitle(TitleTarget::Surface, _) => "set_surface_title",
+            Self::SetTitle(TitleTarget::Tab, _) => "set_tab_title",
+            Self::SetTitle(TitleTarget::Window, _) => "set_window_title",
         }
     }
 }
