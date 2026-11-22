@@ -292,3 +292,35 @@ fn scaling_averages_pixels_and_makes_them_opaque() {
     scale(&padded, (1, 2), 8, &mut same, (1, 1));
     assert_eq!(same, [10, 20, 30, 255]);
 }
+
+#[test]
+fn a_new_taskbar_hears_every_tab_again_without_new_proxies() {
+    let mut registry = Registry::default();
+    let mut busy = tab(2, "b");
+    busy.progress = (8, 30);
+    registry.sync(true, &[tab(1, "a"), busy, tab(3, "c")], Some(3));
+    registry.sync(true, &[tab(3, "c"), tab(1, "a"), busy], Some(3));
+    // TaskbarButtonCreated (Explorer restarted, or the window's button
+    // appeared after the first registration): register the same proxies in
+    // tab order, then their progress and the active tab. Nothing is
+    // unregistered, so the window's own button never comes back and asks
+    // again.
+    assert_eq!(
+        registry.replay(),
+        [
+            Op::Register(3),
+            Op::Register(1),
+            Op::Register(2),
+            Op::Progress(2, 8, 30),
+            Op::Activate(3),
+        ]
+    );
+    let mut taskbar = Vec::new();
+    for op in registry.replay() {
+        if let Op::Register(id) = op {
+            taskbar.push(id);
+        }
+    }
+    assert_eq!(taskbar, registry.ids().collect::<Vec<_>>());
+    assert!(Registry::default().replay().is_empty());
+}

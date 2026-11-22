@@ -53,6 +53,8 @@ pub enum Op {
     Create(u64),
     /// Unregister the tab's proxy and destroy it.
     Destroy(u64),
+    /// Register an existing proxy again, last in the group (`replay`).
+    Register(u64),
     /// Move the thumbnail in front of another (`None`: last).
     Order(u64, Option<u64>),
     /// `SetTabActive`.
@@ -155,6 +157,20 @@ impl Registry {
             }
             next = Some(tab.id);
         }
+    }
+    /// Every call that tells a new taskbar about the existing proxies, after
+    /// `TaskbarButtonCreated`: registration in order, progress, the active
+    /// tab. Titles live in the proxies' window text and survive.
+    #[must_use]
+    pub fn replay(&self) -> Vec<Op> {
+        let mut ops: Vec<_> = self.entries.iter().map(|e| Op::Register(e.id)).collect();
+        for entry in &self.entries {
+            if entry.progress != (0, 0) {
+                ops.push(Op::Progress(entry.id, entry.progress.0, entry.progress.1));
+            }
+        }
+        ops.extend(self.active.map(Op::Activate));
+        ops
     }
     /// The registered tabs, in taskbar order.
     pub fn ids(&self) -> impl Iterator<Item = u64> + '_ {
