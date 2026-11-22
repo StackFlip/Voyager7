@@ -1,6 +1,7 @@
 //! Shared app menu and command inventory. Built from the live bindings at use time.
 extern crate alloc;
 use crate::bindings::{Action, Bindings};
+use crate::manual_title::TitleTarget;
 use alloc::{string::String, vec::Vec};
 
 /// Menu titles carry their access keys (`&`); each letter is unique in the
@@ -9,9 +10,15 @@ pub const ITEMS: &[Option<(Action, &str)>] = &[
     Some((Action::Copy, "&Copy")),
     Some((Action::Paste, "&Paste")),
     None,
+    // Ghostty's GTK menu puts each title prompt first in its section.
+    Some((
+        Action::PromptTitle(TitleTarget::Window),
+        "C&hange Window Title…",
+    )),
     Some((Action::NewWindow, "&New Window")),
     Some((Action::CloseWindow, "Close &Window")),
     None,
+    Some((Action::PromptTitle(TitleTarget::Tab), "Chan&ge Tab Title…")),
     Some((Action::NewTab, "New &Tab")),
     Some((Action::CloseTab, "Close Ta&b")),
     None,
@@ -66,7 +73,7 @@ mod tests {
     fn exact_menu_and_live_shortcuts() {
         let mut b = Bindings::default();
         let menu = build(&b, false);
-        assert_eq!(menu.len(), 21);
+        assert_eq!(menu.len(), 23);
         // Seven groups: windows and tabs are separate.
         let groups: Vec<Vec<Action>> = menu
             .split(|i| i.action.is_none())
@@ -76,8 +83,16 @@ mod tests {
             groups,
             [
                 &[Action::Copy, Action::Paste][..],
-                &[Action::NewWindow, Action::CloseWindow],
-                &[Action::NewTab, Action::CloseTab],
+                &[
+                    Action::PromptTitle(TitleTarget::Window),
+                    Action::NewWindow,
+                    Action::CloseWindow
+                ],
+                &[
+                    Action::PromptTitle(TitleTarget::Tab),
+                    Action::NewTab,
+                    Action::CloseTab
+                ],
                 &[Action::ClearScreen, Action::Reset],
                 &[Action::Palette, Action::Inspector],
                 &[Action::Settings, Action::Open, Action::Reload],
@@ -87,14 +102,19 @@ mod tests {
         assert_eq!(menu[0].action, Some(Action::Copy));
         assert!(!menu[0].enabled);
         assert!(menu[1].enabled);
-        assert_eq!(menu[15].label, "&Settings…\tCtrl+,");
+        // Ghostty's GTK menu titles, unbound by default.
+        assert_eq!(menu[3].label, "C&hange Window Title…");
+        assert_eq!(menu[7].label, "Chan&ge Tab Title…");
+        b.set("ctrl+shift+e=prompt_tab_title");
+        assert_eq!(build(&b, true)[7].label, "Chan&ge Tab Title…\tCtrl+Shift+E");
+        assert_eq!(menu[17].label, "&Settings…\tCtrl+,");
         b.set("ctrl+comma=unbind");
-        assert_eq!(build(&b, true)[15].label, "&Settings…");
+        assert_eq!(build(&b, true)[17].label, "&Settings…");
         b.set("alt+s=v7_open_settings");
-        assert_eq!(build(&b, true)[15].label, "&Settings…\tAlt+S");
+        assert_eq!(build(&b, true)[17].label, "&Settings…\tAlt+S");
         assert!(build(&b, true)[0].enabled);
-        assert_eq!(menu[16].label, "&Open Configuration\tCtrl+Alt+,");
-        assert_eq!(menu[17].label, "Reloa&d Configuration\tCtrl+Shift+,");
+        assert_eq!(menu[18].label, "&Open Configuration\tCtrl+Alt+,");
+        assert_eq!(menu[19].label, "Reloa&d Configuration\tCtrl+Shift+,");
         assert_eq!(menu.last().unwrap().action, Some(Action::Quit));
     }
     #[test]
@@ -127,18 +147,18 @@ mod tests {
         let menu = build(&b, true);
         assert_eq!(menu[0].label, "&Copy\tCtrl+Shift+C");
         assert_eq!(menu[1].label, "&Paste\tCtrl+Shift+V");
-        assert_eq!(menu[4].label, "Close &Window\tAlt+F4");
+        assert_eq!(menu[5].label, "Close &Window\tAlt+F4");
         // A rebinding is still reflected.
         b.set("ctrl+shift+c=unbind");
         assert_eq!(build(&b, true)[0].label, "&Copy\tCtrl+Insert");
         b.set("ctrl+alt+c=copy_to_clipboard");
         assert_eq!(build(&b, true)[0].label, "&Copy\tCtrl+Alt+C");
         b.set("ctrl+shift+f4=close_window");
-        assert_eq!(build(&b, true)[4].label, "Close &Window\tCtrl+Shift+F4");
+        assert_eq!(build(&b, true)[5].label, "Close &Window\tCtrl+Shift+F4");
         // Alt+F4 taken by another action: no false label.
         let mut c = Bindings::default();
         c.set("alt+f4=new_tab");
-        assert_eq!(build(&c, true)[4].label, "Close &Window");
+        assert_eq!(build(&c, true)[5].label, "Close &Window");
         // Palette labels use the same table.
         assert_eq!(filter(&b, true, "paste")[0].label, "Paste\tCtrl+Shift+V");
     }
@@ -172,6 +192,10 @@ pub const EXTRA: &[(Action, &str)] = &[
     (Action::ScrollPageUp, "Scroll Page Up"),
     (Action::ScrollPageDown, "Scroll Page Down"),
     (Action::CopyTitle, "Copy Terminal Title to Clipboard"),
+    (
+        Action::PromptTitle(TitleTarget::Surface),
+        "Change Terminal Title…",
+    ),
     (
         write(WriteSource::Screen, WriteThen::Copy, WriteFormat::Plain),
         "Copy Screen to Temporary File and Copy Path",
@@ -304,6 +328,13 @@ pub fn description(action: Action) -> &'static str {
             "Copy the terminal title to the clipboard. If the terminal title is not set this has no effect."
         }
         Action::WriteFile(w) => write_description(w),
+        Action::PromptTitle(TitleTarget::Surface) => {
+            "Prompt for a new title for the current terminal."
+        }
+        Action::PromptTitle(TitleTarget::Tab) => "Prompt for a new title for the current tab.",
+        Action::PromptTitle(TitleTarget::Window) => {
+            "Prompt for a new title for the current window."
+        }
         Action::CloseOtherTabs => "Close all tabs in this window except the current one.",
         Action::CloseTabsRight => "Close all tabs to the right of the current one.",
         Action::CloseAllWindows => "Close all windows.",
@@ -434,7 +465,8 @@ mod filter_tests {
         assert!(filter(&b, true, "").len() > 16);
         // "Close Window" matches "tab" only through its description.
         let tabs = filter(&b, false, "tab");
-        assert_eq!(tabs[0].action, Some(Action::NewTab));
+        assert_eq!(tabs[0].action, Some(Action::PromptTitle(TitleTarget::Tab)));
+        assert_eq!(tabs[1].action, Some(Action::NewTab));
         assert_eq!(tabs.last().unwrap().action, Some(Action::CloseWindow));
         assert!(tabs.iter().any(|i| i.label == "Next Tab\tCtrl+PgDn"));
         // Every palette command has its own description.
@@ -448,6 +480,45 @@ mod filter_tests {
         seen.dedup();
         assert_eq!(seen.len(), all.len());
         assert!(!seen.contains(&"Run this command."));
+    }
+    #[test]
+    fn title_commands_match_ghostty() {
+        let b = Bindings::default();
+        // Title matches first; Settings matches "change" in its description.
+        let titles: Vec<(Option<Action>, String)> = filter(&b, false, "change")
+            .into_iter()
+            .take(3)
+            .map(|i| (i.action, i.label))
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                (
+                    Some(Action::PromptTitle(TitleTarget::Window)),
+                    "Change Window Title…".into()
+                ),
+                (
+                    Some(Action::PromptTitle(TitleTarget::Tab)),
+                    "Change Tab Title…".into()
+                ),
+                (
+                    Some(Action::PromptTitle(TitleTarget::Surface)),
+                    "Change Terminal Title…".into()
+                ),
+            ]
+        );
+        assert_eq!(
+            description(Action::PromptTitle(TitleTarget::Surface)),
+            "Prompt for a new title for the current terminal."
+        );
+        assert_eq!(
+            description(Action::PromptTitle(TitleTarget::Tab)),
+            "Prompt for a new title for the current tab."
+        );
+        assert_eq!(
+            description(Action::PromptTitle(TitleTarget::Window)),
+            "Prompt for a new title for the current window."
+        );
     }
     #[test]
     fn font_commands_match_ghostty() {

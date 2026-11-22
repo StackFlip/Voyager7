@@ -25,6 +25,8 @@ pub enum Glyph {
     CloseWindow,
     NewTab,
     CloseTab,
+    WindowTitle,
+    TabTitle,
     Clear,
     Reset,
     Palette,
@@ -46,6 +48,8 @@ impl Glyph {
             Action::CloseWindow => Self::CloseWindow,
             Action::NewTab => Self::NewTab,
             Action::CloseTab => Self::CloseTab,
+            Action::PromptTitle(crate::manual_title::TitleTarget::Window) => Self::WindowTitle,
+            Action::PromptTitle(crate::manual_title::TitleTarget::Tab) => Self::TabTitle,
             Action::ClearScreen => Self::Clear,
             Action::Reset => Self::Reset,
             Action::Palette => Self::Palette,
@@ -59,13 +63,15 @@ impl Glyph {
             _ => return None,
         })
     }
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Copy,
         Self::Paste,
         Self::NewWindow,
         Self::CloseWindow,
         Self::NewTab,
         Self::CloseTab,
+        Self::WindowTitle,
+        Self::TabTitle,
         Self::Clear,
         Self::Reset,
         Self::Palette,
@@ -173,6 +179,17 @@ const CROSS: &[(Shape, Paint)] = &[
     (Line((10.6, 10.6), (13.4, 13.4), 1.3), Detail),
     (Line((13.4, 10.6), (10.6, 13.4), 1.3), Detail),
 ];
+/// A pencil badge for renaming, writing down to the bottom left and ringed
+/// in the surface colour like the other badges.
+const PENCIL: &[(Shape, Paint)] = &[
+    (Line((14.0, 9.0), (9.0, 14.0), 5.0), Hole),
+    (Line((14.0, 9.0), (10.5, 12.5), 2.6), Ink([215, 150, 30])),
+    (Line((14.0, 9.0), (13.2, 9.8), 2.6), Ink([200, 90, 90])),
+    (
+        Triangle([(9.2, 11.6), (11.4, 13.8), (8.0, 15.0)]),
+        Ink([90, 70, 50]),
+    ),
+];
 const CLEAR: &[(Shape, Paint)] = &[
     (
         Quad([(2.5, 10.0), (8.5, 4.0), (14.0, 9.5), (8.0, 15.5)]),
@@ -257,6 +274,8 @@ fn layers(glyph: Glyph) -> (Layers, Layers) {
         Glyph::CloseWindow => (WINDOW, CROSS),
         Glyph::NewTab => (TAB, PLUS),
         Glyph::CloseTab => (TAB, CROSS),
+        Glyph::WindowTitle => (WINDOW, PENCIL),
+        Glyph::TabTitle => (TAB, PENCIL),
         Glyph::Clear => (CLEAR, NONE),
         Glyph::Reset => (RESET, NONE),
         Glyph::Palette => (PALETTE, NONE),
