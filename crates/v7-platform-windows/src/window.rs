@@ -106,6 +106,21 @@ pub struct Window {
     hover: crate::inspector_model::Hover,
     /// The last `caret` input: the placement is recomputed only when it changes.
     caret_key: core::cell::Cell<Option<CaretKey>>,
+    /// While fullscreen: the style and placement to restore.
+    fullscreen: core::cell::Cell<Option<Restore>>,
+}
+/// The window style and placement a fullscreen window returns to.
+#[derive(Clone, Copy)]
+struct Restore(
+    isize,
+    windows_sys::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT,
+);
+impl core::fmt::Debug for Restore {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("Restore")
+            .field(&self.0)
+            .finish_non_exhaustive()
+    }
 }
 impl Window {
     /// Reserve the legacy strip before sizing the first terminal frame.
@@ -258,7 +273,11 @@ impl Window {
         };
         // SAFETY: Queries use the live HWND and writable, correctly sized outputs.
         unsafe {
-            if self.sizing() || IsIconic(self.handle) != 0 || IsZoomed(self.handle) != 0 {
+            if self.sizing()
+                || IsIconic(self.handle) != 0
+                || IsZoomed(self.handle) != 0
+                || self.is_fullscreen()
+            {
                 return Ok(());
             }
             if GetWindowRect(self.handle, &raw mut rect) == 0
@@ -517,6 +536,7 @@ impl Window {
                 mouse: None,
                 hover: crate::inspector_model::Hover::default(),
                 caret_key: core::cell::Cell::new(None),
+                fullscreen: core::cell::Cell::new(None),
             })
         }
     }
@@ -1476,4 +1496,141 @@ fn tab_command(command: u32) -> Option<v7_core::bindings::Action> {
     } else {
         Action::CloseIndex(index)
     })
+}
+
+/// Window-state actions: `toggle_maximize`, `toggle_fullscreen`,
+/// `toggle_window_float_on_top` and focusing for `goto_window`.
+impl Window {
+    pub fn toggle_maximize(&self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            IsZoomed, SW_MAXIMIZE, SW_RESTORE, ShowWindow,
+        };
+        if self.is_fullscreen() {
+            return;
+        }
+        // SAFETY: Live top-level HWND owned by this Window.
+        unsafe {
+            let show = if IsZoomed(self.handle) != 0 {
+                SW_RESTORE
+            } else {
+                SW_MAXIMIZE
+            };
+            ShowWindow(self.handle, show);
+        }
+    }
+    #[must_use]
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen.get().is_some()
+    }
+    /// Fill the monitor without the frame, or restore the frame and the
+    /// previous placement (maximized or not).
+    /// # Errors
+    /// Returns a Win32 error from the placement or monitor query.
+    pub fn toggle_fullscreen(&self) -> Result<(), u32> {
+        use windows_sys::Win32::Foundation::GetLastError;
+        use windows_sys::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GWL_STYLE, GetWindowLongPtrW, GetWindowPlacement, HWND_TOP, SWP_FRAMECHANGED,
+            SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
+            SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT,
+        };
+        let frame = isize::try_from(WS_OVERLAPPEDWINDOW).unwrap_or(0);
+        // SAFETY: Live top-level HWND; outputs are writable and sized.
+        unsafe {
+            if let Some(Restore(style, placement)) = self.fullscreen.take() {
+                SetWindowLongPtrW(self.handle, GWL_STYLE, style);
+                SetWindowPlacement(self.handle, &raw const placement);
+                SetWindowPos(
+                    self.handle,
+                    ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+                );
+                return Ok(());
+            }
+            let style = GetWindowLongPtrW(self.handle, GWL_STYLE);
+            let mut placement = WINDOWPLACEMENT {
+                length: u32::try_from(core::mem::size_of::<WINDOWPLACEMENT>()).unwrap_or(0),
+                ..WINDOWPLACEMENT::default()
+            };
+            let mut monitor = MONITORINFO {
+                cbSize: u32::try_from(core::mem::size_of::<MONITORINFO>()).unwrap_or(0),
+                ..MONITORINFO::default()
+            };
+            if GetWindowPlacement(self.handle, &raw mut placement) == 0
+                || GetMonitorInfoW(
+                    MonitorFromWindow(self.handle, MONITOR_DEFAULTTONEAREST),
+                    &raw mut monitor,
+                ) == 0
+            {
+                return Err(GetLastError());
+            }
+            self.fullscreen.set(Some(Restore(style, placement)));
+            SetWindowLongPtrW(self.handle, GWL_STYLE, style & !frame);
+            let area = monitor.rcMonitor;
+            SetWindowPos(
+                self.handle,
+                HWND_TOP,
+                area.left,
+                area.top,
+                area.right - area.left,
+                area.bottom - area.top,
+                SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+            );
+        }
+        Ok(())
+    }
+    /// Keep the window above others, or stop doing so.
+    /// # Errors
+    /// Returns the `SetWindowPos` error.
+    pub fn toggle_float_on_top(&self) -> Result<(), u32> {
+        use windows_sys::Win32::Foundation::GetLastError;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
+        };
+        // SAFETY: Live top-level HWND owned by this Window.
+        unsafe {
+            let topmost = GetWindowLongPtrW(self.handle, GWL_EXSTYLE)
+                & isize::try_from(WS_EX_TOPMOST).unwrap_or(0)
+                != 0;
+            let after = if topmost {
+                HWND_NOTOPMOST
+            } else {
+                HWND_TOPMOST
+            };
+            if SetWindowPos(
+                self.handle,
+                after,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            ) == 0
+            {
+                return Err(GetLastError());
+            }
+        }
+        Ok(())
+    }
+    /// Bring the window to the front with keyboard focus, restoring it if
+    /// minimized.
+    pub fn activate(&self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        };
+        // SAFETY: Live top-level HWND owned by this Window.
+        unsafe {
+            if IsIconic(self.handle) != 0 {
+                ShowWindow(self.handle, SW_RESTORE);
+            }
+            SetForegroundWindow(self.handle);
+        }
+    }
 }

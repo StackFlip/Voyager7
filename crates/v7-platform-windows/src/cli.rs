@@ -637,3 +637,27 @@ pub fn error_dialog(message: &str) {
         );
     }
 }
+/// Open a file with its associated program (`ShellExecuteW` "open"), as the
+/// `write_*_file:open` actions do.
+/// # Errors
+/// Returns the `ShellExecuteW` result when it is 32 or less.
+pub fn open_file(path: &str) -> Result<(), u32> {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: Both strings are NUL-terminated and live across the call.
+    let result = unsafe {
+        ShellExecuteW(
+            core::ptr::null_mut(),
+            windows_sys::w!("open"),
+            wide.as_ptr(),
+            core::ptr::null(),
+            core::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    let code = result as usize;
+    if code <= 32 {
+        return Err(u32::try_from(code).unwrap_or(0));
+    }
+    Ok(())
+}

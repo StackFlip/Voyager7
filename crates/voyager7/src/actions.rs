@@ -1,0 +1,150 @@
+//! Ghostty keybind actions on the active surface: viewport scrolling, select
+//! all, `text:`/`csi:`/`esc:` input, `copy_title_to_clipboard`,
+//! `write_*_file`, and the window-state toggles.
+use super::{Presentation, platform};
+use alloc::{format, string::String};
+use v7_core::bindings::{Action, WriteFile, WriteFormat, WriteSource, WriteThen};
+use v7_vt::viewport::{Content, Emit, Scroll};
+
+impl Presentation {
+    /// Actions `Presentation::action` does not handle itself.
+    pub(super) fn surface_action(
+        &mut self,
+        action: Action,
+        window: &mut platform::Window,
+        terminal: &mut v7_vt::Terminal,
+        input: &mut crate::backend::SurfaceInput,
+    ) -> Result<(), String> {
+        if let Some(target) = v7_core::surface_actions::viewport(action, self.screen.rows) {
+            use v7_core::surface_actions::Viewport;
+            terminal.scroll_to(match target {
+                Viewport::Top => Scroll::Top,
+                Viewport::Bottom => Scroll::Bottom,
+                Viewport::Delta(rows) => Scroll::Delta(rows),
+                Viewport::Row(row) => Scroll::Row(row),
+                Viewport::Prompts(prompts) => Scroll::Prompts(prompts),
+            });
+            return Ok(());
+        }
+        match action {
+            Action::ScrollToSelection => {
+                terminal
+                    .scroll_to_selection()
+                    .map_err(|e| format!("scroll to selection failed: {e:?}"))?;
+            }
+            Action::SelectAll => {
+                terminal
+                    .select_all()
+                    .map_err(|e| format!("select all failed: {e:?}"))?;
+            }
+            Action::CopyTitle => {
+                let title = terminal.inspector_screen().title;
+                if !title.is_empty() {
+                    platform::set_clipboard(window, &title)
+                        .map_err(|e| format!("clipboard failed: {e}"))?;
+                }
+            }
+            Action::Text(_) => {
+                if let Some(bytes) = self.settings.bindings.text(action) {
+                    send(input, terminal, bytes)?;
+                    // Ghostty: text input scrolls to the bottom.
+                    terminal.scroll_to(Scroll::Bottom);
+                }
+            }
+            Action::WriteFile(request) => write_file(request, window, terminal, input)?,
+            Action::InspectorShow | Action::InspectorHide => {
+                if window.inspector_open() != (action == Action::InspectorShow) {
+                    window.toggle_inspector()?;
+                }
+            }
+            Action::ToggleMaximize => window.toggle_maximize(),
+            Action::ToggleFullscreen => window
+                .toggle_fullscreen()
+                .map_err(|e| format!("fullscreen failed: {e}"))?,
+            Action::ToggleFloatOnTop => window
+                .toggle_float_on_top()
+                .map_err(|e| format!("float on top failed: {e}"))?,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+/// Write bytes to the PTY as a key binding's text: raw, not a bracketed paste.
+fn send(
+    input: &mut crate::backend::SurfaceInput,
+    terminal: &v7_vt::Terminal,
+    bytes: &[u8],
+) -> Result<(), String> {
+    use crate::backend::Backend;
+    let Some(backend) = input.backend.as_mut() else {
+        return Ok(());
+    };
+    let result = match core::str::from_utf8(bytes) {
+        // Win32 input mode carries astral characters as key records.
+        Ok(text) if terminal.mode(9001) && !backend.console_input() => {
+            let encoded = v7_core::win32_input::encode_paste(text)
+                .map_err(|_| String::from("out of memory"))?;
+            Backend::write(backend, encoded.as_bytes())
+        }
+        _ => Backend::write(backend, bytes),
+    };
+    result.map_err(|e| format!("write to the terminal failed: {e}"))
+}
+static SERIAL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Ghostty's `write_screen_file`, `write_scrollback_file` and
+/// `write_selection_file`: a new temporary folder holding `screen.txt`,
+/// `history.txt` or `selection.txt` (`.html` for HTML). Nothing happens
+/// without content (no selection, or no scrollback).
+fn write_file(
+    request: WriteFile,
+    window: &platform::Window,
+    terminal: &v7_vt::Terminal,
+    input: &mut crate::backend::SurfaceInput,
+) -> Result<(), String> {
+    let (content, name) = match request.source {
+        WriteSource::Screen => (Content::Screen, "screen"),
+        WriteSource::Scrollback => (Content::History, "history"),
+        WriteSource::Selection => (Content::Selection, "selection"),
+    };
+    let emit = match request.format {
+        WriteFormat::Plain => Emit::Plain,
+        WriteFormat::Vt => Emit::Vt,
+        WriteFormat::Html => Emit::Html,
+    };
+    let Some(bytes) = terminal
+        .format(content, emit)
+        .map_err(|e| format!("cannot format the screen: {e:?}"))?
+    else {
+        return Ok(());
+    };
+    let mut temp = platform::fonts::environment("TEMP");
+    if temp.is_empty() {
+        temp = platform::fonts::environment("TMP");
+    }
+    if temp.is_empty() {
+        return Err(String::from("TEMP is not set"));
+    }
+    let serial = SERIAL.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let directory = format!(
+        "{}\\Voyager7-{}-{serial}",
+        temp.trim_end_matches('\\'),
+        platform::fonts::ticks()
+    );
+    platform::fonts::create_directory(&directory);
+    let extension = if request.format == WriteFormat::Html {
+        "html"
+    } else {
+        "txt"
+    };
+    let path = format!("{directory}\\{name}.{extension}");
+    platform::write_file(&path, &bytes).map_err(|e| format!("cannot write {path}: {e}"))?;
+    match request.then {
+        WriteThen::Copy => {
+            platform::set_clipboard(window, &path).map_err(|e| format!("clipboard failed: {e}"))
+        }
+        WriteThen::Paste => send(input, terminal, path.as_bytes()),
+        WriteThen::Open => {
+            platform::cli::open_file(&path).map_err(|e| format!("cannot open {path}: {e}"))
+        }
+    }
+}

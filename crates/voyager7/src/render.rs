@@ -351,6 +351,8 @@ struct Presentation {
     engine: Engine,
     fallback: crate::fonts::Fallback,
 }
+#[path = "actions.rs"]
+mod actions;
 #[path = "tabs.rs"]
 mod tabs;
 fn window_loop(
@@ -605,7 +607,7 @@ impl Presentation {
                 mouse.selection.clear();
                 Ok(())
             }
-            _ => Ok(()),
+            _ => self.surface_action(action, window, terminal, input),
         };
         if let Err(error) = result {
             failure_notice(window, action, &error, &self.settings.bindings);

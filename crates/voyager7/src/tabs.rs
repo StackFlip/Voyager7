@@ -148,6 +148,15 @@ impl Tabs {
             Action::CloseIndex(index) => {
                 self.close(usize::from(index));
             }
+            Action::CloseOtherTabs | Action::CloseTabsRight => {
+                let closing = v7_core::surface_actions::tabs_to_close(action, self.active, count);
+                if closing.is_empty() {
+                    return Ok(false);
+                }
+                for index in closing {
+                    self.close(index);
+                }
+            }
             Action::NextTab => self.active = (self.active + 1) % count,
             Action::PreviousTab => self.active = (self.active + count - 1) % count,
             Action::LastTab => self.active = count - 1,
@@ -479,6 +488,15 @@ pub(super) fn run(
                         Some(Action::Quit) => return Ok(()),
                         Some(Action::CloseWindow) => {
                             windows.remove(index);
+                        }
+                        Some(Action::CloseAllWindows) => windows.clear(),
+                        Some(Action::GotoWindow(next)) => {
+                            if let Some(other) =
+                                v7_core::surface_actions::window_target(next, index, windows.len())
+                                    .and_then(|target| windows.get(target))
+                            {
+                                other.window.activate();
+                            }
                         }
                         Some(Action::NewWindow) => {
                             if w.scene.settings.window_inherit {
