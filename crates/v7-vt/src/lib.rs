@@ -147,6 +147,7 @@ impl Terminal {
                 title_serial: 0,
                 column_resize: None,
                 withheld: Withheld::default(),
+                progress: alloc::vec::Vec::with_capacity(PROGRESS_QUEUE),
             }),
         };
         let userdata = ptr::from_mut(terminal.replies.as_mut()).cast();
@@ -159,6 +160,14 @@ impl Terminal {
                 raw,
                 5,
                 title_changed as *const c_void,
+            ))?;
+        }
+        // SAFETY: Option 30 is the public OSC 9;4 callback, using boxed Replies.
+        unsafe {
+            check(ffi::ghostty_terminal_set(
+                raw,
+                30,
+                progress_report as *const c_void,
             ))?;
         }
         // SAFETY: Option 41 is the public render-hold callback, using boxed Replies.
@@ -420,6 +429,8 @@ struct Replies {
     title_serial: u64,
     column_resize: Option<ColumnResize>,
     withheld: Withheld,
+    /// OSC 9;4 reports since the host last drained them, oldest first.
+    progress: alloc::vec::Vec<v7_core::progress::Report>,
     clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
 }
 unsafe extern "C" fn column_resize(
@@ -586,6 +597,53 @@ impl Terminal {
 }
 pub mod inspector;
 pub use inspector::{CellReport, ColorSource, ScreenReport};
+
+/// OSC 9;4 reports kept between drains. Only the latest few matter: a state
+/// replaces the previous one, and pause reads at most the one before it.
+pub const PROGRESS_QUEUE: usize = 16;
+
+#[repr(C)]
+struct ProgressReport {
+    size: usize,
+    state: i32,
+    progress: i8,
+}
+
+unsafe extern "C" fn progress_report(
+    _terminal: *mut c_void,
+    userdata: *mut c_void,
+    report: *const ProgressReport,
+) {
+    // SAFETY: The terminal owns boxed Replies; Ghostty passes a borrowed
+    // sized report for this synchronous callback.
+    let (replies, report) = unsafe { (&mut *userdata.cast::<Replies>(), &*report) };
+    if report.size < core::mem::size_of::<ProgressReport>() {
+        return;
+    }
+    let Some(report) = u32::try_from(report.state)
+        .ok()
+        .and_then(|state| v7_core::progress::Report::from_c(state, report.progress))
+    else {
+        return;
+    };
+    if replies.progress.len() == PROGRESS_QUEUE {
+        replies.progress.remove(0);
+    }
+    assert!(replies.progress.len() < PROGRESS_QUEUE);
+    replies.progress.push(report);
+}
+
+impl Terminal {
+    /// Hand every OSC 9;4 report since the last call to `apply`, oldest first.
+    /// # Panics
+    /// Never: the callback bounds the queue.
+    pub fn progress_reports(&mut self, mut apply: impl FnMut(v7_core::progress::Report)) {
+        assert!(self.replies.progress.len() <= PROGRESS_QUEUE);
+        for report in self.replies.progress.drain(..) {
+            apply(report);
+        }
+    }
+}
 
 unsafe extern "C" fn title_changed(_terminal: *mut c_void, userdata: *mut c_void) {
     // SAFETY: The terminal owns boxed Replies; this callback is synchronous.
