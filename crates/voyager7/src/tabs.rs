@@ -1,9 +1,10 @@
 //! Window-owned sessions; only the active capture reaches the shared renderer.
 use super::{
     Presentation, RenderHold, Screen, Session, String, Vec, bound_action, capture_diagnostic,
-    diagnostic_path, diagnostic_write, geometry_size, install_clipboard, platform, resized_grid,
-    vec,
+    diagnostic_path, diagnostic_write, geometry_size, install_clipboard, pixels, platform,
+    resized_grid, vec,
 };
+use v7_core::font_size::FontSize;
 const MAX_TABS: usize = 64;
 struct Tab {
     id: u64,
@@ -15,18 +16,23 @@ struct Tab {
     fixed_title: Option<String>,
     title_serial: u64,
     title_frozen: bool,
+    /// Ghostty scopes font size to the surface; a Voyager7 tab is one.
+    font_size: FontSize,
+    /// The window size and grid this tab was last laid out for.
+    viewport: Option<((u32, u32), (u16, u16))>,
 }
 impl Tab {
     fn new(
         window: &platform::Window,
-        scene: &Presentation,
+        scene: &mut Presentation,
         session: Session<'_>,
+        font_size: FontSize,
     ) -> Result<Self, ()> {
         let (width, height) = window.client_size().map_err(|_| ())?;
         let (cols, rows) = if width == 0 || height == 0 {
             (scene.screen.cols, scene.screen.rows)
         } else {
-            resized_grid(width, height, scene.geometry)?
+            resized_grid(width, height, scene.geometry_for(font_size)?)?
         };
         let mut terminal = v7_vt::Terminal::new(cols, rows).map_err(|_| ())?;
         terminal
@@ -46,6 +52,8 @@ impl Tab {
             fixed_title: session.title.map(String::from),
             title_serial: 0,
             title_frozen: false,
+            font_size,
+            viewport: None,
         })
     }
     fn title(&mut self, configured: Option<&str>, integrated_title: bool) {
@@ -98,14 +106,13 @@ struct Tabs {
     items: Vec<Tab>,
     active: usize,
     capture: bool,
-    viewport: Option<((u32, u32), (u16, u16))>,
 }
 impl Tabs {
     fn action(
         &mut self,
         action: v7_core::bindings::Action,
         window: &platform::Window,
-        scene: &Presentation,
+        scene: &mut Presentation,
         session: Session<'_>,
         inherit: bool,
     ) -> Result<bool, ()> {
@@ -117,6 +124,11 @@ impl Tabs {
                     let inherited = (scene.settings.tab_inherit && inherit)
                         .then(|| self.items.get(self.active).and_then(Tab::cwd))
                         .flatten();
+                    let font_size = FontSize::inherit(
+                        self.items.get(self.active).map(|t| t.font_size),
+                        scene.settings.font_inherit,
+                        scene.settings.font.size,
+                    );
                     let tab = Tab::new(
                         window,
                         scene,
@@ -124,6 +136,7 @@ impl Tabs {
                             cwd: inherited.as_deref().or(session.cwd),
                             ..session
                         },
+                        font_size,
                     )?;
                     self.active += 1;
                     self.items.insert(self.active, tab);
@@ -201,19 +214,20 @@ impl Tabs {
             &scene.screen,
             &mut scene.engine,
             &scene.attrs,
-            scene.settings.font.size * 4.0 / 3.0,
+            pixels(scene.font_size),
         )?;
         scene.geometry = geometry;
         let size = window.client_size().map_err(|_| ())?;
         if size.0 == 0 || size.1 == 0 || window.sizing() {
             return Ok(changed);
         }
-        let grid = resized_grid(size.0, size.1, geometry)?;
-        if self.viewport == Some((size, grid)) {
-            return Ok(changed);
-        }
-        self.viewport = Some((size, grid));
+        // Each tab fills the window with its own cell size.
         for (index, tab) in self.items.iter_mut().enumerate() {
+            let grid = resized_grid(size.0, size.1, scene.geometry_for(tab.font_size)?)?;
+            if tab.viewport == Some((size, grid)) {
+                continue;
+            }
+            tab.viewport = Some((size, grid));
             let resized = tab.input.resize(grid.0, grid.1, &mut tab.terminal)?;
             changed |= resized && index == self.active;
         }
@@ -222,10 +236,12 @@ impl Tabs {
     fn finish_output(
         &mut self,
         window: &platform::Window,
-        geometry: v7_core::Geometry,
+        scene: &mut Presentation,
         active_exited: bool,
     ) -> Result<bool, ()> {
+        let geometry = scene.geometry;
         let mut ended = Vec::new();
+        let mut deccolm = false;
         if active_exited {
             ended.push(self.active);
         }
@@ -249,11 +265,15 @@ impl Tabs {
                 {
                     platform::debug("Voyager7: could not resize the window for DECCOLM\n");
                 }
-                // A DECCOLM viewport change preserves each tab's own grid.
-                let size = window.client_size().map_err(|_| ())?;
-                if size.0 != 0 && size.1 != 0 && !window.sizing() {
-                    self.viewport = Some((size, resized_grid(size.0, size.1, geometry)?));
-                }
+                deccolm = true;
+            }
+        }
+        // A DECCOLM viewport change preserves each tab's own grid.
+        let size = window.client_size().map_err(|_| ())?;
+        if deccolm && size.0 != 0 && size.1 != 0 && !window.sizing() {
+            for tab in &mut self.items {
+                let grid = resized_grid(size.0, size.1, scene.geometry_for(tab.font_size)?)?;
+                tab.viewport = Some((size, grid));
             }
         }
         ended.sort_unstable();
@@ -270,6 +290,9 @@ impl Tabs {
         session: Session<'_>,
     ) -> Result<(), ()> {
         for tab in &mut self.items {
+            // An adjusted size survives; others follow the new font-size.
+            tab.font_size.reload(scene.settings.font.size);
+            tab.viewport = None;
             tab.terminal
                 .set_colors(&scene.settings.colors)
                 .map_err(|_| ())?;
@@ -320,10 +343,11 @@ impl LiveWindow {
                 fixed_title: session.title.map(String::from),
                 title_serial: 0,
                 title_frozen: false,
+                font_size: scene.font_size,
+                viewport: None,
             }],
             active: 0,
             capture: false,
-            viewport: None,
         };
         Ok(Self {
             window,
@@ -369,7 +393,7 @@ impl LiveWindow {
                 inspector.refresh = 0;
             }
             window.render_hold_timer(tab.terminal.mode(2026));
-            scene.capture(&mut tab.terminal, &tab.mouse, session)?;
+            scene.capture(&mut tab.terminal, &tab.mouse, tab.font_size, session)?;
             tabs.capture = false;
         }
         if window.inspector_open() {
@@ -439,6 +463,7 @@ pub(super) fn run(
                 });
             let mut new_window = false;
             let mut inherited_window = None;
+            let mut inherited_font = None;
             let mut reload = false;
             let mut flush_tab_selection = false;
             if let Some(index) = windows.iter().position(|w| w.window.owns_message(&message)) {
@@ -460,6 +485,7 @@ pub(super) fn run(
                                 inherited_window =
                                     w.tabs.items.get(w.tabs.active).and_then(Tab::cwd);
                             }
+                            inherited_font = w.tabs.items.get(w.tabs.active).map(|t| t.font_size);
                             w.changed |= dispatch(
                                 &mut w.tabs,
                                 &mut w.window,
@@ -529,7 +555,7 @@ pub(super) fn run(
                     .action(
                         Action::NewTab,
                         &w.window,
-                        &w.scene,
+                        &mut w.scene,
                         create_session,
                         options.is_none_or(|o| o.cwd.is_none()),
                     )
@@ -542,15 +568,26 @@ pub(super) fn run(
                 }
             } else if request.is_some() {
                 new_window = true;
+                // From another process: the focused (else newest) window's size.
+                inherited_font = windows
+                    .iter()
+                    .find(|w| w.window.focused())
+                    .or(windows.last())
+                    .and_then(|w| w.tabs.items.get(w.tabs.active))
+                    .map(|t| t.font_size);
             }
             if new_window {
                 let shared = windows.first().map(|w| w.scene.settings.clone());
+                let font_size = shared.as_ref().map(|settings| {
+                    FontSize::inherit(inherited_font, settings.font_inherit, settings.font.size)
+                });
                 match open_window(
                     Session {
                         cwd: inherited_window.as_deref().or(create_session.cwd),
                         ..create_session
                     },
                     shared,
+                    font_size,
                 ) {
                     Ok(window) => windows.push(window),
                     Err(()) => platform::debug("Voyager7: new window could not be created\n"),
@@ -572,6 +609,7 @@ pub(super) fn run(
 fn open_window(
     session: Session<'_>,
     shared: Option<alloc::rc::Rc<crate::settings::Settings>>,
+    font_size: Option<FontSize>,
 ) -> Result<LiveWindow, ()> {
     let shared = if let Some(shared) = shared {
         shared
@@ -592,6 +630,7 @@ fn open_window(
         platform::fonts::ticks(),
         session,
         Some(shared),
+        font_size,
     )?
     .ok_or(())?;
     LiveWindow::new(window, &mut terminal, scene, session)
@@ -612,13 +651,19 @@ fn dispatch(
             return Ok(true);
         }
         let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
-        if changed {
+        if tab.font_size.apply(action, scene.settings.font.size) {
+            // New cell size: rebuild geometry, frame and glyph atlas now; the
+            // next layout reflows the grid and resizes the PTY to fill the window.
+            tab.viewport = None;
+            scene.capture(&mut tab.terminal, &tab.mouse, tab.font_size, session)?;
+            changed = true;
+        } else if changed {
             if let Some(inspector) = &mut tab.input.inspector {
                 inspector.last.clear();
                 inspector.refresh = 0;
             }
             window.render_hold_timer(tab.terminal.mode(2026));
-            scene.capture(&mut tab.terminal, &tab.mouse, session)?;
+            scene.capture(&mut tab.terminal, &tab.mouse, tab.font_size, session)?;
         } else {
             scene.action(
                 action,
@@ -646,15 +691,18 @@ fn dispatch(
         skip,
     )?;
     changed |= updated || action.is_some();
-    Ok(tabs.finish_output(window, scene.geometry, exited)? || changed)
+    Ok(tabs.finish_output(window, scene, exited)? || changed)
 }
 impl Presentation {
+    /// Show a tab: its screen, at its font size, with a fresh frame and atlas.
     fn capture(
         &mut self,
         terminal: &mut v7_vt::Terminal,
         mouse: &crate::mouse::Input,
+        font_size: FontSize,
         session: Session<'_>,
     ) -> Result<(), ()> {
+        self.font_size = font_size;
         self.state = v7_vt::render::RenderState::new().map_err(|_| ())?;
         self.state.update(terminal).map_err(|_| ())?;
         self.screen = Screen::capture(&mut self.state)?;
@@ -662,7 +710,7 @@ impl Presentation {
             &self.screen,
             &mut self.engine,
             &self.attrs,
-            self.settings.font.size * 4.0 / 3.0,
+            pixels(self.font_size),
         )?;
         self.rebuild(
             (self.frame.width, self.frame.height),
@@ -670,6 +718,22 @@ impl Presentation {
             mouse.selection,
         )
         .map_err(|_| ())
+    }
+}
+
+impl Presentation {
+    /// Cell geometry at `font_size`: the shown one when it is the active
+    /// size, else measured (a background tab zoomed differently).
+    fn geometry_for(&mut self, font_size: FontSize) -> Result<v7_core::Geometry, ()> {
+        if font_size.points.to_bits() == self.font_size.points.to_bits() {
+            return Ok(self.geometry);
+        }
+        geometry_size(
+            &self.screen,
+            &mut self.engine,
+            &self.attrs,
+            pixels(font_size),
+        )
     }
 }
 

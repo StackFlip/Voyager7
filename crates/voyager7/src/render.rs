@@ -32,9 +32,9 @@ pub fn render(
     start: i64,
     session: Session<'_>,
 ) -> Result<(), ()> {
-    if let Some((window, scene)) =
-        prepare(terminal, font, output, warp, smoke, start, session, None)?
-    {
+    if let Some((window, scene)) = prepare(
+        terminal, font, output, warp, smoke, start, session, None, None,
+    )? {
         window_loop(window, terminal, scene, session)?;
     }
     Ok(())
@@ -49,6 +49,7 @@ fn prepare(
     start: i64,
     session: Session<'_>,
     shared: Option<Rc<crate::settings::Settings>>,
+    font_size: Option<v7_core::font_size::FontSize>,
 ) -> Result<Option<(platform::Window, Presentation)>, ()> {
     let settings = if let Some(settings) = shared {
         settings
@@ -61,7 +62,9 @@ fn prepare(
     let mut screen = Screen::capture(&mut state)?;
     let (mut engine, fallback) = crate::fonts::configured(&screen, font, &settings.font)?;
     let attrs = crate::fonts::attrs(&settings.font);
-    let geometry = geometry_size(&screen, &mut engine, &attrs, settings.font.size * 4.0 / 3.0)?;
+    let font_size =
+        font_size.unwrap_or_else(|| v7_core::font_size::FontSize::configured(settings.font.size));
+    let geometry = geometry_size(&screen, &mut engine, &attrs, pixels(font_size))?;
     let rect = geometry.grid_rect();
     let width =
         u32::try_from(rect.right.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
@@ -137,6 +140,7 @@ fn prepare(
             window,
             Presentation {
                 top: initial_top,
+                font_size,
                 settings,
                 attrs,
                 renderer,
@@ -335,6 +339,8 @@ fn capture_diagnostic(input: &mut crate::backend::SurfaceInput, arguments: &[Str
 }
 struct Presentation {
     top: u32,
+    /// The active tab's font size; geometry, frame and atlas follow it.
+    font_size: v7_core::font_size::FontSize,
     settings: Rc<crate::settings::Settings>,
     attrs: Attrs<'static>,
     renderer: Renderer,
@@ -388,7 +394,7 @@ impl Presentation {
             6 => crate::inspector::Inspector::surface(
                 self.geometry,
                 window,
-                self.settings.font.size,
+                self.font_size.points,
                 inspector,
             ),
             _ => inspector.transport(),
@@ -618,13 +624,10 @@ impl Presentation {
             crate::fonts::configured(&self.screen, &crate::fonts::cli_font(), &next.font)
                 .map_err(|()| String::from("cannot configure font"))?;
         let attrs = crate::fonts::attrs(&next.font);
-        let geometry = geometry_size(
-            &self.screen,
-            &mut engine,
-            &attrs,
-            next.font.size * 4.0 / 3.0,
-        )
-        .map_err(|()| String::from("invalid font geometry"))?;
+        let mut font_size = self.font_size;
+        font_size.reload(next.font.size);
+        let geometry = geometry_size(&self.screen, &mut engine, &attrs, pixels(font_size))
+            .map_err(|()| String::from("invalid font geometry"))?;
         let size = window
             .client_size()
             .map_err(|_| String::from("client size failed"))?;
@@ -652,6 +655,7 @@ impl Presentation {
         )
         .map_err(|()| String::from("clipboard failed"))?;
         self.settings = Rc::new(next);
+        self.font_size = font_size;
         self.engine = engine;
         self.fallback = fallback;
         self.attrs = attrs;
@@ -669,7 +673,7 @@ impl Presentation {
             &self.screen,
             &mut self.engine,
             &self.attrs,
-            self.settings.font.size * 4.0 / 3.0,
+            pixels(self.font_size),
         )
         .map_err(|()| String::from("geometry failed"))?;
         mouse
@@ -970,7 +974,7 @@ impl Presentation {
             &self.screen,
             &mut self.engine,
             &self.attrs,
-            self.settings.font.size * 4.0 / 3.0,
+            pixels(self.font_size),
         )?;
         self.frame
             .resize(size.0, size.1, &mut self.screen, self.settings.implicit);
@@ -1040,6 +1044,11 @@ fn cursor_shape(focused: bool, shape: u32) -> u32 {
     if focused { shape } else { 3 }
 }
 
+/// A font size in points as the pixel size at 96 DPI that geometry takes; the
+/// display scale is applied by `Geometry`.
+fn pixels(size: v7_core::font_size::FontSize) -> f32 {
+    size.points * 4.0 / 3.0
+}
 fn geometry(screen: &Screen, engine: &mut Engine, attrs: &Attrs<'_>) -> Result<Geometry, ()> {
     geometry_size(screen, engine, attrs, 16.0)
 }
