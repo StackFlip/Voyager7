@@ -187,3 +187,124 @@ fn compositor_lets_an_icon_spill_into_a_following_space_only() {
     assert_eq!(inked_columns(&mut engine, &m, ' '), [true, true, false]);
     assert_eq!(inked_columns(&mut engine, &m, 'z'), [true, false, false]);
 }
+
+/// An eza-style listing and a prompt with the fixture icons, drawn the way the
+/// renderer draws them: Cascadia Mono text, constrained Symbols Nerd Font icons.
+fn candidate_scene(engine: &mut Engine, m: &GridMetrics) -> v7_text::compose::Compositor {
+    use v7_text::compose::{Cell, Compositor, Content, Grid};
+    use v7_text::nerd_font::{constraint_width, render_constraint};
+    const LINES: [&str; 6] = [
+        "Voyager7 on \u{e0a0} main via \u{e7a8} v1.96",
+        "\u{e5ff} build  \u{f07b} docs  \u{f115} open",
+        "\u{f0001} adobe  \u{e725} branch  \u{f0ac} web",
+        "\u{f013}\u{f013} pair  \u{e7a8}z crowded",
+        "edge                           \u{f07b}",
+        "",
+    ];
+    let columns = 32_u16;
+    let grid = Grid {
+        columns,
+        cell_width: 12,
+        cell_height: 24,
+        origin_x: 0,
+        origin_y: 0,
+        baseline: (m.cell_height - m.cell_baseline) as i32,
+        size_px: SIZE,
+    };
+    let blank = Cell {
+        content: Content::Empty,
+        fg: [230, 230, 230, 255],
+        bg: [20, 24, 30, 255],
+    };
+    let mut page = Compositor::new(columns * 12, 24 * LINES.len() as u16);
+    page.render(
+        engine,
+        &vec![blank; usize::from(columns) * LINES.len()],
+        grid,
+    );
+    let mut run = GlyphRun::new(8);
+    for (row, line) in LINES.iter().enumerate() {
+        let chars: Vec<char> = line.chars().collect();
+        let at = |i: usize| chars.get(i).map_or(0, |c| u32::from(*c));
+        for (column, &ch) in chars.iter().enumerate() {
+            if ch == ' ' {
+                continue;
+            }
+            let cp = u32::from(ch);
+            let family = if render_constraint(cp).is_some() {
+                "Symbols Nerd Font"
+            } else {
+                "Cascadia Mono"
+            };
+            engine.shape(
+                &ch.to_string(),
+                &Attrs::new().family(Family::Name(family)),
+                SIZE,
+                &mut run,
+            );
+            let glyph = run.glyphs()[0].clone();
+            let anchor = (column as i32 * 12, row as i32 * 24);
+            let fg = [230, 230, 230, 255];
+            if let Some(c) = render_constraint(cp) {
+                let next = (column + 1 < usize::from(columns)).then(|| at(column + 1));
+                let width = constraint_width(column.checked_sub(1).map(at), cp, 1, next);
+                page.overlay_constrained(engine, &glyph, anchor, grid, fg, (&c, width, m));
+            } else {
+                page.overlay_glyph(engine, &glyph, anchor, grid, fg);
+            }
+        }
+    }
+    page
+}
+
+#[test]
+#[ignore = "CPU candidate PNG requires owner approval before becoming a golden"]
+fn nerd_icons_candidate() {
+    use std::{fs, path::PathBuf};
+    let (mut engine, m) = setup();
+    let page = candidate_scene(&mut engine, &m);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let approved = root.join("tests/golden/nerd-icons.png");
+    let matches = fs::read(&approved).ok().is_some_and(|data| {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(data))
+            .read_info()
+            .unwrap();
+        let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut bytes).unwrap();
+        bytes[..info.buffer_size()] == *page.rgba()
+    });
+    if matches {
+        return;
+    }
+    let directory = root.join("../../target/golden-candidates");
+    fs::create_dir_all(&directory).unwrap();
+    let file = fs::File::create(directory.join("nerd-icons.png")).unwrap();
+    let mut encoder = png::Encoder::new(file, u32::from(page.width()), u32::from(page.height()));
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(page.rgba())
+        .unwrap();
+    fs::write(
+        directory.join("nerd-icons.txt"),
+        format!(
+            "Input: prompt with U+E0A0/U+E7A8; folders U+E5FF/U+F07B/U+F115 before spaces; \
+             U+F0001, U+E725, U+F0AC; U+F013 U+F013 adjacent (one cell each); U+E7A8 before z \
+             (one cell); U+F07B in the last column (one cell)\n\
+             Cell: 12x24 px; size: 20.48 px; Cascadia Mono text, Symbols Nerd Font icons under \
+             Ghostty's Nerd Font constraints (v7_text::nerd_font)\n\
+             Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash outlines + zeno; icons unhinted\n\
+             OS: {}\nScale: 1.0; straight RGBA8, encoded sRGB source-over\n\
+             Fonts: tests/fonts/CascadiaMono-Latin.ttf, SHA256 \
+             9bf590fd65a3ddc9415187a0815d1273f9ccf7b8d58e39cbeb535aa33ce83f37\n \
+             tests/fonts/SymbolsNerdFont-Subset.ttf, SHA256 \
+             6534ca2b9078a1a85d59ec1b8f95d56a93574e99a87fc52cb1c0e64250899339\n\
+             Approval: PENDING; never auto-copy into tests/golden\n",
+            std::env::consts::OS
+        ),
+    )
+    .unwrap();
+    panic!("Review target/golden-candidates/nerd-icons.png");
+}

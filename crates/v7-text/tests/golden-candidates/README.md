@@ -14,6 +14,10 @@ and records approval in the adding commit. Approved images continue to run.
 - `powerline-prompt.png`: opposing arrows between contrasting prompt segments.
 - `box-table.png`: a connected 11-column table.
 - `latin-arabic.png`: Latin and Arabic, with contextual shaping and bidi.
+- `nerd-icons.png`: Nerd Font icons from the Symbols Nerd Font subset under
+  Ghostty's constraints: two cells before a space, one when crowded, after
+  another icon or in the last column. Regenerate with
+  `cargo test -p v7-text --test nerd_font_raster -- --ignored`.
 - `color-lightning.png`: bare lightning and FE0E/FE0F requests in a pinned color
   font. This proves artwork preservation, not text-versus-emoji fallback choice.
 
