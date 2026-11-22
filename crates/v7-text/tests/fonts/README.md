@@ -113,3 +113,22 @@ pyftsubset /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc --font-number=
 | File | Bytes | SHA256 |
 |---|---:|---|
 | `CJK.otf` | 3,200 | `cb427cacf0122e55444b82262deca14b8d777e40c841190166e2eb111e6d31a7` |
+
+## Nerd Font symbols fixture
+
+`SymbolsNerdFont-Subset.ttf` is a subset of `SymbolsNerdFont-Regular.ttf` from
+Nerd Fonts v3.4.0 Symbols Only, the font Ghostty embeds as its symbol fallback
+(Ghostty's pinned dependency
+`https://deps.files.ghostty.org/NerdFontsSymbolsOnly-3.4.0.tar.gz`, zig hash
+`N-V-__8AAMVLTABmYkLqhZPLXnMl-KyN38R8UVYqGrxqO26s`). MIT, Copyright (c) 2014
+Ryan L McIntyre; text in `LICENSE-NerdFonts.txt`. Source font SHA256
+`71db104aa66567d0efe0b98758f9dfc1895573a453fe85fb53d1c38544a55106`
+(2,440,316 bytes). Generated with FontTools 4.63.0:
+
+```sh
+nix shell nixpkgs#python3Packages.fonttools -c pyftsubset SymbolsNerdFont-Regular.ttf --unicodes=U+0020,U+E0A0,U+E5FF,U+E725,U+F07B,U+F0AC,U+F115,U+F0001,U+F013,U+E7A8 --output-file=crates/v7-text/tests/fonts/SymbolsNerdFont-Subset.ttf --name-IDs='*' --notdef-outline --no-hinting
+```
+
+| File | Bytes | SHA256 |
+|---|---:|---|
+| `SymbolsNerdFont-Subset.ttf` | 4,064 | `6534ca2b9078a1a85d59ec1b8f95d56a93574e99a87fc52cb1c0e64250899339` |

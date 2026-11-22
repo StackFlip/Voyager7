@@ -4,6 +4,7 @@
 //! Backgrounds are drawn first; glyph overhangs clip to the image, not the cell.
 //! Construction allocates bounded image/scratch storage. Engine cache misses can
 //! still allocate, as documented by `Engine::rasterize`.
+use crate::nerd_font::{Constraint, GridMetrics};
 use crate::{Bitmap, BitmapFormat, Engine, Glyph, sprite};
 use alloc::{vec, vec::Vec};
 
@@ -140,6 +141,43 @@ impl Compositor {
         let (offset_x, offset_y) = glyph.offset();
         let x = anchor.0 + round(glyph.x() + offset_x) + self.bitmap.left();
         let y = anchor.1 + grid.baseline - round(offset_y) - self.bitmap.top();
+        self.blit((x, y), fg);
+    }
+
+    /// Overlay a glyph sized and aligned by a Nerd Font constraint in `width`
+    /// cells ([`Engine::rasterize_constrained`]) at the cell whose top-left is
+    /// `anchor`. The shaped pen position is ignored, as in Ghostty. A glyph
+    /// without an outline is drawn unconstrained.
+    /// # Panics
+    /// Panics for invalid geometry, placement, size or raster cap violations.
+    pub fn overlay_constrained(
+        &mut self,
+        engine: &mut Engine,
+        glyph: &Glyph,
+        anchor: (i32, i32),
+        grid: Grid,
+        fg: [u8; 4],
+        (constraint, width, metrics): (&Constraint, u8, &GridMetrics),
+    ) {
+        validate(grid);
+        assert!(anchor.0.unsigned_abs() <= 1_000_000);
+        assert!(anchor.1.unsigned_abs() <= 1_000_000);
+        if !engine.rasterize_constrained(
+            glyph,
+            grid.size_px,
+            (constraint, width),
+            metrics,
+            &mut self.bitmap,
+        ) {
+            self.overlay_glyph(engine, glyph, anchor, grid, fg);
+            return;
+        }
+        let x = anchor.0 + self.bitmap.left();
+        let y = anchor.1 + grid.baseline - self.bitmap.top();
+        self.blit((x, y), fg);
+    }
+
+    fn blit(&mut self, (x, y): (i32, i32), fg: [u8; 4]) {
         for dy in 0..self.bitmap.height() {
             for dx in 0..self.bitmap.width() {
                 let index = (dy * self.bitmap.width() + dx) as usize;

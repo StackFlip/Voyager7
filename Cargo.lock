@@ -458,11 +458,13 @@ version = "0.0.0"
 dependencies = [
  "cosmic-text",
  "harfrust",
+ "libm",
  "miniz_oxide 0.8.9",
  "png",
  "ttf-parser",
  "unicode-bidi",
  "unicode-segmentation",
+ "zeno",
 ]
 
 [[package]]

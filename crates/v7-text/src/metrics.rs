@@ -7,6 +7,22 @@ pub struct FontMetrics {
     pub ascent: f32,
     pub descent: f32,
     pub line_gap: f32,
+    /// OS/2 cap height; zero when the font does not record one.
+    pub cap_height: f32,
+}
+
+impl FontMetrics {
+    /// These metrics as the face box a Nerd Font constraint aligns against.
+    #[must_use]
+    pub fn face(self) -> crate::nerd_font::FaceMetrics {
+        crate::nerd_font::FaceMetrics {
+            advance: f64::from(self.advance),
+            ascent: f64::from(self.ascent),
+            descent: f64::from(self.descent),
+            line_gap: f64::from(self.line_gap),
+            cap_height: (self.cap_height > 0.0).then_some(f64::from(self.cap_height)),
+        }
+    }
 }
 impl Engine {
     /// Measure the face selected for the reference glyph H.
@@ -27,6 +43,7 @@ impl Engine {
             ascent: metrics.ascent,
             descent: metrics.descent.abs(),
             line_gap: metrics.leading.max(0.0),
+            cap_height: metrics.cap_height.max(0.0),
         })
     }
 }
