@@ -63,6 +63,22 @@ pub fn viewport(action: Action, rows: u16) -> Option<Viewport> {
     })
 }
 
+/// Windows line endings for a text file a user opens in Notepad (Windows 7
+/// Notepad shows LF-only files as one line). Existing CRLF pairs stay.
+#[must_use]
+pub fn windows_newlines(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 32);
+    let mut previous = 0;
+    for &byte in bytes {
+        if byte == b'\n' && previous != b'\r' {
+            out.push(b'\r');
+        }
+        out.push(byte);
+        previous = byte;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +132,15 @@ mod tests {
         assert_eq!(viewport(Action::ScrollToTop, 25), Some(Viewport::Top));
         assert_eq!(viewport(Action::ScrollToBottom, 25), Some(Viewport::Bottom));
         assert_eq!(viewport(Action::SelectAll, 25), None);
+    }
+    #[test]
+    fn crlf_for_text_files() {
+        assert_eq!(windows_newlines(b"a\nb\r\nc\n"), b"a\r\nb\r\nc\r\n");
+        assert_eq!(windows_newlines(b"\n\n"), b"\r\n\r\n");
+        assert_eq!(windows_newlines(b""), b"");
+        assert_eq!(
+            windows_newlines(b"\x1b[31mred\x1b[0m"),
+            b"\x1b[31mred\x1b[0m"
+        );
     }
 }

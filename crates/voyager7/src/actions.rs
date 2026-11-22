@@ -93,7 +93,8 @@ fn send(
 static SERIAL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// Ghostty's `write_screen_file`, `write_scrollback_file` and
 /// `write_selection_file`: a new temporary folder holding `screen.txt`,
-/// `history.txt` or `selection.txt` (`.html` for HTML). Nothing happens
+/// `history.txt` or `selection.txt` (`.html` for HTML; text files use CRLF
+/// line endings for Notepad). Nothing happens
 /// without content (no selection, or no scrollback).
 fn write_file(
     request: WriteFile,
@@ -137,6 +138,12 @@ fn write_file(
         "txt"
     };
     let path = format!("{directory}\\{name}.{extension}");
+    // Text files get Windows line endings, as Voyager7's clipboard copy does.
+    let bytes = if request.format == WriteFormat::Html {
+        bytes
+    } else {
+        v7_core::surface_actions::windows_newlines(&bytes)
+    };
     platform::write_file(&path, &bytes).map_err(|e| format!("cannot write {path}: {e}"))?;
     match request.then {
         WriteThen::Copy => {
