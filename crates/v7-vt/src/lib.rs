@@ -533,6 +533,7 @@ impl Terminal {
     }
 }
 pub mod selection;
+pub mod viewport;
 
 pub mod clipboard;
 

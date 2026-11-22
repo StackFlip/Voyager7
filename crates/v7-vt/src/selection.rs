@@ -1,20 +1,22 @@
 //! Terminal-owned selection pins. Snapshots never escape a terminal borrow.
 use crate::{Error, Terminal, check, ffi};
 use core::{ffi::c_void, ptr};
+/// `GhosttySelection`: two grid refs, valid until the terminal next changes.
 #[repr(C)]
 #[derive(Default)]
-struct Selection {
-    size: usize,
-    start: ffi::GridRef,
-    end: ffi::GridRef,
+pub(crate) struct Snapshot {
+    pub(crate) size: usize,
+    pub(crate) start: ffi::GridRef,
+    pub(crate) end: ffi::GridRef,
     rectangle: bool,
 }
-fn selection() -> Selection {
-    Selection {
-        size: size_of::<Selection>(),
-        ..Selection::default()
+pub(crate) fn snapshot() -> Snapshot {
+    Snapshot {
+        size: size_of::<Snapshot>(),
+        ..Snapshot::default()
     }
 }
+use snapshot as selection;
 impl Terminal {
     /// Install inclusive viewport cell endpoints, or clear the active selection.
     /// # Errors
@@ -27,18 +29,78 @@ impl Terminal {
             // SAFETY: Option 21 accepts NULL to clear terminal-owned pins.
             return unsafe { check(ffi::ghostty_terminal_set(self.raw, 21, ptr::null())) };
         };
-        let mut selection = selection();
-        for (slot, (index, reference)) in [(start, &mut selection.start), (end, &mut selection.end)]
+        let position = |index: u32| -> Result<ffi::Position, Error> {
+            Ok(ffi::Position {
+                x: u16::try_from(index % u32::from(cols)).map_err(|_| Error(-1))?,
+                y: index / u32::from(cols),
+            })
+        };
+        self.install(1, position(start)?, position(end)?)
+    }
+    /// Select all selectable content, scrollback included, as Ghostty's
+    /// `select_all` does. Returns false when there is nothing to select.
+    /// # Errors
+    /// Returns a terminal error or allocation failure.
+    pub fn select_all(&mut self) -> Result<bool, Error> {
+        let mut all = selection();
+        // SAFETY: The sized output snapshot matches GhosttySelection.
+        let found = unsafe { ghostty_terminal_select_all(self.raw, &raw mut all) };
+        if found != 0 {
+            return Ok(false);
+        }
+        let mut points = [ffi::Position { x: 0, y: 0 }; 2];
+        for (reference, output) in [&all.start, &all.end].into_iter().zip(points.iter_mut()) {
+            // SAFETY: Fresh refs from the call above; screen coordinates (tag 2).
+            unsafe {
+                check(ghostty_terminal_point_from_grid_ref(
+                    self.raw, reference, 2, output,
+                ))?;
+            }
+        }
+        let [start, end] = points;
+        self.install(2, start, end)?;
+        Ok(true)
+    }
+    /// The selection's endpoints in screen coordinates (scrollback row 0 at
+    /// the top), or None without a selection.
+    /// # Errors
+    /// Returns a terminal query error.
+    pub(crate) fn selection_points(&self) -> Result<Option<(ffi::Position, ffi::Position)>, Error> {
+        if !self.selection_pins_valid() {
+            return Ok(None);
+        }
+        let mut selected = selection();
+        // SAFETY: Data key 31 fills the sized selection snapshot.
+        if unsafe { self.get(31, &mut selected) }.is_err() {
+            return Ok(None);
+        }
+        let mut points = [ffi::Position { x: 0, y: 0 }; 2];
+        for (reference, output) in [&selected.start, &selected.end]
             .into_iter()
-            .enumerate()
+            .zip(points.iter_mut())
+        {
+            // SAFETY: Refs are used before any mutation; screen coordinates.
+            unsafe {
+                check(ghostty_terminal_point_from_grid_ref(
+                    self.raw, reference, 2, output,
+                ))?;
+            }
+        }
+        let [start, end] = points;
+        Ok(Some((start, end)))
+    }
+    /// Track both endpoints and install them as the terminal's selection.
+    fn install(&mut self, tag: u32, start: ffi::Position, end: ffi::Position) -> Result<(), Error> {
+        let mut selection = selection();
+        for (slot, (position, reference)) in
+            [(start, &mut selection.start), (end, &mut selection.end)]
+                .into_iter()
+                .enumerate()
         {
             let point = ffi::Point {
-                tag: 1,
+                tag,
                 value: ffi::Coordinate {
-                    coordinate: ffi::Position {
-                        x: u16::try_from(index % u32::from(cols)).map_err(|_| Error(-1))?,
-                        y: index / u32::from(cols),
-                    },
+                    coordinate: position,
                 },
             };
             reference.size = size_of::<ffi::GridRef>();
@@ -125,6 +187,7 @@ impl Terminal {
     }
 }
 unsafe extern "C" {
+    fn ghostty_terminal_select_all(terminal: *mut c_void, selection: *mut Snapshot) -> i32;
     fn ghostty_terminal_point_from_grid_ref(
         terminal: *mut c_void,
         reference: *const ffi::GridRef,
@@ -139,7 +202,7 @@ struct Format {
     emit: u32,
     unwrap: bool,
     trim: bool,
-    selection: *const Selection,
+    selection: *const Snapshot,
 }
 impl Terminal {
     /// Explicit clipboard transaction allocation, sized to the selected content.
