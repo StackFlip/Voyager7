@@ -159,6 +159,16 @@ mod menu_ui;
 mod card;
 
 #[cfg(windows)]
+mod toast;
+/// Show a toast (`app-notifications`) in the window `owner`; see `toast`.
+// HWND is an opaque OS handle; Win32 validates it, Rust never dereferences it.
+#[cfg(windows)]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn toast(owner: *mut core::ffi::c_void, text: &str) {
+    toast::show(owner, text);
+}
+
+#[cfg(windows)]
 mod app_focus;
 
 #[cfg(windows)]

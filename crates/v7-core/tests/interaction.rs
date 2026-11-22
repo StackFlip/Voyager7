@@ -93,3 +93,22 @@ fn quoted_scroll_struct_values_and_invalid_unicode_escape() {
     assert_eq!((c.precision, c.discrete), (2.0, 4.0));
     assert!(!c.set("selection-word-chars", r"\u{}"));
 }
+
+#[test]
+fn only_standard_clipboard_copy_on_select_toasts() {
+    let mut c = v7_core::interaction::Interaction::default();
+    for (value, copies, toasts) in [
+        ("clipboard", true, true),
+        ("both", true, true),
+        // Ghostty's true is the selection clipboard: no toast there.
+        ("true", true, false),
+        ("primary", false, false),
+        ("false", false, false),
+        ("", false, false),
+    ] {
+        assert!(c.set("copy-on-select", value), "{value}");
+        assert_eq!(c.copy_select, copies, "{value}");
+        assert_eq!(c.copy_select_standard, toasts, "{value}");
+    }
+    assert!(!c.set("copy-on-select", "bogus"));
+}

@@ -32,6 +32,11 @@ pub struct Interaction {
     pub discrete: f64,
     pub precision: f64,
     pub copy_select: bool,
+    /// `copy-on-select = clipboard` or `both`: Ghostty writes the standard
+    /// clipboard, so it shows the copy toast. Ghostty's `true` targets the
+    /// selection clipboard, which Windows lacks; Voyager7 copies to the system
+    /// clipboard without a toast.
+    pub copy_select_standard: bool,
     pub trim: bool,
     pub paste_protection: bool,
     pub bracketed_safe: bool,
@@ -51,6 +56,7 @@ impl Default for Interaction {
             discrete: 3.0,
             precision: 1.0,
             copy_select: false,
+            copy_select_standard: false,
             trim: true,
             paste_protection: true,
             bracketed_safe: true,
@@ -128,7 +134,8 @@ impl Interaction {
                     "clipboard" | "true" | "both" => true,
                     "" | "none" | "false" | "primary" => false,
                     _ => return false,
-                }
+                };
+                self.copy_select_standard = matches!(value, "clipboard" | "both");
             }
             "right-click-action" => {
                 if ![

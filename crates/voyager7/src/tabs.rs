@@ -307,6 +307,7 @@ impl Tabs {
                 .map_err(|_| ())?;
             tab.input.settings = scene.settings.interaction.clone();
             tab.mouse.settings = scene.settings.interaction.clone();
+            tab.mouse.notifications = scene.settings.notifications;
             if let Some(backend) = &mut tab.input.backend {
                 backend.set_legacy_default_colors(scene.settings.legacy_default_colors);
             }
@@ -317,6 +318,7 @@ impl Tabs {
                     interaction: &scene.settings.interaction,
                     ..session
                 },
+                scene.settings.notifications,
             )?;
         }
         Ok(())

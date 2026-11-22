@@ -485,9 +485,13 @@ impl Presentation {
                 interaction: &self.settings.interaction,
                 ..session
             },
+            self.settings.notifications,
         )?;
         input.settings = self.settings.interaction.clone();
-        let mouse = crate::mouse::Input::new(self.settings.interaction.clone())?;
+        let mouse = crate::mouse::Input::new(
+            self.settings.interaction.clone(),
+            self.settings.notifications,
+        )?;
         Ok((input, mouse))
     }
 
@@ -569,7 +573,9 @@ impl Presentation {
                 crate::settings::open_file,
             ),
             Action::Open => crate::cli::config::edit_detached(),
-            Action::Reload => self.reload(window, terminal, input, mouse, session),
+            Action::Reload => self
+                .reload(window, terminal, input, mouse, session)
+                .map(|()| reload_toast(window, &self.settings)),
             Action::Copy => {
                 mouse.copy(window, terminal, false);
                 Ok(())
@@ -650,6 +656,7 @@ impl Presentation {
             .map_err(|()| String::from("terminal resize failed"))?;
         input.settings = next.interaction.clone();
         mouse.settings = next.interaction.clone();
+        mouse.notifications = next.notifications;
         if let Some(backend) = &mut input.backend {
             backend.set_legacy_default_colors(next.legacy_default_colors);
         }
@@ -660,6 +667,7 @@ impl Presentation {
                 interaction: &next.interaction,
                 ..session
             },
+            next.notifications,
         )
         .map_err(|()| String::from("clipboard failed"))?;
         self.settings = Rc::new(next);
@@ -2429,12 +2437,14 @@ fn install_clipboard(
     terminal: &mut v7_vt::Terminal,
     window: &platform::Window,
     session: Session<'_>,
+    notifications: v7_core::notifications::Notifications,
 ) -> Result<(), ()> {
     terminal
         .clipboard(
             alloc::boxed::Box::new(crate::clipboard::Clipboard {
                 owner: window.handle(),
                 settings: session.interaction.clone(),
+                notifications,
             }),
             session.interaction.clipboard_limit,
         )
@@ -2548,6 +2558,15 @@ fn failure_notice(
             platform::Severity::Error
         },
     }));
+}
+/// Ghostty's "Reloaded the configuration" toast (`app-notifications`).
+fn reload_toast(window: &platform::Window, settings: &crate::settings::Settings) {
+    if let Some(message) = settings
+        .notifications
+        .toast(v7_core::notifications::Toast::Reloaded)
+    {
+        window.toast(message);
+    }
 }
 /// Notice after a successful reload: ignored settings and restart requirements.
 fn reload_notice(window: &mut platform::Window, diagnostics: &str, restart: bool) {

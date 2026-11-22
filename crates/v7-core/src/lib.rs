@@ -486,3 +486,5 @@ pub mod launch;
 pub mod notifications;
 
 pub mod progress;
+
+pub mod toast;

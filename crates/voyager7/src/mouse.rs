@@ -3,6 +3,7 @@ use crate::{backend::SurfaceInput, platform, screen::Screen, selection::Selectio
 #[derive(Debug)]
 pub struct Input {
     pub settings: v7_core::interaction::Interaction,
+    pub notifications: v7_core::notifications::Notifications,
     keys: Option<platform::Trace>,
     encoder: v7_vt::mouse::Encoder,
     pub selection: Selection,
@@ -12,9 +13,13 @@ pub struct Input {
     copied_key: Option<u32>,
 }
 impl Input {
-    pub fn new(settings: v7_core::interaction::Interaction) -> Result<Self, ()> {
+    pub fn new(
+        settings: v7_core::interaction::Interaction,
+        notifications: v7_core::notifications::Notifications,
+    ) -> Result<Self, ()> {
         Ok(Self {
             settings,
+            notifications,
             keys: platform::Trace::argument("--diag-keys").map_err(|_| ())?,
             encoder: v7_vt::mouse::Encoder::new().map_err(|_| ())?,
             selection: Selection::default(),
@@ -43,6 +48,14 @@ impl Input {
             .and_then(|text| platform::set_clipboard(window, &text).map_err(|_| ()));
         if result.is_err() {
             platform::debug("Voyager7: selection copy failed\n");
+        } else if !automatic || self.settings.copy_select_standard {
+            // Every copy to the system clipboard toasts, as in Ghostty.
+            if let Some(message) = self
+                .notifications
+                .toast(v7_core::notifications::Toast::Copied)
+            {
+                window.toast(message);
+            }
         }
         if !automatic && self.settings.clear_copy {
             self.selection.clear();

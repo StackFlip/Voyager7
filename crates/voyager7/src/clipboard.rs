@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 pub struct Clipboard {
     pub owner: *mut core::ffi::c_void,
     pub settings: v7_core::interaction::Interaction,
+    pub notifications: v7_core::notifications::Notifications,
 }
 fn allowed(policy: &str, read: bool) -> bool {
     policy == "allow" || (policy == "ask" && platform::confirm_clipboard(read))
@@ -17,7 +18,19 @@ impl v7_vt::clipboard::Clipboard for Clipboard {
         let Ok(text) = core::str::from_utf8(text) else {
             return false;
         };
-        platform::set_clipboard_owner(self.owner, text).is_ok()
+        if platform::set_clipboard_owner(self.owner, text).is_err() {
+            return false;
+        }
+        // Ghostty toasts every standard-clipboard write, OSC 52 included.
+        let toast = if text.is_empty() {
+            v7_core::notifications::Toast::Cleared
+        } else {
+            v7_core::notifications::Toast::Copied
+        };
+        if let Some(message) = self.notifications.toast(toast) {
+            platform::toast(self.owner, message);
+        }
+        true
     }
     fn read(&mut self) -> Option<Vec<u8>> {
         if !allowed(&self.settings.clipboard_read, true) {

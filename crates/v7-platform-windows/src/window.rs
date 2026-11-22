@@ -844,6 +844,10 @@ impl Window {
             );
         }
     }
+    /// Show Ghostty's in-app toast (`app-notifications`) over this window.
+    pub fn toast(&self, text: &str) {
+        crate::toast::show(self.handle, text);
+    }
     /// Replace the configuration notice; None dismisses it.
     pub fn config_notice(&mut self, notice: Option<&crate::Notice<'_>>) {
         // SAFETY: This window owns its diagnostic window, on this thread.
@@ -1184,6 +1188,7 @@ unsafe fn window_message(
         }
         if message == 0x0003 || message == WM_SIZE {
             crate::config_ui::follow(window); // Keep the notice pinned (WM_MOVE, WM_SIZE).
+            crate::toast::follow(window);
         }
         if message == 0x001a && state.custom_frame.load(Ordering::Relaxed) {
             let enabled = !crate::caption::high_contrast();
