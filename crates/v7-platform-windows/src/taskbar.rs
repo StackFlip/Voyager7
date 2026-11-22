@@ -1,5 +1,6 @@
 //! Program progress on the taskbar button (`ITaskbarList3`, Windows 7 and
-//! later), as `ConEmu` and Windows Terminal show OSC 9;4.
+//! later), as `ConEmu` and Windows Terminal show OSC 9;4, and the tab
+//! thumbnails of `taskbar_tabs`.
 //!
 //! One `TaskbarList` object serves every window of this UI thread. COM is
 //! bound at run time through ole32, as the setup's shortcut code does, so the
@@ -21,12 +22,22 @@ use windows_sys::{
 };
 const CLSID_TASKBAR_LIST: GUID = GUID::from_u128(0x56fdf344_fd6d_11d0_958a_006097c9a090);
 const IID_TASKBAR_LIST3: GUID = GUID::from_u128(0xea1afb91_9e28_4b86_90e9_9e9f8a5eefaf);
+const IID_TASKBAR_LIST4: GUID = GUID::from_u128(0xc43dc798_95d1_4bea_9030_bb99e2983a1a);
 /// `ITaskbarList::HrInit`, `ITaskbarList3::SetProgressValue` and `SetProgressState`.
 const HR_INIT: usize = 3;
 const SET_PROGRESS_VALUE: usize = 9;
 const SET_PROGRESS_STATE: usize = 10;
+/// `ITaskbarList3::RegisterTab`, `UnregisterTab`, `SetTabOrder`, `SetTabActive`
+/// and `ITaskbarList4::SetTabProperties`.
+const REGISTER_TAB: usize = 11;
+const UNREGISTER_TAB: usize = 12;
+const SET_TAB_ORDER: usize = 13;
+const SET_TAB_ACTIVE: usize = 14;
+const SET_TAB_PROPERTIES: usize = 21;
 /// The taskbar list, or null before the first use.
 static LIST: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+/// The same object's `ITaskbarList4`, or null when it has none.
+static LIST4: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 /// 0 untried, 1 available, 2 unavailable.
 static STATUS: AtomicU8 = AtomicU8::new(0);
 
@@ -84,6 +95,13 @@ fn list() -> Option<*mut c_void> {
             return None;
         }
         LIST.store(object, Ordering::Relaxed);
+        // Windows 7 and later have ITaskbarList4; keep going without it.
+        let query: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32 =
+            core::mem::transmute(method(object, 0));
+        let mut four = ptr::null_mut();
+        if query(object, &IID_TASKBAR_LIST4, &raw mut four) >= 0 && !four.is_null() {
+            LIST4.store(four, Ordering::Relaxed);
+        }
     }
     STATUS.store(1, Ordering::Relaxed);
     Some(LIST.load(Ordering::Relaxed))
@@ -107,5 +125,79 @@ pub(crate) fn set(window: HWND, flags: u32, value: u8) {
                 core::mem::transmute(method(list, SET_PROGRESS_VALUE));
             progress(list, window, u64::from(value), 100);
         }
+    }
+}
+
+/// Register `tab` (a hidden proxy window) as a thumbnail in `main`'s group,
+/// last in the group. False when the taskbar is unavailable.
+pub(crate) fn register_tab(tab: HWND, main: HWND) -> bool {
+    let Some(list) = list() else {
+        return false;
+    };
+    // SAFETY: Documented ITaskbarList3 slots on the live object, on its thread.
+    unsafe {
+        let register: unsafe extern "system" fn(*mut c_void, HWND, HWND) -> i32 =
+            core::mem::transmute(method(list, REGISTER_TAB));
+        if register(list, tab, main) < 0 {
+            return false;
+        }
+    }
+    order_tab(tab, ptr::null_mut());
+    true
+}
+
+/// Remove `tab`'s thumbnail.
+pub(crate) fn unregister_tab(tab: HWND) {
+    let Some(list) = list() else {
+        return;
+    };
+    // SAFETY: Documented ITaskbarList3 slot on the live object, on its thread.
+    unsafe {
+        let unregister: unsafe extern "system" fn(*mut c_void, HWND) -> i32 =
+            core::mem::transmute(method(list, UNREGISTER_TAB));
+        unregister(list, tab);
+    }
+}
+
+/// Place `tab`'s thumbnail in front of `before`'s (null: last).
+pub(crate) fn order_tab(tab: HWND, before: HWND) {
+    let Some(list) = list() else {
+        return;
+    };
+    // SAFETY: Documented ITaskbarList3 slot on the live object, on its thread.
+    unsafe {
+        let order: unsafe extern "system" fn(*mut c_void, HWND, HWND) -> i32 =
+            core::mem::transmute(method(list, SET_TAB_ORDER));
+        order(list, tab, before);
+    }
+}
+
+/// Mark `tab` as `main`'s active tab.
+pub(crate) fn activate_tab(tab: HWND, main: HWND) {
+    let Some(list) = list() else {
+        return;
+    };
+    // SAFETY: Documented ITaskbarList3 slot on the live object, on its thread.
+    unsafe {
+        let active: unsafe extern "system" fn(*mut c_void, HWND, HWND, u32) -> i32 =
+            core::mem::transmute(method(list, SET_TAB_ACTIVE));
+        active(list, tab, main, 0);
+    }
+}
+
+/// `ITaskbarList4::SetTabProperties` `STPF_*` flags for `tab`, when available.
+pub(crate) fn tab_properties(tab: HWND, flags: u32) {
+    if list().is_none() {
+        return;
+    }
+    let four = LIST4.load(Ordering::Relaxed);
+    if four.is_null() {
+        return;
+    }
+    // SAFETY: Documented ITaskbarList4 slot on the live object, on its thread.
+    unsafe {
+        let properties: unsafe extern "system" fn(*mut c_void, HWND, u32) -> i32 =
+            core::mem::transmute(method(four, SET_TAB_PROPERTIES));
+        properties(four, tab, flags);
     }
 }

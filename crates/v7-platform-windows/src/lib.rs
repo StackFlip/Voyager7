@@ -168,6 +168,10 @@ mod toast;
 
 #[cfg(windows)]
 mod taskbar;
+#[cfg(windows)]
+mod taskbar_tabs;
+#[cfg(windows)]
+pub use taskbar_tabs::Iconic;
 
 #[cfg(windows)]
 mod progress_bar;

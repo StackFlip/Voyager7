@@ -33,6 +33,8 @@ struct WindowState {
     caret: core::cell::Cell<Option<[i32; 4]>>,
     /// The size of the caret this window created, while it has focus.
     caret_size: core::cell::Cell<Option<(i32, i32)>>,
+    /// A tab thumbnail's command (`taskbar_tabs::WM_PROXY`): tab id and kind.
+    proxy: core::cell::Cell<Option<(usize, isize)>>,
 }
 /// Applies the caret placement once the cursor has settled (`place_caret`).
 const CARET_TIMER: usize = 0x5743;
@@ -47,6 +49,12 @@ const CLIENT_RESIZE: u32 = 16;
 const FOCUS: u32 = 32;
 const BACKEND_WAKE: u32 = 64;
 const NOTICE_HIDDEN: u32 = 128;
+/// A tab thumbnail wants a bitmap, or a changed one may be refreshed.
+const ICONIC: u32 = 256;
+/// Nobody asked for a tab thumbnail for a while.
+const ICONIC_IDLE: u32 = 512;
+/// The taskbar (re)created this window's button.
+const TASKBAR_CREATED: u32 = 1024;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Events(u32);
 impl Events {
@@ -87,6 +95,16 @@ impl Events {
     pub fn notice_hidden(&self) -> bool {
         self.0 & NOTICE_HIDDEN != 0
     }
+    /// Windows asked for tab thumbnails (`Window::iconic_requests`).
+    #[must_use]
+    pub fn iconic(&self) -> bool {
+        self.0 & ICONIC != 0
+    }
+    /// No tab thumbnail was asked for in a while: free what draws them.
+    #[must_use]
+    pub fn iconic_idle(&self) -> bool {
+        self.0 & ICONIC_IDLE != 0
+    }
 }
 /// Cursor cell, surface top and client size.
 type CaretKey = (v7_core::PhysicalRect, u32, (u32, u32));
@@ -119,6 +137,8 @@ pub struct Window {
     taskbar: core::cell::Cell<(u32, u8)>,
     /// The progress bar over the surface's top edge.
     bar: crate::progress_bar::Bar,
+    /// One taskbar thumbnail per tab (`v7-taskbar-tabs`).
+    taskbar_tabs: crate::taskbar_tabs::Tabs,
 }
 /// The window style and placement a fullscreen window returns to.
 #[derive(Clone, Copy)]
@@ -514,6 +534,7 @@ impl Window {
             if window.is_null() {
                 return Err(3);
             }
+            crate::taskbar_tabs::allow(window, crate::taskbar_tabs::taskbar_created_message());
             if crate::caption::enabled(window) {
                 crate::caption::frame(window);
             }
@@ -554,6 +575,7 @@ impl Window {
                 progress_delay: core::cell::Cell::new(None),
                 taskbar: core::cell::Cell::new((0, 0)),
                 bar: crate::progress_bar::Bar::default(),
+                taskbar_tabs: crate::taskbar_tabs::Tabs::default(),
             })
         }
     }
@@ -642,6 +664,12 @@ impl Window {
     #[must_use]
     pub fn events(&self) -> Events {
         let flags = self.state.damage.swap(0, Ordering::Relaxed);
+        if flags & COMPOSITION != 0 {
+            self.taskbar_tabs.composition_changed();
+        }
+        if flags & TASKBAR_CREATED != 0 {
+            self.taskbar_tabs.taskbar_created(self.handle);
+        }
         Events(flags)
     }
     #[must_use]
@@ -916,6 +944,42 @@ impl Window {
         self.taskbar.set((flags, value));
         crate::taskbar::set(self.handle, flags, value.min(100));
     }
+    /// One taskbar thumbnail per tab: bring the taskbar to `tabs` (in tab
+    /// order) with `active` selected. `option` is `v7-taskbar-tabs`; nothing
+    /// shows without desktop composition. Unchanged tabs make no call.
+    pub fn taskbar_tabs(
+        &self,
+        option: bool,
+        tabs: &[v7_core::taskbar_tabs::Tab<'_>],
+        active: Option<u64>,
+    ) {
+        self.taskbar_tabs.sync(self.handle, option, tabs, active);
+    }
+    /// The tab's content changed; its thumbnail refreshes if Windows shows it.
+    pub fn taskbar_tab_dirty(&self, id: u64) {
+        self.taskbar_tabs.dirty(id);
+    }
+    /// Every tab's thumbnail is stale (a resize or new configuration).
+    pub fn taskbar_tabs_dirty(&self) {
+        self.taskbar_tabs.all_dirty();
+    }
+    /// The thumbnails and previews Windows asked for since the last call.
+    #[must_use]
+    pub fn iconic_requests(&self) -> alloc::vec::Vec<(u64, crate::taskbar_tabs::Iconic)> {
+        self.taskbar_tabs.requests()
+    }
+    /// Answer a thumbnail request with packed top-down BGRA of `size`.
+    pub fn iconic_thumbnail(&self, id: u64, pixels: &[u8], size: (u32, u32)) {
+        self.taskbar_tabs.thumbnail(id, pixels, size);
+        crate::taskbar_tabs::idle_timer(self.handle);
+    }
+    /// Answer a preview request with the tab's terminal: packed top-down
+    /// BGRA of `size`, drawn below the tab strip.
+    pub fn iconic_preview(&self, id: u64, pixels: &[u8], size: (u32, u32)) {
+        self.taskbar_tabs
+            .preview(self.handle, self.top(), id, pixels, size);
+        crate::taskbar_tabs::idle_timer(self.handle);
+    }
     /// Show or hide the progress bar along the top of the terminal.
     pub fn progress_bar(&mut self, bar: Option<crate::ProgressBar>) {
         let width = self.client_size().map_or(0, |s| s.0);
@@ -1065,13 +1129,7 @@ impl Window {
             if self.state.closed.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            let command = self.state.config_command.swap(0, Ordering::Relaxed);
-            self.command = crate::config_ui::COMMANDS
-                .iter()
-                .find(|(id, _, _)| u32::try_from(*id) == Ok(command))
-                .map(|(_, a, _)| *a)
-                .or_else(|| crate::app_ui::action(command))
-                .or_else(|| tab_command(command));
+            self.command = self.queued_command();
             Ok(Some(self.events()))
         }
     }
@@ -1087,6 +1145,31 @@ impl Window {
             || crate::settings_ui::dialog(self.settings, message)
             || crate::title_ui::dialog(self.title_prompt, message)
             || crate::inspector_ui::dialog(self.inspector, message)
+    }
+    /// The action a menu, a notice or a tab thumbnail chose during dispatch.
+    fn queued_command(&self) -> Option<v7_core::bindings::Action> {
+        let command = self.state.config_command.swap(0, Ordering::Relaxed);
+        crate::config_ui::COMMANDS
+            .iter()
+            .find(|(id, _, _)| u32::try_from(*id) == Ok(command))
+            .map(|(_, a, _)| *a)
+            .or_else(|| crate::app_ui::action(command))
+            .or_else(|| tab_command(command))
+            .or_else(|| self.proxy_command())
+    }
+    /// A clicked or closed tab thumbnail, as a tab action.
+    fn proxy_command(&self) -> Option<v7_core::bindings::Action> {
+        let (id, kind) = self.state.proxy.take()?;
+        let index = self.taskbar_tabs.index(u64::try_from(id).ok()?)?;
+        match kind {
+            crate::taskbar_tabs::ACTIVATE => Some(v7_core::bindings::Action::GotoTab(
+                u16::try_from(index + 1).ok()?,
+            )),
+            crate::taskbar_tabs::CLOSE => Some(v7_core::bindings::Action::CloseIndex(
+                u16::try_from(index).ok()?,
+            )),
+            _ => None,
+        }
     }
     /// While the ☰ holds keyboard focus: a click returns focus to the terminal;
     /// keys follow `app_focus::key`. True when the key opens the menu.
@@ -1159,6 +1242,8 @@ impl Drop for Window {
         // SAFETY: Drop runs on the creating thread, before state is released.
         // DestroyWindow also destroys owned Settings/Inspector/notice windows.
         unsafe {
+            // Thumbnails go first, so the window's own button returns cleanly.
+            self.taskbar_tabs.clear();
             if !self.state.closed.load(Ordering::Relaxed) {
                 DestroyWindow(self.handle);
             }
@@ -1399,6 +1484,24 @@ unsafe fn window_message(
                 state.damage.fetch_or(NOTICE_HIDDEN, Ordering::Relaxed);
                 0
             }
+            crate::taskbar_tabs::WM_ICONIC => {
+                state.damage.fetch_or(ICONIC, Ordering::Relaxed);
+                0
+            }
+            crate::taskbar_tabs::WM_PROXY => {
+                state.proxy.set(Some((word, long)));
+                0
+            }
+            WM_TIMER if word == crate::taskbar_tabs::REFRESH_TIMER => {
+                windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(window, word);
+                state.damage.fetch_or(ICONIC, Ordering::Relaxed);
+                0
+            }
+            WM_TIMER if word == crate::taskbar_tabs::IDLE_TIMER => {
+                windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(window, word);
+                state.damage.fetch_or(ICONIC_IDLE, Ordering::Relaxed);
+                0
+            }
             WM_TIMER if word == CARET_TIMER => {
                 windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(window, CARET_TIMER);
                 place_caret(state, window, true);
@@ -1410,6 +1513,10 @@ unsafe fn window_message(
             }
             WM_DESTROY => {
                 state.closed.store(true, Ordering::Relaxed);
+                0
+            }
+            _ if message == crate::taskbar_tabs::taskbar_created_message() => {
+                state.damage.fetch_or(TASKBAR_CREATED, Ordering::Relaxed);
                 0
             }
             _ => DefWindowProcW(window, message, word, long),
