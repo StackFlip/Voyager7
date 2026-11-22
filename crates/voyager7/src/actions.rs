@@ -1,6 +1,6 @@
 //! Ghostty keybind actions on the active surface: viewport scrolling, select
-//! all, `text:`/`csi:`/`esc:` input, `copy_title_to_clipboard`,
-//! `write_*_file`, and the window-state toggles.
+//! all, `text:`/`csi:`/`esc:` input, `write_*_file`, and the window-state
+//! toggles. Title actions live with the tabs (`tabs.rs`).
 use super::{Presentation, platform};
 use alloc::{format, string::String};
 use v7_core::bindings::{Action, WriteFile, WriteFormat, WriteSource, WriteThen};
@@ -37,14 +37,6 @@ impl Presentation {
                     .select_all()
                     .map_err(|e| format!("select all failed: {e:?}"))?;
             }
-            Action::CopyTitle => {
-                let title = terminal.inspector_screen().title;
-                if !title.is_empty() {
-                    platform::set_clipboard(window, &title)
-                        .map_err(|e| format!("clipboard failed: {e}"))?;
-                    copied_toast(window, &self.settings);
-                }
-            }
             Action::Text(_) => {
                 if let Some(bytes) = self.settings.bindings.text(action) {
                     send(input, terminal, bytes)?;
@@ -75,7 +67,7 @@ impl Presentation {
     }
 }
 /// Ghostty toasts every copy to the system clipboard (`app-notifications`).
-fn copied_toast(window: &platform::Window, settings: &crate::settings::Settings) {
+pub(super) fn copied_toast(window: &platform::Window, settings: &crate::settings::Settings) {
     if let Some(message) = settings
         .notifications
         .toast(v7_core::notifications::Toast::Copied)

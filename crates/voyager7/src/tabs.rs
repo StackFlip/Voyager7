@@ -4,7 +4,9 @@ use super::{
     diagnostic_path, diagnostic_write, geometry_size, install_clipboard, pixels, platform,
     resized_grid, vec,
 };
+use alloc::borrow::ToOwned;
 use v7_core::font_size::FontSize;
+use v7_core::manual_title::{Program, TabTitles, TitleTarget};
 const MAX_TABS: usize = 64;
 struct Tab {
     id: u64,
@@ -12,10 +14,13 @@ struct Tab {
     input: crate::backend::SurfaceInput,
     mouse: crate::mouse::Input,
     hold: RenderHold,
+    /// What the tab shows: a manual title, else `program`.
     title: String,
+    /// The program's title, resolved (or the static title).
+    program: String,
     fixed_title: Option<String>,
-    title_serial: u64,
-    title_frozen: bool,
+    /// Ghostty's manual titles and `set_surface_title:`.
+    titles: TabTitles,
     /// Ghostty scopes font size to the surface; a Voyager7 tab is one.
     font_size: FontSize,
     /// The window size and grid this tab was last laid out for.
@@ -50,49 +55,47 @@ impl Tab {
             mouse,
             hold: RenderHold::default(),
             title: String::new(),
+            program: String::new(),
             fixed_title: session.title.map(String::from),
-            title_serial: 0,
-            title_frozen: false,
+            titles: TabTitles::default(),
             font_size,
             viewport: None,
             progress: crate::progress::TabProgress::default(),
         })
     }
+    /// The program's title this frame (`v7_core::manual_title::Program`),
+    /// then the manual titles over it.
     fn title(&mut self, configured: Option<&str>, integrated_title: bool) {
         let serial = self.terminal.title_serial();
-        if let Some(title) = self.fixed_title.as_deref().or(configured) {
-            self.title = title.into();
-            self.title_serial = serial;
-            self.title_frozen = true;
-            return;
-        }
-        // Removing a static title waits for the next OSC title, including a
-        // repeated value or an empty reset, rather than reviving ignored OSCs.
-        if self.title_frozen && serial == self.title_serial {
-            return;
-        }
-        self.title_frozen = false;
         let report = self.terminal.inspector_screen();
-        self.title = v7_core::surface_title::resolve(
-            &report.title,
-            &report.directory,
-            &platform::fonts::environment("COMPUTERNAME"),
-        );
-        if integrated_title
-            && let Some(command) = v7_core::surface_title::cmd_running_command(&report.title)
-        {
-            self.title = command.into();
-            return;
-        }
-        if integrated_title && let Some(directory) = &self.terminal.cmd_directory.directory {
-            let automatic = report
-                .title
-                .rsplit(['\\', '/'])
-                .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"));
-            if report.title.is_empty() || automatic {
-                self.title.clone_from(directory);
+        let fixed = self.fixed_title.as_deref().or(configured);
+        match self.titles.program(fixed, &report.title, serial) {
+            Program::Static(title) => title.clone_into(&mut self.program),
+            Program::Keep => {}
+            Program::Set(raw) => {
+                let raw = String::from(raw);
+                self.program = program_title(
+                    &raw,
+                    &report.directory,
+                    integrated_title,
+                    self.terminal.cmd_directory.directory.as_deref(),
+                );
             }
+        }
+        let shown = self.titles.shown(&self.program);
+        if shown != self.title {
+            shown.clone_into(&mut self.title);
+        }
+    }
+    /// Apply `set_surface_title:` or `set_tab_title:` from a keybind.
+    fn set_title(&mut self, target: TitleTarget, title: &str) {
+        match target {
+            TitleTarget::Surface => {
+                let serial = self.terminal.title_serial();
+                self.titles.set_program(title, serial);
+            }
+            TitleTarget::Tab => self.titles.set_override(target, title),
+            TitleTarget::Window => {}
         }
     }
     fn cwd(&self) -> Option<String> {
@@ -104,12 +107,113 @@ impl Tab {
         })
     }
 }
+/// A title the program set (or `set_surface_title:`), resolved: an empty one
+/// falls back to the local directory or "Voyager7", and with cmd shell
+/// integration a running command or the prompt's directory stands for cmd's
+/// own titles.
+fn program_title(
+    raw: &str,
+    directory: &str,
+    integrated_title: bool,
+    cmd_directory: Option<&str>,
+) -> String {
+    if integrated_title && let Some(command) = v7_core::surface_title::cmd_running_command(raw) {
+        return command.into();
+    }
+    if integrated_title && let Some(directory) = cmd_directory {
+        let automatic = raw
+            .rsplit(['\\', '/'])
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"));
+        if raw.is_empty() || automatic {
+            return directory.into();
+        }
+    }
+    v7_core::surface_title::resolve(
+        raw,
+        directory,
+        &platform::fonts::environment("COMPUTERNAME"),
+    )
+}
 struct Tabs {
     items: Vec<Tab>,
     active: usize,
     capture: bool,
+    /// `prompt_window_title` / `set_window_title:`: overrides the active
+    /// tab's title in the window's caption and taskbar button.
+    window_title: Option<String>,
+    /// What the open title prompt changes: its target and, for a surface or
+    /// tab, the tab's id.
+    prompt: Option<(TitleTarget, u64)>,
 }
 impl Tabs {
+    /// Ghostty's title actions and `copy_title_to_clipboard`, on the active
+    /// tab. False for any other action.
+    fn title_action(
+        &mut self,
+        action: v7_core::bindings::Action,
+        window: &mut platform::Window,
+        settings: &crate::settings::Settings,
+    ) -> bool {
+        use v7_core::bindings::Action;
+        let Some(tab) = self.items.get_mut(self.active) else {
+            return false;
+        };
+        match action {
+            Action::PromptTitle(target) => {
+                if window.title_prompt_open() {
+                    // The open prompt keeps its target; this brings it forward.
+                    window.prompt_title(target.heading(), "");
+                    return true;
+                }
+                let initial = match target {
+                    TitleTarget::Window => {
+                        v7_core::manual_title::window(self.window_title.as_deref(), &tab.title)
+                    }
+                    TitleTarget::Surface | TitleTarget::Tab => {
+                        tab.titles.initial(target, &tab.program)
+                    }
+                };
+                window.prompt_title(target.heading(), initial);
+                self.prompt = Some((target, tab.id));
+            }
+            Action::SetTitle(target, _) => {
+                let title = settings.bindings.title(action).unwrap_or_default();
+                if target == TitleTarget::Window {
+                    self.window_title = v7_core::manual_title::manual(title);
+                } else {
+                    tab.set_title(target, title);
+                }
+            }
+            Action::CopyTitle => {
+                let osc = tab.terminal.inspector_screen().title;
+                let title = tab.titles.copy(&osc, tab.terminal.title_serial());
+                if !title.is_empty() {
+                    match platform::set_clipboard(window, title) {
+                        Ok(()) => super::actions::copied_toast(window, settings),
+                        Err(error) => {
+                            platform::debug(&alloc::format!(
+                                "Voyager7: copy title failed: {error}\n"
+                            ));
+                        }
+                    }
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+    /// The title prompt's answer: empty clears the manual title.
+    fn title_answer(&mut self, answer: &str) {
+        let Some((target, id)) = self.prompt.take() else {
+            return;
+        };
+        if target == TitleTarget::Window {
+            self.window_title = v7_core::manual_title::manual(answer);
+        } else if let Some(tab) = self.items.iter_mut().find(|t| t.id == id) {
+            tab.titles.set_override(target, answer);
+        }
+    }
     fn action(
         &mut self,
         action: v7_core::bindings::Action,
@@ -224,12 +328,23 @@ impl Tabs {
             platform::system_dpi(),
         ));
     }
-    fn titles(&mut self, scene: &Presentation) {
+    /// Apply a title prompt's answer, then each tab's title, and the
+    /// window's: its override, else the active tab's.
+    fn titles(&mut self, scene: &Presentation, window: &platform::Window) {
+        if let Some(answer) = window.title_answer() {
+            self.title_answer(&answer);
+        }
         for tab in &mut self.items {
             tab.title(
                 scene.settings.title.as_deref(),
                 scene.settings.integration.title,
             );
+        }
+        if let Some(tab) = self.items.get(self.active) {
+            window.title(v7_core::manual_title::window(
+                self.window_title.as_deref(),
+                &tab.title,
+            ));
         }
     }
     fn close(&mut self, index: usize) {
@@ -345,7 +460,10 @@ impl Tabs {
         scene: &Presentation,
         session: Session<'_>,
     ) -> Result<(), ()> {
+        let configured = scene.settings.title.is_some();
         for tab in &mut self.items {
+            // A static title replaces `set_surface_title:` again (Ghostty).
+            tab.titles.reload(configured || tab.fixed_title.is_some());
             // An adjusted size survives; others follow the new font-size.
             tab.font_size.reload(scene.settings.font.size);
             tab.viewport = None;
@@ -398,15 +516,17 @@ impl LiveWindow {
                 mouse,
                 hold: RenderHold::default(),
                 title: String::new(),
+                program: String::new(),
                 fixed_title: session.title.map(String::from),
-                title_serial: 0,
-                title_frozen: false,
+                titles: TabTitles::default(),
                 font_size: scene.font_size,
                 viewport: None,
                 progress: crate::progress::TabProgress::default(),
             }],
             active: 0,
             capture: false,
+            window_title: None,
+            prompt: None,
         };
         Ok(Self {
             window,
@@ -442,10 +562,9 @@ impl LiveWindow {
             capture_diagnostic(&mut tab.input, &arguments);
             *changed = true;
         }
-        tabs.titles(scene);
+        tabs.titles(scene, window);
         let layout = tabs.layout(window, scene)?;
         let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
-        window.title(&tab.title);
         if tabs.capture {
             if let Some(inspector) = &mut tab.input.inspector {
                 inspector.last.clear();
@@ -713,7 +832,11 @@ fn dispatch(
 ) -> Result<bool, ()> {
     let (skip, action) = binding;
     let mut changed = false;
-    if let Some(action) = action {
+    if let Some(action) = action
+        && tabs.title_action(action, window, &scene.settings)
+    {
+        changed = true;
+    } else if let Some(action) = action {
         changed = tabs.action(action, window, scene, session, true)?;
         if tabs.items.is_empty() {
             return Ok(true);
