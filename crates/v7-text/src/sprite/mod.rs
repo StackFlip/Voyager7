@@ -29,7 +29,7 @@ pub fn rasterize(character: char, width: u16, height: u16, out: &mut [u8]) -> bo
     true
 }
 
-/// Alias a mask from [`rasterize`] into `out` for `v7-font-antialias = false`.
+/// Alias a mask from [`rasterize`] into `out` for `v7-nostalgia` (on the base grid).
 /// Shades U+2591..U+2593 become 2x2 ordered dither patterns (25, 50 and 75%
 /// lit), as on a classic console; other sprites use [`crate::alias::alias_mask`].
 /// The pattern restarts in each cell, so odd cell sizes show a seam between

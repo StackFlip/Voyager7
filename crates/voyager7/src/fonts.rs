@@ -88,7 +88,7 @@ impl Fallback {
             self.checked.clear();
             let mut next = self.for_viewport(screen, &mut mapped)?;
             next.set_raster_hinting(engine.raster_hinting());
-            next.set_raster_antialias(engine.raster_antialias());
+            next.set_bitmap_font(engine.bitmap_font_shared());
             *engine = next;
             changed = true;
         }
@@ -394,12 +394,68 @@ pub fn configured(
     config: &v7_core::font_config::FontConfig,
 ) -> Result<(Engine, Fallback), ()> {
     let (mut engine, fallback) = configured_family(screen, path, config)?;
-    engine.set_raster_antialias(if config.antialias {
-        v7_text::RasterAntialias::Enabled
-    } else {
-        v7_text::RasterAntialias::Disabled
-    });
+    engine.set_bitmap_font(
+        config
+            .nostalgia
+            .then(|| nostalgia_font(config.nostalgia_font)),
+    );
     Ok((engine, fallback))
+}
+
+/// What `v7-nostalgia` draws with: 0 not chosen yet, 1 ANAKRON, 2 the system
+/// Terminal raster font, 3 Terminal requested but unavailable (ANAKRON drawn).
+static NOSTALGIA_SOURCE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// The bitmap strike for `v7-nostalgia-font`. The Terminal raster font must be
+/// realised exactly (face, 8x12, raster, OEM charset); otherwise ANAKRON is
+/// used and the reason is logged once.
+fn nostalgia_font(
+    choice: v7_core::font_config::NostalgiaFont,
+) -> Arc<v7_text::nostalgia::BitmapFont> {
+    use core::sync::atomic::Ordering;
+    if choice == v7_core::font_config::NostalgiaFont::Terminal {
+        match platform::fonts::terminal_raster() {
+            Ok(raster) => {
+                let font = v7_text::nostalgia::BitmapFont::from_masks(
+                    raster.width,
+                    raster.height,
+                    raster.ascent,
+                    raster.glyphs.iter().map(|(c, mask)| (*c, mask.as_slice())),
+                );
+                if let Some(font) = font {
+                    NOSTALGIA_SOURCE.store(2, Ordering::Relaxed);
+                    return Arc::new(font);
+                }
+                note_terminal_fallback("glyph table rejected");
+            }
+            Err(reason) => note_terminal_fallback(&reason),
+        }
+        NOSTALGIA_SOURCE.store(3, Ordering::Relaxed);
+    } else {
+        NOSTALGIA_SOURCE.store(1, Ordering::Relaxed);
+    }
+    Arc::new(v7_text::nostalgia::BitmapFont::anakron())
+}
+
+fn note_terminal_fallback(reason: &str) {
+    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        platform::debug(&format!(
+            "v7-nostalgia-font=terminal: the Terminal raster font is unavailable ({reason}); using ANAKRON\n"
+        ));
+    }
+}
+
+/// The nostalgia source for the Inspector, or `None` outside nostalgia mode.
+pub fn nostalgia_source(engine: &Engine) -> Option<&'static str> {
+    engine.bitmap_font()?;
+    Some(
+        match NOSTALGIA_SOURCE.load(core::sync::atomic::Ordering::Relaxed) {
+            2 => "Terminal raster font (system, 8x12)",
+            3 => "ANAKRON 8x12 (Terminal raster font unavailable)",
+            _ => "ANAKRON 8x12",
+        },
+    )
 }
 fn configured_family(
     screen: &Screen,
@@ -440,6 +496,16 @@ pub fn attrs(config: &v7_core::font_config::FontConfig) -> v7_text::Attrs<'stati
 pub fn inspector_face(text: &str, engine: &mut Engine, attrs: &v7_text::Attrs<'_>) -> String {
     let mut sheet = v7_core::inspector_view::Sheet::default();
     sheet.heading("Font");
+    if let Some(source) = nostalgia_source(engine) {
+        sheet.field("Nostalgia", source);
+        let bitmap = engine
+            .bitmap_font()
+            .map(|font| font.cell_source(text, true, false));
+        if let Some(v7_text::nostalgia::CellSource::Bitmap(_)) = bitmap {
+            sheet.field("Rendered by", "Nostalgia bitmap font");
+            return sheet.into_string();
+        }
+    }
     let mut mask = [0_u8; 64];
     if text.chars().count() == 1
         && text

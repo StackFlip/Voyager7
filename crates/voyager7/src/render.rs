@@ -7,6 +7,7 @@ use v7_core::{
 use v7_gpu_d3d11::{ATLAS_SIZE, Instance, Renderer};
 use v7_text::bidi::{Base, BaseSetting, Classes, classify, paragraph_base};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
+mod nostalgia;
 // Physical padding remains fixed across display scales.
 pub(super) const PADDING: u32 = 4;
 
@@ -1072,8 +1073,10 @@ fn geometry_size(
     attrs: &Attrs<'_>,
     size: f32,
 ) -> Result<Geometry, ()> {
-    let metrics = engine.font_metrics(attrs, size).ok_or(())?;
-    Ok(Geometry::new(
+    let metrics = if let Some(font) = engine.bitmap_font() {
+        nostalgia::metrics(font, size, platform::system_dpi())
+    } else {
+        let metrics = engine.font_metrics(attrs, size).ok_or(())?;
         v7_core::FontMetrics {
             advance: LogicalPx(f64::from(metrics.advance)),
             ascent: LogicalPx(f64::from(metrics.ascent)),
@@ -1082,7 +1085,10 @@ fn geometry_size(
             underline_offset: LogicalPx(1.0),
             strikethrough_offset: LogicalPx(-5.0),
             decoration_thickness: LogicalPx(1.0),
-        },
+        }
+    };
+    Ok(Geometry::new(
+        metrics,
         GridSize {
             columns: ColumnCount(screen.cols),
             rows: RowCount(screen.rows),
@@ -1112,7 +1118,10 @@ struct Scratch {
     run: GlyphRun,
     bitmap: Bitmap,
 }
-type RasterPolicy = (v7_text::RasterHinting, v7_text::RasterAntialias);
+type RasterPolicy = (
+    v7_text::RasterHinting,
+    Option<v7_text::nostalgia::PixelGrid>,
+);
 #[derive(Debug)]
 struct Frame {
     selection: crate::selection::Selection,
@@ -1134,8 +1143,9 @@ struct Frame {
     sprite_uv: Vec<(char, [f32; 4])>,
     decoration_uv: [Option<[f32; 4]>; 6],
     sprite_mask: Vec<u8>,
-    // Sprite masks above follow the engine's antialias policy at build time.
-    aliased_sprites: bool,
+    // v7-nostalgia: the bitmap strike and scale step; sprite masks above and
+    // bitmap glyphs follow it.
+    nostalgia: Option<(alloc::sync::Arc<v7_text::nostalgia::BitmapFont>, u16)>,
     weight: u16,
     rows: Vec<Vec<Instance>>,
     scratch: Option<Scratch>,
@@ -1186,7 +1196,7 @@ impl Frame {
             sprite_uv: Vec::with_capacity(164),
             decoration_uv: [None; 6],
             sprite_mask: vec![0; 65536],
-            aliased_sprites: false,
+            nostalgia: None,
             weight: 400,
             rows: (0..screen.rows)
                 .map(|_| Vec::with_capacity(layout.row_instances as usize))
@@ -1271,7 +1281,8 @@ impl Frame {
         self.paragraphs(screen)?;
         let mut scratch = self.scratch.take().ok_or(())?;
         let size = self.shape_size(geometry, engine, attrs)?;
-        let aliased = self.aliased_sprites;
+        let pixels =
+            u8::try_from(self.nostalgia.as_ref().map_or(0, |(_, k)| *k)).map_err(|_| ())?;
         for row in 0..screen.rows {
             if !self.dirty.get(usize::from(row)).copied().ok_or(())? {
                 continue;
@@ -1290,8 +1301,7 @@ impl Frame {
             ));
             assert!(scratch.key.len() < scratch.key.capacity());
             scratch.key.push(
-                u8::from(engine.raster_hinting() == v7_text::RasterHinting::Enabled)
-                    | u8::from(aliased) << 1,
+                u8::from(engine.raster_hinting() == v7_text::RasterHinting::Enabled) | pixels << 1,
             );
             let origin = -2.0
                 * f32::from(row)
@@ -1327,24 +1337,33 @@ impl Frame {
         crate::memory::text_growth(memory_before);
         Ok(())
     }
-    /// Shaping size for this Frame, and sprite masks synced to the antialias policy.
+    /// Shaping size for this Frame, and sprite masks synced to nostalgia mode.
     fn shape_size(
         &mut self,
         geometry: Geometry,
         engine: &mut Engine,
         attrs: &Attrs<'_>,
     ) -> Result<f32, ()> {
-        let aliased = engine.raster_antialias() == v7_text::RasterAntialias::Disabled;
-        if self.aliased_sprites != aliased {
-            self.aliased_sprites = aliased;
+        let nostalgia = nostalgia::frame_font(engine, geometry);
+        let key = |n: &Option<(alloc::sync::Arc<_>, u16)>| {
+            n.as_ref().map(|(f, k)| (alloc::sync::Arc::as_ptr(f), *k))
+        };
+        if key(&self.nostalgia) != key(&nostalgia) {
+            self.nostalgia = nostalgia;
             self.sprite_uv.clear();
+            self.shape_size = None;
         }
         if let Some(size) = self.shape_size {
             return Ok(size);
         }
-        let metrics = engine.font_metrics(attrs, 16.0).ok_or(())?;
-        let size = 16.0 * f32::from(u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
-            / metrics.advance;
+        let size = if let Some((_, scale)) = &self.nostalgia {
+            // Text the bitmap font lacks fills its cell height on the logical grid.
+            engine.nostalgia_size(attrs).ok_or(())? * f32::from(*scale)
+        } else {
+            let metrics = engine.font_metrics(attrs, 16.0).ok_or(())?;
+            16.0 * f32::from(u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
+                / metrics.advance
+        };
         engine.configure_simple_text(attrs, size);
         self.shape_size = Some(size);
         Ok(size)
@@ -1740,16 +1759,19 @@ impl Frame {
                 &mut scratch.bitmap,
             )?;
         }
-        if sprites {
-            for (column, source) in sources.iter().enumerate() {
-                if !source.style.invisible() {
-                    self.sprite(
-                        source,
+        for (column, source) in sources.iter().enumerate() {
+            if !source.style.invisible() {
+                let rtl = scratch.layout.directions().get(column)
+                    == Some(&v7_text::Direction::RightToLeft);
+                self.whole_cell(
+                    source,
+                    (
                         self.visual_column(row, u16::try_from(column).map_err(|_| ())?),
                         row,
-                        geometry,
-                    )?;
-                }
+                    ),
+                    geometry,
+                    (sprites, rtl),
+                )?;
             }
         }
         Ok(())
@@ -1774,7 +1796,7 @@ impl Frame {
             {
                 continue;
             }
-            if sprites && source.text.chars().next().is_some_and(is_sprite) {
+            if self.claims(source, sprites) {
                 continue;
             }
             let glyph = &anchored.glyph;
@@ -1783,13 +1805,14 @@ impl Frame {
                 column: Column(anchored.visual_column),
                 row: Row(row),
             });
-            let raster = self.raster(engine, glyph, size, bitmap)?;
+            let policy = self.grid_policy(&source.text);
+            let raster = self.raster(engine, glyph, (size, policy), bitmap)?;
             if raster.width == 0 || raster.height == 0 {
                 continue;
             }
             let (dx, dy) = glyph.offset();
-            let left = baseline.x.0 + raster.left + round_pixel(glyph.x() + dx);
-            let top = baseline.y.0 - raster.top - round_pixel(dy);
+            let left = baseline.x.0 + raster.left + nostalgia::offset(glyph.x() + dx, policy);
+            let top = baseline.y.0 - raster.top - nostalgia::offset(dy, policy);
             self.quad(
                 [left, top, left + raster.width, top + raster.height],
                 raster.uv,
@@ -1827,7 +1850,7 @@ impl Frame {
                 column += 1;
                 continue;
             }
-            if sprites && self.sprite(first, column, row, geometry)? {
+            if self.whole_cell(first, (column, row), geometry, (sprites, false))? {
                 column += 1;
                 continue;
             }
@@ -1842,7 +1865,7 @@ impl Frame {
                     .ok_or(())?;
                 if source.foreground != color
                     || source.style != style
-                    || (sprites && source.text.chars().next().is_some_and(is_sprite))
+                    || self.claims(source, sprites)
                 {
                     break;
                 }
@@ -1913,14 +1936,21 @@ impl Frame {
                 column: Column(col),
                 row: Row(row),
             });
-            let raster = self.raster(engine, glyph, size, &mut scratch.bitmap)?;
+            let range = glyph.cluster();
+            let policy = self.grid_policy(
+                scratch
+                    .text
+                    .get(range.start as usize..range.end as usize)
+                    .unwrap_or_default(),
+            );
+            let raster = self.raster(engine, glyph, (size, policy), &mut scratch.bitmap)?;
             if raster.width == 0 || raster.height == 0 {
                 continue;
             }
             let uv = raster.uv;
             let (dx, dy) = glyph.offset();
-            let left = baseline.x.0 + raster.left + round_pixel(dx);
-            let top = baseline.y.0 - raster.top - round_pixel(dy);
+            let left = baseline.x.0 + raster.left + nostalgia::offset(dx, policy);
+            let top = baseline.y.0 - raster.top - nostalgia::offset(dy, policy);
             self.quad(
                 [left, top, left + raster.width, top + raster.height],
                 uv,
@@ -1933,16 +1963,16 @@ impl Frame {
         Ok(())
     }
     // Frame fixes physical size, variation defaults and integer raster origin.
-    // Cache keys include face, glyph, weight/style, hinting and antialias; monochrome
-    // color is applied in the shader.
+    // Cache keys include face, glyph, weight/style, hinting and the nostalgia pixel
+    // policy; monochrome color is applied in the shader.
     fn raster(
         &mut self,
         engine: &mut Engine,
         glyph: &Glyph,
-        size: f32,
+        (size, grid): (f32, Option<v7_text::nostalgia::PixelGrid>),
         bitmap: &mut Bitmap,
     ) -> Result<Raster, ()> {
-        let policy = (engine.raster_hinting(), engine.raster_antialias());
+        let policy = (engine.raster_hinting(), grid);
         if let Some((_, _, _, raster)) = self.cache.iter().find(|(key, weight, cached, _)| {
             *weight == self.weight
                 && *cached == policy
@@ -1952,7 +1982,11 @@ impl Frame {
             return Ok(*raster);
         }
         assert!(self.cache.len() < 4096);
-        engine.rasterize(glyph, size, bitmap);
+        if let Some(grid) = grid {
+            engine.rasterize_grid(glyph, size, grid, bitmap);
+        } else {
+            engine.rasterize(glyph, size, bitmap);
+        }
         if bitmap.format() == BitmapFormat::Rgba {
             self.color_glyphs += 1;
         }
@@ -2082,23 +2116,16 @@ impl Frame {
         let height = u16::try_from(geometry.cell_height_px().0).map_err(|_| ())?;
         let uv = if let Some((_, uv)) = self.sprite_uv.iter().find(|(ch, _)| *ch == character) {
             *uv
+        } else if let Some(uv) = self.base_grid_sprite(character)? {
+            self.sprite_uv.push((character, uv));
+            uv
         } else {
             let mut mask = core::mem::take(&mut self.sprite_mask);
             let size = usize::from(width) * usize::from(height);
-            if self.aliased_sprites && mask.len() < size * 2 {
-                mask.resize(size * 2, 0);
-            }
-            let (data, spare) = mask.split_at_mut_checked(size).ok_or(())?;
+            let data = mask.get_mut(..size).ok_or(())?;
             if !v7_text::sprite::rasterize(character, width, height, data) {
                 v7_text::sprite::rasterize_fallback(character, width, height, data);
             }
-            let data = if self.aliased_sprites {
-                let aliased = spare.get_mut(..size).ok_or(())?;
-                v7_text::sprite::alias(character, data, width, aliased);
-                aliased
-            } else {
-                data
-            };
             let uv = self.insert_data(u32::from(width), u32::from(height), data, false)?;
             self.sprite_mask = mask;
             self.sprite_uv.push((character, uv));
@@ -2162,21 +2189,24 @@ impl Frame {
         let mut mask = core::mem::take(&mut self.sprite_mask);
         let data = mask.get_mut(..(width * height) as usize).ok_or(())?;
         data.fill(0);
+        let pixel = self.pixel_scale();
         for y in 0..height {
             for x in 0..width {
-                let phase = i32::try_from(x).map_err(|_| ())?;
+                // Patterns step in font pixels in nostalgia mode.
+                let phase = i32::try_from(x / u32::from(pixel)).map_err(|_| ())?;
                 if (kind == 4 && phase % 2 != 0) || (kind == 5 && phase % 6 >= 4) {
                     continue;
                 }
                 let offset = if kind == 3 {
-                    (phase % 4 - 1).abs() - 1
+                    ((phase % 4 - 1).abs() - 1) * i32::from(pixel)
                 } else {
                     0
                 };
                 let top = rect.top.0 - bounds.top.0 + offset;
                 let bottom = rect.bottom.0 - bounds.top.0 + offset;
                 let y = i32::try_from(y).map_err(|_| ())?;
-                if (y >= top && y < bottom) || (kind == 2 && y >= top - 2 && y < bottom - 2) {
+                let gap = 2 * i32::from(pixel);
+                if (y >= top && y < bottom) || (kind == 2 && y >= top - gap && y < bottom - gap) {
                     *data
                         .get_mut(usize::try_from(y).map_err(|_| ())? * width as usize + x as usize)
                         .ok_or(())? = 255;
@@ -2199,9 +2229,11 @@ impl Frame {
             column: Column(visual),
             row: Row(cursor.row),
         };
+        // Two device pixels, or two font pixels in nostalgia mode.
+        let thickness = v7_core::PhysicalPx(2 * i32::from(self.pixel_scale()));
         let shape = match cursor.shape {
-            0 => v7_core::CursorShape::Bar(v7_core::PhysicalPx(2)),
-            2 => v7_core::CursorShape::Underline(v7_core::PhysicalPx(2)),
+            0 => v7_core::CursorShape::Bar(thickness),
+            2 => v7_core::CursorShape::Underline(thickness),
             _ => v7_core::CursorShape::Block,
         };
         let rect = geometry.cursor_rect(cell, shape);

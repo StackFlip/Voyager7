@@ -1,0 +1,8 @@
+Input UTF-8: C:\Users\sal> ╭─╮░▒▓ الكرامة (1) 世界 ⚡ ✓ é
+Cell: 8x12 px (ANAKRON 8x12 x1); baseline 10 px; fallback shaped at 1 x the size where Cascadia Mono's ascent+descent spans 12 px
+Bitmap: ANAKRON (data/anakron-8x12.v7bf.z) for every character it has, box drawing/shades/Powerline included; mirrored brackets in RTL
+Fallback: Cascadia Mono subset (Latin+Arabic), Noto Sans CJK SC subset (CJK, check mark), CosmicTestEmoji; thresholded and widened 1 px (Arabic: not widened) on the 8x12 grid then x1; Arabic at device resolution from x2, widened to the stem weight
+FG: e6e6e6ff; BG: 14181eff
+Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting enabled
+OS: linux
+Approval: PENDING; never auto-copy into tests/golden

@@ -60,20 +60,47 @@ directory duties. Reload applies the policy to new tabs. ConPTY and the
 Windows 10 scraper are unaffected. See the
 [Windows 7 backend notes](../win7-backend-2026-11-11.md#default-vt-output-on-windows-7).
 
-`v7-font-antialias = true|false` defaults to true and resets to true on an
-empty value. Ghostty's closest setting is the `monochrome` flag of
-`freetype-load-flags`, which applies only to FreeType builds, also changes the
-hinting mode, and is not implemented by Voyager7 (it warns as unsupported).
-Whether to accept it as an alias is an open owner decision. False draws every monochrome glyph mask fully on or off, for the classic
-console look with any font. Glyphs are still shaped by the font, so Arabic
-joining, bidi and CJK are unaffected; colour emoji keep their artwork. A pixel
-is lit at 50% coverage or more, and a dropout rule keeps one pixel of strokes
-thinner than a pixel. Box-drawing and Powerline sprites follow the setting;
-shades U+2591..U+2593 become 2x2 dither patterns. It is a font setting: reload
-applies it to every tab, and glyph and row caches are keyed on it. Window chrome
-(tab strip, caption) keeps anti-aliased text. If Ghostty later adds a key that
-disables glyph antialiasing, accept it with Ghostty's semantics per the rule
-above.
+`v7-nostalgia = true|false` defaults to false and resets to false on an empty
+value. True draws the terminal with a bitmap font on an integer pixel grid, for
+the look of the classic Windows console (owner decision 2026-11-22; it replaces
+`v7-font-antialias`, the thresholded-outline mode, which is removed with no
+alias). Ghostty has no equivalent key: `freetype-load-flags = monochrome` only
+thresholds outlines, the look the owner rejected, so it stays unsupported.
+
+`v7-nostalgia-font = anakron|terminal` defaults to `anakron` and resets to it
+on an empty value. `anakron` is ANAKRON 8x12 (SIL OFL 1.1, molarmanful/ANAKRON
+at 6308ba7), packed from the pinned BDF by `cargo xtask anakron` into
+`crates/v7-text/data/` (8,610 bytes compressed) and built into every
+executable, standalone-min included; its notice ships as `ANAKRON-OFL.txt`, in
+NOTICE, and is printed by `+explain-config v7-nostalgia-font`. `terminal` reads
+the system "Terminal" raster font through GDI at start-up (face, raster type,
+OEM charset, fixed pitch and exact 8x12 metrics are verified, so a silent
+substitution is rejected); when that fails Voyager7 draws ANAKRON and says so
+once in the debug log and in the Inspector.
+
+The cell is the font's 8x12 times a scale step `k = round(font-size / 12 * DPI /
+96)` (at least 1), a pure function of font size and DPI, so font-size actions
+step it. Nothing is resampled by a fraction: bitmap glyphs, sprites and
+fallback glyphs are drawn on the 8x12 grid and every pixel becomes a `k`x`k`
+block. Characters the bitmap font lacks are shaped as usual (bidi, Arabic
+joining and cell-fit stretching are unchanged) at the size where the fallback
+face's ascent plus descent spans the 12-pixel cell, thresholded on or off
+(`alias::alias_mask`), widened to the bitmap font's stem weight, and enlarged
+by `k`. Joining scripts keep device resolution from `k = 2`, where they read
+much better; at `k = 1` they are not widened, which would fill the counters of
+letters like meem at about 12 pixels. Colour emoji are unchanged. Bold and italic use the same bitmap
+glyphs. Underline, strikethrough and the bar/underline cursor are whole font
+pixels thick.
+
+Box drawing, blocks, shades and Powerline: when the bitmap font has the whole
+sprite range (ANAKRON has all 164), its own glyphs draw them. They join
+seamlessly and look more designed than the sprites at 8x12 (staggered 25%/75%
+shades as on VGA, distinct dash patterns, more open double lines); see the
+comparison sheet in the nostalgia goldens test. A strike that lacks part of the
+range (the Terminal font has only the CP437 subset) leaves the whole range to
+Voyager7's sprites, drawn on the 8x12 base grid and enlarged, so lines from two
+designs never meet. Window chrome (tab strip, caption) is unchanged. A colour
+preset and a CRT shader are not part of it (owner decision).
 
 Ghostty's `app-notifications` (`clipboard-copy`, `config-reload`, its
 packed-struct syntax) and `progress-style` are implemented with Ghostty's

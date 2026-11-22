@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod anakron;
 mod cli;
 mod decoder_size;
 mod desktop;
@@ -80,6 +81,7 @@ fn dispatch() -> TaskResult {
         Some("decoder-size") => decoder_size::decoder_size(),
         Some("size") => size::size(),
         Some("sidecar") => sidecar::sidecar(),
+        Some("anakron") => anakron::anakron(args.next().as_deref() == Some("--check")),
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),
         Some("vm-cli") => cli::vm_cli(),

@@ -22,6 +22,7 @@ pub mod discovery;
 mod emoji_data;
 mod joining;
 pub mod metrics;
+pub mod nostalgia;
 mod reconfigure;
 mod simple;
 pub mod sprite;
@@ -156,15 +157,6 @@ pub enum RasterHinting {
     Disabled,
 }
 
-/// Coverage policy for monochrome glyph masks. `Disabled` thresholds every
-/// pixel to fully on or off ([`alias::alias_mask`]); colour bitmaps are kept.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum RasterAntialias {
-    #[default]
-    Enabled,
-    Disabled,
-}
-
 /// Text Engine with no font discovery. Font bytes are copied only at construction.
 #[derive(Debug)]
 pub struct Engine {
@@ -175,7 +167,8 @@ pub struct Engine {
     font_bytes: usize,
     cluster_families: Vec<(String, String)>,
     raster_hinting: RasterHinting,
-    raster_antialias: RasterAntialias,
+    bitmap_font: Option<alloc::sync::Arc<nostalgia::BitmapFont>>,
+    grid_scratch: Vec<u8>,
     simple: Option<simple::SimpleText>,
 }
 
@@ -213,7 +206,8 @@ impl Engine {
             font_bytes: fonts_bytes,
             cluster_families: Vec::new(),
             raster_hinting: RasterHinting::default(),
-            raster_antialias: RasterAntialias::default(),
+            bitmap_font: None,
+            grid_scratch: Vec::new(),
             simple: None,
         })
     }

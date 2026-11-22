@@ -16,7 +16,8 @@ pub const EXTENSION_KEYS: &[&str] = &[
     "v7-conpty",
     "v7-legacy-default-colors",
     "v7-win7-vt",
-    "v7-font-antialias",
+    "v7-nostalgia",
+    "v7-nostalgia-font",
     "v7-taskbar-progress",
     "v7-title-progress",
 ];

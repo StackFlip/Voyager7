@@ -75,3 +75,19 @@ ADR 0007 page images `udhr-head`, `bidi-prompt-mixed` and `bidi-wrap-join` were
 approved by the owner the same day and moved to `tests/golden/`.
 
 Generate review candidates: `cargo test -p v7-text --test arabic_cells -- --ignored`.
+
+## Nostalgia candidates (2026-11-22)
+
+`nostalgia-mixed-x1.png`, `-x2.png` and `-x3.png` are pending `v7-nostalgia`
+candidates: ANAKRON 8x12 at 1x, 2x and 3x for a mixed line (prompt, box
+drawing, shades, Powerline, Arabic with a mirrored bracket, CJK, colour emoji,
+a check mark ANAKRON lacks, é), each with its `.txt` record. Regenerate with
+`cargo test -p v7-text --test nostalgia_goldens -- --ignored`. The non-ignored
+tests in that file check the properties instead: two colours outside the emoji,
+whole logical pixels everywhere except Arabic from 2x, and bitmap cells at 2x
+and 3x equal to the 1x image enlarged.
+
+`nostalgia-box-sources-x3.png` is a comparison sheet, never a golden: the top
+panel is ANAKRON's own box drawing, shades, blocks and Powerline, the bottom
+panel Voyager7's sprites on the 8x12 base grid. Both join seamlessly; ANAKRON's
+were chosen (staggered shades, distinct dashes, more open double lines).

@@ -97,3 +97,19 @@ Generated using FontTools 4.63.0 via `subset.Options()` with
 
 On 2026-11-06 the subset gained the UDHR Articles 1–3 characters and the prompt
 characters for ADR 0007 candidates. Approved golden pixels remain exact.
+
+## Nostalgia CJK fixture
+
+`CJK.otf` is Noto Sans CJK SC Regular 2.004 (SIL OFL 1.1, © 2014-2021 Adobe;
+record in `LICENSE-NotoCJK.txt`), face 2 of Debian fonts-noto-cjk
+`/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`, SHA256
+`b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a`, subset with
+FontTools 4.46.0 for the `v7-nostalgia` mixed-script goldens:
+
+```sh
+pyftsubset /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc --font-number=2 --text='世界日本語✓' --layout-features='*' --output-file=crates/v7-text/tests/fonts/CJK.otf
+```
+
+| File | Bytes | SHA256 |
+|---|---:|---|
+| `CJK.otf` | 3,200 | `cb427cacf0122e55444b82262deca14b8d777e40c841190166e2eb111e6d31a7` |

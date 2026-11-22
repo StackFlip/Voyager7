@@ -63,27 +63,41 @@ fn font_change_changes_grid_without_using_goldens() {
     assert!(parse(b"font-size=NaN").is_err());
 }
 #[test]
-fn font_antialias_switch_is_a_reloadable_font_setting() {
-    assert!(parse(b"").unwrap().font.antialias);
-    let off = parse(b"v7-font-antialias = false\n").unwrap();
-    assert!(!off.font.antialias);
-    assert!(off.diagnostics.is_empty(), "{}", off.diagnostics);
-    // Empty resets to the default; anything but a boolean rejects the reload.
-    assert!(
-        parse(b"v7-font-antialias=false\nv7-font-antialias=\n")
-            .unwrap()
-            .font
-            .antialias
-    );
-    let error = parse(b"v7-font-antialias = off\n").err().unwrap();
-    assert!(error.contains("v7-font-antialias"), "{error}");
+fn nostalgia_is_a_reloadable_font_setting() {
+    use v7_core::font_config::NostalgiaFont;
+    let default = parse(b"").unwrap();
+    assert!(!default.font.nostalgia);
+    assert_eq!(default.font.nostalgia_font, NostalgiaFont::Anakron);
+    let on = parse(b"v7-nostalgia = true\nv7-nostalgia-font = terminal\n").unwrap();
+    assert!(on.font.nostalgia);
+    assert_eq!(on.font.nostalgia_font, NostalgiaFont::Terminal);
+    assert!(on.diagnostics.is_empty(), "{}", on.diagnostics);
+    // Empty resets to the default; anything else rejects the reload.
+    let reset = parse(
+        b"v7-nostalgia=true\nv7-nostalgia=\nv7-nostalgia-font=terminal\nv7-nostalgia-font=\n",
+    )
+    .unwrap();
+    assert!(!reset.font.nostalgia);
+    assert_eq!(reset.font.nostalgia_font, NostalgiaFont::Anakron);
+    for (key, bad) in [("v7-nostalgia", "on"), ("v7-nostalgia-font", "vga")] {
+        let error = parse(format!("{key} = {bad}\n").as_bytes()).err().unwrap();
+        assert!(error.contains(key), "{error}");
+        assert!(!v7_core::settings_editor::valid(key, bad));
+    }
+    assert!(v7_core::settings_editor::valid("v7-nostalgia", "true"));
     assert!(v7_core::settings_editor::valid(
-        "v7-font-antialias",
-        "false"
+        "v7-nostalgia-font",
+        "terminal"
     ));
-    assert!(!v7_core::settings_editor::valid("v7-font-antialias", "no"));
+    let defaults = v7_core::settings_editor::defaults_entries();
+    assert!(defaults.contains(&("v7-nostalgia".into(), "false".into())));
+    assert!(defaults.contains(&("v7-nostalgia-font".into(), "anakron".into())));
+    assert!(!defaults.iter().any(|(key, _)| key == "v7-font-antialias"));
+    // The removed key is now unknown: a warning, not a setting.
+    let old = parse(b"v7-font-antialias = false\n").unwrap();
     assert!(
-        v7_core::settings_editor::defaults_entries()
-            .contains(&("v7-font-antialias".into(), "true".into()))
+        old.diagnostics.contains("unknown key"),
+        "{}",
+        old.diagnostics
     );
 }

@@ -85,6 +85,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "v7-bidi-base" => &["auto", "ltr", "rtl"],
         "window-show-tab-bar" => &["auto", "always", "never"],
         "v7-conpty" => &["auto", "bundled", "system", "scraper"],
+        "v7-nostalgia-font" => &["anakron", "terminal"],
         "mouse-shift-capture" => &["false", "true", "always", "never"],
         "copy-on-select" => &["none", "clipboard", "primary", "both", "true", "false"],
         "clipboard-read" | "clipboard-write" => &["allow", "deny", "ask"],
@@ -96,7 +97,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         | "v7-tab-animations"
         | "v7-legacy-default-colors"
         | "v7-win7-vt"
-        | "v7-font-antialias"
+        | "v7-nostalgia"
         | "v7-taskbar-progress"
         | "v7-title-progress"
         | "progress-style"
@@ -351,7 +352,7 @@ pub fn defaults_entries() -> Vec<(String, String)> {
     // Only settings Voyager7 implements are effective defaults (ADR 0010).
     let interaction = crate::interaction::Interaction::default();
     let text = format!(
-        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nv7-legacy-default-colors=true\nv7-win7-vt=true\nv7-font-antialias=true\nv7-tab-animations=true\nv7-taskbar-progress=true\nv7-title-progress=true\napp-notifications=clipboard-copy,config-reload\nprogress-style=true\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\n",
+        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nv7-legacy-default-colors=true\nv7-win7-vt=true\nv7-nostalgia=false\nv7-nostalgia-font=anakron\nv7-tab-animations=true\nv7-taskbar-progress=true\nv7-title-progress=true\napp-notifications=clipboard-copy,config-reload\nprogress-style=true\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\n",
         interaction.clear_typing,
         interaction.clear_copy,
         interaction.reporting,

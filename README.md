@@ -212,12 +212,22 @@ console's native cells are shown, including any escape characters printed
 go through the hook. Use it to tell VT-path bugs from scraper bugs, or as an
 escape hatch. A reload applies to new tabs. ConPTY and the Windows 10 scraper
 are unaffected. The scraper also displays native cells for WOW64 processes.
-`v7-font-antialias = true|false` defaults to true. False is a nostalgia mode
-with the crisp, pixelated look of the classic Windows console, with any font:
-every glyph pixel is fully on or off. Shaping, Arabic, bidi and CJK work as
-usual, thin strokes keep at least one pixel, box drawing and Powerline sprites
-are aliased too, and the shades ░▒▓ become dither patterns. Colour emoji are
-unchanged. Reload applies it to all tabs.
+`v7-nostalgia = true|false` defaults to false. True is nostalgia mode: the
+terminal is drawn with a real bitmap font, like the classic Windows console.
+Each font pixel becomes a square block of whole device pixels, so cells are 8x12
+times a whole number chosen from `font-size` and the display DPI (12 pt is 8x12
+at 100% and 125%, 16x24 at 150% and 200%; 18 pt at 100% is 16x24). Selection,
+cursor, reflow and mouse cells follow that grid. `v7-nostalgia-font =
+anakron|terminal` picks the font: `anakron` (default) is
+[ANAKRON](https://github.com/molarmanful/ANAKRON) 8x12, built into every build
+(SIL OFL 1.1, notice in `ANAKRON-OFL.txt` and `voyager7 +explain-config
+v7-nostalgia-font`); `terminal` is the Windows "Terminal" raster font that
+conhost uses, read from Windows at start-up, with ANAKRON used instead (and a
+note in the debug log and Inspector) if Windows can't give that exact 8x12
+raster strike. Characters the bitmap font lacks come from the normal fonts,
+thresholded on the same pixel grid; Arabic keeps full resolution from 2x;
+colour emoji are unchanged. Window chrome is unchanged. For conhost's colours
+too, add `background = 000000` and `foreground = c0c0c0`. Reload applies it.
 `v7-taskbar-progress = true|false` defaults to true. It mirrors program
 progress on the taskbar button (Windows 7 and later): the active tab, else the
 most urgent background tab (error, then running, then paused).

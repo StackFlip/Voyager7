@@ -52,7 +52,8 @@ impl Engine {
             font_bytes: bytes,
             cluster_families: alloc::vec::Vec::new(),
             raster_hinting: crate::RasterHinting::default(),
-            raster_antialias: crate::RasterAntialias::default(),
+            bitmap_font: None,
+            grid_scratch: alloc::vec::Vec::new(),
             simple: None,
         };
         Ok(engine)
@@ -119,15 +120,6 @@ impl Engine {
     #[must_use]
     pub const fn raster_hinting(&self) -> crate::RasterHinting {
         self.raster_hinting
-    }
-    /// Set the mask coverage policy. Like hinting, it applies to existing glyph
-    /// handles; callers caching bitmaps must key them on it.
-    pub const fn set_raster_antialias(&mut self, antialias: crate::RasterAntialias) {
-        self.raster_antialias = antialias;
-    }
-    #[must_use]
-    pub const fn raster_antialias(&self) -> crate::RasterAntialias {
-        self.raster_antialias
     }
 }
 

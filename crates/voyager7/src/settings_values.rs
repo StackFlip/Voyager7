@@ -125,7 +125,9 @@ impl Settings {
     }
     /// Keys owned by a v7-core settings group; None for any other key.
     fn section(&mut self, key: &str, value: &str) -> Option<bool> {
-        if v7_core::font_config::KEYS.contains(&key) {
+        if v7_core::font_config::KEYS.contains(&key)
+            || v7_core::font_config::NOSTALGIA_KEYS.contains(&key)
+        {
             Some(self.font.set(key, value))
         } else if v7_core::colors::KEYS.contains(&key) {
             Some(self.colors.set(key, value))
@@ -168,8 +170,6 @@ impl Settings {
             ("window-show-tab-bar", "never") => self.tab_bar = "never",
             ("v7-legacy-default-colors", "" | "true") => self.legacy_default_colors = true,
             ("v7-legacy-default-colors", "false") => self.legacy_default_colors = false,
-            ("v7-font-antialias", "" | "true") => self.font.antialias = true,
-            ("v7-font-antialias", "false") => self.font.antialias = false,
             ("v7-win7-vt", "" | "true") => self.win7_vt = true,
             ("v7-win7-vt", "false") => self.win7_vt = false,
             ("v7-conpty", "auto" | "") => self.conpty = "auto",
@@ -190,7 +190,6 @@ impl Settings {
                 | "v7-bidi-base"
                 | "v7-conpty"
                 | "v7-legacy-default-colors"
-                | "v7-font-antialias"
                 | "v7-win7-vt",
                 _,
             ) => {

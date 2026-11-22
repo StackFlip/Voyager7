@@ -14,6 +14,8 @@ pub enum Content<'a> {
     Empty,
     Sprite(char),
     Glyph(&'a Glyph),
+    /// A glyph of the Engine's nostalgia bitmap font, enlarged to the cell.
+    Bitmap(char),
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Cell<'a> {
@@ -76,7 +78,7 @@ impl Compositor {
             width,
             height,
             rgba: vec![0; usize::from(width) * usize::from(height) * 4],
-            // A sprite mask and, when antialiasing is off, its aliased copy.
+            // A sprite mask and, in nostalgia mode, base-grid scratch.
             mask: vec![0; 2 * 256 * 256],
             bitmap: Bitmap::new(256 * 256 * 4),
         }
@@ -113,14 +115,9 @@ impl Compositor {
             let (x, y) = origin(index, grid);
             match cell.content {
                 Content::Empty => {}
-                Content::Sprite(character) => self.sprite(
-                    character,
-                    (x, y),
-                    grid,
-                    cell.fg,
-                    engine.raster_antialias() == crate::RasterAntialias::Disabled,
-                ),
+                Content::Sprite(character) => self.sprite(engine, character, (x, y), grid, cell.fg),
                 Content::Glyph(glyph) => self.overlay_glyph(engine, glyph, (x, y), grid, cell.fg),
+                Content::Bitmap(character) => self.bitmap(engine, character, (x, y), grid, cell.fg),
             }
         }
     }
@@ -156,35 +153,95 @@ impl Compositor {
         }
     }
 
+    /// Overlay a shaped glyph in nostalgia mode with an explicit pixel policy
+    /// ([`Engine::rasterize_grid`]). On the logical grid, its pen position is
+    /// snapped to whole logical pixels.
+    /// # Panics
+    /// Panics for invalid geometry, placement, size or raster cap violations.
+    pub fn overlay_glyph_grid(
+        &mut self,
+        engine: &mut Engine,
+        glyph: &Glyph,
+        anchor: (i32, i32),
+        grid: Grid,
+        fg: [u8; 4],
+        policy: crate::nostalgia::PixelGrid,
+    ) {
+        validate(grid);
+        engine.rasterize_grid(glyph, grid.size_px, policy, &mut self.bitmap);
+        let (offset_x, offset_y) = glyph.offset();
+        let (mut dx, mut dy) = (round(glyph.x() + offset_x), round(offset_y));
+        if !policy.device {
+            dx = crate::nostalgia::snap(dx, policy.scale);
+            dy = crate::nostalgia::snap(dy, policy.scale);
+        }
+        let x = anchor.0 + dx + self.bitmap.left();
+        let y = anchor.1 + grid.baseline - dy - self.bitmap.top();
+        for row in 0..self.bitmap.height() {
+            for column in 0..self.bitmap.width() {
+                let index = (row * self.bitmap.width() + column) as usize;
+                let color = bitmap_color(&self.bitmap, index, fg);
+                self.pixel(
+                    x + i32::try_from(column).unwrap_or(0),
+                    y + i32::try_from(row).unwrap_or(0),
+                    color,
+                );
+            }
+        }
+    }
+
     fn sprite(
         &mut self,
+        engine: &Engine,
         character: char,
         (x, y): (i32, i32),
         grid: Grid,
         fg: [u8; 4],
-        aliased: bool,
     ) {
         let count = usize::from(grid.cell_width) * usize::from(grid.cell_height);
         assert!(count * 2 <= self.mask.len());
         let (mask, spare) = self.mask.split_at_mut(count);
-        assert!(sprite::rasterize(
-            character,
-            grid.cell_width,
-            grid.cell_height,
-            mask
-        ));
-        let offset = if aliased {
-            sprite::alias(character, mask, grid.cell_width, spare);
-            count
+        if let Some(font) = engine.bitmap_font() {
+            let scale = nostalgia_scale(font, grid);
+            let base = (font.width(), font.height());
+            assert!(crate::nostalgia::sprite(
+                character, base, scale, spare, mask
+            ));
         } else {
-            0
+            assert!(sprite::rasterize(
+                character,
+                grid.cell_width,
+                grid.cell_height,
+                mask
+            ));
+        }
+        self.mask_cell((x, y), grid, fg);
+    }
+
+    fn bitmap(
+        &mut self,
+        engine: &Engine,
+        character: char,
+        (x, y): (i32, i32),
+        grid: Grid,
+        fg: [u8; 4],
+    ) {
+        let Some(font) = engine.bitmap_font() else {
+            unreachable!("Content::Bitmap needs a bitmap font");
         };
+        let scale = nostalgia_scale(font, grid);
+        let count = usize::from(grid.cell_width) * usize::from(grid.cell_height);
+        let mask = self.mask.get_mut(..count).unwrap_or_default();
+        assert!(font.render(character, scale, mask));
+        self.mask_cell((x, y), grid, fg);
+    }
+
+    fn mask_cell(&mut self, (x, y): (i32, i32), grid: Grid, fg: [u8; 4]) {
         for dy in 0..grid.cell_height {
             for dx in 0..grid.cell_width {
                 let index = usize::from(dy) * usize::from(grid.cell_width) + usize::from(dx);
-                assert!(offset + index < self.mask.len());
                 let mut color = fg;
-                color[3] = multiply(fg[3], self.mask.get(offset + index).copied().unwrap_or(0));
+                color[3] = multiply(fg[3], self.mask.get(index).copied().unwrap_or(0));
                 self.pixel(x + i32::from(dx), y + i32::from(dy), color);
             }
         }
@@ -212,6 +269,14 @@ impl Compositor {
             }
         }
     }
+}
+/// The scale that makes the bitmap font's cell exactly the grid cell.
+fn nostalgia_scale(font: &crate::nostalgia::BitmapFont, grid: Grid) -> u16 {
+    let scale = grid.cell_height / font.height();
+    assert!(scale >= 1);
+    assert_eq!(grid.cell_width, font.width() * scale);
+    assert_eq!(grid.cell_height, font.height() * scale);
+    scale
 }
 fn validate(grid: Grid) {
     assert!(grid.columns > 0);

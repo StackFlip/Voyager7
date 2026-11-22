@@ -15,13 +15,13 @@ pub enum BitmapFormat {
 /// left is rightward, top is upward from the baseline. Rows run top to bottom.
 #[derive(Debug)]
 pub struct Bitmap {
-    data: Vec<u8>,
-    limit: u32,
-    left: i32,
-    top: i32,
-    width: u32,
-    height: u32,
-    format: BitmapFormat,
+    pub(crate) data: Vec<u8>,
+    pub(crate) limit: u32,
+    pub(crate) left: i32,
+    pub(crate) top: i32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) format: BitmapFormat,
 }
 
 impl Bitmap {
@@ -120,15 +120,7 @@ impl Engine {
                 u64::from(out.width) * u64::from(out.height) * channels,
                 image.data.len() as u64
             );
-            if out.format == BitmapFormat::Alpha
-                && self.raster_antialias == crate::RasterAntialias::Disabled
-            {
-                // swash keeps the anti-aliased mask cached; only the copy is aliased.
-                out.data.resize(image.data.len(), 0);
-                crate::alias::alias_mask(&image.data, out.width as usize, &mut out.data);
-            } else {
-                out.data.extend_from_slice(&image.data);
-            }
+            out.data.extend_from_slice(&image.data);
         }
     }
 }

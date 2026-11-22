@@ -138,9 +138,15 @@ fn entries_record_their_source_line() {
 }
 
 #[test]
-fn font_antialias_switch_is_a_known_extension() {
+fn nostalgia_keys_are_known_extensions_and_antialias_is_gone() {
     let mut config = Config::default();
-    config.file("config", b"v7-font-antialias=false\nfont-antialias=false\n");
+    config.file(
+        "config",
+        b"v7-nostalgia=true\nv7-nostalgia-font=terminal\nnostalgia=true\nv7-font-antialias=false\n",
+    );
     config.classify(v7_core::config::EXTENSION_KEYS);
-    assert_eq!(config.diagnostics, ["font-antialias: unknown key"]);
+    assert_eq!(
+        config.diagnostics,
+        ["nostalgia: unknown key", "v7-font-antialias: unknown key"]
+    );
 }

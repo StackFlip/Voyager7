@@ -1,4 +1,5 @@
 //! Win7-compatible font enumeration and read-only mapping. All work is reconfiguration.
+pub use crate::raster_font::{RasterFont, terminal_raster};
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 use core::ptr::{null, null_mut};
 use windows_sys::Win32::{
