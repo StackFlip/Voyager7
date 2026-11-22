@@ -189,6 +189,29 @@ pub(crate) fn item_text(list: HWND, index: u32) -> String {
         )
     }
 }
+/// `DT_CALCRECT` word-wrapped measure of `units` in the DC's font.
+///
+/// An empty `Vec`'s pointer is dangling (0x2), and Windows 7's `DrawTextW`
+/// reads the first character even for a zero length: an empty Settings
+/// description crashed the app in user32 (WER offset 0x230f0). An empty text
+/// passes a real empty string instead.
+///
+/// # Safety
+/// `dc` must be a live device context on this thread.
+unsafe fn measure(dc: windows_sys::Win32::Graphics::Gdi::HDC, units: &[u16], rect: &mut RECT) {
+    const EMPTY: [u16; 1] = [0];
+    let text = if units.is_empty() { &EMPTY[..] } else { units };
+    // SAFETY: `text` points at readable UTF-16 (or a NUL) for the given length.
+    unsafe {
+        DrawTextW(
+            dc,
+            text.as_ptr(),
+            i32::try_from(units.len()).unwrap_or(0),
+            rect,
+            DT_CALCRECT | DT_WORDBREAK | DT_LEFT | DT_NOPREFIX,
+        );
+    }
+}
 /// Height of `text` wrapped in the body font at `width` pixels.
 pub(crate) fn wrapped_height(look: &Look, text: &str, width: i32) -> i32 {
     let units: Vec<u16> = text.encode_utf16().collect();
@@ -200,13 +223,7 @@ pub(crate) fn wrapped_height(look: &Look, text: &str, width: i32) -> i32 {
     unsafe {
         let dc = GetDC(ptr::null_mut());
         let previous = SelectObject(dc, look.body);
-        DrawTextW(
-            dc,
-            units.as_ptr(),
-            i32::try_from(units.len()).unwrap_or(0),
-            &raw mut rect,
-            DT_CALCRECT | DT_WORDBREAK | DT_LEFT | DT_NOPREFIX,
-        );
+        measure(dc, &units, &mut rect);
         SelectObject(dc, previous);
         ReleaseDC(ptr::null_mut(), dc);
     }
@@ -225,13 +242,7 @@ pub(crate) fn note_height(list: HWND, look: &Look, text: &str) -> i32 {
         };
         let dc = GetDC(list);
         let previous = SelectObject(dc, look.body);
-        DrawTextW(
-            dc,
-            units.as_ptr(),
-            i32::try_from(units.len()).unwrap_or(0),
-            &raw mut rect,
-            DT_CALCRECT | DT_WORDBREAK | DT_LEFT | DT_NOPREFIX,
-        );
+        measure(dc, &units, &mut rect);
         SelectObject(dc, previous);
         ReleaseDC(list, dc);
         rect.bottom.max(look.unit.1) + look.y(6)
