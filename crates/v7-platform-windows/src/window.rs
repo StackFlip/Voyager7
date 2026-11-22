@@ -114,6 +114,8 @@ pub struct Window {
     progress_delay: core::cell::Cell<Option<u32>>,
     /// The taskbar button's progress state and value.
     taskbar: core::cell::Cell<(u32, u8)>,
+    /// The progress bar over the surface's top edge.
+    bar: crate::progress_bar::Bar,
 }
 /// The window style and placement a fullscreen window returns to.
 #[derive(Clone, Copy)]
@@ -182,6 +184,7 @@ impl Window {
                 SWP_NOZORDER | 0x10,
             );
         }
+        self.bar.follow(self.handle, self.top(), size.0);
         if (previous_height != self.strip.height || previous_top != self.top())
             && crate::caption::legacy()
         {
@@ -545,6 +548,7 @@ impl Window {
                 fullscreen: core::cell::Cell::new(None),
                 progress_delay: core::cell::Cell::new(None),
                 taskbar: core::cell::Cell::new((0, 0)),
+                bar: crate::progress_bar::Bar::default(),
             })
         }
     }
@@ -881,6 +885,11 @@ impl Window {
         }
         self.taskbar.set((flags, value));
         crate::taskbar::set(self.handle, flags, value.min(100));
+    }
+    /// Show or hide the progress bar along the top of the terminal.
+    pub fn progress_bar(&mut self, bar: Option<crate::ProgressBar>) {
+        let width = self.client_size().map_or(0, |s| s.0);
+        self.bar.update(self.handle, bar, self.top(), width);
     }
     /// Show Ghostty's in-app toast (`app-notifications`) over this window.
     pub fn toast(&self, text: &str) {

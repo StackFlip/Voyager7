@@ -988,11 +988,12 @@ pub(crate) fn surface(owner: HWND) -> HWND {
             ..core::mem::zeroed()
         };
         windows_sys::Win32::UI::WindowsAndMessaging::RegisterClassW(&raw const class);
+        // Clipping siblings keeps swap-chain presents off the progress bar.
         CreateWindowExW(
             0,
             class.lpszClassName,
             ptr::null(),
-            WS_CHILD | WS_VISIBLE,
+            WS_CHILD | WS_VISIBLE | windows_sys::Win32::UI::WindowsAndMessaging::WS_CLIPSIBLINGS,
             0,
             0,
             800,

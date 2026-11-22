@@ -163,6 +163,11 @@ mod toast;
 
 #[cfg(windows)]
 mod taskbar;
+
+#[cfg(windows)]
+mod progress_bar;
+#[cfg(windows)]
+pub use progress_bar::ProgressBar;
 /// A background tab's progress mark (`Window::tab_marks`).
 pub use v7_tab_strip::Mark as TabMark;
 

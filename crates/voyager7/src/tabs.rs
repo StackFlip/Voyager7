@@ -181,9 +181,9 @@ impl Tabs {
         }
         Ok(true)
     }
-    /// Apply every tab's progress: background tab marks, the taskbar button
-    /// and the wakeup timer; the active tab's bar goes to the scene.
-    fn progress(&mut self, window: &mut platform::Window, scene: &mut Presentation) {
+    /// Apply every tab's progress: background tab marks, the taskbar button,
+    /// the wakeup timer and the active tab's bar.
+    fn progress(&mut self, window: &mut platform::Window, scene: &Presentation) {
         let now = platform::fonts::milliseconds();
         let visible = window.client_size().is_ok_and(|s| s.0 > 0 && s.1 > 0);
         let settings = scene.settings.notifications;
@@ -215,13 +215,14 @@ impl Tabs {
         window.taskbar_progress(flags, value);
         let bouncing = visible && active.is_some_and(|s| s.value.is_none());
         window.progress_timer(crate::progress::wakeup(bouncing, deadline, now));
-        scene.bar = crate::progress::bar(
+        let width = window.client_size().map_or(0, |s| s.0);
+        window.progress_bar(crate::progress::bar(
             active,
-            since,
-            now,
-            scene.frame.width,
+            (since, now),
+            width,
+            scene.screen.background,
             platform::system_dpi(),
-        );
+        ));
     }
     fn titles(&mut self, scene: &Presentation) {
         for tab in &mut self.items {

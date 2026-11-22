@@ -70,21 +70,20 @@ pub fn color(tone: Tone) -> [u8; 3] {
     }
 }
 
-/// The bar along the top of the terminal, in surface pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Bar {
-    pub color: [u8; 3],
-    pub x: u32,
-    pub width: u32,
-    pub thickness: u32,
-}
-
-/// The active tab's bar across `width` pixels: two pixels at 96 DPI, scaled.
-pub fn bar(shown: Option<Shown>, since: u64, now: u64, width: u32, dpi: u16) -> Option<Bar> {
+/// The active tab's bar across `width` pixels over the terminal `background`:
+/// two pixels at 96 DPI, scaled.
+pub fn bar(
+    shown: Option<Shown>,
+    (since, now): (u64, u64),
+    width: u32,
+    background: [u8; 3],
+    dpi: u16,
+) -> Option<crate::platform::ProgressBar> {
     let shown = shown?;
     let (x, width) = v7_core::progress::bar(shown, width, now.saturating_sub(since));
-    Some(Bar {
+    Some(crate::platform::ProgressBar {
         color: color(shown.tone),
+        background,
         x,
         width,
         thickness: ((u32::from(dpi) * 2 + 48) / 96).max(2),
