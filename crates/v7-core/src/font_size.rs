@@ -10,13 +10,20 @@ pub struct FontSize {
     /// Set by increase/decrease/set, cleared by reset. A configuration reload
     /// keeps an adjusted size and moves an unadjusted one to the new `font-size`.
     pub adjusted: bool,
+    /// Where `reset_font_size` returns: the configured size, or for a surface
+    /// that inherited its size, the inherited size. Ghostty's GTK app creates
+    /// an inheriting surface with `font-size` overridden to the parent's size,
+    /// so its `original_font_size` is the inherited one.
+    pub original: f32,
 }
 impl FontSize {
     #[must_use]
     pub fn configured(points: f32) -> Self {
+        let points = clamp(points);
         Self {
-            points: clamp(points),
+            points,
             adjusted: false,
+            original: points,
         }
     }
     /// The size a new tab or window starts with: the focused surface's when
@@ -24,13 +31,13 @@ impl FontSize {
     #[must_use]
     pub fn inherit(parent: Option<Self>, inherit: bool, configured: f32) -> Self {
         match parent {
-            Some(parent) if inherit => parent,
+            Some(parent) if inherit => Self::configured(parent.points),
             _ => Self::configured(configured),
         }
     }
     /// Apply a font-size action. Returns whether the size in points changed;
     /// other actions do nothing.
-    pub fn apply(&mut self, action: Action, configured: f32) -> bool {
+    pub fn apply(&mut self, action: Action) -> bool {
         let before = self.points;
         match action {
             Action::IncreaseFontSize(step) => {
@@ -45,19 +52,21 @@ impl FontSize {
                 self.points = clamp(points(size));
                 self.adjusted = true;
             }
-            // Ghostty: "Reset the font size to the original configured size."
-            Action::ResetFontSize => *self = Self::configured(configured),
+            // Ghostty resets to the surface's `original_font_size`.
+            Action::ResetFontSize => *self = Self::configured(self.original),
             _ => return false,
         }
         (self.points - before).abs() > f32::EPSILON
     }
     /// A configuration reload. Returns whether the size in points changed.
+    /// As in Ghostty, a reload also makes the new `font-size` the reset target.
     pub fn reload(&mut self, configured: f32) -> bool {
+        self.original = clamp(configured);
         if self.adjusted {
             return false;
         }
         let before = self.points;
-        self.points = clamp(configured);
+        self.points = self.original;
         (self.points - before).abs() > f32::EPSILON
     }
 }
@@ -79,31 +88,31 @@ mod tests {
     #[test]
     fn steps_clamp_and_mark_adjusted() {
         let mut size = FontSize::configured(12.0);
-        assert!(size.apply(Action::IncreaseFontSize(100), 12.0));
+        assert!(size.apply(Action::IncreaseFontSize(100)));
         assert!((size.points - 13.0).abs() < 1e-6);
         assert!(size.adjusted);
-        assert!(size.apply(Action::DecreaseFontSize(250), 12.0));
+        assert!(size.apply(Action::DecreaseFontSize(250)));
         assert!((size.points - 10.5).abs() < 1e-6);
-        assert!(size.apply(Action::SetFontSize(1450), 12.0));
+        assert!(size.apply(Action::SetFontSize(1450)));
         assert!((size.points - 14.5).abs() < 1e-6);
         // Bounds: what a configuration accepts (1..=128 points).
-        assert!(size.apply(Action::IncreaseFontSize(25_500), 12.0));
+        assert!(size.apply(Action::IncreaseFontSize(25_500)));
         assert!((size.points - 128.0).abs() < 1e-6);
-        assert!(!size.apply(Action::IncreaseFontSize(100), 12.0));
-        assert!(size.apply(Action::SetFontSize(0), 12.0));
+        assert!(!size.apply(Action::IncreaseFontSize(100)));
+        assert!(size.apply(Action::SetFontSize(0)));
         assert!((size.points - 1.0).abs() < 1e-6);
-        assert!(!size.apply(Action::DecreaseFontSize(100), 12.0));
+        assert!(!size.apply(Action::DecreaseFontSize(100)));
         // A zero step (Ghostty clamps negative steps to zero) changes nothing.
-        assert!(!size.apply(Action::IncreaseFontSize(0), 12.0));
-        assert!(!size.apply(Action::Copy, 12.0));
+        assert!(!size.apply(Action::IncreaseFontSize(0)));
+        assert!(!size.apply(Action::Copy));
     }
     #[test]
     fn reset_returns_to_the_configured_size() {
         let mut size = FontSize::configured(11.0);
-        size.apply(Action::IncreaseFontSize(300), 11.0);
-        assert!(size.apply(Action::ResetFontSize, 11.0));
+        size.apply(Action::IncreaseFontSize(300));
+        assert!(size.apply(Action::ResetFontSize));
         assert_eq!(size, FontSize::configured(11.0));
-        assert!(!size.apply(Action::ResetFontSize, 11.0));
+        assert!(!size.apply(Action::ResetFontSize));
     }
     #[test]
     fn reload_keeps_an_adjusted_size_only() {
@@ -111,19 +120,27 @@ mod tests {
         assert!(plain.reload(15.0));
         assert!((plain.points - 15.0).abs() < 1e-6);
         let mut zoomed = FontSize::configured(12.0);
-        zoomed.apply(Action::IncreaseFontSize(200), 12.0);
+        zoomed.apply(Action::IncreaseFontSize(200));
         assert!(!zoomed.reload(15.0));
         assert!((zoomed.points - 14.0).abs() < 1e-6);
         // After a reset the surface follows the configuration again.
-        zoomed.apply(Action::ResetFontSize, 15.0);
+        zoomed.apply(Action::ResetFontSize);
         assert!(zoomed.reload(9.0));
         assert!((zoomed.points - 9.0).abs() < 1e-6);
     }
     #[test]
     fn new_surfaces_inherit_only_when_configured() {
         let mut parent = FontSize::configured(12.0);
-        parent.apply(Action::IncreaseFontSize(400), 12.0);
-        assert_eq!(FontSize::inherit(Some(parent), true, 12.0), parent);
+        parent.apply(Action::IncreaseFontSize(400));
+        let child = FontSize::inherit(Some(parent), true, 12.0);
+        assert_eq!(child, FontSize::configured(16.0));
+        // Reset in an inherited tab returns to the inherited size (Ghostty's
+        // behaviour), not to `font-size`.
+        let mut zoomed_child = child;
+        zoomed_child.apply(Action::IncreaseFontSize(100));
+        assert!(zoomed_child.apply(Action::ResetFontSize));
+        assert!((zoomed_child.points - 16.0).abs() < 1e-6);
+        assert!(!zoomed_child.adjusted);
         assert_eq!(
             FontSize::inherit(Some(parent), false, 12.0),
             FontSize::configured(12.0)

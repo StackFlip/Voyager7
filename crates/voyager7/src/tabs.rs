@@ -669,7 +669,7 @@ fn dispatch(
             return Ok(true);
         }
         let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
-        if tab.font_size.apply(action, scene.settings.font.size) {
+        if tab.font_size.apply(action) {
             // New cell size: rebuild geometry, frame and glyph atlas now; the
             // next layout reflows the grid and resizes the PTY to fill the window.
             tab.viewport = None;
