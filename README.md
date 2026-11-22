@@ -191,7 +191,8 @@ them.
 
 Fetch the pinned, SHA-256-verified Cascadia Mono and Noto emoji sidecars with `cargo xtask sidecar`
 (requires `curl` and Python 3). Copy `build/sidecar/fonts/` beside `voyager7.exe` as
-`fonts/`, including `LICENSE`, `NotoEmoji-OFL.txt` and `NotoEmoji-Mono-OFL.txt`. The default family is Cascadia Mono, then Consolas,
+`fonts/`, including `LICENSE`, `NotoEmoji-OFL.txt` and `NotoEmoji-Mono-OFL.txt`
+(it also holds ANAKRON for `v7-nostalgia`, copied from `crates/v7-text/data/`). The default family is Cascadia Mono, then Consolas,
 then the fallback chain; `--font PATH` explicitly selects a different primary.
 Fonts and downloaded archives stay in ignored `build/` storage.
 See [the font manifest](docs/emoji-sidecars.md) for upstream pins, hashes, formats
@@ -219,12 +220,14 @@ times a whole number chosen from `font-size` and the display DPI (12 pt is 8x12
 at 100% and 125%, 16x24 at 150% and 200%; 18 pt at 100% is 16x24). Selection,
 cursor, reflow and mouse cells follow that grid. `v7-nostalgia-font =
 anakron|terminal` picks the font: `anakron` (default) is
-[ANAKRON](https://github.com/molarmanful/ANAKRON) 8x12, built into every build
-(SIL OFL 1.1, notice in `ANAKRON-OFL.txt` and `voyager7 +explain-config
-v7-nostalgia-font`); `terminal` is the Windows "Terminal" raster font that
-conhost uses, read from Windows at start-up, with ANAKRON used instead (and a
-note in the debug log and Inspector) if Windows can't give that exact 8x12
-raster strike. Characters the bitmap font lacks come from the normal fonts,
+[ANAKRON](https://github.com/molarmanful/ANAKRON) 8x12, a sidecar file
+(`fonts/anakron-8x12.v7bf.z`, SIL OFL 1.1, notice in `fonts/ANAKRON-OFL.txt`)
+read only when nostalgia turns on; `terminal` is the Windows "Terminal" raster
+font that conhost uses, read from Windows at start-up. If the chosen one is
+unavailable (the ANAKRON file missing or corrupt, or no exact Terminal 8x12
+raster strike), the other one draws, with a note in the debug log and
+Inspector; with neither, nostalgia stays off. The standalone executable has no
+`fonts` folder, so it draws nostalgia with Terminal. Characters the bitmap font lacks come from the normal fonts,
 thresholded on the same pixel grid; Arabic keeps full resolution from 2x;
 colour emoji are unchanged. Window chrome is unchanged. For conhost's colours
 too, add `background = 000000` and `foreground = c0c0c0`. Reload applies it.

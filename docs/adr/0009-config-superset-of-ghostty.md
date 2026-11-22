@@ -70,13 +70,18 @@ thresholds outlines, the look the owner rejected, so it stays unsupported.
 `v7-nostalgia-font = anakron|terminal` defaults to `anakron` and resets to it
 on an empty value. `anakron` is ANAKRON 8x12 (SIL OFL 1.1, molarmanful/ANAKRON
 at 6308ba7), packed from the pinned BDF by `cargo xtask anakron` into
-`crates/v7-text/data/` (8,610 bytes compressed) and built into every
-executable, standalone-min included; its notice ships as `ANAKRON-OFL.txt`, in
-NOTICE, and is printed by `+explain-config v7-nostalgia-font`. `terminal` reads
+`crates/v7-text/data/` (8,610 bytes compressed). Like every other font it is a
+sidecar, not compiled in (owner decision 2026-11-22, the "Fonts ship as sidecar
+files" rule): `fonts/anakron-8x12.v7bf.z` with `fonts/ANAKRON-OFL.txt`, the
+optional "Nostalgia pixel font (ANAKRON)" setup component (category 5, checked
+by default), carried by the ZIP and not by standalone-min, and named in NOTICE.
+It is read only when nostalgia turns on. `terminal` reads
 the system "Terminal" raster font through GDI at start-up (face, raster type,
 OEM charset, fixed pitch and exact 8x12 metrics are verified, so a silent
-substitution is rejected); when that fails Voyager7 draws ANAKRON and says so
-once in the debug log and in the Inspector.
+substitution is rejected). If the requested font is unavailable (the ANAKRON
+file missing or corrupt, or no exact Terminal strike) the other one draws and
+Voyager7 says so once in the debug log and in the Inspector; with neither,
+nostalgia stays off (`v7_text::nostalgia::choose`).
 
 The cell is the font's 8x12 times a scale step `k = round(font-size / 12 * DPI /
 96)` (at least 1), a pure function of font size and DPI, so font-size actions

@@ -3,6 +3,19 @@
 use v7_text::nostalgia::{self, BitmapFont, PixelGrid};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, GlyphRun, Limits};
 
+/// The ANAKRON sidecar as the packager ships it, read from the repo.
+fn anakron_file() -> Vec<u8> {
+    std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/data/anakron-8x12.v7bf.z"
+    ))
+    .unwrap()
+}
+
+fn anakron() -> BitmapFont {
+    BitmapFont::from_file(&anakron_file()).unwrap()
+}
+
 fn row(font: &BitmapFont, character: char, y: u16) -> String {
     (0..font.width())
         .map(|x| {
@@ -17,7 +30,7 @@ fn row(font: &BitmapFont, character: char, y: u16) -> String {
 
 #[test]
 fn anakron_table_is_the_pinned_8x12_strike() {
-    let font = BitmapFont::anakron();
+    let font = anakron();
     assert_eq!((font.width(), font.height(), font.ascent()), (8, 12, 10));
     assert_eq!(font.glyph_count(), 2006);
     for present in [
@@ -43,7 +56,7 @@ fn anakron_table_is_the_pinned_8x12_strike() {
 
 #[test]
 fn packed_format_round_trips_and_rejects_damage() {
-    let font = BitmapFont::anakron();
+    let font = anakron();
     let packed = font.encode();
     assert_eq!(BitmapFont::parse(&packed).as_ref(), Some(&font));
     assert!(BitmapFont::parse(&packed[..packed.len() - 1]).is_none());
@@ -95,7 +108,7 @@ fn masks_become_a_font_with_stem_weight() {
 
 #[test]
 fn rendering_replicates_whole_pixels() {
-    let font = BitmapFont::anakron();
+    let font = anakron();
     let mut one = vec![0; 96];
     assert!(font.render('g', 1, &mut one));
     for scale in 1..=4_u16 {
@@ -209,7 +222,7 @@ fn joining_scripts_keep_device_resolution() {
     assert!(!nostalgia::device_grid("世"));
     assert!(!nostalgia::device_grid("✓"));
     assert!(!nostalgia::device_grid("א"));
-    let (thin, anakron) = (synthetic(1), BitmapFont::anakron());
+    let (thin, anakron) = (synthetic(1), anakron());
     // Fallback strokes are widened to the bitmap font's stem weight.
     assert_eq!(
         PixelGrid::for_cluster(&thin, 1, "ب"),
@@ -422,7 +435,7 @@ fn plain_rasterizing_is_untouched_by_the_bitmap_font() {
     engine.rasterize(&run.glyphs()[0], 20.0, &mut bitmap);
     let smooth = bitmap.data().to_vec();
     assert!(smooth.iter().any(|v| *v != 0 && *v != 255));
-    engine.set_bitmap_font(Some(std::sync::Arc::new(BitmapFont::anakron())));
+    engine.set_bitmap_font(Some(std::sync::Arc::new(anakron())));
     assert_eq!(engine.bitmap_font().unwrap().width(), 8);
     engine.rasterize(&run.glyphs()[0], 20.0, &mut bitmap);
     assert_eq!(bitmap.data(), smooth);
@@ -432,15 +445,184 @@ fn plain_rasterizing_is_untouched_by_the_bitmap_font() {
 
 #[test]
 fn notice_travels_with_the_table() {
-    assert!(nostalgia::ANAKRON_NOTICE.contains("SIL Open Font License, Version 1.1"));
-    assert!(nostalgia::ANAKRON_NOTICE.contains("Copyright 2025 The ANAKRON Project Authors"));
-    assert!(nostalgia::ANAKRON_NOTICE.contains("6308ba734086d8e50780ce114cf17a718df0a2a7"));
+    let notice =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/data/ANAKRON-OFL.txt"))
+            .unwrap();
+    assert!(notice.contains("SIL Open Font License, Version 1.1"));
+    assert!(notice.contains("Copyright 2025 The ANAKRON Project Authors"));
+    assert!(notice.contains("6308ba734086d8e50780ce114cf17a718df0a2a7"));
+    assert!(notice.contains(&format!("fonts\\{}", nostalgia::ANAKRON_FILE)));
+    assert_eq!(nostalgia::ANAKRON_FILE, "anakron-8x12.v7bf.z");
+}
+
+#[test]
+fn sidecar_file_loads_compressed_or_raw() {
+    let font = anakron();
+    assert_eq!(font.glyph_count(), 2006);
+    assert_eq!(BitmapFont::from_file(&font.encode()).as_ref(), Some(&font));
+}
+
+#[test]
+fn damaged_sidecar_files_are_rejected() {
+    let file = anakron_file();
+    let raw = anakron().encode();
+    let mut flipped = file.clone();
+    let middle = flipped.len() / 2;
+    flipped[middle] ^= 0x55;
+    let mut header = file.clone();
+    header[0] = 0;
+    let mut short_raw = raw.clone();
+    short_raw.pop();
+    let garbage = miniz_oxide::deflate::compress_to_vec_zlib(b"not a V7BF table", 6);
+    // A zip bomb: far more than any strike once inflated.
+    let bomb = miniz_oxide::deflate::compress_to_vec_zlib(&vec![0_u8; 8 << 20], 6);
+    for (name, data) in [
+        ("empty", Vec::new()),
+        ("truncated", file[..file.len() / 2].to_vec()),
+        ("flipped", flipped),
+        ("header", header),
+        ("short raw", short_raw),
+        ("garbage", garbage),
+        ("bomb", bomb),
+        ("text", b"V7BF".to_vec()),
+    ] {
+        assert!(BitmapFont::from_file(&data).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn anakron_draws_when_its_file_loads_and_terminal_is_never_read() {
+    use nostalgia::{Source, Strike, choose};
+    let terminal_reads = std::cell::Cell::new(0);
+    let choice = choose(
+        Strike::Anakron,
+        || nostalgia::anakron(Some(&anakron_file())),
+        || {
+            terminal_reads.set(terminal_reads.get() + 1);
+            Ok(synthetic(2))
+        },
+    );
+    assert_eq!(
+        terminal_reads.get(),
+        0,
+        "Terminal read although ANAKRON loaded"
+    );
+    assert_eq!(choice.font.as_ref(), Some(&anakron()));
+    assert_eq!(choice.source, Some(Source::Anakron));
+    assert_eq!(choice.note, None);
+    assert_eq!(Source::Anakron.label(), "ANAKRON 8x12");
+}
+
+#[test]
+fn missing_anakron_file_falls_back_to_terminal() {
+    use nostalgia::{Source, Strike, Unavailable, choose};
+    assert_eq!(nostalgia::anakron(None).err(), Some(Unavailable::Missing));
+    let choice = choose(
+        Strike::Anakron,
+        || nostalgia::anakron(None),
+        || Ok(synthetic(2)),
+    );
+    assert_eq!(choice.font.as_ref(), Some(&synthetic(2)));
+    assert_eq!(
+        choice.source,
+        Some(Source::TerminalForAnakron(Unavailable::Missing))
+    );
+    let note = choice.note.unwrap();
+    assert!(note.contains("anakron-8x12.v7bf.z is missing"), "{note}");
+    assert!(note.contains("using the Terminal raster font"), "{note}");
+    assert!(
+        choice
+            .source
+            .unwrap()
+            .label()
+            .starts_with("Terminal raster font"),
+        "{}",
+        choice.source.unwrap().label()
+    );
+}
+
+#[test]
+fn corrupt_anakron_file_falls_back_to_terminal() {
+    use nostalgia::{Source, Strike, Unavailable, choose};
+    let file = anakron_file();
+    for damaged in [&file[..100], b"".as_slice(), b"V7BF\x01".as_slice()] {
+        assert_eq!(
+            nostalgia::anakron(Some(damaged)).err(),
+            Some(Unavailable::Corrupt)
+        );
+        let choice = choose(
+            Strike::Anakron,
+            || nostalgia::anakron(Some(damaged)),
+            || Ok(synthetic(2)),
+        );
+        assert_eq!(
+            choice.source,
+            Some(Source::TerminalForAnakron(Unavailable::Corrupt))
+        );
+        assert!(choice.note.unwrap().contains("is corrupt"));
+        assert_eq!(choice.font.as_ref(), Some(&synthetic(2)));
+    }
+}
+
+#[test]
+fn terminal_request_falls_back_to_the_anakron_file() {
+    use nostalgia::{Source, Strike, choose};
+    let choice = choose(
+        Strike::Terminal,
+        || nostalgia::anakron(Some(&anakron_file())),
+        || Err("no 8x12 strike".into()),
+    );
+    assert_eq!(choice.font.as_ref(), Some(&anakron()));
+    assert_eq!(choice.source, Some(Source::AnakronForTerminal));
+    assert!(
+        choice
+            .note
+            .unwrap()
+            .contains("Terminal raster font is unavailable (no 8x12 strike); using ANAKRON")
+    );
+    let anakron_reads = std::cell::Cell::new(0);
+    let terminal = choose(
+        Strike::Terminal,
+        || {
+            anakron_reads.set(anakron_reads.get() + 1);
+            nostalgia::anakron(None)
+        },
+        || Ok(synthetic(2)),
+    );
+    assert_eq!(
+        anakron_reads.get(),
+        0,
+        "ANAKRON read although Terminal loaded"
+    );
+    assert_eq!(terminal.source, Some(Source::Terminal));
+    assert_eq!(terminal.note, None);
+}
+
+#[test]
+fn without_either_strike_nostalgia_is_off_and_says_why() {
+    use nostalgia::{Strike, choose};
+    for strike in [Strike::Anakron, Strike::Terminal] {
+        let choice = choose(
+            strike,
+            || nostalgia::anakron(None),
+            || Err("no 8x12 strike".into()),
+        );
+        assert_eq!(choice.font, None);
+        assert_eq!(choice.source, None);
+        let note = choice.note.unwrap();
+        assert!(
+            note.contains("is missing")
+                && note.contains("no 8x12 strike")
+                && note.contains("nostalgia is off"),
+            "{note}"
+        );
+    }
 }
 
 #[test]
 fn cells_choose_one_source_per_character() {
     use nostalgia::CellSource::{Bitmap, Sprite, Text};
-    let anakron = BitmapFont::anakron();
+    let anakron = anakron();
     assert!(anakron.covers_sprites());
     // ANAKRON has the whole sprite range, so it draws box drawing itself,
     // with or without --no-sprites.
@@ -488,7 +670,7 @@ fn fallback_text_fills_the_bitmap_cell_height() {
     .unwrap();
     let attrs = Attrs::new().family(Family::Name("Cascadia Mono"));
     assert!(engine.nostalgia_size(&attrs).is_none());
-    engine.set_bitmap_font(Some(std::sync::Arc::new(BitmapFont::anakron())));
+    engine.set_bitmap_font(Some(std::sync::Arc::new(anakron())));
     let size = engine.nostalgia_size(&attrs).unwrap();
     let metrics = engine.font_metrics(&attrs, size).unwrap();
     assert!(

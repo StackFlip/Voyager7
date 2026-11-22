@@ -1,4 +1,5 @@
-ANAKRON 8x12 bitmap font, built into Voyager7 for v7-nostalgia.
+ANAKRON 8x12 bitmap font, shipped with Voyager7 for v7-nostalgia as
+fonts\anakron-8x12.v7bf.z (the optional nostalgia pixel font component).
 Source: https://github.com/molarmanful/ANAKRON at commit 6308ba734086d8e50780ce114cf17a718df0a2a7,
 src/ANAKRON.bdf (SHA-256 d792885acf2043beb7e16bd0a85fce498e3e072e2ce828c750d14b074474f119), 2006 glyphs.
 Voyager7 converts the BDF into its own packed bitmap table with

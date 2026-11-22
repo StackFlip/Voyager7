@@ -18,7 +18,7 @@ pub struct FontConfig {
 /// The bitmap strike for `v7-nostalgia-font`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum NostalgiaFont {
-    /// ANAKRON 8x12 (OFL), built into Voyager7.
+    /// ANAKRON 8x12 (OFL), the sidecar `fonts\anakron-8x12.v7bf.z`.
     #[default]
     Anakron,
     /// The Windows "Terminal" raster font (conhost's 8x12 OEM strike).

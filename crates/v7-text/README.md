@@ -93,9 +93,11 @@ are inspection artifacts under `build/w17/`; approval remains the owner's choice
 
 `nostalgia` backs `v7-nostalgia`. `BitmapFont` is one fixed-size strike in a
 small packed format (`V7BF`: cell size, ascent, code point ranges, 1-bit rows);
-`BitmapFont::anakron()` inflates the embedded ANAKRON 8x12 table, and
-`from_masks` builds a strike from masks read at run time (the Windows Terminal
-raster font). `scale(font_size, dpi)` is the whole-number enlargement.
+`BitmapFont::from_file` reads the ANAKRON 8x12 sidecar (`ANAKRON_FILE`, the
+zlib-compressed table in `data/`, which ships in `fonts\` and is not compiled
+in), `from_masks` builds a strike from masks read at run time (the Windows
+Terminal raster font), and `choose` picks the strike: the requested one, else
+the other (a missing or corrupt ANAKRON file falls back to Terminal), else none. `scale(font_size, dpi)` is the whole-number enlargement.
 `Engine::set_bitmap_font` selects the strike; `cell_source` decides per cell
 whether the bitmap font, a sprite or shaping draws it; `rasterize_grid` draws a
 shaped fallback glyph on the logical pixel grid (thresholded with

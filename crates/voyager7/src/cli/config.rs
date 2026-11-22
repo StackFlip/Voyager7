@@ -277,10 +277,6 @@ fn explain(args: &[String]) -> Result<(), String> {
         .ok_or("Usage: voyager7 +explain-config <option>")?;
     if value(args, "keybind").is_none() {
         if let Some(text) = extension(name) {
-            if name == "v7-nostalgia-font" {
-                // ANAKRON is built into the executable, so its OFL notice is too.
-                return output(&format!("{text}\n{}", v7_text::nostalgia::ANAKRON_NOTICE));
-            }
             return output(text);
         }
         let docs = unpack(include_bytes!("data/config-docs.z"))?;
@@ -331,7 +327,7 @@ fn extension(key: &str) -> Option<&'static str> {
             "Nostalgia mode (false by default): draw the terminal with a real bitmap font, like the classic Windows console. Every font pixel becomes a square block of whole device pixels: cells are 8x12 times a whole number chosen from font-size and the display DPI (12 pt at 100% DPI is 8x12, at 150-200% it is 16x24; font-size steps it). Characters the bitmap font lacks use the normal fonts, drawn on the same pixel grid (Arabic keeps full resolution from 2x); colour emoji are unchanged; bold and italic draw the same glyphs. v7-nostalgia-font picks the bitmap font. Window chrome is unchanged. Reload applies it. Empty resets to false.\n",
         ),
         "v7-nostalgia-font" => Some(
-            "The bitmap font for v7-nostalgia: anakron (default) is ANAKRON 8x12, built into Voyager7 (SIL Open Font License 1.1; its notice follows). terminal is the Windows \"Terminal\" raster font that conhost uses (8x12, the system OEM code page), read from Windows at start-up; if Windows cannot provide that exact 8x12 raster strike, Voyager7 uses ANAKRON and says so once in the debug log and the inspector. Empty resets to anakron.\n",
+            "The bitmap font for v7-nostalgia: anakron (default) is ANAKRON 8x12 (SIL Open Font License 1.1), read from fonts\\anakron-8x12.v7bf.z beside voyager7.exe when nostalgia turns on; it ships with the ZIP and as the Setup component \"Nostalgia pixel font (ANAKRON)\" (checked by default), and its licence is fonts\\ANAKRON-OFL.txt. terminal is the Windows \"Terminal\" raster font that conhost uses (8x12, the system OEM code page), read from Windows at start-up. If the chosen font is unavailable (the ANAKRON file missing, as with the standalone executable, which ships without it, or corrupt; or no exact Terminal 8x12 raster strike), Voyager7 uses the other one and says so once in the debug log and the inspector; with neither, nostalgia stays off. Empty resets to anakron.\n",
         ),
         "v7-conpty" => Some(
             "Voyager7 backend: scraper forces the hidden-console agent. auto uses it when the system ConPTY API is absent. ConPTY auto (default) or bundled tries conpty.dll and OpenConsole.exe next to the executable on build 17763+; any startup failure falls back to system. system uses kernel32 only. Flags are zero.\n",

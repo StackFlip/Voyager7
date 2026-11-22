@@ -394,68 +394,92 @@ pub fn configured(
     config: &v7_core::font_config::FontConfig,
 ) -> Result<(Engine, Fallback), ()> {
     let (mut engine, fallback) = configured_family(screen, path, config)?;
-    engine.set_bitmap_font(
-        config
-            .nostalgia
-            .then(|| nostalgia_font(config.nostalgia_font)),
-    );
+    engine.set_bitmap_font(if config.nostalgia {
+        nostalgia_font(config.nostalgia_font)
+    } else {
+        None
+    });
     Ok((engine, fallback))
 }
 
-/// What `v7-nostalgia` draws with: 0 not chosen yet, 1 ANAKRON, 2 the system
-/// Terminal raster font, 3 Terminal requested but unavailable (ANAKRON drawn).
-static NOSTALGIA_SOURCE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// What `v7-nostalgia` can draw with, for the Inspector.
+const NOSTALGIA_SOURCES: [v7_text::nostalgia::Source; 5] = {
+    use v7_text::nostalgia::{Source, Unavailable};
+    [
+        Source::Anakron,
+        Source::Terminal,
+        Source::AnakronForTerminal,
+        Source::TerminalForAnakron(Unavailable::Missing),
+        Source::TerminalForAnakron(Unavailable::Corrupt),
+    ]
+};
+/// The index in `NOSTALGIA_SOURCES` of what draws now; `u8::MAX` for none.
+static NOSTALGIA_SOURCE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(u8::MAX);
 
-/// The bitmap strike for `v7-nostalgia-font`. The Terminal raster font must be
-/// realised exactly (face, 8x12, raster, OEM charset); otherwise ANAKRON is
-/// used and the reason is logged once.
+/// The bitmap strike for `v7-nostalgia-font`, read only now that nostalgia is
+/// on. ANAKRON comes from `fonts\anakron-8x12.v7bf.z` beside the exe (the
+/// optional nostalgia font component); the Terminal raster font must be
+/// realised exactly (face, 8x12, raster, OEM charset). When the requested one
+/// is unavailable the other draws (`nostalgia::choose`) and the reason goes to
+/// the debug log once; with neither, nostalgia stays off.
 fn nostalgia_font(
     choice: v7_core::font_config::NostalgiaFont,
-) -> Arc<v7_text::nostalgia::BitmapFont> {
-    use core::sync::atomic::Ordering;
-    if choice == v7_core::font_config::NostalgiaFont::Terminal {
-        match platform::fonts::terminal_raster() {
-            Ok(raster) => {
-                let font = v7_text::nostalgia::BitmapFont::from_masks(
-                    raster.width,
-                    raster.height,
-                    raster.ascent,
-                    raster.glyphs.iter().map(|(c, mask)| (*c, mask.as_slice())),
-                );
-                if let Some(font) = font {
-                    NOSTALGIA_SOURCE.store(2, Ordering::Relaxed);
-                    return Arc::new(font);
-                }
-                note_terminal_fallback("glyph table rejected");
-            }
-            Err(reason) => note_terminal_fallback(&reason),
-        }
-        NOSTALGIA_SOURCE.store(3, Ordering::Relaxed);
-    } else {
-        NOSTALGIA_SOURCE.store(1, Ordering::Relaxed);
+) -> Option<Arc<v7_text::nostalgia::BitmapFont>> {
+    use v7_text::nostalgia::{self, BitmapFont, Strike};
+    let request = match choice {
+        v7_core::font_config::NostalgiaFont::Anakron => Strike::Anakron,
+        v7_core::font_config::NostalgiaFont::Terminal => Strike::Terminal,
+    };
+    let anakron = || {
+        let path = format!(
+            "{}\\{}",
+            platform::fonts::sidecar_folder(),
+            nostalgia::ANAKRON_FILE
+        );
+        nostalgia::anakron(platform::read_file(&path).ok().as_deref())
+    };
+    let terminal = || {
+        let raster = platform::fonts::terminal_raster()?;
+        BitmapFont::from_masks(
+            raster.width,
+            raster.height,
+            raster.ascent,
+            raster.glyphs.iter().map(|(c, mask)| (*c, mask.as_slice())),
+        )
+        .ok_or_else(|| String::from("glyph table rejected"))
+    };
+    let picked = nostalgia::choose(request, anakron, terminal);
+    let index = picked
+        .source
+        .and_then(|source| NOSTALGIA_SOURCES.iter().position(|s| *s == source))
+        .and_then(|index| u8::try_from(index).ok())
+        .unwrap_or(u8::MAX);
+    NOSTALGIA_SOURCE.store(index, core::sync::atomic::Ordering::Relaxed);
+    if let Some(note) = picked.note {
+        note_nostalgia_fallback(&note);
     }
-    Arc::new(v7_text::nostalgia::BitmapFont::anakron())
+    picked.font.map(Arc::new)
 }
 
-fn note_terminal_fallback(reason: &str) {
-    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    if !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
-        platform::debug(&format!(
-            "v7-nostalgia-font=terminal: the Terminal raster font is unavailable ({reason}); using ANAKRON\n"
-        ));
+/// Log a nostalgia fallback once per distinct reason (a reload that hits the
+/// same missing file stays quiet).
+fn note_nostalgia_fallback(note: &str) {
+    static LAST: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    let hash = note.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    if LAST.swap(hash, core::sync::atomic::Ordering::Relaxed) != hash {
+        platform::debug(&format!("{note}\n"));
     }
 }
 
 /// The nostalgia source for the Inspector, or `None` outside nostalgia mode.
 pub fn nostalgia_source(engine: &Engine) -> Option<&'static str> {
     engine.bitmap_font()?;
-    Some(
-        match NOSTALGIA_SOURCE.load(core::sync::atomic::Ordering::Relaxed) {
-            2 => "Terminal raster font (system, 8x12)",
-            3 => "ANAKRON 8x12 (Terminal raster font unavailable)",
-            _ => "ANAKRON 8x12",
-        },
-    )
+    let index = NOSTALGIA_SOURCE.load(core::sync::atomic::Ordering::Relaxed);
+    NOSTALGIA_SOURCES
+        .get(usize::from(index))
+        .map(|source| source.label())
 }
 fn configured_family(
     screen: &Screen,

@@ -1,7 +1,8 @@
 //! Nostalgia mode: text drawn with a real bitmap font on an integer pixel grid.
 //!
-//! A [`BitmapFont`] holds one fixed-size strike (ANAKRON 8x12, or the system
-//! "Terminal" raster font read by the platform layer). The screen is drawn as
+//! A [`BitmapFont`] holds one fixed-size strike (ANAKRON 8x12, read from its
+//! sidecar file [`ANAKRON_FILE`], or the system "Terminal" raster font read by
+//! the platform layer); [`choose`] decides which one draws. The screen is drawn as
 //! if it were made of base-grid cells (8x12) of large square pixels: one whole
 //! [`scale`] factor `k` maps each font pixel to `k`x`k` device pixels, so cells
 //! are `8k`x`12k` and nothing is ever resampled by a fraction.
@@ -17,13 +18,141 @@
 //! base grid and enlarged the same way ([`sprite`]), so they join each other and
 //! the bitmap glyphs exactly.
 use crate::{Bitmap, BitmapFormat, Engine, Glyph};
-use alloc::vec::Vec;
+use alloc::{format, string::String, vec::Vec};
 
 /// ANAKRON 8x12 (OFL 1.1), molarmanful/ANAKRON@6308ba7 `src/ANAKRON.bdf`, packed by
-/// `cargo xtask anakron` into the [`BitmapFont::parse`] format and zlib-compressed.
-pub const ANAKRON: &[u8] = include_bytes!("../data/anakron-8x12.v7bf.z");
-/// The copyright notice and licence that must travel with [`ANAKRON`].
-pub const ANAKRON_NOTICE: &str = include_str!("../data/ANAKRON-OFL.txt");
+/// `cargo xtask anakron` into the [`BitmapFont::parse`] format and zlib-compressed,
+/// as it ships in the `fonts` folder beside the executable (the optional
+/// nostalgia font component, with `ANAKRON-OFL.txt`). It is not compiled in.
+pub const ANAKRON_FILE: &str = "anakron-8x12.v7bf.z";
+/// Largest inflated table accepted from a sidecar file (ANAKRON's is ~25 KB).
+const MAX_TABLE: usize = 1 << 20;
+
+/// Which bitmap strike `v7-nostalgia-font` asks for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Strike {
+    Anakron,
+    Terminal,
+}
+
+/// Why the ANAKRON sidecar could not be used.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unavailable {
+    /// The file is absent or cannot be read.
+    Missing,
+    /// The file is there but is not a valid table.
+    Corrupt,
+}
+
+/// What draws in nostalgia mode, for the inspector.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Source {
+    Anakron,
+    Terminal,
+    /// `terminal` was requested but Windows cannot provide it.
+    AnakronForTerminal,
+    /// `anakron` was requested but its file is missing or corrupt.
+    TerminalForAnakron(Unavailable),
+}
+
+impl Source {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Anakron => "ANAKRON 8x12",
+            Self::Terminal => "Terminal raster font (system, 8x12)",
+            Self::AnakronForTerminal => "ANAKRON 8x12 (Terminal raster font unavailable)",
+            Self::TerminalForAnakron(Unavailable::Missing) => {
+                "Terminal raster font (system, 8x12; ANAKRON file missing)"
+            }
+            Self::TerminalForAnakron(Unavailable::Corrupt) => {
+                "Terminal raster font (system, 8x12; ANAKRON file corrupt)"
+            }
+        }
+    }
+}
+
+/// The outcome of [`choose`].
+#[derive(Debug)]
+pub struct Choice {
+    /// The strike to draw with; `None` leaves nostalgia mode off.
+    pub font: Option<BitmapFont>,
+    pub source: Option<Source>,
+    /// One line for the debug log when the requested strike could not be used.
+    pub note: Option<String>,
+}
+
+impl Unavailable {
+    const fn describe(self) -> &'static str {
+        match self {
+            Self::Missing => "is missing or cannot be read",
+            Self::Corrupt => "is corrupt",
+        }
+    }
+}
+
+/// ANAKRON from the contents of its sidecar file; `None` means the file is
+/// missing.
+/// # Errors
+/// [`Unavailable::Missing`] without a file, [`Unavailable::Corrupt`] when the
+/// contents are not a valid table.
+pub fn anakron(file: Option<&[u8]>) -> Result<BitmapFont, Unavailable> {
+    BitmapFont::from_file(file.ok_or(Unavailable::Missing)?).ok_or(Unavailable::Corrupt)
+}
+
+/// Pick the strike for nostalgia mode. The requested one is loaded first and
+/// the other only if it fails (each loader runs at most once): a missing or
+/// corrupt ANAKRON file falls back to the Terminal raster font, an unavailable
+/// Terminal font to ANAKRON. With neither, nostalgia stays off.
+pub fn choose(
+    request: Strike,
+    anakron: impl FnOnce() -> Result<BitmapFont, Unavailable>,
+    terminal: impl FnOnce() -> Result<BitmapFont, String>,
+) -> Choice {
+    let file = format!("fonts\\{ANAKRON_FILE}");
+    let drawn = |font, source| (Some(font), Some(source));
+    let ((font, source), note) = match request {
+        Strike::Anakron => match anakron() {
+            Ok(font) => (drawn(font, Source::Anakron), None),
+            Err(why) => {
+                let why_text = why.describe();
+                match terminal() {
+                    Ok(font) => (
+                        drawn(font, Source::TerminalForAnakron(why)),
+                        Some(format!(
+                            "v7-nostalgia-font=anakron: {file} {why_text}; using the Terminal raster font"
+                        )),
+                    ),
+                    Err(reason) => (
+                        (None, None),
+                        Some(format!(
+                            "v7-nostalgia-font=anakron: {file} {why_text} and the Terminal raster font is unavailable ({reason}); nostalgia is off"
+                        )),
+                    ),
+                }
+            }
+        },
+        Strike::Terminal => match terminal() {
+            Ok(font) => (drawn(font, Source::Terminal), None),
+            Err(reason) => match anakron() {
+                Ok(font) => (
+                    drawn(font, Source::AnakronForTerminal),
+                    Some(format!(
+                        "v7-nostalgia-font=terminal: the Terminal raster font is unavailable ({reason}); using ANAKRON"
+                    )),
+                ),
+                Err(why) => (
+                    (None, None),
+                    Some(format!(
+                        "v7-nostalgia-font=terminal: the Terminal raster font is unavailable ({reason}) and {file} {}; nostalgia is off",
+                        why.describe()
+                    )),
+                ),
+            },
+        },
+    };
+    Choice { font, source, note }
+}
 
 const MAGIC: &[u8; 4] = b"V7BF";
 const VERSION: u8 = 1;
@@ -98,15 +227,17 @@ pub fn mirror(character: char) -> char {
 }
 
 impl BitmapFont {
-    /// The bundled ANAKRON strike.
-    /// # Panics
-    /// Panics if the embedded data is corrupt (a build error, covered by tests).
+    /// A strike from a sidecar file: the zlib-compressed table that
+    /// `cargo xtask anakron` writes, or the raw [`BitmapFont::parse`] format.
+    /// `None` for anything damaged, or larger than 1 MiB once inflated.
     #[must_use]
-    pub fn anakron() -> Self {
-        let data = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(ANAKRON, 1 << 20)
-            .ok()
-            .and_then(|data| Self::parse(&data));
-        data.unwrap_or_else(|| unreachable!("embedded ANAKRON table is valid"))
+    pub fn from_file(data: &[u8]) -> Option<Self> {
+        if data.starts_with(MAGIC) {
+            return Self::parse(data);
+        }
+        let table =
+            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(data, MAX_TABLE).ok()?;
+        Self::parse(&table)
     }
 
     /// Parse the packed format written by [`BitmapFont::encode`]: `V7BF`, version,

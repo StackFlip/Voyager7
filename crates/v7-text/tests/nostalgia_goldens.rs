@@ -9,6 +9,16 @@ use v7_text::{Engine, Limits};
 const FG: [u8; 4] = [230, 230, 230, 255];
 const BG: [u8; 4] = [20, 24, 30, 255];
 
+/// ANAKRON from the sidecar file the packager ships, read from the repo.
+fn anakron() -> BitmapFont {
+    let file = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/data/anakron-8x12.v7bf.z"
+    ))
+    .unwrap();
+    BitmapFont::from_file(&file).unwrap()
+}
+
 fn write_png(path: &std::path::Path, image: &Compositor) {
     let file = fs::File::create(path).unwrap();
     let mut encoder = png::Encoder::new(file, u32::from(image.width()), u32::from(image.height()));
@@ -51,7 +61,7 @@ fn box_sources_sheet() {
         "├─┼─┤└──┘ ┣━╋━┫ ╠═╬═╣ ╱╲╳ ╴╵╶╷ ▁▂▃▅▆▇",
         "╰─┴─╯╞╡╟╢ ┗━┻━┛ ╚═╩═╝ ┄┅┆┇┈┉┊┋ ╌╍╎╏",
     ];
-    let font = BitmapFont::anakron();
+    let font = anakron();
     for scale in [1, 3] {
         let mut cells = Vec::new();
         for sprites in [false, true] {
@@ -79,7 +89,7 @@ fn box_sources_sheet() {
             Limits::default(),
         )
         .unwrap();
-        engine.set_bitmap_font(Some(Arc::new(BitmapFont::anakron())));
+        engine.set_bitmap_font(Some(Arc::new(anakron())));
         let mut image = Compositor::new(40 * 8 * scale, 10 * 12 * scale);
         image.render(&mut engine, &cells, grid(40, scale));
         write_png(
@@ -121,7 +131,7 @@ fn fixture_engine() -> Engine {
         Limits::default(),
     )
     .unwrap();
-    engine.set_bitmap_font(Some(Arc::new(BitmapFont::anakron())));
+    engine.set_bitmap_font(Some(Arc::new(anakron())));
     engine
 }
 
@@ -150,7 +160,7 @@ fn mixed_line(scale: u16) -> Line {
     let mut row = RowLayout::new(COLUMNS, 4096, 512);
     row.resolve(&logical, Mode::Implicit(Base::Ltr), Context::default());
     row.shape(&mut engine, &attrs, size, 8 * scale);
-    let font = BitmapFont::anakron();
+    let font = anakron();
     let mut cells: Vec<Cell<'_>> = (0..COLUMNS)
         .map(|_| Cell {
             content: Content::Empty,

@@ -1,9 +1,12 @@
 //! Pack the pinned ANAKRON BDF into v7-text's bitmap table (`v7-nostalgia`).
 //!
 //! The table and its OFL notice are checked in under `crates/v7-text/data/`, so
-//! every build (standalone-min included) embeds the font without a download.
-//! `cargo xtask anakron` regenerates both from the pinned source; `--check`
-//! fails if the checked-in files differ from what the source produces.
+//! packaging and the tests (which draw real ANAKRON pixels) need no download.
+//! They are not compiled into the exe: `cargo xtask sidecar` copies both into
+//! `fonts\` as the optional nostalgia font component, and the exe reads the table
+//! from there when nostalgia turns on. `cargo xtask anakron` regenerates both
+//! from the pinned source; `--check` fails if the checked-in files differ from
+//! what the source produces.
 use crate::{TaskResult, run};
 use std::{fs, path::Path, process::Command};
 use v7_text::nostalgia::BitmapFont;
@@ -14,7 +17,7 @@ const LICENSE_SHA: &str = "40517c13f97004143349125aec4dddbe1323039d2946e75d78956
 pub const TABLE: &str = "crates/v7-text/data/anakron-8x12.v7bf.z";
 pub const NOTICE: &str = "crates/v7-text/data/ANAKRON-OFL.txt";
 /// Their names in the `fonts` folder beside the exe.
-pub const SIDECAR_TABLE: &str = "anakron-8x12.v7bf.z";
+pub const SIDECAR_TABLE: &str = v7_text::nostalgia::ANAKRON_FILE;
 pub const SIDECAR_NOTICE: &str = "ANAKRON-OFL.txt";
 
 pub fn anakron(check: bool) -> TaskResult {
@@ -79,7 +82,8 @@ fn fetch(url: &str, path: &str, sha: &str) -> Result<Vec<u8>, Box<dyn std::error
 
 fn notice(license: &str, glyphs: usize) -> String {
     format!(
-        "ANAKRON 8x12 bitmap font, built into Voyager7 for v7-nostalgia.\n\
+        "ANAKRON 8x12 bitmap font, shipped with Voyager7 for v7-nostalgia as\n\
+         fonts\\anakron-8x12.v7bf.z (the optional nostalgia pixel font component).\n\
          Source: https://github.com/molarmanful/ANAKRON at commit {COMMIT},\n\
          src/ANAKRON.bdf (SHA-256 {BDF_SHA}), {glyphs} glyphs.\n\
          Voyager7 converts the BDF into its own packed bitmap table with\n\

@@ -275,11 +275,10 @@ impl Catalog {
         }
     }
 }
-/// Enumerate font paths and a metadata signature; no font parsing or cache policy.
+/// The `fonts` folder beside the executable, where the bundled sidecar fonts
+/// (Cascadia, Noto, the Nerd Font, ANAKRON) are installed.
 #[must_use]
-pub fn catalog() -> Catalog {
-    let system = format!("{}\\Fonts", environment("WINDIR"));
-    let local = environment("LOCALAPPDATA");
+pub fn sidecar_folder() -> String {
     let mut module = vec![0_u16; 32768];
     // SAFETY: Null module means current executable, output buffer is writable.
     unsafe {
@@ -287,13 +286,20 @@ pub fn catalog() -> Catalog {
     }
     let exe = string(&module);
     let directory = exe.rsplit_once('\\').map_or(".", |(dir, _)| dir);
+    format!("{directory}\\fonts")
+}
+/// Enumerate font paths and a metadata signature; no font parsing or cache policy.
+#[must_use]
+pub fn catalog() -> Catalog {
+    let system = format!("{}\\Fonts", environment("WINDIR"));
+    let local = environment("LOCALAPPDATA");
     let mut catalog = Catalog {
         files: Vec::new(),
         signature: 0xcbf2_9ce4_8422_2325,
     };
     catalog.folder(&system, false);
     catalog.folder(&format!("{local}\\Microsoft\\Windows\\Fonts"), false);
-    catalog.folder(&format!("{directory}\\fonts"), true);
+    catalog.folder(&sidecar_folder(), true);
     catalog.registry(HKEY_LOCAL_MACHINE, &system);
     catalog.registry(HKEY_CURRENT_USER, &system);
     catalog
