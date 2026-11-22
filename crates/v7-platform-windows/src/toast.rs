@@ -48,7 +48,7 @@ use windows_sys::{
             Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::{
                 CREATESTRUCTW, CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow,
-                GWLP_USERDATA, GetClientRect, GetPropW, GetWindow, GetWindowLongPtrW,
+                GWLP_USERDATA, GetClientRect, GetCursorPos, GetPropW, GetWindow, GetWindowLongPtrW,
                 GetWindowRect, IDC_ARROW, IsIconic, IsWindow, IsWindowVisible, KillTimer,
                 LoadCursorW, MA_NOACTIVATE, NONCLIENTMETRICSW, RegisterClassW, RemovePropW,
                 SPI_GETNONCLIENTMETRICS, SW_SHOWNOACTIVATE, SetPropW, SetTimer, SetWindowLongPtrW,
@@ -674,7 +674,17 @@ pub fn show(owner: HWND, text: &str) {
         }
         announce(existing, state, EVENT_OBJECT_NAMECHANGE);
         place(owner, existing, state);
-        restart(existing);
+        // A new message under the pointer stays up until the pointer leaves,
+        // and then gets its full time.
+        state.hover = pointer(existing, state);
+        if state.hover == Hit::Outside {
+            restart(existing);
+        } else {
+            pause(existing);
+            if state.hover == Hit::Close {
+                render(existing, state, None);
+            }
+        }
         return;
     }
     create(owner, text);
@@ -1007,6 +1017,35 @@ fn step(toast: HWND, state: &mut State) {
     }
 }
 
+/// Hovering keeps the toast up, as Adwaita's toasts do, until the pointer
+/// leaves.
+fn pause(toast: HWND) {
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: u32::try_from(core::mem::size_of::<TRACKMOUSEEVENT>()).unwrap_or(0),
+        dwFlags: TME_LEAVE,
+        hwndTrack: toast,
+        dwHoverTime: 0,
+    };
+    // SAFETY: Timer and pointer tracking of this live toast.
+    unsafe {
+        KillTimer(toast, DISMISS);
+        TrackMouseEvent(&raw mut track);
+    }
+}
+
+/// What the pointer is over now, without waiting for it to move.
+fn pointer(toast: HWND, state: &State) -> Hit {
+    let mut at = POINT::default();
+    let mut rect = RECT::default();
+    // SAFETY: Queries into locals for this live toast.
+    unsafe {
+        if GetCursorPos(&raw mut at) == 0 || GetWindowRect(toast, &raw mut rect) == 0 {
+            return Hit::Outside;
+        }
+    }
+    state.layout.hit(at.x - rect.left, at.y - rect.top)
+}
+
 fn hover(toast: HWND, state: &mut State, message: u32, l: LPARAM) {
     let hit = if message == WM_MOUSELEAVE {
         Hit::Outside
@@ -1021,22 +1060,11 @@ fn hover(toast: HWND, state: &mut State, message: u32, l: LPARAM) {
     if left {
         state.pressed = false;
     }
-    // SAFETY: Timers and pointer tracking of this live toast.
-    unsafe {
-        if entered {
-            // Hovering keeps the toast up, as Adwaita's toasts do.
-            KillTimer(toast, DISMISS);
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: u32::try_from(core::mem::size_of::<TRACKMOUSEEVENT>()).unwrap_or(0),
-                dwFlags: TME_LEAVE,
-                hwndTrack: toast,
-                dwHoverTime: 0,
-            };
-            TrackMouseEvent(&raw mut track);
-        }
-        if left && state.fade.is_none_or(|f| f.showing) {
-            restart(toast);
-        }
+    if entered {
+        pause(toast);
+    }
+    if left && state.fade.is_none_or(|f| f.showing) {
+        restart(toast);
     }
     if state.button() != before {
         render(toast, state, None);
