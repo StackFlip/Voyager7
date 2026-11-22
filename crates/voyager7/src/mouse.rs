@@ -11,6 +11,8 @@ pub struct Input {
     clicks: u8,
     wheel: f64,
     copied_key: Option<u32>,
+    /// A right-click paste that failed, for the window's notice.
+    pub paste_failure: Option<alloc::string::String>,
 }
 impl Input {
     pub fn new(
@@ -27,6 +29,7 @@ impl Input {
             clicks: 0,
             wheel: 0.0,
             copied_key: None,
+            paste_failure: None,
         })
     }
     pub fn refresh(&mut self, terminal: &v7_vt::Terminal, screen: &Screen) -> Result<(), ()> {
@@ -184,8 +187,9 @@ impl Input {
             } else if action != "ignore"
                 && action != "copy"
                 && let Some(backend) = &mut input.backend
+                && let Err(error) = crate::backend::paste(window, backend, terminal, &self.settings)
             {
-                crate::backend::paste(backend, terminal, &self.settings)?;
+                self.paste_failure = Some(error);
             }
         }
         Ok(false)

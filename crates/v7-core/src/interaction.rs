@@ -250,6 +250,48 @@ impl Interaction {
     }
 }
 
+/// Ghostty's heading for the paste confirmation.
+pub const PASTE_WARNING_TITLE: &str = "Warning: Potentially Unsafe Paste";
+/// Ghostty's warning body, a bounded preview of `text`, and the question.
+#[must_use]
+pub fn paste_confirmation(text: &[u8]) -> String {
+    const LINES: usize = 12;
+    const COLUMNS: usize = 100;
+    let mut message = String::from(
+        "Pasting this text into the terminal may be dangerous as it looks like some \
+         commands may be executed.\n\n",
+    );
+    let text = String::from_utf8_lossy(text);
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: alloc::vec::Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
+    for line in lines.iter().take(LINES) {
+        for (columns, character) in line.chars().enumerate() {
+            if columns == COLUMNS {
+                message.push('…');
+                break;
+            }
+            match character {
+                '\t' => message.push_str("    "),
+                '\x7f' => message.push_str("^?"),
+                c if u32::from(c) < 0x20 => {
+                    message.push('^');
+                    message.push(char::from(b'@' + c as u8));
+                }
+                c => message.push(c),
+            }
+        }
+        message.push('\n');
+    }
+    if lines.len() > LINES {
+        let _ = core::fmt::Write::write_fmt(
+            &mut message,
+            format_args!("({} more lines)\n", lines.len() - LINES),
+        );
+    }
+    message.push_str("\nPaste it anyway?");
+    message
+}
+
 fn boundaries(value: &str) -> Option<String> {
     let mut output = String::with_capacity(value.len());
     let mut chars = value.chars();

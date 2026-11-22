@@ -582,9 +582,7 @@ impl Presentation {
                 Ok(())
             }
             Action::Paste => input.backend.as_mut().map_or(Ok(()), |b| {
-                crate::backend::paste(b, terminal, &input.settings)
-                    .map(|_| ())
-                    .map_err(|()| String::from("paste failed"))
+                crate::backend::paste(window, b, terminal, &input.settings).map(|_| ())
             }),
             Action::Inspector => window.toggle_inspector(),
             Action::ClearScreen => {
@@ -624,6 +622,17 @@ impl Presentation {
         };
         if let Err(error) = result {
             failure_notice(window, action, &error, &self.settings.bindings);
+        }
+    }
+    /// The notice for a paste that failed outside a bound action (right-click).
+    fn paste_failed(&self, window: &mut platform::Window, mouse: &mut crate::mouse::Input) {
+        if let Some(error) = mouse.paste_failure.take() {
+            failure_notice(
+                window,
+                v7_core::bindings::Action::Paste,
+                &error,
+                &self.settings.bindings,
+            );
         }
     }
     fn reload(

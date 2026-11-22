@@ -112,3 +112,39 @@ fn only_standard_clipboard_copy_on_select_toasts() {
     }
     assert!(!c.set("copy-on-select", "bogus"));
 }
+#[test]
+fn paste_confirmation_matches_ghostty_and_previews_the_text() {
+    use v7_core::interaction::{PASTE_WARNING_TITLE, paste_confirmation};
+    assert_eq!(PASTE_WARNING_TITLE, "Warning: Potentially Unsafe Paste");
+    let text = b"export XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\r\nagy\n";
+    assert_eq!(
+        paste_confirmation(text),
+        "Pasting this text into the terminal may be dangerous as it looks like some \
+         commands may be executed.\n\n\
+         export XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\n\
+         agy\n\n\
+         Paste it anyway?"
+    );
+}
+#[test]
+fn paste_confirmation_bounds_and_shows_controls() {
+    use v7_core::interaction::paste_confirmation;
+    // Controls are visible (an injected bracket end, a NUL); tabs become spaces;
+    // invalid UTF-8 is a replacement character.
+    let message = paste_confirmation(b"a\tb\x1b[201~\0\xff\n");
+    assert!(
+        message.contains("\n\na    b^[[201~^@\u{fffd}\n\nPaste"),
+        "{message:?}"
+    );
+    // At most 12 lines of at most 100 characters, then a count of the rest.
+    let long = "x".repeat(150);
+    let many = (0..20)
+        .map(|_| long.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let message = paste_confirmation(many.as_bytes());
+    let preview: Vec<&str> = message.split("\n\n").nth(1).unwrap().lines().collect();
+    assert_eq!(preview.len(), 13);
+    assert_eq!(preview[0], format!("{}…", "x".repeat(100)));
+    assert_eq!(preview[12], "(8 more lines)");
+}

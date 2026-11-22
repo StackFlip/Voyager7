@@ -881,6 +881,7 @@ fn dispatch(
         &mut tab.input,
         skip,
     )?;
+    scene.paste_failed(window, &mut tab.mouse);
     changed |= updated || action.is_some();
     Ok(tabs.finish_output(window, scene, exited)? || changed)
 }

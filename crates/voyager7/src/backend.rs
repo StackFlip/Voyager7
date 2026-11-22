@@ -97,30 +97,48 @@ pub fn drain(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> bool 
     changed
 }
 
+/// Paste the clipboard. An empty or unreadable clipboard pastes nothing, as
+/// does a declined confirmation. The error is a message for a notice: a paste
+/// never ends the session or the app.
 pub fn paste(
+    window: &crate::platform::Window,
     backend: &mut dyn Backend,
     terminal: &v7_vt::Terminal,
     settings: &v7_core::interaction::Interaction,
-) -> Result<bool, ()> {
+) -> Result<bool, alloc::string::String> {
+    use alloc::format;
     let Ok(mut text) = crate::platform::clipboard_bytes() else {
         return Ok(false);
     };
-    if settings.unsafe_paste(&text, terminal.mode(2004)) && !crate::platform::confirm_paste() {
+    if settings.unsafe_paste(&text, terminal.mode(2004))
+        && !crate::platform::confirm_paste(
+            window,
+            v7_core::interaction::PASTE_WARNING_TITLE,
+            &v7_core::interaction::paste_confirmation(&text),
+        )
+    {
         return Ok(false);
     }
-    let capacity = text.len().checked_add(16).ok_or(())?;
+    let too_large = || format!("The clipboard text ({} bytes) is too large.", text.len());
+    let capacity = text.len().checked_add(16).ok_or_else(too_large)?;
     let mut bytes = alloc::vec::Vec::new();
-    bytes.try_reserve_exact(capacity).map_err(|_| ())?;
+    bytes.try_reserve_exact(capacity).map_err(|_| too_large())?;
     bytes.resize(capacity, 0);
-    let count = v7_vt::paste::encode(terminal, &mut text, &mut bytes).map_err(|_| ())?;
-    let bytes = bytes.get(..count).ok_or(())?;
-    if terminal.mode(9001) && !backend.console_input() {
-        let paste = core::str::from_utf8(bytes).map_err(|_| ())?;
-        let encoded = v7_core::win32_input::encode_paste(paste).map_err(|_| ())?;
-        backend.write(encoded.as_bytes()).map_err(|_| ())?;
+    let count = v7_vt::paste::encode(terminal, &mut text, &mut bytes)
+        .map_err(|_| alloc::string::String::from("The clipboard text could not be encoded."))?;
+    let bytes = bytes.get(..count).unwrap_or_default();
+    let sent = if terminal.mode(9001) && !backend.console_input() {
+        let encoded = core::str::from_utf8(bytes)
+            .ok()
+            .and_then(|paste| v7_core::win32_input::encode_paste(paste).ok())
+            .ok_or_else(|| {
+                alloc::string::String::from("The clipboard text could not be encoded.")
+            })?;
+        backend.write(encoded.as_bytes())
     } else {
-        backend.write(bytes).map_err(|_| ())?;
-    }
+        backend.write(bytes)
+    };
+    sent.map_err(|error| format!("The shell did not accept the text (error {error})."))?;
     Ok(count != 0)
 }
 

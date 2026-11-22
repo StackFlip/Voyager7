@@ -325,24 +325,26 @@ pub fn set_clipboard_owner(
     Ok(())
 }
 
-/// Confirm a potentially command-executing paste with a Windows 7 dialog.
+/// Confirm a potentially command-executing paste. The dialog is owned by the
+/// terminal window, so the window is disabled (no input reaches it) until the
+/// answer; its procedures still paint and run timers meanwhile. Cancel is the
+/// default, as in Ghostty.
 #[must_use]
-pub fn confirm_paste() -> bool {
-    let title: alloc::vec::Vec<u16> = "Voyager7 paste confirmation\0".encode_utf16().collect();
-    let message: alloc::vec::Vec<u16> =
-        "This paste contains line breaks and may execute commands. Paste anyway?\0"
-            .encode_utf16()
-            .collect();
-    // SAFETY: Both strings are NUL terminated and live for the modal call.
+pub fn confirm_paste(window: &crate::Window, title: &str, message: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, MessageBoxW,
+    };
+    let title: alloc::vec::Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+    let message: alloc::vec::Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: Both strings are NUL terminated and live for the modal call; the
+    // owner is this thread's live top-level window.
     unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
-            core::ptr::null_mut(),
+        MessageBoxW(
+            window.handle(),
             message.as_ptr(),
             title.as_ptr(),
-            windows_sys::Win32::UI::WindowsAndMessaging::MB_YESNO
-                | windows_sys::Win32::UI::WindowsAndMessaging::MB_DEFBUTTON2
-                | windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONWARNING,
-        ) == windows_sys::Win32::UI::WindowsAndMessaging::IDYES
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+        ) == IDYES
     }
 }
 
