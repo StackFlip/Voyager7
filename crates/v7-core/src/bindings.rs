@@ -63,6 +63,7 @@ pub enum Action {
     ToggleMaximize,
     ToggleFullscreen,
     ToggleFloatOnTop,
+    ToggleMouseReporting,
     /// `goto_window:next` (true) or `goto_window:previous`.
     GotoWindow(bool),
     /// `write_screen_file`, `write_scrollback_file`, `write_selection_file`.
@@ -655,6 +656,7 @@ impl Action {
         Self::ToggleMaximize,
         Self::ToggleFullscreen,
         Self::ToggleFloatOnTop,
+        Self::ToggleMouseReporting,
         Self::WriteFile(WriteFile {
             source: WriteSource::Screen,
             then: WriteThen::Paste,
@@ -723,6 +725,7 @@ impl Action {
             Self::ToggleMaximize => "toggle_maximize",
             Self::ToggleFullscreen => "toggle_fullscreen",
             Self::ToggleFloatOnTop => "toggle_window_float_on_top",
+            Self::ToggleMouseReporting => "toggle_mouse_reporting",
             Self::WriteFile(w) => w.name(),
         }
     }

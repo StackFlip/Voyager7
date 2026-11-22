@@ -356,6 +356,10 @@ fn ghostty_scroll_selection_and_window_actions() {
         Some(Action::GotoWindow(true))
     );
     assert_eq!(Action::parse("open_config:os_open"), Some(Action::Open));
+    assert_eq!(
+        Action::parse("toggle_mouse_reporting"),
+        Some(Action::ToggleMouseReporting)
+    );
     // A void action takes no parameter, and a parameter is required where
     // Ghostty has no default.
     assert_eq!(Action::parse("select_all:1"), None);

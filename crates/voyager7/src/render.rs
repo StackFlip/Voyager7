@@ -607,6 +607,12 @@ impl Presentation {
                 mouse.selection.clear();
                 Ok(())
             }
+            // Per tab, until the next configuration reload (Ghostty).
+            Action::ToggleMouseReporting => {
+                mouse.settings.reporting = !mouse.settings.reporting;
+                input.settings.reporting = mouse.settings.reporting;
+                Ok(())
+            }
             _ => self.surface_action(action, window, terminal, input),
         };
         if let Err(error) = result {

@@ -252,6 +252,7 @@ pub const EXTRA: &[(Action, &str)] = &[
     (Action::ToggleMaximize, "Toggle Maximize"),
     (Action::ToggleFullscreen, "Toggle Fullscreen"),
     (Action::ToggleFloatOnTop, "Toggle Float on Top"),
+    (Action::ToggleMouseReporting, "Toggle Mouse Reporting"),
 ];
 /// Commands that act on the selection; the palette lists them only while
 /// there is one, as it does Copy.
@@ -311,6 +312,9 @@ pub fn description(action: Action) -> &'static str {
         Action::ToggleMaximize => "Toggle the maximized state of the current window.",
         Action::ToggleFullscreen => "Toggle the fullscreen state of the current window.",
         Action::ToggleFloatOnTop => "Toggle the float on top state of the current window.",
+        Action::ToggleMouseReporting => {
+            "Toggle whether mouse events are reported to terminal applications."
+        }
         _ => "Run this command.",
     }
 }
