@@ -52,7 +52,11 @@ for name, expected in [('conpty.dll', 'feeef341d891643c62d30b6b07800bc70f0bc148f
     if hashlib.sha256(data).hexdigest() != expected: raise SystemExit('ConPTY hash mismatch: ' + name)
     files.append((name, 3, data))
 files.append(('Microsoft-ConPTY-MIT.txt', 3, (conpty / 'LICENSE.txt').read_bytes()))
+# ANAKRON is built into voyager7.exe (v7-nostalgia), so its OFL notice is core.
+# The exe prints the same text: voyager7 +explain-config v7-nostalgia-font.
+files.append(('ANAKRON-OFL.txt', 0, (root / 'crates/v7-text/data/ANAKRON-OFL.txt').read_bytes()))
 notice = files[3][2] + b'\nMicrosoft.Windows.Console.ConPTY 1.25.260930003: Copyright (c) Microsoft Corporation, MIT. See Microsoft-ConPTY-MIT.txt.\n'
+notice += b'\nANAKRON 8x12 bitmap font (v7-nostalgia, built into voyager7.exe): Copyright 2025 The ANAKRON Project Authors (https://github.com/molarmanful/anakron), SIL Open Font License 1.1; see ANAKRON-OFL.txt.\n'
 # The optional component's own notice; Microsoft ships it under Cascadia's OFL.
 notice += b'\nCascadia Mono NF 2407.24 (optional Nerd Font symbols component): Copyright (c) 2019 - Present, Microsoft Corporation, SIL Open Font License 1.1; see fonts/CascadiaMonoNF-LICENSE.txt. Its symbols come from the Nerd Fonts project (https://github.com/ryanoasis/nerd-fonts) and the icon sets it collects, as built into the font by Microsoft.\n'
 # Every other bundled third-party component: libghostty-vt's own dependencies,

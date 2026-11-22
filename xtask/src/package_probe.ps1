@@ -70,7 +70,7 @@ try {
  if (!(Test-Path $config)) { New-Item -ItemType Directory -Force (Split-Path $config) | Out-Null; Set-Content $config '# package acceptance'; $createdConfig = $true }
  $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($config))
  Setup "/S /D=$target"
- foreach ($file in @('voyager7.exe','voyager7.com','uninstall.exe','fonts\CascadiaMono.ttf','fonts\NotoColorEmoji.ttf','fonts\NotoEmoji-Regular.ttf','fonts\LICENSE','NOTICE','LICENSE')) { Check (Test-Path "$target\$file") "installed $file" }
+ foreach ($file in @('voyager7.exe','voyager7.com','uninstall.exe','fonts\CascadiaMono.ttf','fonts\NotoColorEmoji.ttf','fonts\NotoEmoji-Regular.ttf','fonts\LICENSE','NOTICE','LICENSE','ANAKRON-OFL.txt')) { Check (Test-Path "$target\$file") "installed $file" }
  Check (Test-Path "$target\fonts\CascadiaMonoNF.ttf") 'Nerd Font on by default'
  Copy-Item "$target\uninstall.exe" "$base\uninstall.exe" -Force
  Check ((Test-Path "$target\conpty.dll") -eq $modern) 'OS-gated ConPTY DLL'

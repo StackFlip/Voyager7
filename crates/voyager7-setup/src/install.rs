@@ -299,6 +299,7 @@ fn remove(options: &Options) -> Result<(), u32> {
         "v7-hook.dll",
         "OpenConsole.exe",
         "Microsoft-ConPTY-MIT.txt",
+        "ANAKRON-OFL.txt",
         "LICENSE",
         "NOTICE",
         "fonts\\CascadiaMono.ttf",
