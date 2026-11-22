@@ -239,6 +239,13 @@ progress: a title that starts or ends with `[N%]` or `{N%}` (N a whole number
 from 0 to 100, set apart from the rest of the title by a space) shows as that
 percentage, so both `[35%] copying` and `copying [35%]` work. An OSC 9;4
 report wins over the title. Both are off when Ghostty's `progress-style` is false.
+`v7-taskbar-tabs = true|false` defaults to true. Like ConEmu, each tab gets its
+own taskbar thumbnail (Windows 7 and later, with Aero or any later Windows):
+hovering the Voyager7 taskbar button shows one thumbnail per tab, in tab order
+and titled like the tab. Clicking a thumbnail switches to that tab, hovering one
+previews the window with that tab shown, and its close button closes the tab.
+Each window keeps its own set. The Windows 7 Basic and Classic themes keep the
+single button; `false` does too. Reload applies it.
 Unprefixed extension names are unknown keys; there are no legacy aliases.
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
 report and exits. See [ADR 0009](docs/adr/0009-config-superset-of-ghostty.md) for

@@ -35,6 +35,14 @@ fn config_key_is_ghostty_style_and_defaults_to_true() {
     assert_eq!(parse("false"), Some(false));
     assert_eq!(parse("yes"), None);
     assert_eq!(parse("True"), None);
+    // A Voyager7 extension key: accepted, never "not supported yet".
+    assert!(v7_core::config::EXTENSION_KEYS.contains(&KEY));
+    assert_eq!(v7_core::settings_editor::choices(KEY), ["true", "false"]);
+    assert!(
+        v7_core::settings_editor::defaults_entries()
+            .iter()
+            .any(|(k, v)| k == KEY && v == "true")
+    );
 }
 
 #[test]

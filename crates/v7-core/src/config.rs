@@ -20,6 +20,7 @@ pub const EXTENSION_KEYS: &[&str] = &[
     "v7-nostalgia-font",
     "v7-taskbar-progress",
     "v7-title-progress",
+    "v7-taskbar-tabs",
 ];
 /// Startup bounds: at most 128 files, 1 MiB each, 4096 entries/diagnostics.
 pub const FILE_BYTES_MAX: usize = 1024 * 1024;

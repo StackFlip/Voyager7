@@ -13,6 +13,8 @@ pub struct Settings {
     pub title: Option<String>,
     pub quit_last: bool,
     pub tab_animations: bool,
+    /// `v7-taskbar-tabs`: one taskbar thumbnail per tab.
+    pub taskbar_tabs: bool,
     pub tab_bar: &'static str,
     pub bindings: v7_core::bindings::Bindings,
     pub font: v7_core::font_config::FontConfig,
@@ -94,6 +96,7 @@ impl Settings {
             title: None,
             quit_last: true,
             tab_animations: true,
+            taskbar_tabs: true,
             tab_bar: "always",
             bindings: v7_core::bindings::Bindings::default(),
             font: v7_core::font_config::FontConfig::default(),
@@ -156,6 +159,9 @@ impl Settings {
             ("title", value) => self.title = (!value.is_empty()).then(|| value.into()),
             ("v7-tab-animations", "true" | "") => self.tab_animations = true,
             ("v7-tab-animations", "false") => self.tab_animations = false,
+            (v7_core::taskbar_tabs::KEY, value) => {
+                self.taskbar_tabs = v7_core::taskbar_tabs::parse(value).ok_or(())?;
+            }
             ("class", value) if value.len() <= 96 && !value.contains('\0') => {
                 self.class = if value.is_empty() {
                     "Voyager7".into()

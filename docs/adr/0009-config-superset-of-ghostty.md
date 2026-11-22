@@ -115,7 +115,12 @@ button (`ITaskbarList3`, the Windows equivalent of a dock badge Ghostty lacks
 on Linux), and `v7-title-progress = true|false` reads ConEmu's title
 percentage, accepted only as a `[N%]` or `{N%}` (N from 0 to 100) at the start
 or end of the title, set apart from the rest by whitespace; an OSC 9;4 report wins over it.
-Both default to true and reset to true on an empty value. A Ghostty
+Both default to true and reset to true on an empty value.
+`v7-taskbar-tabs = true|false` (default true, empty resets to true) gives each
+tab its own taskbar thumbnail (`ITaskbarList3::RegisterTab` proxies, the
+Windows counterpart of Ghostty's macOS native tabs in the Window menu); it needs
+desktop composition and changes nothing on the Windows 7 Basic and Classic
+themes. A Ghostty
 `copy-on-select = true` targets the selection clipboard, which Windows lacks;
 Voyager7 copies to the system clipboard there without the copy toast, which
 `clipboard` and `both` show as in Ghostty.

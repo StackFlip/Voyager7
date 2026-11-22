@@ -76,6 +76,7 @@ fn validates_actual_types_and_enumerations() {
         ),
         ("progress-style", "false", "off"),
         ("v7-title-progress", "true", "yes"),
+        ("v7-taskbar-tabs", "false", "off"),
     ] {
         assert!(valid(key, yes), "{key}");
         assert!(!valid(key, no), "{key}");
@@ -90,6 +91,7 @@ fn validates_actual_types_and_enumerations() {
         "clipboard-write",
         "right-click-action",
         "selection-clear-on-typing",
+        "v7-taskbar-tabs",
     ] {
         for choice in choices(key) {
             assert!(valid(key, choice), "{key}: {choice}");

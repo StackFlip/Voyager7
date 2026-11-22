@@ -183,6 +183,7 @@ fn validate(config: &mut Config) {
                 ["", "true", "false"].contains(&val.as_str())
             }
             "v7-conpty" => ["", "auto", "bundled", "system", "scraper"].contains(&val.as_str()),
+            v7_core::taskbar_tabs::KEY => v7_core::taskbar_tabs::parse(&val).is_some(),
             "v7-bidi-base" => ["", "auto", "ltr", "rtl"].contains(&val.as_str()),
             k if v7_core::colors::KEYS.contains(&k) => colors.set(k, &val),
             k if v7_core::interaction::KEYS.contains(&k) => interaction.set(k, &val),
@@ -313,6 +314,9 @@ fn extension(key: &str) -> Option<&'static str> {
         ),
         "v7-taskbar-progress" => Some(
             "Mirror program progress (OSC 9;4, or a [N%] title with v7-title-progress) on the taskbar button (true by default), as ConEmu and Windows Terminal do on Windows 7 and later. The button follows the active tab, else the most urgent background tab: an error, then one running, then one paused. Off when progress-style is false. Reload applies it. Empty resets to true.\n",
+        ),
+        "v7-taskbar-tabs" => Some(
+            "Give each tab its own taskbar thumbnail (true by default), as ConEmu does on Windows 7 and later: hovering the Voyager7 taskbar button shows one thumbnail per tab, in tab order, titled like the tab. Clicking one switches to that tab, hovering one previews the window with that tab shown (Aero Peek), and its close button closes that tab. Each thumbnail's progress follows its tab where the taskbar shows it. Needs desktop composition: the Windows 7 Basic and Classic themes keep the single button. false keeps one thumbnail per window. Reload applies it. Empty resets to true.\n",
         ),
         "v7-title-progress" => Some(
             "Read ConEmu's title progress (true by default): a title that starts or ends with [N%] or {N%}, N a whole number from 0 to 100, set apart from the rest of the title by a space, shows as that percentage, like OSC 9;4;1;N. An OSC 9;4 report wins over the title; the progress ends when the title loses the marker. Off when progress-style is false. Reload applies it. Empty resets to true.\n",
