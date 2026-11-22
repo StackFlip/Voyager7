@@ -1,4 +1,4 @@
-//! Original kernel32 and kernelbase addresses of every API the hook replaces.
+//! Original kernel32, kernelbase and user32 addresses of every API the hook replaces.
 //!
 //! The patcher writes a replacement into an IAT slot only when the slot still holds the
 //! API's original address. Looking those originals up (`GetModuleHandleW`,
@@ -11,10 +11,13 @@
 //! resolved once, before the first patch, and the patcher only reads this table.
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-/// The libraries that export each original: kernel32 and kernelbase.
-pub const LIBRARIES: usize = 2;
+/// The libraries that export each original: kernel32, kernelbase and user32.
+pub const LIBRARIES: usize = 3;
+/// user32's index. Unlike the other two it may not be loaded when the hook starts,
+/// so it can be resolved later on its own ([`Originals::fill_library`]).
+pub const USER32: usize = 2;
 
-/// Every kernel32 API the hook replaces, by import name.
+/// Every kernel32 and user32 API the hook replaces, by import name.
 pub const REPLACED: &[&[u8]] = &[
     b"WriteConsoleOutputW",
     b"WriteConsoleOutputA",
@@ -68,6 +71,9 @@ pub const REPLACED: &[&[u8]] = &[
     b"LoadLibraryW",
     b"LoadLibraryExA",
     b"LoadLibraryExW",
+    b"ShowWindow",
+    b"ShowWindowAsync",
+    b"SetWindowPos",
 ];
 const COUNT: usize = REPLACED.len();
 /// Longest name plus its terminating NUL.
@@ -94,6 +100,14 @@ impl Originals {
     /// `name` is NUL-terminated. Call this once, before any slot is patched and while no
     /// hook lock is held.
     pub fn fill(&self, mut lookup: impl FnMut(usize, &[u8]) -> usize) {
+        for library in 0..LIBRARIES {
+            self.fill_library(library, |name| lookup(library, name));
+        }
+    }
+    /// Resolve every replaced API in one library through `lookup(name)`, leaving the
+    /// other libraries' originals as they are. The same rule as [`Self::fill`]: no
+    /// hook lock may be held.
+    pub fn fill_library(&self, library: usize, mut lookup: impl FnMut(&[u8]) -> usize) {
         for (name, addresses) in REPLACED.iter().zip(&self.addresses) {
             let mut terminated = [0; NAME_MAX];
             let Some(destination) = terminated.get_mut(..name.len()) else {
@@ -103,8 +117,8 @@ impl Originals {
             let Some(terminated) = terminated.get(..=name.len()) else {
                 continue;
             };
-            for (library, address) in addresses.iter().enumerate() {
-                address.store(lookup(library, terminated), Ordering::Release);
+            if let Some(address) = addresses.get(library) {
+                address.store(lookup(terminated), Ordering::Release);
             }
         }
     }

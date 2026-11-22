@@ -21,6 +21,7 @@ pub mod session;
 #[cfg(windows)]
 mod system_library;
 
+pub mod console_window;
 pub mod device;
 pub mod imports;
 pub mod initialization;

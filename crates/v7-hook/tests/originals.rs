@@ -37,13 +37,9 @@ fn every_replaced_api_is_resolved_up_front_in_each_library() {
             assert!(calls.contains(&(library, terminated)));
         }
         let addresses = originals.get(name).unwrap();
-        assert_eq!(
-            addresses,
-            [
-                fake(0, &[name, &[0][..]].concat()),
-                fake(1, &[name, &[0][..]].concat())
-            ]
-        );
+        let expected: [usize; LIBRARIES] =
+            core::array::from_fn(|library| fake(library, &[name, &[0][..]].concat()));
+        assert_eq!(addresses, expected);
     }
 }
 
@@ -111,4 +107,52 @@ fn the_replaced_list_names_each_api_once_including_native_cell_writers() {
     ] {
         assert!(unique.contains(api));
     }
+}
+
+#[test]
+fn user32_is_the_third_library_and_its_window_apis_are_replaced() {
+    // kernel32, kernelbase, then user32 for ShowWindow and friends.
+    assert_eq!(LIBRARIES, 3);
+    for api in [&b"ShowWindow"[..], b"ShowWindowAsync", b"SetWindowPos"] {
+        assert!(REPLACED.contains(&api), "{}", String::from_utf8_lossy(api));
+    }
+}
+
+#[test]
+fn a_library_loaded_after_the_hook_started_is_resolved_on_its_own() {
+    // ssh.exe imports user32 statically, but a process may load it later; until then
+    // its exports resolve to zero and the window APIs stay unhooked.
+    let originals = Originals::new();
+    let window_api = |name: &[u8]| {
+        [
+            &b"ShowWindow\0"[..],
+            b"ShowWindowAsync\0",
+            b"SetWindowPos\0",
+        ]
+        .contains(&name)
+    };
+    // Not loaded yet: user32 resolves nothing, and kernel32 never had these.
+    originals.fill(|library, name| {
+        if library == 2 || window_api(name) {
+            0
+        } else {
+            fake(library, name)
+        }
+    });
+    assert_eq!(originals.get(b"ShowWindow"), None);
+    let kernel = originals.get(b"WriteFile").unwrap();
+    let calls = RefCell::new(Vec::new());
+    originals.fill_library(2, |name| {
+        calls.borrow_mut().push(name.to_vec());
+        if window_api(name) { fake(2, name) } else { 0 }
+    });
+    assert_eq!(calls.into_inner().len(), REPLACED.len());
+    let show = originals.get(b"ShowWindow").unwrap();
+    assert_eq!(show, [0, 0, fake(2, b"ShowWindow\0")]);
+    assert!(originals.is_original(b"ShowWindow", show[2]));
+    assert_eq!(
+        originals.get(b"WriteFile").unwrap(),
+        kernel,
+        "others untouched"
+    );
 }

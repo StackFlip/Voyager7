@@ -91,6 +91,7 @@ pub unsafe extern "system" fn Voyager7HookInitialize(argument: *mut Initializati
     // SAFETY: Resolved here, in the injected initialization thread, outside every hook
     // lock and before any slot points at a replacement.
     unsafe { resolve_originals() };
+    crate::window::remember();
     let mut names = config.names.iter();
     let borrowed = Names {
         mapping: names.next().map_or(&[], |n| terminated(n)),
@@ -311,6 +312,9 @@ pub(crate) fn replacement(name: &[u8]) -> usize {
         b"LoadLibraryW" => load_w as *const () as usize,
         b"LoadLibraryExA" => load_ex_a as *const () as usize,
         b"LoadLibraryExW" => load_ex_w as *const () as usize,
+        b"ShowWindow" => crate::window::show as *const () as usize,
+        b"ShowWindowAsync" => crate::window::show_async as *const () as usize,
+        b"SetWindowPos" => crate::window::position as *const () as usize,
         _ => 0,
     }
 }
@@ -349,6 +353,7 @@ fn loaded(module: HMODULE) -> HMODULE {
     unsafe {
         let error = GetLastError();
         if !module.is_null() && (module as usize).is_multiple_of(4) {
+            resolve_user32();
             let _ = patch_modules();
         }
         SetLastError(error);
@@ -684,22 +689,56 @@ unsafe fn protect_page(page: &mut Option<Protected>, size: usize, slot: usize) -
     true
 }
 
-/// Look up every replaced API's kernel32 and kernelbase export once.
+/// Whether user32's originals are resolved; it may load after the hook starts.
+static USER32_RESOLVED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+fn export(module: HMODULE, name: &[u8]) -> usize {
+    if module.is_null() {
+        return 0;
+    }
+    // SAFETY: A resident module and a NUL-terminated name.
+    unsafe { GetProcAddress(module, name.as_ptr()) }.map_or(0, |f| f as *const () as usize)
+}
+/// Look up every replaced API's kernel32, kernelbase and (when loaded) user32 export once.
 /// # Safety
-/// Call before the first patch, holding no hook lock: both lookups take the loader lock.
+/// Call before the first patch, holding no hook lock: the lookups take the loader lock.
 unsafe fn resolve_originals() {
-    // SAFETY: Both libraries are already resident system modules; names arrive terminated.
+    // SAFETY: Resident system modules only (GetModuleHandle never loads); names arrive terminated.
     unsafe {
         let modules = [
             GetModuleHandleW(windows_sys::w!("kernel32.dll")),
             GetModuleHandleW(windows_sys::w!("kernelbase.dll")),
+            GetModuleHandleW(windows_sys::w!("user32.dll")),
         ];
         ORIGINALS.fill(|library, name| {
             modules
                 .get(library)
-                .filter(|module| !module.is_null())
-                .and_then(|module| GetProcAddress(*module, name.as_ptr()))
-                .map_or(0, |f| f as *const () as usize)
+                .map_or(0, |module| export(*module, name))
         });
+        let resolved = modules
+            .get(v7_hook::originals::USER32)
+            .is_some_and(|module| !module.is_null());
+        USER32_RESOLVED.store(resolved, Ordering::Release);
     }
+}
+/// user32's own export of a replaced window API, or 0 while user32 is unresolved.
+pub(crate) fn user32(name: &[u8]) -> usize {
+    ORIGINALS
+        .get(name)
+        .and_then(|originals| originals.get(v7_hook::originals::USER32).copied())
+        .unwrap_or(0)
+}
+/// Resolve user32's originals once it has loaded, before the rescan that patches the
+/// window APIs. Runs after `LoadLibrary` returned and before LOCK is taken, so the
+/// loader lock is never requested under LOCK.
+fn resolve_user32() {
+    if USER32_RESOLVED.load(Ordering::Acquire) {
+        return;
+    }
+    // SAFETY: GetModuleHandle reports a resident module and never loads one.
+    let module = unsafe { GetModuleHandleW(windows_sys::w!("user32.dll")) };
+    if module.is_null() {
+        return;
+    }
+    ORIGINALS.fill_library(v7_hook::originals::USER32, |name| export(module, name));
+    USER32_RESOLVED.store(true, Ordering::Release);
 }

@@ -34,6 +34,8 @@ mod runtime;
 #[cfg(windows)]
 mod scroll;
 #[cfg(windows)]
+mod window;
+#[cfg(windows)]
 mod writer;
 
 // Reuse the project's tested CRT-free x64 memory primitives.
