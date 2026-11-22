@@ -117,6 +117,7 @@ fn defaults_cover_exactly_the_implemented_inventory() {
         "shell-integration-features",
         "tab-inherit-working-directory",
         "window-inherit-working-directory",
+        "window-inherit-font-size",
         "quit-after-last-window-closed",
         "window-show-tab-bar",
     ]);

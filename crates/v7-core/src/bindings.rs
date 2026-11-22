@@ -31,6 +31,205 @@ pub enum Action {
     MoveTab(i16),
     ClearScreen,
     Reset,
+    /// `increase_font_size:N`, in hundredths of a point.
+    IncreaseFontSize(u32),
+    /// `decrease_font_size:N`, in hundredths of a point.
+    DecreaseFontSize(u32),
+    ResetFontSize,
+    /// `set_font_size:N`, in hundredths of a point.
+    SetFontSize(u32),
+    SelectAll,
+    ScrollToTop,
+    ScrollToBottom,
+    ScrollPageUp,
+    ScrollPageDown,
+    /// `scroll_page_lines:N`; negative scrolls up.
+    ScrollPageLines(i16),
+    /// `scroll_page_fractional:N`, in hundredths of a page; negative scrolls up.
+    ScrollPageFractional(i32),
+    /// `scroll_to_row:N`, the absolute row with 0 the first scrollback row.
+    ScrollToRow(u32),
+    ScrollToSelection,
+    /// `jump_to_prompt:N`; negative jumps back.
+    JumpToPrompt(i16),
+    CopyTitle,
+    /// `text:`, `csi:` or `esc:`; the bytes live in [`Bindings::text`].
+    Text(u16),
+    CloseOtherTabs,
+    CloseTabsRight,
+    CloseAllWindows,
+    InspectorShow,
+    InspectorHide,
+    ToggleMaximize,
+    ToggleFullscreen,
+    ToggleFloatOnTop,
+    /// `goto_window:next` (true) or `goto_window:previous`.
+    GotoWindow(bool),
+    /// `write_screen_file`, `write_scrollback_file`, `write_selection_file`.
+    WriteFile(WriteFile),
+}
+/// What a `write_*_file` action writes, what it does with the path, and the format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WriteFile {
+    pub source: WriteSource,
+    pub then: WriteThen,
+    pub format: WriteFormat,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteSource {
+    Screen,
+    Scrollback,
+    Selection,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteThen {
+    Copy,
+    Paste,
+    Open,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteFormat {
+    Plain,
+    Vt,
+    Html,
+}
+impl WriteFile {
+    fn parse(source: WriteSource, value: &str) -> Option<Self> {
+        let (then, format) = value.split_once(',').unwrap_or((value, "plain"));
+        Some(Self {
+            source,
+            then: match then {
+                "copy" => WriteThen::Copy,
+                "paste" => WriteThen::Paste,
+                "open" => WriteThen::Open,
+                _ => return None,
+            },
+            format: match format {
+                "plain" => WriteFormat::Plain,
+                "vt" => WriteFormat::Vt,
+                "html" => WriteFormat::Html,
+                _ => return None,
+            },
+        })
+    }
+    fn name(self) -> &'static str {
+        match self.source {
+            WriteSource::Screen => "write_screen_file",
+            WriteSource::Scrollback => "write_scrollback_file",
+            WriteSource::Selection => "write_selection_file",
+        }
+    }
+    fn label(self) -> String {
+        let then = match self.then {
+            WriteThen::Copy => "copy",
+            WriteThen::Paste => "paste",
+            WriteThen::Open => "open",
+        };
+        let format = match self.format {
+            WriteFormat::Plain => "plain",
+            WriteFormat::Vt => "vt",
+            WriteFormat::Html => "html",
+        };
+        format!("{}:{then},{format}", self.name())
+    }
+}
+/// Font size bounds in points. The configuration accepts 1..=128, and a
+/// run-time change stays inside what a configuration could set.
+pub const FONT_SIZE_MIN: f32 = 1.0;
+pub const FONT_SIZE_MAX: f32 = 128.0;
+/// Ghostty parses these parameters as floats; Voyager7 keeps hundredths so
+/// actions stay `Copy + Eq`. Negative steps are no-ops, as Ghostty clamps them.
+fn hundredths(value: &str) -> Option<u32> {
+    let value: f32 = value.parse().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some((value.clamp(0.0, 25_500.0) * 100.0 + 0.5) as u32)
+}
+fn signed_hundredths(value: &str) -> Option<i32> {
+    let value: f32 = value.parse().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    let scaled = value.clamp(-10_000.0, 10_000.0) * 100.0;
+    #[allow(clippy::cast_possible_truncation)]
+    Some(if scaled < 0.0 {
+        (scaled - 0.5) as i32
+    } else {
+        (scaled + 0.5) as i32
+    })
+}
+fn decimal(value: i64) -> String {
+    let sign = if value < 0 { "-" } else { "" };
+    let value = value.unsigned_abs();
+    let (whole, fraction) = (value / 100, value % 100);
+    match fraction {
+        0 => format!("{sign}{whole}"),
+        f if f % 10 == 0 => format!("{sign}{whole}.{}", f / 10),
+        f => format!("{sign}{whole}.{f:02}"),
+    }
+}
+/// The bytes of a `text:`, `csi:` or `esc:` action, or None if the payload
+/// is not a valid Zig string literal body (`text:`) or is too long.
+#[must_use]
+pub fn text_bytes(action: &str) -> Option<Vec<u8>> {
+    let (name, payload) = action.split_once(':')?;
+    // Ghostty sends csi:/esc: payloads verbatim after the introducer, from a
+    // 128-byte buffer; text: payloads are Zig string literal bodies.
+    let introducer: &[u8] = match name {
+        "csi" => b"\x1b[",
+        "esc" => b"\x1b",
+        "text" => return zig_string(payload),
+        _ => return None,
+    };
+    let mut bytes = Vec::with_capacity(introducer.len() + payload.len());
+    bytes.extend_from_slice(introducer);
+    bytes.extend_from_slice(payload.as_bytes());
+    (bytes.len() <= 128).then_some(bytes)
+}
+/// Zig string literal escapes, as Ghostty's `text:` action parses them:
+/// `\n \r \t \\ \' \" \xNN \u{N}`; `\xNN` is one byte and `\u{N}` is UTF-8.
+fn zig_string(text: &str) -> Option<Vec<u8>> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b != b'\\' {
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        let kind = *bytes.get(i + 1)?;
+        i += 2;
+        match kind {
+            b'n' => out.push(b'\n'),
+            b'r' => out.push(b'\r'),
+            b't' => out.push(b'\t'),
+            b'\\' | b'\'' | b'"' => out.push(kind),
+            b'x' => {
+                let hex = core::str::from_utf8(bytes.get(i..i + 2)?).ok()?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                i += 2;
+            }
+            b'u' => {
+                if bytes.get(i) != Some(&b'{') {
+                    return None;
+                }
+                let end = i + bytes.get(i..)?.iter().position(|&c| c == b'}')?;
+                let hex = core::str::from_utf8(bytes.get(i + 1..end)?).ok()?;
+                if hex.is_empty() {
+                    return None;
+                }
+                let c = char::from_u32(u32::from_str_radix(hex, 16).ok()?)?;
+                let mut buffer = [0; 4];
+                out.extend_from_slice(c.encode_utf8(&mut buffer).as_bytes());
+                i = end + 1;
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
 }
 pub const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+shift+p", "toggle_command_palette"),
@@ -74,9 +273,29 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+insert", "copy_to_clipboard"),
     ("ctrl+shift+v", "paste_from_clipboard"),
     ("shift+insert", "paste_from_clipboard"),
+    // Ghostty's Linux and Windows defaults; `ctrl+plus` last so menus show Ctrl++.
+    ("ctrl+=", "increase_font_size:1"),
+    ("ctrl+plus", "increase_font_size:1"),
+    ("ctrl+-", "decrease_font_size:1"),
+    ("ctrl+0", "reset_font_size"),
+    ("ctrl+shift+a", "select_all"),
+    ("shift+home", "scroll_to_top"),
+    ("shift+end", "scroll_to_bottom"),
+    ("shift+page_up", "scroll_page_up"),
+    ("shift+page_down", "scroll_page_down"),
+    ("ctrl+shift+arrow_up", "jump_to_prompt:-1"),
+    ("ctrl+shift+arrow_down", "jump_to_prompt:1"),
+    ("ctrl+enter", "toggle_fullscreen"),
+    ("ctrl+shift+j", "write_screen_file:paste"),
+    ("ctrl+shift+alt+j", "write_screen_file:open"),
+    ("ctrl+shift+super+j", "write_screen_file:copy"),
 ];
 #[derive(Debug, Clone)]
-pub struct Bindings(Vec<(Trigger, u16, Action, String)>);
+pub struct Bindings {
+    table: Vec<(Trigger, u16, Action, String)>,
+    /// `text:`/`csi:`/`esc:` payloads: the bytes to send and the action as written.
+    texts: Vec<(Vec<u8>, String)>,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Trigger {
     Physical(Key),
@@ -85,39 +304,80 @@ enum Trigger {
 }
 impl Default for Bindings {
     fn default() -> Self {
-        let mut b = Self(Vec::new());
+        Self::defaults()
+    }
+}
+impl Bindings {
+    /// Ghostty's defaults, as `keybind =` with an empty value restores them.
+    #[must_use]
+    pub fn defaults() -> Self {
+        let mut b = Self {
+            table: Vec::new(),
+            texts: Vec::new(),
+        };
         for (key, action) in DEFAULTS {
             b.set(&alloc::format!("{key}={action}"));
         }
         b
     }
 }
+/// The `=` that separates trigger and action: the first one not followed by
+/// `+` or `=`, so `ctrl+==action` and `=+ctrl` keep `=` keys (Ghostty's rule).
+fn split_binding(value: &str) -> Option<(&str, &str)> {
+    let bytes = value.as_bytes();
+    let mut offset = 0;
+    while let Some(found) = bytes.get(offset..)?.iter().position(|&b| b == b'=') {
+        let index = offset + found;
+        if matches!(bytes.get(index + 1), Some(b'+' | b'=')) {
+            offset = index + 1;
+            continue;
+        }
+        return Some((value.get(..index)?, value.get(index + 1..)?));
+    }
+    None
+}
 impl Bindings {
     /// Apply a single binding; an empty value resets defaults.
     pub fn set(&mut self, value: &str) -> bool {
         if value.is_empty() {
-            *self = Self::default();
+            *self = Self::defaults();
             return true;
         }
         if value == "clear" {
-            self.0.clear();
+            self.table.clear();
+            self.texts.clear();
             return true;
         }
-        let Some((trigger, name)) = value.rsplit_once('=') else {
+        let Some((trigger, name)) = split_binding(value) else {
             return false;
         };
-        let Some(action) = Action::parse(name) else {
+        let Some(mut action) = Action::parse(name) else {
             return false;
         };
         let Some((key, mods)) = trigger_key(trigger) else {
             return false;
         };
-        self.0.retain(|(k, m, _, _)| *k != key || *m != mods);
+        if let Action::Text(_) = action {
+            let Some(bytes) = text_bytes(name) else {
+                return false;
+            };
+            let index = if let Some(i) = self.texts.iter().position(|(_, n)| n == name) {
+                i
+            } else {
+                if self.texts.len() >= 256 {
+                    return false;
+                }
+                self.texts.push((bytes, name.into()));
+                self.texts.len() - 1
+            };
+            action = Action::Text(u16::try_from(index).unwrap_or(u16::MAX));
+        }
+        self.table.retain(|(k, m, _, _)| *k != key || *m != mods);
         if name != "unbind" {
-            if self.0.len() >= 256 {
+            if self.table.len() >= 256 {
                 return false;
             }
-            self.0.push((key, mods, action, trigger.into()));
+            self.table.push((key, mods, action, trigger.into()));
         }
         true
     }
@@ -131,7 +391,7 @@ impl Bindings {
             return None;
         }
         let lookup = |trigger, mods| {
-            self.0
+            self.table
                 .iter()
                 .find(|(k, m, _, _)| *k == trigger && *m == mods)
                 .map(|(_, _, a, _)| *a)
@@ -155,7 +415,27 @@ impl Bindings {
     }
 
     pub fn entries(&self) -> impl Iterator<Item = (&str, Action)> {
-        self.0.iter().map(|(_, _, a, t)| (t.as_str(), *a))
+        self.table.iter().map(|(_, _, a, t)| (t.as_str(), *a))
+    }
+    /// The bytes a `text:`, `csi:` or `esc:` action sends.
+    #[must_use]
+    pub fn text(&self, action: Action) -> Option<&[u8]> {
+        let Action::Text(index) = action else {
+            return None;
+        };
+        self.texts
+            .get(usize::from(index))
+            .map(|(b, _)| b.as_slice())
+    }
+    /// The action as a configuration would write it, `text:` payloads included.
+    #[must_use]
+    pub fn action_label(&self, action: Action) -> String {
+        if let Action::Text(index) = action
+            && let Some((_, name)) = self.texts.get(usize::from(index))
+        {
+            return name.clone();
+        }
+        action.label()
     }
     /// The trigger a menu shows for `action`, from the live table. A user's
     /// newest binding wins, except that the legacy Insert-key and dedicated
@@ -174,7 +454,7 @@ impl Bindings {
         }
         if best.is_none() && action == Action::CloseWindow {
             let taken = trigger_key("alt+f4")
-                .is_some_and(|(k, m)| self.0.iter().any(|(t, n, _, _)| *t == k && *n == m));
+                .is_some_and(|(k, m)| self.table.iter().any(|(t, n, _, _)| *t == k && *n == m));
             return (!taken).then_some("alt+f4");
         }
         best
@@ -221,32 +501,111 @@ impl Bindings {
     }
 }
 impl Action {
+    /// A Ghostty action name with its `:parameter`, or None for an unknown
+    /// action or an invalid parameter. `text:`, `csi:` and `esc:` parse to
+    /// `Text(0)`; [`Bindings::set`] stores their bytes.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
-        if let Some(value) = name.strip_prefix("goto_tab:") {
-            return value
-                .parse::<u16>()
-                .ok()
-                .filter(|n| *n > 0)
-                .map(Self::GotoTab);
-        }
-        if let Some(value) = name.strip_prefix("move_tab:") {
-            return value.parse().ok().map(Self::MoveTab);
-        }
         if name == "unbind" {
             return Some(Self::Ignore);
         }
-        Self::ALL.iter().copied().find(|a| a.name() == name)
+        if let Some(found) = Self::ALL
+            .iter()
+            .copied()
+            .find(|a| !a.parameterized() && a.name() == name)
+        {
+            return Some(found);
+        }
+        let (name, value) = name.split_once(':')?;
+        Some(match name {
+            "goto_tab" => Self::GotoTab(value.parse::<u16>().ok().filter(|n| *n > 0)?),
+            "move_tab" => Self::MoveTab(value.parse().ok()?),
+            "increase_font_size" => Self::IncreaseFontSize(hundredths(value)?),
+            "decrease_font_size" => Self::DecreaseFontSize(hundredths(value)?),
+            "set_font_size" => Self::SetFontSize(hundredths(value)?),
+            "scroll_page_lines" => Self::ScrollPageLines(value.parse().ok()?),
+            "scroll_page_fractional" => Self::ScrollPageFractional(signed_hundredths(value)?),
+            "scroll_to_row" => Self::ScrollToRow(value.parse().ok()?),
+            "jump_to_prompt" => Self::JumpToPrompt(value.parse().ok()?),
+            "text" | "csi" | "esc" => {
+                text_bytes(&format!("{name}:{value}"))?;
+                Self::Text(0)
+            }
+            "close_tab" => match value {
+                "this" => Self::CloseTab,
+                "other" => Self::CloseOtherTabs,
+                "right" => Self::CloseTabsRight,
+                _ => return None,
+            },
+            "inspector" => match value {
+                "show" => Self::InspectorShow,
+                "hide" => Self::InspectorHide,
+                _ => return None,
+            },
+            // Windows has one plain-text clipboard format here; `mixed` (the
+            // default) and `plain` both copy plain text.
+            "copy_to_clipboard" if matches!(value, "mixed" | "plain") => Self::Copy,
+            "open_config" if value == "os_open" => Self::Open,
+            "goto_window" => match value {
+                "next" => Self::GotoWindow(true),
+                "previous" => Self::GotoWindow(false),
+                _ => return None,
+            },
+            "write_screen_file" => Self::WriteFile(WriteFile::parse(WriteSource::Screen, value)?),
+            "write_scrollback_file" => {
+                Self::WriteFile(WriteFile::parse(WriteSource::Scrollback, value)?)
+            }
+            "write_selection_file" => {
+                Self::WriteFile(WriteFile::parse(WriteSource::Selection, value)?)
+            }
+            _ => return None,
+        })
     }
+    /// Whether the action takes a `:parameter`.
+    #[must_use]
+    pub fn parameterized(self) -> bool {
+        matches!(
+            self,
+            Self::GotoTab(_)
+                | Self::MoveTab(_)
+                | Self::IncreaseFontSize(_)
+                | Self::DecreaseFontSize(_)
+                | Self::SetFontSize(_)
+                | Self::ScrollPageLines(_)
+                | Self::ScrollPageFractional(_)
+                | Self::ScrollToRow(_)
+                | Self::JumpToPrompt(_)
+                | Self::Text(_)
+                | Self::GotoWindow(_)
+                | Self::WriteFile(_)
+        )
+    }
+    /// The action as a configuration writes it. `Text` needs
+    /// [`Bindings::action_label`] for its payload.
     #[must_use]
     pub fn label(self) -> String {
         match self {
             Self::GotoTab(n) => format!("goto_tab:{n}"),
             Self::MoveTab(n) => format!("move_tab:{n}"),
+            Self::IncreaseFontSize(n) => format!("increase_font_size:{}", decimal(n.into())),
+            Self::DecreaseFontSize(n) => format!("decrease_font_size:{}", decimal(n.into())),
+            Self::SetFontSize(n) => format!("set_font_size:{}", decimal(n.into())),
+            Self::ScrollPageLines(n) => format!("scroll_page_lines:{n}"),
+            Self::ScrollPageFractional(n) => {
+                format!("scroll_page_fractional:{}", decimal(n.into()))
+            }
+            Self::ScrollToRow(n) => format!("scroll_to_row:{n}"),
+            Self::JumpToPrompt(n) => format!("jump_to_prompt:{n}"),
+            Self::CloseOtherTabs => "close_tab:other".into(),
+            Self::CloseTabsRight => "close_tab:right".into(),
+            Self::GotoWindow(true) => "goto_window:next".into(),
+            Self::GotoWindow(false) => "goto_window:previous".into(),
+            Self::WriteFile(w) => w.label(),
             _ => self.name().into(),
         }
     }
 
+    /// Every action kind once; parameterized kinds with a typical parameter.
     pub const ALL: &'static [Self] = &[
         Self::AppMenu,
         Self::AppMenuFocus,
@@ -256,22 +615,61 @@ impl Action {
         Self::Reload,
         Self::Open,
         Self::Inspector,
+        Self::InspectorShow,
+        Self::InspectorHide,
         Self::Copy,
         Self::Paste,
         Self::Ignore,
         Self::NewWindow,
         Self::CloseWindow,
+        Self::CloseAllWindows,
         Self::Quit,
         Self::NewTab,
         Self::CloseTab,
+        Self::CloseOtherTabs,
+        Self::CloseTabsRight,
         Self::CloseSurface,
         Self::NextTab,
         Self::PreviousTab,
         Self::LastTab,
         Self::GotoTab(1),
         Self::MoveTab(1),
+        Self::GotoWindow(true),
         Self::ClearScreen,
         Self::Reset,
+        Self::IncreaseFontSize(100),
+        Self::DecreaseFontSize(100),
+        Self::ResetFontSize,
+        Self::SetFontSize(1200),
+        Self::SelectAll,
+        Self::ScrollToTop,
+        Self::ScrollToBottom,
+        Self::ScrollToSelection,
+        Self::ScrollToRow(0),
+        Self::ScrollPageUp,
+        Self::ScrollPageDown,
+        Self::ScrollPageFractional(50),
+        Self::ScrollPageLines(1),
+        Self::JumpToPrompt(-1),
+        Self::CopyTitle,
+        Self::ToggleMaximize,
+        Self::ToggleFullscreen,
+        Self::ToggleFloatOnTop,
+        Self::WriteFile(WriteFile {
+            source: WriteSource::Screen,
+            then: WriteThen::Paste,
+            format: WriteFormat::Plain,
+        }),
+        Self::WriteFile(WriteFile {
+            source: WriteSource::Scrollback,
+            then: WriteThen::Paste,
+            format: WriteFormat::Plain,
+        }),
+        Self::WriteFile(WriteFile {
+            source: WriteSource::Selection,
+            then: WriteThen::Paste,
+            format: WriteFormat::Plain,
+        }),
     ];
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -284,12 +682,17 @@ impl Action {
             Self::Reload => "reload_config",
             Self::Open => "open_config",
             Self::Inspector => "inspector:toggle",
+            Self::InspectorShow => "inspector:show",
+            Self::InspectorHide => "inspector:hide",
             Self::Copy => "copy_to_clipboard",
             Self::Paste => "paste_from_clipboard",
             Self::Ignore => "ignore",
-            Self::CloseIndex(_) | Self::CloseTab => "close_tab",
+            Self::CloseIndex(_) | Self::CloseTab | Self::CloseOtherTabs | Self::CloseTabsRight => {
+                "close_tab"
+            }
             Self::NewWindow => "new_window",
             Self::CloseWindow => "close_window",
+            Self::CloseAllWindows => "close_all_windows",
             Self::Quit => "quit",
             Self::NewTab => "new_tab",
             Self::CloseSurface => "close_surface",
@@ -298,8 +701,29 @@ impl Action {
             Self::LastTab => "last_tab",
             Self::GotoTab(_) => "goto_tab",
             Self::MoveTab(_) => "move_tab",
+            Self::GotoWindow(_) => "goto_window",
             Self::ClearScreen => "clear_screen",
             Self::Reset => "reset",
+            Self::IncreaseFontSize(_) => "increase_font_size",
+            Self::DecreaseFontSize(_) => "decrease_font_size",
+            Self::ResetFontSize => "reset_font_size",
+            Self::SetFontSize(_) => "set_font_size",
+            Self::SelectAll => "select_all",
+            Self::ScrollToTop => "scroll_to_top",
+            Self::ScrollToBottom => "scroll_to_bottom",
+            Self::ScrollToSelection => "scroll_to_selection",
+            Self::ScrollToRow(_) => "scroll_to_row",
+            Self::ScrollPageUp => "scroll_page_up",
+            Self::ScrollPageDown => "scroll_page_down",
+            Self::ScrollPageFractional(_) => "scroll_page_fractional",
+            Self::ScrollPageLines(_) => "scroll_page_lines",
+            Self::JumpToPrompt(_) => "jump_to_prompt",
+            Self::CopyTitle => "copy_title_to_clipboard",
+            Self::Text(_) => "text",
+            Self::ToggleMaximize => "toggle_maximize",
+            Self::ToggleFullscreen => "toggle_fullscreen",
+            Self::ToggleFloatOnTop => "toggle_window_float_on_top",
+            Self::WriteFile(w) => w.name(),
         }
     }
 }

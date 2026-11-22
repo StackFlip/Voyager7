@@ -448,6 +448,7 @@ pub mod win32_input;
 pub mod colors;
 
 pub mod font_config;
+pub mod font_size;
 
 pub mod inspector_events;
 pub mod inspector_view;

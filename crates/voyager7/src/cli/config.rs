@@ -147,6 +147,7 @@ fn validate(config: &mut Config) {
         "shell-integration-features",
         "tab-inherit-working-directory",
         "window-inherit-working-directory",
+        "window-inherit-font-size",
         "keybind",
         "class",
         "quit-after-last-window-closed",
@@ -162,12 +163,12 @@ fn validate(config: &mut Config) {
     for (key, val) in config.entries.clone() {
         let valid = match key.as_str() {
             "shell-integration" | "shell-integration-features" => integration.set(&key, &val),
-            "tab-inherit-working-directory" | "window-inherit-working-directory" => {
-                ["", "true", "false"].contains(&val.as_str())
-            }
+            "tab-inherit-working-directory"
+            | "window-inherit-working-directory"
+            | "window-inherit-font-size"
+            | "quit-after-last-window-closed" => ["", "true", "false"].contains(&val.as_str()),
             "keybind" => bindings.set(&val),
             "class" => val.len() <= 96 && !val.contains('\0'),
-            "quit-after-last-window-closed" => ["", "true", "false"].contains(&val.as_str()),
             "window-show-tab-bar" => ["", "auto", "always", "never"].contains(&val.as_str()),
             k if v7_core::font_config::KEYS.contains(&k) => font.set(k, &val),
             "v7-bidi" => ["", "implicit", "off"].contains(&val.as_str()),

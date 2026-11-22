@@ -91,6 +91,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "right-click-action" => &["copy-or-paste", "copy", "paste", "ignore", "context-menu"],
         "tab-inherit-working-directory"
         | "window-inherit-working-directory"
+        | "window-inherit-font-size"
         | "quit-after-last-window-closed"
         | "v7-tab-animations"
         | "v7-legacy-default-colors"
@@ -330,7 +331,7 @@ fn effective_lists(config: &Config, rows: &mut [Row]) {
             row.value = String::from("clear\n")
                 + &bindings
                     .entries()
-                    .map(|(t, a)| format!("{t}={}", a.name()))
+                    .map(|(t, a)| format!("{t}={}", bindings.action_label(a)))
                     .collect::<Vec<_>>()
                     .join("\n");
         }
@@ -368,6 +369,7 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         ("shell-integration-features", "title"),
         ("tab-inherit-working-directory", "true"),
         ("window-inherit-working-directory", "true"),
+        ("window-inherit-font-size", "true"),
         ("class", "Voyager7"),
         ("quit-after-last-window-closed", "true"),
         ("window-show-tab-bar", "always"),

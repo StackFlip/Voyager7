@@ -144,7 +144,17 @@ mod tests {
     }
 }
 
-/// Only implemented, user-facing commands; parameterized tab commands use useful defaults.
+const fn write(source: WriteSource, then: WriteThen, format: WriteFormat) -> Action {
+    Action::WriteFile(WriteFile {
+        source,
+        then,
+        format,
+    })
+}
+use crate::bindings::{WriteFile, WriteFormat, WriteSource, WriteThen};
+/// Only implemented, user-facing commands; parameterized commands use Ghostty's
+/// palette parameters. Titles after the tab commands are Ghostty's
+/// (`src/input/command.zig`).
 pub const EXTRA: &[(Action, &str)] = &[
     (Action::NextTab, "Next Tab"),
     (Action::PreviousTab, "Previous Tab"),
@@ -152,7 +162,107 @@ pub const EXTRA: &[(Action, &str)] = &[
     (Action::MoveTab(-1), "Move Tab Left"),
     (Action::MoveTab(1), "Move Tab Right"),
     (Action::AppMenu, "Application Menu"),
+    (Action::IncreaseFontSize(100), "Increase Font Size"),
+    (Action::DecreaseFontSize(100), "Decrease Font Size"),
+    (Action::ResetFontSize, "Reset Font Size"),
+    (Action::SelectAll, "Select All"),
+    (Action::ScrollToTop, "Scroll to Top"),
+    (Action::ScrollToBottom, "Scroll to Bottom"),
+    (Action::ScrollToSelection, "Scroll to Selection"),
+    (Action::ScrollPageUp, "Scroll Page Up"),
+    (Action::ScrollPageDown, "Scroll Page Down"),
+    (Action::CopyTitle, "Copy Terminal Title to Clipboard"),
+    (
+        write(WriteSource::Screen, WriteThen::Copy, WriteFormat::Plain),
+        "Copy Screen to Temporary File and Copy Path",
+    ),
+    (
+        write(WriteSource::Screen, WriteThen::Paste, WriteFormat::Plain),
+        "Copy Screen to Temporary File and Paste Path",
+    ),
+    (
+        write(WriteSource::Screen, WriteThen::Open, WriteFormat::Plain),
+        "Copy Screen to Temporary File and Open",
+    ),
+    (
+        write(WriteSource::Screen, WriteThen::Copy, WriteFormat::Html),
+        "Copy Screen as HTML to Temporary File and Copy Path",
+    ),
+    (
+        write(WriteSource::Screen, WriteThen::Paste, WriteFormat::Html),
+        "Copy Screen as HTML to Temporary File and Paste Path",
+    ),
+    (
+        write(WriteSource::Screen, WriteThen::Open, WriteFormat::Html),
+        "Copy Screen as HTML to Temporary File and Open",
+    ),
+    (
+        write(WriteSource::Screen, WriteThen::Copy, WriteFormat::Vt),
+        "Copy Screen as ANSI Sequences to Temporary File and Copy Path",
+    ),
+    (
+        write(WriteSource::Screen, WriteThen::Paste, WriteFormat::Vt),
+        "Copy Screen as ANSI Sequences to Temporary File and Paste Path",
+    ),
+    (
+        write(WriteSource::Screen, WriteThen::Open, WriteFormat::Vt),
+        "Copy Screen as ANSI Sequences to Temporary File and Open",
+    ),
+    (
+        write(WriteSource::Selection, WriteThen::Copy, WriteFormat::Plain),
+        "Copy Selection to Temporary File and Copy Path",
+    ),
+    (
+        write(WriteSource::Selection, WriteThen::Paste, WriteFormat::Plain),
+        "Copy Selection to Temporary File and Paste Path",
+    ),
+    (
+        write(WriteSource::Selection, WriteThen::Open, WriteFormat::Plain),
+        "Copy Selection to Temporary File and Open",
+    ),
+    (
+        write(WriteSource::Selection, WriteThen::Copy, WriteFormat::Html),
+        "Copy Selection as HTML to Temporary File and Copy Path",
+    ),
+    (
+        write(WriteSource::Selection, WriteThen::Paste, WriteFormat::Html),
+        "Copy Selection as HTML to Temporary File and Paste Path",
+    ),
+    (
+        write(WriteSource::Selection, WriteThen::Open, WriteFormat::Html),
+        "Copy Selection as HTML to Temporary File and Open",
+    ),
+    (
+        write(WriteSource::Selection, WriteThen::Copy, WriteFormat::Vt),
+        "Copy Selection as ANSI Sequences to Temporary File and Copy Path",
+    ),
+    (
+        write(WriteSource::Selection, WriteThen::Paste, WriteFormat::Vt),
+        "Copy Selection as ANSI Sequences to Temporary File and Paste Path",
+    ),
+    (
+        write(WriteSource::Selection, WriteThen::Open, WriteFormat::Vt),
+        "Copy Selection as ANSI Sequences to Temporary File and Open",
+    ),
+    (Action::CloseOtherTabs, "Close Other Tabs"),
+    (Action::CloseTabsRight, "Close Tabs to the Right"),
+    (Action::CloseAllWindows, "Close All Windows"),
+    (Action::GotoWindow(false), "Focus Window: Previous"),
+    (Action::GotoWindow(true), "Focus Window: Next"),
+    (Action::ToggleMaximize, "Toggle Maximize"),
+    (Action::ToggleFullscreen, "Toggle Fullscreen"),
+    (Action::ToggleFloatOnTop, "Toggle Float on Top"),
 ];
+/// Commands that act on the selection; the palette lists them only while
+/// there is one, as it does Copy.
+#[must_use]
+pub fn needs_selection(action: Action) -> bool {
+    match action {
+        Action::Copy | Action::ScrollToSelection => true,
+        Action::WriteFile(w) => w.source == WriteSource::Selection,
+        _ => false,
+    }
+}
 /// One accurate line per command, shown under its title in the palette and
 /// searched by the filter. Every palette command has its own text.
 #[must_use]
@@ -180,7 +290,87 @@ pub fn description(action: Action) -> &'static str {
         Action::MoveTab(_) => "Move the current tab one place to the right.",
         Action::AppMenu => "Open the application menu.",
         Action::GotoTab(_) => "Switch to the tab with this number.",
+        Action::IncreaseFontSize(_) => "Increase the font size by 1 point.",
+        Action::DecreaseFontSize(_) => "Decrease the font size by 1 point.",
+        Action::ResetFontSize => "Reset the font size to the default.",
+        Action::SelectAll => "Select all text on the screen.",
+        Action::ScrollToTop => "Scroll to the top of the screen.",
+        Action::ScrollToBottom => "Scroll to the bottom of the screen.",
+        Action::ScrollToSelection => "Scroll to the selected text.",
+        Action::ScrollPageUp => "Scroll the screen up by a page.",
+        Action::ScrollPageDown => "Scroll the screen down by a page.",
+        Action::CopyTitle => {
+            "Copy the terminal title to the clipboard. If the terminal title is not set this has no effect."
+        }
+        Action::WriteFile(w) => write_description(w),
+        Action::CloseOtherTabs => "Close all tabs in this window except the current one.",
+        Action::CloseTabsRight => "Close all tabs to the right of the current one.",
+        Action::CloseAllWindows => "Close all windows.",
+        Action::GotoWindow(false) => "Focus the previous window, if any.",
+        Action::GotoWindow(true) => "Focus the next window, if any.",
+        Action::ToggleMaximize => "Toggle the maximized state of the current window.",
+        Action::ToggleFullscreen => "Toggle the fullscreen state of the current window.",
+        Action::ToggleFloatOnTop => "Toggle the float on top state of the current window.",
         _ => "Run this command.",
+    }
+}
+fn write_description(w: WriteFile) -> &'static str {
+    use WriteFormat::{Html, Plain, Vt};
+    use WriteSource::{Screen, Scrollback, Selection};
+    use WriteThen::{Copy, Open, Paste};
+    match (w.source, w.format, w.then) {
+        (Screen | Scrollback, Plain, Copy) => {
+            "Copy the screen contents to a temporary file and copy the path to the clipboard."
+        }
+        (Screen | Scrollback, Plain, Paste) => {
+            "Copy the screen contents to a temporary file and paste the path to the file."
+        }
+        (Screen | Scrollback, Plain, Open) => {
+            "Copy the screen contents to a temporary file and open it."
+        }
+        (Screen | Scrollback, Html, Copy) => {
+            "Copy the screen contents as HTML to a temporary file and copy the path to the clipboard."
+        }
+        (Screen | Scrollback, Html, Paste) => {
+            "Copy the screen contents as HTML to a temporary file and paste the path to the file."
+        }
+        (Screen | Scrollback, Html, Open) => {
+            "Copy the screen contents as HTML to a temporary file and open it."
+        }
+        (Screen | Scrollback, Vt, Copy) => {
+            "Copy the screen contents as ANSI escape sequences to a temporary file and copy the path to the clipboard."
+        }
+        (Screen | Scrollback, Vt, Paste) => {
+            "Copy the screen contents as ANSI escape sequences to a temporary file and paste the path to the file."
+        }
+        (Screen | Scrollback, Vt, Open) => {
+            "Copy the screen contents as ANSI escape sequences to a temporary file and open it."
+        }
+        (Selection, Plain, Copy) => {
+            "Copy the selection contents to a temporary file and copy the path to the clipboard."
+        }
+        (Selection, Plain, Paste) => {
+            "Copy the selection contents to a temporary file and paste the path to the file."
+        }
+        (Selection, Plain, Open) => "Copy the selection contents to a temporary file and open it.",
+        (Selection, Html, Copy) => {
+            "Copy the selection contents as HTML to a temporary file and copy the path to the clipboard."
+        }
+        (Selection, Html, Paste) => {
+            "Copy the selection contents as HTML to a temporary file and paste the path to the file."
+        }
+        (Selection, Html, Open) => {
+            "Copy the selection contents as HTML to a temporary file and open it."
+        }
+        (Selection, Vt, Copy) => {
+            "Copy the selection contents as ANSI escape sequences to a temporary file and copy the path to the clipboard."
+        }
+        (Selection, Vt, Paste) => {
+            "Copy the selection contents as ANSI escape sequences to a temporary file and paste the path to the file."
+        }
+        (Selection, Vt, Open) => {
+            "Copy the selection contents as ANSI escape sequences to a temporary file and open it."
+        }
     }
 }
 #[must_use]
@@ -191,7 +381,7 @@ pub fn filter(bindings: &Bindings, selection: bool, query: &str) -> Vec<Item> {
         .flatten()
         .chain(EXTRA.iter())
         .filter(|(a, title)| {
-            (*a != Action::Copy || selection)
+            (!needs_selection(*a) || selection)
                 && (plain(title).to_lowercase().contains(&query)
                     || description(*a).to_lowercase().contains(&query)
                     || a.name().contains(&query))
@@ -225,12 +415,17 @@ mod filter_tests {
             filter(&b, false, "scrollback")[0].action,
             Some(Action::ClearScreen)
         );
-        assert!(filter(&b, false, "copy").is_empty());
+        // Selection commands wait for a selection; the screen ones do not.
+        let copies = filter(&b, false, "copy");
+        assert!(copies.iter().all(|i| !needs_selection(i.action.unwrap())));
+        assert_eq!(copies[0].action, Some(Action::CopyTitle));
+        assert_eq!(filter(&b, true, "copy")[0].action, Some(Action::Copy));
         assert_eq!(
             filter(&b, false, "open configuration")[0].label,
             "Open Configuration\tCtrl+Alt+,"
         );
-        assert_eq!(filter(&b, true, "copy").len(), 1);
+        assert_eq!(filter(&b, true, "copy selection").len(), 9);
+        assert!(filter(&b, false, "copy selection").is_empty());
         assert!(filter(&b, true, "no such command").is_empty());
         assert!(filter(&b, true, "").len() > 16);
         // "Close Window" matches "tab" only through its description.
@@ -249,5 +444,40 @@ mod filter_tests {
         seen.dedup();
         assert_eq!(seen.len(), all.len());
         assert!(!seen.contains(&"Run this command."));
+    }
+    #[test]
+    fn font_commands_match_ghostty() {
+        let b = Bindings::default();
+        let font: Vec<String> = filter(&b, false, "font")
+            .into_iter()
+            .map(|i| i.label)
+            .collect();
+        assert_eq!(
+            font,
+            [
+                "Increase Font Size\tCtrl++",
+                "Decrease Font Size\tCtrl+-",
+                "Reset Font Size\tCtrl+0",
+            ]
+        );
+        assert_eq!(
+            description(Action::ResetFontSize),
+            "Reset the font size to the default."
+        );
+        let scroll = filter(&b, false, "scroll page");
+        assert_eq!(scroll[0].label, "Scroll Page Up\tShift+PgUp");
+        assert_eq!(scroll[1].label, "Scroll Page Down\tShift+PgDn");
+        assert_eq!(
+            filter(&b, false, "fullscreen")[0].label,
+            "Toggle Fullscreen\tCtrl+Enter"
+        );
+        assert_eq!(
+            filter(&b, false, "select all")[0].label,
+            "Select All\tCtrl+Shift+A"
+        );
+        // Every palette action is one a keybind can name.
+        for (action, _) in EXTRA {
+            assert_eq!(Action::parse(&action.label()), Some(*action));
+        }
     }
 }

@@ -7,6 +7,8 @@ pub struct Settings {
     pub integration: v7_core::shell_integration::Integration,
     pub tab_inherit: bool,
     pub window_inherit: bool,
+    /// `window-inherit-font-size`: new tabs and windows copy the focused tab's size.
+    pub font_inherit: bool,
     pub class: String,
     pub title: Option<String>,
     pub quit_last: bool,
@@ -23,17 +25,21 @@ pub struct Settings {
     pub conpty: &'static str,
     pub base: BaseSetting,
 }
+const INHERIT_KEYS: &[&str] = &[
+    "tab-inherit-working-directory",
+    "window-inherit-working-directory",
+    "window-inherit-font-size",
+];
 impl Settings {
     pub fn from_config(mut config: v7_core::config::Config) -> Result<Self, String> {
         let mut implemented = alloc::vec::Vec::from(v7_core::config::EXTENSION_KEYS);
         implemented.extend_from_slice(v7_core::interaction::KEYS);
         implemented.extend_from_slice(v7_core::colors::KEYS);
         implemented.extend_from_slice(v7_core::font_config::KEYS);
+        implemented.extend_from_slice(INHERIT_KEYS);
         implemented.extend_from_slice(&[
             "shell-integration",
             "shell-integration-features",
-            "tab-inherit-working-directory",
-            "window-inherit-working-directory",
             "keybind",
             "window-show-tab-bar",
             "class",
@@ -81,6 +87,7 @@ impl Settings {
             integration: v7_core::shell_integration::Integration::default(),
             tab_inherit: true,
             window_inherit: true,
+            font_inherit: true,
             class: String::from("Voyager7"),
             title: None,
             quit_last: true,
@@ -104,7 +111,9 @@ impl Settings {
             "false" => false,
             _ => return Err(()),
         };
-        if key.starts_with("tab-") {
+        if key == "window-inherit-font-size" {
+            self.font_inherit = enabled;
+        } else if key.starts_with("tab-") {
             self.tab_inherit = enabled;
         } else {
             self.window_inherit = enabled;
@@ -115,10 +124,7 @@ impl Settings {
         if key.starts_with("shell-integration") {
             return self.integration.set(key, value).then_some(()).ok_or(());
         }
-        if matches!(
-            key,
-            "tab-inherit-working-directory" | "window-inherit-working-directory"
-        ) {
+        if INHERIT_KEYS.contains(&key) {
             return self.inherit(key, value);
         }
         if key == "keybind" {

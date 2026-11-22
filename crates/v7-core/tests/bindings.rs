@@ -228,3 +228,211 @@ fn fresh_altgr_press_recovers_after_shortcut_loses_focus_before_keyup() {
     text.action = KeyAction::Release;
     assert_eq!(presses.dispatch(&bindings, text), (false, None));
 }
+
+#[test]
+fn ghostty_font_size_defaults_and_parameters() {
+    let b = Bindings::default();
+    let mut key = event(Key::EQUAL, 2);
+    key.unshifted = Some('=');
+    assert_eq!(b.action(key), Some(Action::IncreaseFontSize(100)));
+    let mut key = event(Key::MINUS, 2);
+    key.unshifted = Some('-');
+    assert_eq!(b.action(key), Some(Action::DecreaseFontSize(100)));
+    let mut key = event(Key::DIGIT_0, 2);
+    key.unshifted = Some('0');
+    assert_eq!(b.action(key), Some(Action::ResetFontSize));
+    // A layout with an unshifted + key (German) uses ctrl+plus.
+    let mut key = event(Key::BRACKET_RIGHT, 2);
+    key.unshifted = Some('+');
+    assert_eq!(b.action(key), Some(Action::IncreaseFontSize(100)));
+    // Menus and the palette show Ghostty's Ctrl++, Ctrl+- and Ctrl+0.
+    assert_eq!(
+        b.menu_label("Increase Font Size", Action::IncreaseFontSize(100)),
+        "Increase Font Size\tCtrl++"
+    );
+    assert_eq!(
+        b.menu_label("Decrease Font Size", Action::DecreaseFontSize(100)),
+        "Decrease Font Size\tCtrl+-"
+    );
+    assert_eq!(
+        b.menu_label("Reset Font Size", Action::ResetFontSize),
+        "Reset Font Size\tCtrl+0"
+    );
+    assert_eq!(
+        Action::parse("increase_font_size:1.5"),
+        Some(Action::IncreaseFontSize(150))
+    );
+    assert_eq!(
+        Action::parse("decrease_font_size:0.25"),
+        Some(Action::DecreaseFontSize(25))
+    );
+    assert_eq!(
+        Action::parse("set_font_size:14.5"),
+        Some(Action::SetFontSize(1450))
+    );
+    // Ghostty clamps a negative step to zero rather than rejecting it.
+    assert_eq!(
+        Action::parse("increase_font_size:-2"),
+        Some(Action::IncreaseFontSize(0))
+    );
+    assert_eq!(
+        Action::IncreaseFontSize(150).label(),
+        "increase_font_size:1.5"
+    );
+    assert_eq!(Action::SetFontSize(1425).label(), "set_font_size:14.25");
+    assert_eq!(
+        Action::DecreaseFontSize(100).label(),
+        "decrease_font_size:1"
+    );
+    for invalid in [
+        "increase_font_size",
+        "increase_font_size:",
+        "increase_font_size:big",
+        "set_font_size:nan",
+        "reset_font_size:1",
+        "decrease_font_size:inf",
+    ] {
+        assert_eq!(Action::parse(invalid), None, "{invalid}");
+    }
+}
+
+#[test]
+fn ghostty_scroll_selection_and_window_actions() {
+    let b = Bindings::default();
+    assert_eq!(b.action(event(Key::A, 3)), Some(Action::SelectAll));
+    assert_eq!(b.action(event(Key::HOME, 1)), Some(Action::ScrollToTop));
+    assert_eq!(b.action(event(Key::END, 1)), Some(Action::ScrollToBottom));
+    assert_eq!(b.action(event(Key::PAGE_UP, 1)), Some(Action::ScrollPageUp));
+    assert_eq!(
+        b.action(event(Key::PAGE_DOWN, 1)),
+        Some(Action::ScrollPageDown)
+    );
+    assert_eq!(
+        b.action(event(Key::ARROW_UP, 3)),
+        Some(Action::JumpToPrompt(-1))
+    );
+    assert_eq!(
+        b.action(event(Key::ARROW_DOWN, 3)),
+        Some(Action::JumpToPrompt(1))
+    );
+    assert_eq!(
+        b.action(event(Key::ENTER, 2)),
+        Some(Action::ToggleFullscreen)
+    );
+    assert_eq!(
+        Action::parse("scroll_page_lines:-10"),
+        Some(Action::ScrollPageLines(-10))
+    );
+    assert_eq!(
+        Action::parse("scroll_page_fractional:-1.5"),
+        Some(Action::ScrollPageFractional(-150))
+    );
+    assert_eq!(
+        Action::ScrollPageFractional(-150).label(),
+        "scroll_page_fractional:-1.5"
+    );
+    assert_eq!(
+        Action::parse("scroll_to_row:42"),
+        Some(Action::ScrollToRow(42))
+    );
+    assert_eq!(Action::parse("scroll_to_row:-1"), None);
+    assert_eq!(Action::parse("close_tab:this"), Some(Action::CloseTab));
+    assert_eq!(Action::parse("close_tab"), Some(Action::CloseTab));
+    assert_eq!(
+        Action::parse("close_tab:other"),
+        Some(Action::CloseOtherTabs)
+    );
+    assert_eq!(
+        Action::parse("close_tab:right"),
+        Some(Action::CloseTabsRight)
+    );
+    assert_eq!(Action::parse("close_tab:left"), None);
+    assert_eq!(Action::CloseOtherTabs.label(), "close_tab:other");
+    assert_eq!(Action::parse("copy_to_clipboard:mixed"), Some(Action::Copy));
+    assert_eq!(Action::parse("copy_to_clipboard:html"), None);
+    assert_eq!(Action::parse("inspector:show"), Some(Action::InspectorShow));
+    assert_eq!(
+        Action::parse("goto_window:next"),
+        Some(Action::GotoWindow(true))
+    );
+    assert_eq!(Action::parse("open_config:os_open"), Some(Action::Open));
+    // A void action takes no parameter, and a parameter is required where
+    // Ghostty has no default.
+    assert_eq!(Action::parse("select_all:1"), None);
+    assert_eq!(Action::parse("goto_tab"), None);
+    assert_eq!(Action::parse("jump_to_prompt"), None);
+}
+
+#[test]
+fn ghostty_write_file_actions() {
+    use v7_core::bindings::{WriteFile, WriteFormat, WriteSource, WriteThen};
+    let b = Bindings::default();
+    let paste = Action::WriteFile(WriteFile {
+        source: WriteSource::Screen,
+        then: WriteThen::Paste,
+        format: WriteFormat::Plain,
+    });
+    assert_eq!(b.action(event(Key::J, 3)), Some(paste));
+    assert_eq!(Action::parse("write_screen_file:paste"), Some(paste));
+    assert_eq!(paste.label(), "write_screen_file:paste,plain");
+    assert_eq!(
+        Action::parse("write_scrollback_file:open,html"),
+        Some(Action::WriteFile(WriteFile {
+            source: WriteSource::Scrollback,
+            then: WriteThen::Open,
+            format: WriteFormat::Html,
+        }))
+    );
+    assert_eq!(Action::parse("write_selection_file:copy,rtf"), None);
+    assert_eq!(Action::parse("write_screen_file"), None);
+}
+
+#[test]
+fn text_csi_and_esc_actions_keep_their_bytes() {
+    let mut b = Bindings::default();
+    // Claude Code's /terminal-setup line for Ghostty.
+    assert!(b.set("shift+enter=text:\\x1b\\r"));
+    let action = b.action(event(Key::ENTER, 1)).unwrap();
+    assert_eq!(b.text(action), Some(&b"\x1b\r"[..]));
+    assert_eq!(b.action_label(action), "text:\\x1b\\r");
+    // The first `=` not followed by `+` or `=` splits, so payloads keep `=`.
+    assert!(b.set("ctrl+e=text:a=b\\n\\u{e9}\\t\\\\"));
+    let action = b.action(event(Key::E, 2)).unwrap();
+    assert_eq!(b.text(action), Some("a=b\né\t\\".as_bytes()));
+    assert!(b.set("ctrl+k=csi:2J"));
+    assert_eq!(
+        b.text(b.action(event(Key::K, 2)).unwrap()),
+        Some(&b"\x1b[2J"[..])
+    );
+    assert!(b.set("ctrl+l=esc:d"));
+    assert_eq!(
+        b.text(b.action(event(Key::L, 2)).unwrap()),
+        Some(&b"\x1bd"[..])
+    );
+    // Rebinding the same payload reuses its slot; invalid escapes are rejected.
+    assert!(b.set("ctrl+m=text:\\x1b\\r"));
+    assert_eq!(b.action(event(Key::M, 2)), b.action(event(Key::ENTER, 1)));
+    for invalid in [
+        "ctrl+q=text:\\q",
+        "ctrl+q=text:\\x1",
+        "ctrl+q=text:\\u{}",
+        "ctrl+q=text",
+    ] {
+        assert!(!b.set(invalid), "{invalid}");
+    }
+    assert!(Action::parse("text:\\q").is_none());
+    assert!(b.set("clear"));
+    assert_eq!(b.text(Action::Text(0)), None);
+    // Existing `=` key triggers still parse.
+    assert!(b.set("ctrl+==open_config"));
+    let mut equal = event(Key::EQUAL, 2);
+    equal.text = "=";
+    assert_eq!(b.action(equal), Some(Action::Open));
+}
+
+#[test]
+fn every_listed_action_round_trips_through_its_label() {
+    for action in Action::ALL {
+        assert_eq!(Action::parse(&action.label()), Some(*action), "{action:?}");
+    }
+}

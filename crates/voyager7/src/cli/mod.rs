@@ -91,7 +91,7 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
                 text.push_str("keybind = ");
                 text.push_str(trigger);
                 text.push('=');
-                text.push_str(&action.label());
+                text.push_str(&bindings.action_label(action));
                 text.push('\n');
             }
             output(&text)
