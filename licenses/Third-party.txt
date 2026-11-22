@@ -20,6 +20,14 @@ contributors (the MIT text is at the top of this file). Built into it:
       MIT
       Copyright (c) Zig contributors
 
+Data ported from Ghostty into v7-text (crates/v7-text/src/nerd_font)
+  Nerd Font glyph constraints (Ghostty's generated nerd_font_tables.zig and
+  its Constraint rules), MIT, Copyright (c) 2024 Mitchell Hashimoto, Ghostty
+  contributors. Ghostty derives the table from the Nerd Fonts v3.4.0
+  font-patcher:
+      MIT
+      Copyright (c) 2014 Ryan L McIntyre
+
 Rust crates (crates.io)
   cosmic-text 0.19.0
       MIT (offered: MIT OR Apache-2.0)

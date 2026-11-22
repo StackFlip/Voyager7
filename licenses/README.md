@@ -14,6 +14,13 @@ and `+list-colors` consume the same generated facts. The default color values in
 `crates/v7-core/src/colors.rs` also come from pinned Ghostty and carry the same
 MIT attribution. Rust color parsing and stream rewriting are our implementations.
 
+The Nerd Font icon constraints in `crates/v7-text/src/nerd_font/` (the
+scale/align rules and the per-code-point table) are ported from the same pinned
+Ghostty (`src/font/Glyph.zig`, `src/font/nerd_font_tables.zig`,
+`src/renderer/cell.zig`), MIT. `scripts/nerd-font-table.py` regenerates
+`table.rs` from `vendor/ghostty`; Ghostty in turn generated its table from the
+Nerd Fonts v3.4.0 font-patcher (MIT, Copyright (c) 2014 Ryan L McIntyre).
+
 [Third-party.txt](Third-party.txt) inventories the other third-party code that is
 compiled into the shipped programs: what libghostty-vt bundles (uucode and its
 Unicode data, the Hoehrmann UTF-8 decoder, Zig's standard library) and every

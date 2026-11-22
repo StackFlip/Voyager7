@@ -22,6 +22,7 @@ pub mod discovery;
 mod emoji_data;
 mod joining;
 pub mod metrics;
+pub mod nerd_font;
 pub mod nostalgia;
 mod reconfigure;
 mod simple;
