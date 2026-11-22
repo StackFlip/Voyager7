@@ -1,7 +1,12 @@
 //! Ghostty's in-app toast: "Copied to clipboard" or "Reloaded the
 //! configuration", centred near the bottom of the terminal for three seconds,
-//! with a close button. One toast per window; a new one replaces the text and
-//! restarts the timer, and hovering pauses it.
+//! with a close button. One toast per window and never a queue
+//! (`v7_core::toast::arrive`): a different message replaces the text at
+//! once, the same message only restarts the timer, and either restarts the
+//! full three seconds. Hovering pauses the timer, also for a message that
+//! arrives under the pointer; leaving starts the full time again. The close
+//! button dismisses it. Deactivating the window or switching tabs leaves it
+//! alone; minimizing the window drops it.
 //!
 //! It looks like the system's own tooltip, so it follows every Windows
 //! version and theme the way tooltips and balloon tips do: the visual
@@ -661,9 +666,11 @@ pub fn show(owner: HWND, text: &str) {
     if !existing.is_null()
         && let Some(state) = state(existing)
     {
-        state.text = text;
-        state.hover = Hit::Outside;
-        state.pressed = false;
+        let shown = String::from_utf16_lossy(&state.text);
+        let incoming = String::from_utf16_lossy(&text);
+        let arrival = v7_core::toast::arrive(Some(&shown), &incoming);
+        // A toast fading out is still the visible one: it snaps back to
+        // opaque rather than replaying its fade in.
         if state.fade.is_some_and(|f| !f.showing) {
             state.fade = None;
             state.alpha = u8::MAX;
@@ -671,19 +678,25 @@ pub fn show(owner: HWND, text: &str) {
             unsafe {
                 KillTimer(existing, FADE);
             }
+            render(existing, state, None);
         }
-        announce(existing, state, EVENT_OBJECT_NAMECHANGE);
-        place(owner, existing, state);
-        // A new message under the pointer stays up until the pointer leaves,
-        // and then gets its full time.
+        if arrival.relayout() {
+            state.text = text;
+            state.pressed = false;
+            state.hover = Hit::Outside;
+            place(owner, existing, state);
+        }
+        if arrival.announce() {
+            announce(existing, state, EVENT_OBJECT_NAMECHANGE);
+        }
+        let before = state.button();
         state.hover = pointer(existing, state);
-        if state.hover == Hit::Outside {
-            restart(existing);
-        } else {
-            pause(existing);
-            if state.hover == Hit::Close {
-                render(existing, state, None);
-            }
+        match v7_core::toast::timer(state.hover != Hit::Outside) {
+            v7_core::toast::Timer::Start => restart(existing),
+            v7_core::toast::Timer::Pause => pause(existing),
+        }
+        if state.button() != before {
+            render(existing, state, None);
         }
         return;
     }

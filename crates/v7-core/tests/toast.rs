@@ -1,4 +1,7 @@
-use v7_core::toast::{FADE_MS, Hit, Metrics, TIMEOUT_MS, corner, fade, layout, matte, ring};
+use v7_core::toast::{
+    Arrival, FADE_MS, Hit, Metrics, TIMEOUT_MS, Timer, arrive, corner, fade, layout, matte, ring,
+    timer,
+};
 
 /// The status (tooltip) font Segoe UI 9pt at 96 DPI and a 10-pixel close glyph.
 fn segoe() -> Metrics {
@@ -167,4 +170,37 @@ fn fades_rise_and_fall_over_the_fade_time() {
     assert_eq!(fade(FADE_MS, false), 0);
     let mid = fade(FADE_MS / 2, true);
     assert!((120..=135).contains(&mid), "{mid}");
+}
+
+#[test]
+fn the_first_message_creates_the_toast_and_starts_the_timer() {
+    let arrival = arrive(None, "Copied to clipboard");
+    assert_eq!(arrival, Arrival::New);
+    assert!(arrival.relayout() && arrival.announce());
+    assert_eq!(timer(false), Timer::Start);
+}
+
+#[test]
+fn a_different_message_replaces_the_visible_one_at_once() {
+    // One slot, never a queue: the new text takes the visible toast.
+    let arrival = arrive(Some("Copied to clipboard"), "Reloaded the configuration");
+    assert_eq!(arrival, Arrival::Replace);
+    assert!(arrival.relayout() && arrival.announce());
+}
+
+#[test]
+fn an_identical_message_only_restarts_the_timer() {
+    let arrival = arrive(Some("Copied to clipboard"), "Copied to clipboard");
+    assert_eq!(arrival, Arrival::Repeat);
+    // No re-layout, no replayed animation, no second announcement, no count.
+    assert!(!arrival.relayout() && !arrival.announce());
+    assert_eq!(timer(false), Timer::Start);
+}
+
+#[test]
+fn a_message_arriving_under_the_pointer_stays_paused() {
+    for visible in [None, Some("Copied to clipboard"), Some("Cleared clipboard")] {
+        let _ = arrive(visible, "Copied to clipboard");
+        assert_eq!(timer(true), Timer::Pause);
+    }
 }

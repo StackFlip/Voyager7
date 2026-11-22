@@ -263,7 +263,11 @@ reload shows "Reloaded the configuration". `app-notifications` controls both,
 with Ghostty's syntax (`no-clipboard-copy`, `false`, ...). The toast is drawn
 like a Windows tooltip, in the system's own visual style and tooltip font, so it
 matches each Windows version and theme, including Classic and High Contrast. It
-never takes focus or keystrokes; hovering it pauses its timer. It fades in and
+never takes focus or keystrokes; hovering it pauses its timer. Each window
+shows one toast at a time: a new message replaces it at once and the same
+message restarts its timer, so a burst of copies leaves one toast that goes
+away three seconds after the last copy. (Ghostty on Linux queues them
+instead.) It fades in and
 out unless Windows' animation or tooltip-fade settings are off.
 
 Programs report progress with OSC 9;4 (`ESC ] 9 ; 4 ; state ; percent ST`, the

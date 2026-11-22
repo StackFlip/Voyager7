@@ -15,6 +15,59 @@ pub const TIMEOUT_MS: u32 = 3_000;
 /// Fade in on show and out on dismiss, unless the system turns animation off.
 pub const FADE_MS: u32 = 150;
 
+/// How a message meets the window's one toast slot. There is never a
+/// queue: unlike Ghostty GTK (`AdwToastOverlay` queues every toast, with no
+/// de-duplication), a burst of copies shows one toast that is gone three
+/// seconds after the last copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    /// No toast is visible: create one.
+    New,
+    /// A different message is visible: swap the text in place at once.
+    Replace,
+    /// The same message is visible: only its timer restarts.
+    Repeat,
+}
+impl Arrival {
+    /// Measure, place and redraw for the new text.
+    #[must_use]
+    pub fn relayout(self) -> bool {
+        self != Self::Repeat
+    }
+    /// Tell assistive technology about the text.
+    #[must_use]
+    pub fn announce(self) -> bool {
+        self != Self::Repeat
+    }
+}
+
+/// Meet `text` with the toast showing `visible`, if any.
+#[must_use]
+pub fn arrive(visible: Option<&str>, text: &str) -> Arrival {
+    match visible {
+        None => Arrival::New,
+        Some(shown) if shown == text => Arrival::Repeat,
+        Some(_) => Arrival::Replace,
+    }
+}
+
+/// The dismiss timer after a message arrives or the pointer leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Timer {
+    /// A full `TIMEOUT_MS` from now.
+    Start,
+    /// Stopped while the pointer is over the toast; leaving starts it again
+    /// with the full time.
+    Pause,
+}
+
+/// Every arrival restarts the full timeout, unless the pointer is over the
+/// toast, which keeps it paused until the pointer leaves.
+#[must_use]
+pub fn timer(hovered: bool) -> Timer {
+    if hovered { Timer::Pause } else { Timer::Start }
+}
+
 /// System measurements in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Metrics {
