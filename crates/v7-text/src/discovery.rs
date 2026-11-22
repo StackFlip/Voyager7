@@ -131,9 +131,10 @@ pub fn platform_families(cluster: &str) -> &'static [&'static str] {
     }
 }
 /// Configured family, Consolas and explicit user fallbacks remain authoritative.
-/// A Cascadia Mono NF sidecar (the optional installer component) comes next for
-/// Nerd Font symbols, as Ghostty's built-in symbols font does, so a prompt's
-/// icons never land on Wingdings or Segoe MDL2 Assets first.
+/// For Nerd Font symbols, Symbols Nerd Font (a sidecar, then an installed copy)
+/// comes next: it is the font Ghostty embeds, and its icons are drawn up to two
+/// cells wide. A Cascadia Mono NF sidecar (an older installer component) follows,
+/// so a prompt's icons never land on Wingdings or Segoe MDL2 Assets first.
 /// Emoji then uses installed Segoe UI Emoji. With a Noto sidecar but no system
 /// color face, Noto Color Emoji precedes monochrome platform fonts (Win7).
 /// Otherwise emoji tries the platform list, then Noto Color Emoji, then other
@@ -158,6 +159,8 @@ pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]
     }
     let emoji = emoji_presentation(cluster);
     if !emoji && nerd_font_symbol(cluster) {
+        append_family(index, cluster, SYMBOLS_FAMILY, true, &mut out);
+        append_family(index, cluster, SYMBOLS_FAMILY, false, &mut out);
         append_family(index, cluster, NERD_FONT_FAMILY, true, &mut out);
     }
     let noto = index
@@ -203,7 +206,10 @@ pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]
     }
     out
 }
-/// The family name of the bundled Nerd Font sidecar, `fonts/CascadiaMonoNF.ttf`.
+/// The family name of the bundled Nerd Font symbols sidecar,
+/// `fonts/SymbolsNerdFont-Regular.ttf` (Nerd Fonts 3.4.0, as Ghostty embeds).
+pub const SYMBOLS_FAMILY: &str = "Symbols Nerd Font";
+/// The family name of the earlier Nerd Font sidecar, `fonts/CascadiaMonoNF.ttf`.
 pub const NERD_FONT_FAMILY: &str = "Cascadia Mono NF";
 /// Code points where Nerd Fonts place their icons: the Private Use Areas
 /// (Powerline, Font Awesome, Devicons, Seti, Codicons, Material Design in

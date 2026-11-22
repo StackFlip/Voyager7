@@ -491,6 +491,46 @@ fn nerd_font_sidecar_follows_the_primary_for_nerd_font_symbols() {
 }
 
 #[test]
+fn symbols_nerd_font_comes_first_for_nerd_font_symbols() {
+    // Ghostty's own fallback: the non-Mono Symbols Nerd Font, whose icons are
+    // drawn up to two cells wide. A sidecar copy or an installed one is
+    // preferred to Cascadia Mono NF, whose icons are squeezed into one cell.
+    for sidecar in [true, false] {
+        let mut index = nerd_index(true);
+        index.faces.push(Face {
+            family: "Symbols Nerd Font".into(),
+            path: "SymbolsNerdFont-Regular.ttf".into(),
+            index: 0,
+            style: 400,
+            coverage: [u64::MAX; 4],
+            sidecar,
+        });
+        for cluster in ["\u{e0a0}", "\u{f07c}", "\u{f0001}", "\u{23fb}"] {
+            assert_eq!(
+                families(&index, cluster, "Cascadia Mono").get(..4),
+                Some(
+                    [
+                        "Cascadia Mono",
+                        "Consolas",
+                        "Symbols Nerd Font",
+                        "Cascadia Mono NF"
+                    ]
+                    .map(String::from)
+                    .as_slice()
+                ),
+                "{cluster:?} sidecar={sidecar}"
+            );
+        }
+        // Emoji and text never reach it before their own fonts.
+        for cluster in ["A", "😀", "⚡"] {
+            let mut order = families(&index, cluster, "Cascadia Mono");
+            order.retain(|family| family != "Symbols Nerd Font");
+            assert_eq!(order, families(&nerd_index(true), cluster, "Cascadia Mono"));
+        }
+    }
+}
+
+#[test]
 fn nerd_font_absent_leaves_symbol_fallback_unchanged() {
     let index = nerd_index(false);
     assert_eq!(
