@@ -54,3 +54,6 @@ mod scraper_screen;
 
 #[cfg(any(windows, test))]
 mod scraper_window;
+
+#[cfg(any(windows, test))]
+mod scraper_hidden;

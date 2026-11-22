@@ -203,6 +203,7 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
             return Err(GetLastError());
         }
     }
+    crate::scraper_hidden::start();
     diagnostic_host();
     let console = console_file(w!("CONOUT$"))?;
     let keyboard = console_file(w!("CONIN$"))?;
