@@ -218,6 +218,13 @@ every glyph pixel is fully on or off. Shaping, Arabic, bidi and CJK work as
 usual, thin strokes keep at least one pixel, box drawing and Powerline sprites
 are aliased too, and the shades ░▒▓ become dither patterns. Colour emoji are
 unchanged. Reload applies it to all tabs.
+`v7-taskbar-progress = true|false` defaults to true. It mirrors program
+progress on the taskbar button (Windows 7 and later): the active tab, else the
+most urgent background tab (error, then running, then paused).
+`v7-title-progress = true|false` defaults to true. It reads ConEmu's title
+progress: a title that starts with `[N%]` or `{N%}` (N a whole number from 0 to
+100, then a space or the end of the title) shows as that percentage. An OSC 9;4
+report wins over the title. Both are off when Ghostty's `progress-style` is false.
 Unprefixed extension names are unknown keys; there are no legacy aliases.
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
 report and exits. See [ADR 0009](docs/adr/0009-config-superset-of-ghostty.md) for
@@ -232,6 +239,28 @@ The CLI recognizes all pinned Ghostty `+action` names. Use `+help` or
 `--docs`. The temporary `+boo` animation and generated documentation contain
 MIT data from Ghostty; see [licenses](licenses/README.md) and
 [ADR 0010](docs/adr/0010-cli-superset-of-ghostty.md).
+
+## Toasts and progress
+
+As in Ghostty on Linux, copying shows a "Copied to clipboard" toast near the
+bottom of the window for three seconds, with a × to dismiss it. It appears for
+every copy to the system clipboard: the copy key binding, the context menu,
+right-click copy, `copy-on-select = clipboard` or `both`, and programs that
+write it with OSC 52 (Claude Code's auto-copy, for example). `copy-on-select =
+true` stands for Ghostty's selection clipboard and shows no toast. A successful
+reload shows "Reloaded the configuration". `app-notifications` controls both,
+with Ghostty's syntax (`no-clipboard-copy`, `false`, ...). The toast never
+takes focus or keystrokes; hovering it pauses its timer.
+
+Programs report progress with OSC 9;4 (`ESC ] 9 ; 4 ; state ; percent ST`, the
+ConEmu and Windows Terminal protocol): 0 removes it, 1 sets a percentage, 2 is
+an error, 3 is indeterminate and 4 is paused. A thin bar along the top of the
+terminal shows it: the percentage fills the bar, no percentage bounces a
+segment back and forth, error is red and paused is amber. A report the program
+stops updating disappears after 15 seconds, as in Ghostty; a hard reset (RIS)
+removes it. Background tabs show their progress as a line along the bottom of
+the tab, and the taskbar button mirrors it (`v7-taskbar-progress`).
+`progress-style = false` ignores all of it.
 
 ## 80- and 132-column mode
 

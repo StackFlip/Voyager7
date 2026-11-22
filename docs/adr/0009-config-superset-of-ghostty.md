@@ -75,6 +75,19 @@ applies it to every tab, and glyph and row caches are keyed on it. Window chrome
 disables glyph antialiasing, accept it with Ghostty's semantics per the rule
 above.
 
+Ghostty's `app-notifications` (`clipboard-copy`, `config-reload`, its
+packed-struct syntax) and `progress-style` are implemented with Ghostty's
+semantics. Two extensions refine `progress-style` and are off whenever it is
+false: `v7-taskbar-progress = true|false` mirrors progress on the taskbar
+button (`ITaskbarList3`, the Windows equivalent of a dock badge Ghostty lacks
+on Linux), and `v7-title-progress = true|false` reads ConEmu's title
+percentage, accepted only as a leading `[N%]` or `{N%}` (N from 0 to 100) that
+ends the title or is followed by whitespace; an OSC 9;4 report wins over it.
+Both default to true and reset to true on an empty value. A Ghostty
+`copy-on-select = true` targets the selection clipboard, which Windows lacks;
+Voyager7 copies to the system clipboard there without the copy toast, which
+`clipboard` and `both` show as in Ghostty.
+
 ## Selection and clipboard policy
 
 This decision supersedes ADR 0008's defaults and clearing policy. Selection is
