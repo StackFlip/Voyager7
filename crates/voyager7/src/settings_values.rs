@@ -19,6 +19,7 @@ pub struct Settings {
     pub diagnostics: String,
     pub colors: v7_core::colors::Colors,
     pub interaction: v7_core::interaction::Interaction,
+    pub notifications: v7_core::notifications::Notifications,
     pub implicit: bool,
     pub legacy_default_colors: bool,
     pub win7_vt: bool,
@@ -34,6 +35,7 @@ impl Settings {
     pub fn from_config(mut config: v7_core::config::Config) -> Result<Self, String> {
         let mut implemented = alloc::vec::Vec::from(v7_core::config::EXTENSION_KEYS);
         implemented.extend_from_slice(v7_core::interaction::KEYS);
+        implemented.extend_from_slice(&v7_core::notifications::KEYS);
         implemented.extend_from_slice(v7_core::colors::KEYS);
         implemented.extend_from_slice(v7_core::font_config::KEYS);
         implemented.extend_from_slice(INHERIT_KEYS);
@@ -98,6 +100,7 @@ impl Settings {
             diagnostics: String::new(),
             colors: v7_core::colors::Colors::default(),
             interaction: v7_core::interaction::Interaction::default(),
+            notifications: v7_core::notifications::Notifications::default(),
             implicit: true,
             base: BaseSetting::Auto,
             conpty: "auto",
@@ -120,6 +123,20 @@ impl Settings {
         }
         Ok(())
     }
+    /// Keys owned by a v7-core settings group; None for any other key.
+    fn section(&mut self, key: &str, value: &str) -> Option<bool> {
+        if v7_core::font_config::KEYS.contains(&key) {
+            Some(self.font.set(key, value))
+        } else if v7_core::colors::KEYS.contains(&key) {
+            Some(self.colors.set(key, value))
+        } else if v7_core::interaction::KEYS.contains(&key) {
+            Some(self.interaction.set(key, value))
+        } else if v7_core::notifications::KEYS.contains(&key) {
+            Some(self.notifications.set(key, value))
+        } else {
+            None
+        }
+    }
     fn set(&mut self, key: &str, value: &str) -> Result<(), ()> {
         if key.starts_with("shell-integration") {
             return self.integration.set(key, value).then_some(()).ok_or(());
@@ -130,14 +147,8 @@ impl Settings {
         if key == "keybind" {
             return self.bindings.set(value).then_some(()).ok_or(());
         }
-        if v7_core::font_config::KEYS.contains(&key) {
-            return self.font.set(key, value).then_some(()).ok_or(());
-        }
-        if v7_core::colors::KEYS.contains(&key) {
-            return self.colors.set(key, value).then_some(()).ok_or(());
-        }
-        if v7_core::interaction::KEYS.contains(&key) {
-            return self.interaction.set(key, value).then_some(()).ok_or(());
+        if let Some(applied) = self.section(key, value) {
+            return applied.then_some(()).ok_or(());
         }
         match (key, value) {
             ("title", value) => self.title = (!value.is_empty()).then(|| value.into()),

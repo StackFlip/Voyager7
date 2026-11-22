@@ -152,6 +152,8 @@ fn validate(config: &mut Config) {
         "class",
         "quit-after-last-window-closed",
         "window-show-tab-bar",
+        "app-notifications",
+        "progress-style",
     ]);
     keys.extend_from_slice(v7_core::font_config::KEYS);
     config.classify(&keys);
@@ -160,6 +162,7 @@ fn validate(config: &mut Config) {
     let mut interaction = v7_core::interaction::Interaction::default();
     let mut colors = v7_core::colors::Colors::default();
     let mut integration = v7_core::shell_integration::Integration::default();
+    let mut notifications = v7_core::notifications::Notifications::default();
     for (key, val) in config.entries.clone() {
         let valid = match key.as_str() {
             "shell-integration" | "shell-integration-features" => integration.set(&key, &val),
@@ -180,6 +183,7 @@ fn validate(config: &mut Config) {
             "v7-bidi-base" => ["", "auto", "ltr", "rtl"].contains(&val.as_str()),
             k if v7_core::colors::KEYS.contains(&k) => colors.set(k, &val),
             k if v7_core::interaction::KEYS.contains(&k) => interaction.set(k, &val),
+            k if v7_core::notifications::KEYS.contains(&k) => notifications.set(k, &val),
             _ => true,
         };
         if !valid {
@@ -303,6 +307,12 @@ fn extension(key: &str) -> Option<&'static str> {
     match key {
         "v7-tab-animations" => Some(
             "Animate tab opening, scrolling and reordering (true by default). Windows reduced motion also disables these animations.\n",
+        ),
+        "v7-taskbar-progress" => Some(
+            "Mirror program progress (OSC 9;4, or a [N%] title with v7-title-progress) on the taskbar button (true by default), as ConEmu and Windows Terminal do on Windows 7 and later. The button follows the active tab, else the most urgent background tab: an error, then one running, then one paused. Off when progress-style is false. Reload applies it. Empty resets to true.\n",
+        ),
+        "v7-title-progress" => Some(
+            "Read ConEmu's title progress (true by default): a title that starts with [N%] or {N%}, N a whole number from 0 to 100, followed by a space or the end of the title, shows as that percentage, like OSC 9;4;1;N. An OSC 9;4 report wins over the title; the progress ends when the title loses the marker. Off when progress-style is false. Reload applies it. Empty resets to true.\n",
         ),
         "v7-legacy-default-colors" => Some(
             "Voyager7 legacy PSReadLine compatibility: true (default) rewrites exactly ESC[37m immediately followed by ESC[40m to SGR 39;49, only for the active bundled ConPTY provider. false preserves all bytes. Empty resets to true.\n",

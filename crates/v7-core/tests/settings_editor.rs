@@ -69,6 +69,13 @@ fn validates_actual_types_and_enumerations() {
         ("clipboard-write-limit-bytes", "unlimited", "-1"),
         ("mouse-scroll-multiplier", "discrete:2,precision:1", "bad"),
         ("v7-conpty", "system", "bad"),
+        (
+            "app-notifications",
+            "no-clipboard-copy,config-reload",
+            "toast",
+        ),
+        ("progress-style", "false", "off"),
+        ("v7-title-progress", "true", "yes"),
     ] {
         assert!(valid(key, yes), "{key}");
         assert!(!valid(key, no), "{key}");
@@ -120,6 +127,8 @@ fn defaults_cover_exactly_the_implemented_inventory() {
         "window-inherit-font-size",
         "quit-after-last-window-closed",
         "window-show-tab-bar",
+        "app-notifications",
+        "progress-style",
     ]);
     keys.sort_unstable();
     let m = Editor::new(

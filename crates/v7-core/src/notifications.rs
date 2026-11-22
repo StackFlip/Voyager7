@@ -6,6 +6,14 @@
 /// Progress keys, all booleans that default to true.
 pub const PROGRESS_KEYS: [&str; 3] = ["progress-style", "v7-taskbar-progress", "v7-title-progress"];
 
+/// Every key this module implements.
+pub const KEYS: [&str; 4] = [
+    "app-notifications",
+    "progress-style",
+    "v7-taskbar-progress",
+    "v7-title-progress",
+];
+
 /// The toasts Ghostty's GTK window shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toast {
