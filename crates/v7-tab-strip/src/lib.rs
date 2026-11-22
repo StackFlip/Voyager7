@@ -231,7 +231,8 @@ impl Widget {
         let unit = self.layout.unit;
         let thickness = v7_core::tab_strip::pixels(unit / 6.0).max(2.0);
         let inset = v7_core::tab_strip::pixels(unit * 0.75);
-        let y = bottom - thickness - v7_core::tab_strip::pixels(unit / 4.0);
+        // Along the tab's bottom edge, clear of the title's descenders.
+        let y = bottom - thickness - v7_core::tab_strip::pixels(unit / 12.0).max(1.0);
         Some((
             mark,
             Rect::new(
