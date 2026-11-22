@@ -41,6 +41,15 @@ impl Input {
         self.selection.end = visible.map_or(0, |(a, b)| if reversed { a } else { b });
         Ok(())
     }
+    /// Every copy to the system clipboard toasts, as in Ghostty.
+    pub(crate) fn copied_toast(&self, window: &platform::Window) {
+        if let Some(message) = self
+            .notifications
+            .toast(v7_core::notifications::Toast::Copied)
+        {
+            window.toast(message);
+        }
+    }
     pub fn copy(&mut self, window: &platform::Window, terminal: &v7_vt::Terminal, automatic: bool) {
         let result = terminal
             .selected_text(self.settings.trim)
@@ -49,13 +58,7 @@ impl Input {
         if result.is_err() {
             platform::debug("Voyager7: selection copy failed\n");
         } else if !automatic || self.settings.copy_select_standard {
-            // Every copy to the system clipboard toasts, as in Ghostty.
-            if let Some(message) = self
-                .notifications
-                .toast(v7_core::notifications::Toast::Copied)
-            {
-                window.toast(message);
-            }
+            self.copied_toast(window);
         }
         if !automatic && self.settings.clear_copy {
             self.selection.clear();

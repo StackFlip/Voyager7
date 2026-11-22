@@ -42,6 +42,7 @@ impl Presentation {
                 if !title.is_empty() {
                     platform::set_clipboard(window, &title)
                         .map_err(|e| format!("clipboard failed: {e}"))?;
+                    copied_toast(window, &self.settings);
                 }
             }
             Action::Text(_) => {
@@ -51,7 +52,11 @@ impl Presentation {
                     terminal.scroll_to(Scroll::Bottom);
                 }
             }
-            Action::WriteFile(request) => write_file(request, window, terminal, input)?,
+            Action::WriteFile(request) => {
+                if write_file(request, window, terminal, input)? {
+                    copied_toast(window, &self.settings);
+                }
+            }
             Action::InspectorShow | Action::InspectorHide => {
                 if window.inspector_open() != (action == Action::InspectorShow) {
                     window.toggle_inspector()?;
@@ -67,6 +72,15 @@ impl Presentation {
             _ => {}
         }
         Ok(())
+    }
+}
+/// Ghostty toasts every copy to the system clipboard (`app-notifications`).
+fn copied_toast(window: &platform::Window, settings: &crate::settings::Settings) {
+    if let Some(message) = settings
+        .notifications
+        .toast(v7_core::notifications::Toast::Copied)
+    {
+        window.toast(message);
     }
 }
 /// Write bytes to the PTY as a key binding's text: raw, not a bracketed paste.
@@ -95,13 +109,14 @@ static SERIAL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::ne
 /// `write_selection_file`: a new temporary folder holding `screen.txt`,
 /// `history.txt` or `selection.txt` (`.html` for HTML; text files use CRLF
 /// line endings for Notepad). Nothing happens
-/// without content (no selection, or no scrollback).
+/// without content (no selection, or no scrollback). Returns whether the
+/// path was copied to the clipboard.
 fn write_file(
     request: WriteFile,
     window: &platform::Window,
     terminal: &v7_vt::Terminal,
     input: &mut crate::backend::SurfaceInput,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let (content, name) = match request.source {
         WriteSource::Screen => (Content::Screen, "screen"),
         WriteSource::Scrollback => (Content::History, "history"),
@@ -116,7 +131,7 @@ fn write_file(
         .format(content, emit)
         .map_err(|e| format!("cannot format the screen: {e:?}"))?
     else {
-        return Ok(());
+        return Ok(false);
     };
     let mut temp = platform::fonts::environment("TEMP");
     if temp.is_empty() {
@@ -146,12 +161,12 @@ fn write_file(
     };
     platform::write_file(&path, &bytes).map_err(|e| format!("cannot write {path}: {e}"))?;
     match request.then {
-        WriteThen::Copy => {
-            platform::set_clipboard(window, &path).map_err(|e| format!("clipboard failed: {e}"))
-        }
-        WriteThen::Paste => send(input, terminal, path.as_bytes()),
-        WriteThen::Open => {
-            platform::cli::open_file(&path).map_err(|e| format!("cannot open {path}: {e}"))
-        }
+        WriteThen::Copy => platform::set_clipboard(window, &path)
+            .map(|()| true)
+            .map_err(|e| format!("clipboard failed: {e}")),
+        WriteThen::Paste => send(input, terminal, path.as_bytes()).map(|()| false),
+        WriteThen::Open => platform::cli::open_file(&path)
+            .map(|()| false)
+            .map_err(|e| format!("cannot open {path}: {e}")),
     }
 }
