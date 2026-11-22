@@ -55,6 +55,12 @@ fn modifiers_do_not_clear_selection_even_when_key_protocol_reports_them() {
     assert!(!event.is_typing(true));
     event.composing = true;
     assert!(event.is_typing(false));
+    // Win32 input mode reports the Shift up after Shift+PgUp; it must not
+    // count as typing (that would scroll the view back to the bottom).
+    event.composing = false;
+    event.key = Key::SHIFT_LEFT;
+    event.mods = 0;
+    assert!(!event.is_typing(true));
 }
 #[test]
 fn ghostty_boolean_aliases_and_integer_limit_radices() {

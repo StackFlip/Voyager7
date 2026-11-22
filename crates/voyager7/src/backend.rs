@@ -231,7 +231,6 @@ impl SurfaceInput {
             }
         }
         if let Some(input) = window.input().filter(|_| !skip_key) {
-            terminal.scroll(None);
             if let Some(inspector) = &mut self.inspector {
                 let mut observed = Observed {
                     backend,
@@ -254,6 +253,12 @@ impl SurfaceInput {
                 )?;
             } else {
                 self.typed = key(backend, &mut self.encoder, terminal, input, &self.settings)?;
+            }
+            // Only a key that types returns to the bottom (Ghostty's
+            // scroll-to-bottom on keystroke): not a modifier or a release,
+            // such as the Shift up after Shift+PgUp scrolled the view.
+            if self.typed {
+                terminal.scroll(None);
             }
         }
         let changed = drain_inspected(
