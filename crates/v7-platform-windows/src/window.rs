@@ -103,6 +103,9 @@ pub struct Window {
     settings: HWND,
     inspector: HWND,
     palette: HWND,
+    /// The open title prompt, and where its answer lands.
+    title_prompt: HWND,
+    title_reply: crate::title_ui::Reply,
     menu_bindings: core::cell::RefCell<v7_core::bindings::Bindings>,
     pub mouse: Option<crate::Mouse>,
     hover: crate::inspector_model::Hover,
@@ -541,6 +544,8 @@ impl Window {
                 settings: ptr::null_mut(),
                 inspector: ptr::null_mut(),
                 palette: ptr::null_mut(),
+                title_prompt: ptr::null_mut(),
+                title_reply: alloc::rc::Rc::default(),
                 menu_bindings: core::cell::RefCell::default(),
                 mouse: None,
                 hover: crate::inspector_model::Hover::default(),
@@ -663,6 +668,31 @@ impl Window {
         self.settings =
             crate::settings_ui::open(self.handle, self.settings, loader, open_file, validate)?;
         Ok(())
+    }
+    /// Ghostty's title prompt over this window, prefilled with `initial`.
+    /// The answer arrives through [`Window::title_answer`]. While one is
+    /// open it is brought forward instead.
+    pub fn prompt_title(&mut self, heading: &str, initial: &str) {
+        if self.title_prompt_open() {
+            // SAFETY: The prompt is a live window on this thread.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(self.title_prompt);
+            }
+            return;
+        }
+        self.title_reply.borrow_mut().take();
+        self.title_prompt = crate::title_ui::open(self.handle, heading, initial, &self.title_reply);
+    }
+    #[must_use]
+    pub fn title_prompt_open(&self) -> bool {
+        // SAFETY: Read-only handle validity check on this thread.
+        !self.title_prompt.is_null()
+            && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(self.title_prompt) }
+                != 0
+    }
+    /// The title prompt's answer after OK, once; empty clears the title.
+    pub fn title_answer(&self) -> Option<alloc::string::String> {
+        self.title_reply.borrow_mut().take()
     }
     /// Toggle the one terminal-owned Inspector.
     /// # Errors
@@ -983,10 +1013,7 @@ impl Window {
             if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
                 crate::desktop::trace_mark(0);
             }
-            let dialog = crate::app_ui::dialog(self.palette, &message)
-                || crate::app_ui::dialog(crate::app_ui::about(), &message)
-                || crate::settings_ui::dialog(self.settings, &message)
-                || crate::inspector_ui::dialog(self.inspector, &message);
+            let dialog = self.dialog(&message);
             if self.state.closed.load(Ordering::Relaxed) {
                 return Ok(None);
             }
@@ -1051,6 +1078,15 @@ impl Window {
     #[must_use]
     pub fn closed(&self) -> bool {
         self.state.closed.load(Ordering::Relaxed)
+    }
+    /// Keyboard navigation for this window's tools and dialogs; true when one
+    /// took the message.
+    fn dialog(&self, message: &MSG) -> bool {
+        crate::app_ui::dialog(self.palette, message)
+            || crate::app_ui::dialog(crate::app_ui::about(), message)
+            || crate::settings_ui::dialog(self.settings, message)
+            || crate::title_ui::dialog(self.title_prompt, message)
+            || crate::inspector_ui::dialog(self.inspector, message)
     }
     /// While the ☰ holds keyboard focus: a click returns focus to the terminal;
     /// keys follow `app_focus::key`. True when the key opens the menu.
@@ -1275,7 +1311,8 @@ unsafe fn window_message(
             0x0111
                 if (0x4000..0x4100).contains(&word)
                     || (0x2000..=0x2080).contains(&(word & 0xffff))
-                    || word == 0x3000 =>
+                    || word == 0x3000
+                    || word == TAB_TITLE_COMMAND =>
             {
                 state
                     .config_command
@@ -1534,10 +1571,16 @@ pub fn system_dpi() -> u16 {
     }
 }
 
+/// The tab menu's "Change Title…": Ghostty's `prompt_tab_title` for the
+/// tab it opened on, which its right-click made active.
+pub(crate) const TAB_TITLE_COMMAND: usize = 0x3001;
 fn tab_command(command: u32) -> Option<v7_core::bindings::Action> {
     use v7_core::bindings::Action;
     if command == 0x3000 {
         return Some(Action::NewTab);
+    }
+    if usize::try_from(command) == Ok(TAB_TITLE_COMMAND) {
+        return Some(Action::PromptTitle(v7_core::manual_title::TitleTarget::Tab));
     }
     if !(0x2000..0x2080).contains(&command) {
         return None;

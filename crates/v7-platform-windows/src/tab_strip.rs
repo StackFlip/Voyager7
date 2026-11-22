@@ -706,6 +706,8 @@ impl Strip {
         };
         Some(action)
     }
+    /// The tab menu's "Change Title…" item, apart from the numbered commands.
+    const RENAME: i32 = 16;
     fn show_menu(&mut self, owner: HWND) {
         let Some(index) = self.menu.take() else {
             return;
@@ -713,21 +715,7 @@ impl Strip {
         let count = self.widget.as_ref().map_or(0, |w| w.model.len());
         // SAFETY: Menu, labels and scalar commands live for this modal UI call.
         unsafe {
-            let menu = CreatePopupMenu();
-            for (i, label) in [
-                "Close",
-                "Close Others",
-                "Close Tabs to the Right",
-                "New Tab",
-                "Move Left",
-                "Move Right",
-            ]
-            .iter()
-            .enumerate()
-            {
-                let wide: Vec<u16> = label.encode_utf16().chain(Some(0)).collect();
-                AppendMenuW(menu, 0, i + 1, wide.as_ptr());
-            }
+            let menu = tab_menu(Self::RENAME);
             let rect = self
                 .widget
                 .as_ref()
@@ -751,6 +739,9 @@ impl Strip {
 
             DestroyMenu(menu);
             match choice {
+                Self::RENAME => {
+                    PostMessageW(owner, 0x0111, crate::window::TAB_TITLE_COMMAND, 0);
+                }
                 1 => {
                     PostMessageW(owner, 0x0111, 0x2001 + index * 2, 0);
                 }
@@ -770,6 +761,42 @@ impl Strip {
                 _ => {}
             }
         }
+    }
+}
+/// The tab's right-click menu. Ghostty's holds only "Change Tab Title…";
+/// here it leads, set apart from the numbered tab commands.
+fn tab_menu(rename: i32) -> windows_sys::Win32::UI::WindowsAndMessaging::HMENU {
+    // SAFETY: A new menu; labels are copied before each call returns.
+    unsafe {
+        let menu = CreatePopupMenu();
+        let label: Vec<u16> = "Change Title…".encode_utf16().chain(Some(0)).collect();
+        AppendMenuW(
+            menu,
+            0,
+            usize::try_from(rename).unwrap_or(0),
+            label.as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            windows_sys::Win32::UI::WindowsAndMessaging::MF_SEPARATOR,
+            0,
+            ptr::null(),
+        );
+        for (i, label) in [
+            "Close",
+            "Close Others",
+            "Close Tabs to the Right",
+            "New Tab",
+            "Move Left",
+            "Move Right",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let wide: Vec<u16> = label.encode_utf16().chain(Some(0)).collect();
+            AppendMenuW(menu, 0, i + 1, wide.as_ptr());
+        }
+        menu
     }
 }
 fn sync_app_focus(widget: &mut Widget, owner: HWND) {
