@@ -17,6 +17,28 @@ use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, GlyphRun};
 mod legacy;
 pub use legacy::{App, Chrome, Palette, Shield};
 pub type Model = (u64, String, bool);
+/// Program progress on a background tab: a colour and a percentage, or
+/// `None` while the program reports progress of unknown length. The active
+/// tab's progress shows along the top of the terminal instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub color: [u8; 3],
+    pub value: Option<u8>,
+}
+/// The faint track and the filled span `(x, width)` of a mark across a tab
+/// inset to `x` and `width`: the percentage from the left, or a centred third
+/// for progress of unknown length (a still frame of the bouncing bar).
+#[must_use]
+pub fn mark_spans(x: f32, width: f32, mark: Mark) -> ((f32, f32), (f32, f32)) {
+    let width = width.max(0.0);
+    let fill = if let Some(value) = mark.value {
+        (x, libm::roundf(width * f32::from(value.min(100)) / 100.0))
+    } else {
+        let third = libm::roundf(width / 3.0);
+        (x + libm::roundf((width - third) / 2.0), third)
+    };
+    ((x, width), fill)
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Theme {
     pub background: [u8; 3],
@@ -90,6 +112,8 @@ pub struct Widget {
     pub shield: Option<Shield>,
     pub theme: Theme,
     pub model: Vec<Model>,
+    /// Progress marks by tab index, as in `model`.
+    pub marks: Vec<Option<Mark>>,
     pub atlas: Vec<u8>,
     pub instances: Vec<Instance>,
     pub hover: Hit,
@@ -118,6 +142,7 @@ impl Widget {
             shield: None,
             theme,
             model: Vec::new(),
+            marks: Vec::new(),
             atlas,
             instances: Vec::with_capacity(v7_gpu_d3d11::INSTANCE_CAP),
             hover: Hit::Empty,
@@ -186,6 +211,36 @@ impl Widget {
         }
         self.scroll_target = self.layout.scroll(self.scroll_target);
         changed
+    }
+    /// Replace the progress marks; returns whether they changed.
+    pub fn set_marks(&mut self, marks: &[Option<Mark>]) -> bool {
+        if self.marks.as_slice() == marks {
+            return false;
+        }
+        self.marks.clear();
+        self.marks.extend_from_slice(marks);
+        self.dirty = true;
+        true
+    }
+    /// The background tab `i`'s mark and the rectangle its line spans.
+    fn mark(&self, i: usize, rect: Rect, bottom: f32) -> Option<(Mark, Rect)> {
+        if self.model.get(i).is_none_or(|t| t.2) {
+            return None;
+        }
+        let mark = self.marks.get(i).copied().flatten()?;
+        let unit = self.layout.unit;
+        let thickness = v7_core::tab_strip::pixels(unit / 6.0).max(2.0);
+        let inset = v7_core::tab_strip::pixels(unit * 0.75);
+        let y = bottom - thickness - v7_core::tab_strip::pixels(unit / 4.0);
+        Some((
+            mark,
+            Rect::new(
+                rect.x + inset,
+                y,
+                (rect.width - 2.0 * inset).max(0.0),
+                thickness,
+            ),
+        ))
     }
     pub fn wheel(&mut self, notches: f32) {
         self.scroll_target = self
@@ -615,6 +670,24 @@ impl Widget {
             self.theme.hover_foreground
         } else {
             self.theme.foreground
+        };
+        if let Some((mark, line)) = self.mark(i, rect, rect.y + rect.height) {
+            let ((x, width), (fill_x, fill_width)) = mark_spans(line.x, line.width, mark);
+            let track = core::array::from_fn(|c| {
+                ((u16::from(mark.color[c]) + 3 * u16::from(self.theme.background[c])) / 4) as u8
+            });
+            let row = |x, width| Rect::new(x, line.y, width, line.height);
+            quad(&mut self.instances, clip, row(x, width), track, None);
+            quad(
+                &mut self.instances,
+                clip,
+                row(fill_x, fill_width),
+                mark.color,
+                None,
+            );
+        }
+        let Some(tab) = self.tabs.get(i) else {
+            return;
         };
         let text_clip = Rect::new(
             rect.x + 6.0,

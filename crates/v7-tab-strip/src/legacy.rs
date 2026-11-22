@@ -1123,6 +1123,22 @@ fn tab(w: &mut Widget, look: Look, i: usize) {
         (false, true) => look.selected(out, clip, body),
         (false, false) => look.plate(out, clip, plate, hot, false),
     }
+    if let Some((mark, line)) = w.mark(i, rect, plate.y + plate.height) {
+        let out = &mut w.instances;
+        let ((x, width), (fill_x, fill_width)) = crate::mark_spans(line.x, line.width, mark);
+        fill(
+            out,
+            clip,
+            Rect::new(x, line.y, width, line.height),
+            pm(mark.color, 0.3),
+        );
+        let filled = Rect::new(fill_x, line.y, fill_width, line.height);
+        fill(out, clip, filled, pm(mark.color, 1.0));
+    }
+    let Some(entry) = w.tabs.get(i) else {
+        return;
+    };
+    let out = &mut w.instances;
     let foreground = if active {
         look.terminal_text
     } else {

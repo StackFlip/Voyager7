@@ -11,6 +11,7 @@ mod inspector;
 mod instances;
 mod memory;
 mod mouse;
+mod progress;
 mod render;
 mod scraper_smoke;
 mod screen;

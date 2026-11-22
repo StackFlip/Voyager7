@@ -160,6 +160,25 @@ mod card;
 
 #[cfg(windows)]
 mod toast;
+
+#[cfg(windows)]
+mod taskbar;
+/// A background tab's progress mark (`Window::tab_marks`).
+pub use v7_tab_strip::Mark as TabMark;
+
+/// The system accent for program progress: the selection highlight colour,
+/// which follows the theme and High Contrast.
+#[cfg(windows)]
+#[must_use]
+pub fn accent() -> [u8; 3] {
+    // SAFETY: Reading a system colour has no preconditions.
+    let color = unsafe {
+        windows_sys::Win32::Graphics::Gdi::GetSysColor(
+            windows_sys::Win32::Graphics::Gdi::COLOR_HIGHLIGHT,
+        )
+    };
+    color.to_le_bytes()[..3].try_into().unwrap_or([0, 120, 215])
+}
 /// Show a toast (`app-notifications`) in the window `owner`; see `toast`.
 // HWND is an opaque OS handle; Win32 validates it, Rust never dereferences it.
 #[cfg(windows)]

@@ -150,6 +150,7 @@ fn prepare(
                 state,
                 engine,
                 fallback,
+                bar: None,
             },
         )));
     }
@@ -350,6 +351,8 @@ struct Presentation {
     state: v7_vt::render::RenderState,
     engine: Engine,
     fallback: crate::fonts::Fallback,
+    /// The active tab's progress bar.
+    bar: Option<crate::progress::Bar>,
 }
 #[path = "actions.rs"]
 mod actions;
@@ -540,6 +543,7 @@ impl Presentation {
         if dirty || visibility.0 || resized || self.renderer.recovering() {
             self.paint()?;
         }
+        self.settle_bar()?;
         Ok(builds)
     }
 
@@ -710,6 +714,7 @@ impl Presentation {
         self.frame = Frame::new(size.0, size.1, self.settings.implicit, &self.screen);
         self.frame.base_setting = self.settings.base;
         self.frame.selection = selection;
+        self.frame.bar = self.bar;
         self.frame
             .build(
                 &self.screen,
@@ -728,6 +733,20 @@ impl Presentation {
             .map_err(|_| String::from("atlas failed"))?;
         self.paint().map_err(|()| String::from("paint failed"))?;
         Ok(())
+    }
+
+    /// Draw a progress bar that changed without a frame rebuild (a bounce
+    /// step, a new value) over the retained rows.
+    fn settle_bar(&mut self) -> Result<(), ()> {
+        self.frame.bar = self.bar;
+        if self.frame.bar_drawn == self.bar {
+            return Ok(());
+        }
+        self.frame.assemble(&self.screen, self.geometry)?;
+        self.renderer
+            .update_instances(&self.frame.instances)
+            .map_err(|_| ())?;
+        self.paint()
     }
 
     fn paint(&mut self) -> Result<(), ()> {
@@ -923,6 +942,7 @@ impl Presentation {
             );
             self.frame.base_setting = self.settings.base;
             self.frame.selection = selection;
+            self.frame.bar = self.bar;
             self.screen.dirty.fill(true);
         }
         let shape = cursor_shape(focused, self.state.cursor.shape);
@@ -1151,6 +1171,10 @@ struct Frame {
     height: u32,
     missing_clusters: usize,
     color_glyphs: usize,
+    /// Program progress along the top edge, drawn over the terminal.
+    bar: Option<crate::progress::Bar>,
+    /// The bar the last assembled instances hold.
+    bar_drawn: Option<crate::progress::Bar>,
 }
 impl Frame {
     fn new(width: u32, height: u32, implicit_bidi: bool, screen: &Screen) -> Self {
@@ -1213,6 +1237,8 @@ impl Frame {
             height,
             missing_clusters: 0,
             color_glyphs: 0,
+            bar: None,
+            bar_drawn: None,
         }
     }
     fn viewport(&mut self, size: (u32, u32)) -> Result<(), ()> {
@@ -1229,9 +1255,10 @@ impl Frame {
         Ok(())
     }
     fn resize(&mut self, width: u32, height: u32, screen: &mut Screen, bidi: bool) {
-        let setting = self.base_setting;
+        let (setting, bar) = (self.base_setting, self.bar);
         *self = Self::new(width, height, bidi, screen);
         self.base_setting = setting;
+        self.bar = bar;
         screen.dirty.fill(true);
     }
     fn quad(&mut self, rect: [i32; 4], uv: [f32; 4], color: [u8; 3]) {
@@ -1532,7 +1559,29 @@ impl Frame {
             }
         }
         self.cursor(screen, geometry);
+        self.progress_bar();
         Ok(())
+    }
+    /// The progress bar along the top edge, over the padding and first row.
+    fn progress_bar(&mut self) {
+        self.bar_drawn = self.bar;
+        let Some(bar) = self.bar else {
+            return;
+        };
+        if bar.width == 0 || self.instances.len() >= self.instances.capacity() {
+            return;
+        }
+        let edge = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+        self.quad(
+            [
+                edge(bar.x),
+                0,
+                edge(bar.x.saturating_add(bar.width)),
+                edge(bar.thickness),
+            ],
+            [0.5 / 2048.0; 4],
+            bar.color,
+        );
     }
     fn selection_glyphs(
         &mut self,

@@ -20,6 +20,7 @@ struct Tab {
     font_size: FontSize,
     /// The window size and grid this tab was last laid out for.
     viewport: Option<((u32, u32), (u16, u16))>,
+    progress: crate::progress::TabProgress,
 }
 impl Tab {
     fn new(
@@ -54,6 +55,7 @@ impl Tab {
             title_frozen: false,
             font_size,
             viewport: None,
+            progress: crate::progress::TabProgress::default(),
         })
     }
     fn title(&mut self, configured: Option<&str>, integrated_title: bool) {
@@ -179,6 +181,48 @@ impl Tabs {
         }
         Ok(true)
     }
+    /// Apply every tab's progress: background tab marks, the taskbar button
+    /// and the wakeup timer; the active tab's bar goes to the scene.
+    fn progress(&mut self, window: &mut platform::Window, scene: &mut Presentation) {
+        let now = platform::fonts::milliseconds();
+        let visible = window.client_size().is_ok_and(|s| s.0 > 0 && s.1 > 0);
+        let settings = scene.settings.notifications;
+        let mut marks = Vec::with_capacity(self.items.len());
+        let mut background = Vec::with_capacity(self.items.len());
+        let (mut active, mut since, mut deadline) = (None, 0, None::<u64>);
+        for (index, tab) in self.items.iter_mut().enumerate() {
+            let shown = tab.progress.update(&mut tab.terminal, settings, now);
+            if let Some(due) = tab.progress.deadline() {
+                deadline = Some(deadline.map_or(due, |d| d.min(due)));
+            }
+            marks.push(shown.map(|s| platform::TabMark {
+                color: crate::progress::color(s.tone),
+                value: s.value,
+            }));
+            if index == self.active {
+                (active, since) = (shown, tab.progress.since());
+                background.push(None);
+            } else {
+                background.push(shown);
+            }
+        }
+        window.tab_marks(&marks);
+        let (flags, value) = if settings.taskbar_mirror() {
+            v7_core::progress::taskbar(v7_core::progress::window(active, &background))
+        } else {
+            (0, 0)
+        };
+        window.taskbar_progress(flags, value);
+        let bouncing = visible && active.is_some_and(|s| s.value.is_none());
+        window.progress_timer(crate::progress::wakeup(bouncing, deadline, now));
+        scene.bar = crate::progress::bar(
+            active,
+            since,
+            now,
+            scene.frame.width,
+            platform::system_dpi(),
+        );
+    }
     fn titles(&mut self, scene: &Presentation) {
         for tab in &mut self.items {
             tab.title(
@@ -203,6 +247,8 @@ impl Tabs {
         window: &mut platform::Window,
         scene: &mut Presentation,
     ) -> Result<bool, ()> {
+        // Progress first: the strip shows background tabs' marks.
+        self.progress(window, scene);
         let model: Vec<_> = self
             .items
             .iter()
@@ -356,6 +402,7 @@ impl LiveWindow {
                 title_frozen: false,
                 font_size: scene.font_size,
                 viewport: None,
+                progress: crate::progress::TabProgress::default(),
             }],
             active: 0,
             capture: false,

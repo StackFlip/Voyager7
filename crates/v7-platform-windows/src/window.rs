@@ -37,6 +37,8 @@ struct WindowState {
 /// Applies the caret placement once the cursor has settled (`place_caret`).
 const CARET_TIMER: usize = 0x5743;
 const CARET_SETTLE_MS: u32 = 80;
+/// Program progress: bounce frames and the report timeout.
+const PROGRESS_TIMER: usize = 0x5750;
 const EXPOSED: u32 = 1;
 const COMPOSITION: u32 = 2;
 const DIAGNOSTIC: u32 = 4;
@@ -108,6 +110,10 @@ pub struct Window {
     caret_key: core::cell::Cell<Option<CaretKey>>,
     /// While fullscreen: the style and placement to restore.
     fullscreen: core::cell::Cell<Option<Restore>>,
+    /// The progress timer's current interval.
+    progress_delay: core::cell::Cell<Option<u32>>,
+    /// The taskbar button's progress state and value.
+    taskbar: core::cell::Cell<(u32, u8)>,
 }
 /// The window style and placement a fullscreen window returns to.
 #[derive(Clone, Copy)]
@@ -537,6 +543,8 @@ impl Window {
                 hover: crate::inspector_model::Hover::default(),
                 caret_key: core::cell::Cell::new(None),
                 fullscreen: core::cell::Cell::new(None),
+                progress_delay: core::cell::Cell::new(None),
+                taskbar: core::cell::Cell::new((0, 0)),
             })
         }
     }
@@ -843,6 +851,36 @@ impl Window {
                 if self.inspector_open() { 8 } else { 0 },
             );
         }
+    }
+    /// Progress marks for the background tabs, by tab index.
+    pub fn tab_marks(&mut self, marks: &[Option<v7_tab_strip::Mark>]) {
+        self.strip.marks.clear();
+        self.strip.marks.extend_from_slice(marks);
+    }
+    /// Wake the loop after `delay` milliseconds for progress animation or
+    /// expiry; None cancels the wakeup.
+    pub fn progress_timer(&self, delay: Option<u32>) {
+        if self.progress_delay.get() == delay {
+            return;
+        }
+        self.progress_delay.set(delay);
+        // SAFETY: Timer belongs to this live window; destruction cancels it.
+        unsafe {
+            if let Some(delay) = delay {
+                SetTimer(self.handle, PROGRESS_TIMER, delay.max(10), None);
+            } else {
+                windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(self.handle, PROGRESS_TIMER);
+            }
+        }
+    }
+    /// Mirror progress on the taskbar button: `ITaskbarList3` `TBPF_*` flags
+    /// and a percentage. Unchanged states make no call.
+    pub fn taskbar_progress(&self, flags: u32, value: u8) {
+        if self.taskbar.get() == (flags, value) {
+            return;
+        }
+        self.taskbar.set((flags, value));
+        crate::taskbar::set(self.handle, flags, value.min(100));
     }
     /// Show Ghostty's in-app toast (`app-notifications`) over this window.
     pub fn toast(&self, text: &str) {

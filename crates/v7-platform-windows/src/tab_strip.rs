@@ -65,6 +65,8 @@ pub(crate) struct Strip {
     app: (bool, bool),
     /// Terminal background and foreground for surfaces that float over it.
     pub ink: crate::app_ui::Ink,
+    /// Background tabs' progress marks, applied at the next update.
+    pub marks: Vec<Option<v7_tab_strip::Mark>>,
 }
 impl Strip {
     pub fn software_notice(&self) -> bool {
@@ -314,6 +316,7 @@ impl Strip {
             }
         }
         let mut atlas_changed = widget.update(tabs, row, unit, engine);
+        widget.set_marks(&self.marks);
         if caption && !self.caption_font_tried {
             self.caption_font_tried = true;
             self.caption_glyphs = crate::caption::Glyphs::load();

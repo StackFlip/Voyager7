@@ -48,6 +48,13 @@ pub fn ticks() -> i64 {
     }
     ticks
 }
+/// Milliseconds since boot (`GetTickCount64`, Vista and later): a monotonic
+/// clock that does not overflow, for timeouts and animation phases.
+#[must_use]
+pub fn milliseconds() -> u64 {
+    // SAFETY: No preconditions.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
+}
 #[must_use]
 pub fn elapsed_us(start: i64) -> i64 {
     let mut frequency = 0;

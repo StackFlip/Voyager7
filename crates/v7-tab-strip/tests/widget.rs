@@ -281,3 +281,64 @@ fn titles_a_face_cannot_draw_ask_for_symbols_once_added_they_do_not() {
         .unwrap_or_else(|_| unreachable!());
     assert!(!v7_tab_strip::needs_symbols(&mut engine, &tab("السلام")));
 }
+
+fn has_color(widget: &Widget, color: [u8; 3]) -> bool {
+    let wanted = color.map(|c| f32::from(c) / 255.0);
+    widget.instances.iter().any(|i| {
+        (i.color[0] - wanted[0]).abs() < 1e-4
+            && (i.color[1] - wanted[1]).abs() < 1e-4
+            && (i.color[2] - wanted[2]).abs() < 1e-4
+            && i.color[3] > 0.99
+    })
+}
+
+#[test]
+fn progress_marks_show_on_background_tabs_only() {
+    use v7_tab_strip::Mark;
+    let color = [1, 2, 3];
+    let mark = Some(Mark {
+        color,
+        value: Some(50),
+    });
+    for chrome in [Chrome::Flat, Chrome::Aero, Chrome::Basic, Chrome::Classic] {
+        let mut widget = widget(3);
+        widget.chrome = chrome;
+        widget.dirty = false;
+        // Tab 0 is active: the bar along the terminal shows its progress.
+        assert!(widget.set_marks(&[mark, None, None]));
+        assert!(widget.dirty);
+        widget.frame(0.020, false);
+        assert!(!has_color(&widget, color), "{chrome:?}");
+        assert!(widget.set_marks(&[None, mark, None]));
+        widget.frame(0.020, false);
+        assert!(has_color(&widget, color), "{chrome:?}");
+        let bounds = widget.tab_bounds(1).unwrap();
+        let line = widget
+            .instances
+            .iter()
+            .find(|i| (i.color[0] - 1.0 / 255.0).abs() < 1e-4)
+            .unwrap();
+        assert!(line.rect[0] >= bounds.x && line.rect[2] <= bounds.right());
+        assert!(line.rect[3] <= bounds.y + bounds.height);
+        assert!(line.rect[1] > bounds.y + bounds.height * 0.6);
+        widget.dirty = false;
+        assert!(!widget.set_marks(&[None, mark, None]));
+        assert!(!widget.dirty);
+    }
+}
+
+#[test]
+fn mark_spans_fill_the_value_or_centre_a_busy_segment() {
+    use v7_tab_strip::{Mark, mark_spans};
+    let mark = |value| Mark {
+        color: [0; 3],
+        value,
+    };
+    let (track, fill) = mark_spans(10.0, 100.0, mark(Some(50)));
+    assert_eq!(track, (10.0, 100.0));
+    assert_eq!(fill, (10.0, 50.0));
+    assert_eq!(mark_spans(10.0, 100.0, mark(Some(0))).1, (10.0, 0.0));
+    assert_eq!(mark_spans(10.0, 100.0, mark(Some(100))).1, (10.0, 100.0));
+    let (_, busy) = mark_spans(10.0, 90.0, mark(None));
+    assert_eq!(busy, (40.0, 30.0));
+}
