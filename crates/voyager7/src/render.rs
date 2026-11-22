@@ -7,6 +7,7 @@ use v7_core::{
 use v7_gpu_d3d11::{ATLAS_SIZE, Instance, Renderer};
 use v7_text::bidi::{Base, BaseSetting, Classes, classify, paragraph_base};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
+mod icons;
 mod nostalgia;
 // Physical padding remains fixed across display scales.
 pub(super) const PADDING: u32 = 4;
@@ -1117,7 +1118,11 @@ struct Raster {
     width: i32,
     height: i32,
     color: bool,
+    /// Placed by a Nerd Font constraint relative to the cell's pen origin.
+    constrained: bool,
 }
+/// A Nerd Font glyph's code point and the cells it may use.
+type Icon = Option<(u32, u8)>;
 #[derive(Debug)]
 struct Scratch {
     layout: v7_text::bidi::RowLayout,
@@ -1158,7 +1163,11 @@ struct Frame {
     weight: u16,
     rows: Vec<Vec<Instance>>,
     scratch: Option<Scratch>,
-    cache: Vec<(Glyph, u16, RasterPolicy, Raster)>,
+    cache: Vec<(Glyph, u16, RasterPolicy, Icon, Raster)>,
+    // Nerd Font icon grid for this Frame (None in nostalgia mode), and the
+    // cells each icon of the row being built may use.
+    icon_metrics: Option<v7_text::nerd_font::GridMetrics>,
+    icon_widths: Vec<u8>,
     atlas: Vec<u8>,
     color_atlas: Vec<u8>,
     color_position: [u32; 3],
@@ -1219,6 +1228,8 @@ impl Frame {
                 bitmap: Bitmap::new(256 * 256 * 4),
             }),
             cache: Vec::with_capacity(4096),
+            icon_metrics: None,
+            icon_widths: Vec::with_capacity(usize::from(screen.cols)),
             atlas,
             color_atlas: vec![0; 256 * 256 * 4],
             color_position: [1, 1, 0],
@@ -1373,6 +1384,12 @@ impl Frame {
             16.0 * f32::from(u16::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
                 / metrics.advance
         };
+        // Nostalgia mode keeps icons on its logical pixel grid, unconstrained.
+        self.icon_metrics = if self.nostalgia.is_some() {
+            None
+        } else {
+            icons::metrics(engine, attrs, size, geometry)
+        };
         engine.configure_simple_text(attrs, size);
         self.shape_size = Some(size);
         Ok(size)
@@ -1454,6 +1471,7 @@ impl Frame {
         let start = platform::fonts::ticks();
         let allocations = platform::allocation_count();
         let rtl = self.resolve_row(screen, row, &mut scratch.layout)?;
+        self.icon_widths(screen, row)?;
         self.backgrounds(screen, geometry, row)?;
         if rtl {
             self.bidi_glyphs(
@@ -1815,11 +1833,21 @@ impl Frame {
                 row: Row(row),
             });
             let policy = self.grid_policy(&source.text);
-            let raster = self.raster(engine, glyph, (size, policy), bitmap)?;
+            // Reordered rows keep icons in their own cell.
+            let icon = if policy.is_none() && glyph.glyph_id() != 0 {
+                self.icon(&source.text, anchored.logical_column, 1)
+            } else {
+                None
+            };
+            let raster = self.raster(engine, glyph, (size, policy, icon), bitmap)?;
             if raster.width == 0 || raster.height == 0 {
                 continue;
             }
-            let (dx, dy) = glyph.offset();
+            let (dx, dy) = if raster.constrained {
+                (-glyph.x(), 0.0)
+            } else {
+                glyph.offset()
+            };
             let left = baseline.x.0 + raster.left + nostalgia::offset(glyph.x() + dx, policy);
             let top = baseline.y.0 - raster.top - nostalgia::offset(dy, policy);
             self.quad(
@@ -1946,18 +1974,26 @@ impl Frame {
                 row: Row(row),
             });
             let range = glyph.cluster();
-            let policy = self.grid_policy(
-                scratch
-                    .text
-                    .get(range.start as usize..range.end as usize)
-                    .unwrap_or_default(),
-            );
-            let raster = self.raster(engine, glyph, (size, policy), &mut scratch.bitmap)?;
+            let cluster = scratch
+                .text
+                .get(range.start as usize..range.end as usize)
+                .unwrap_or_default();
+            let policy = self.grid_policy(cluster);
+            let icon = if policy.is_none() && glyph.glyph_id() != 0 {
+                self.icon(cluster, col, 2)
+            } else {
+                None
+            };
+            let raster = self.raster(engine, glyph, (size, policy, icon), &mut scratch.bitmap)?;
             if raster.width == 0 || raster.height == 0 {
                 continue;
             }
             let uv = raster.uv;
-            let (dx, dy) = glyph.offset();
+            let (dx, dy) = if raster.constrained {
+                (0.0, 0.0)
+            } else {
+                glyph.offset()
+            };
             let left = baseline.x.0 + raster.left + nostalgia::offset(dx, policy);
             let top = baseline.y.0 - raster.top - nostalgia::offset(dy, policy);
             self.quad(
@@ -1978,23 +2014,34 @@ impl Frame {
         &mut self,
         engine: &mut Engine,
         glyph: &Glyph,
-        (size, grid): (f32, Option<v7_text::nostalgia::PixelGrid>),
+        (size, grid, icon): (f32, Option<v7_text::nostalgia::PixelGrid>, Icon),
         bitmap: &mut Bitmap,
     ) -> Result<Raster, ()> {
         let policy = (engine.raster_hinting(), grid);
-        if let Some((_, _, _, raster)) = self.cache.iter().find(|(key, weight, cached, _)| {
+        if let Some((.., raster)) = self.cache.iter().find(|(key, weight, cached, i, _)| {
             *weight == self.weight
                 && *cached == policy
+                && *i == icon
                 && key.font_id() == glyph.font_id()
                 && key.glyph_id() == glyph.glyph_id()
         }) {
             return Ok(*raster);
         }
         assert!(self.cache.len() < 4096);
-        if let Some(grid) = grid {
-            engine.rasterize_grid(glyph, size, grid, bitmap);
-        } else {
-            engine.rasterize(glyph, size, bitmap);
+        let constraint =
+            icon.and_then(|(cp, width)| Some((v7_text::nerd_font::render_constraint(cp)?, width)));
+        let constrained = match (constraint, &self.icon_metrics) {
+            (Some((constraint, width)), Some(metrics)) => {
+                engine.rasterize_constrained(glyph, size, (&constraint, width), metrics, bitmap)
+            }
+            _ => false,
+        };
+        if !constrained {
+            if let Some(grid) = grid {
+                engine.rasterize_grid(glyph, size, grid, bitmap);
+            } else {
+                engine.rasterize(glyph, size, bitmap);
+            }
         }
         if bitmap.format() == BitmapFormat::Rgba {
             self.color_glyphs += 1;
@@ -2010,9 +2057,10 @@ impl Frame {
             width: i32::try_from(bitmap.width()).map_err(|_| ())?,
             height: i32::try_from(bitmap.height()).map_err(|_| ())?,
             color: bitmap.format() == BitmapFormat::Rgba,
+            constrained,
         };
         self.cache
-            .push((glyph.clone(), self.weight, policy, raster));
+            .push((glyph.clone(), self.weight, policy, icon, raster));
         Ok(raster)
     }
     fn backgrounds(&mut self, screen: &Screen, geometry: Geometry, row: u16) -> Result<(), ()> {
