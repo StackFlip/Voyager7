@@ -491,4 +491,5 @@ pub mod progress;
 
 pub mod toast;
 
+pub mod taskbar_tabs;
 pub mod trace_log;
