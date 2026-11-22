@@ -1,0 +1,123 @@
+//! Tab bitmaps for the taskbar's per-tab thumbnails (`v7-taskbar-tabs`),
+//! drawn only when Windows asks for one.
+//!
+//! The active tab's last frame is replayed into an offscreen target: its
+//! atlas and instances are already built, so this is one upload and one
+//! draw. A background tab is drawn the way a tab switch would draw it (a
+//! fresh render state, screen and frame), into the same offscreen target,
+//! without touching the window's own frame. The offscreen target is a WARP
+//! device created on the first request and freed once Windows has not asked
+//! for a while (`Events::iconic_idle`).
+use super::{Frame, Presentation, Renderer, Screen, Vec, geometry_size, pixels};
+
+/// The offscreen target and its size.
+#[derive(Debug, Default)]
+pub(super) struct Offscreen(Option<(Renderer, (u32, u32))>);
+impl Offscreen {
+    /// A target of `size`, created or resized as needed.
+    fn target(&mut self, size: (u32, u32)) -> Option<&mut Renderer> {
+        if let Some((renderer, current)) = &mut self.0
+            && *current != size
+        {
+            if renderer.resize(size.0, size.1).is_ok() {
+                *current = size;
+            } else {
+                self.0 = None;
+            }
+        }
+        if self.0.is_none() {
+            self.0 = Renderer::new(None, size.0, size.1, true)
+                .ok()
+                .map(|renderer| (renderer, size));
+        }
+        self.0.as_mut().map(|(renderer, _)| renderer)
+    }
+    /// Nobody looked for a while.
+    pub(super) fn free(&mut self) {
+        self.0 = None;
+    }
+}
+
+/// Draw the configured instances and read back packed top-down BGRA.
+fn draw(renderer: &mut Renderer, frame: &Frame) -> Option<Vec<u8>> {
+    renderer
+        .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
+        .ok()?;
+    renderer.paint().ok()?;
+    let mut bitmap = renderer.bitmap().ok()?;
+    // Drop the 54-byte BMP header in place.
+    bitmap.drain(..54.min(bitmap.len()));
+    Some(bitmap)
+}
+
+impl Presentation {
+    /// The terminal area's size: every tab fills it.
+    pub(super) fn terminal_size(&self) -> (u32, u32) {
+        (self.frame.width, self.frame.height)
+    }
+    /// The active tab as shown now.
+    pub(super) fn active_bitmap(&self, offscreen: &mut Offscreen) -> Option<Vec<u8>> {
+        let renderer = offscreen.target(self.terminal_size())?;
+        draw(renderer, &self.frame)
+    }
+    /// A background tab as a switch to it would show it.
+    pub(super) fn tab_bitmap(
+        &mut self,
+        offscreen: &mut Offscreen,
+        terminal: &mut v7_vt::Terminal,
+        font_size: v7_core::font_size::FontSize,
+        selection: crate::selection::Selection,
+        sprites: bool,
+    ) -> Option<Vec<u8>> {
+        let size = self.terminal_size();
+        let mut state = v7_vt::render::RenderState::new().ok()?;
+        state.update(terminal).ok()?;
+        let screen = Screen::capture(&mut state).ok()?;
+        let geometry =
+            geometry_size(&screen, &mut self.engine, &self.attrs, pixels(font_size)).ok()?;
+        let mut frame = Frame::new(size.0, size.1, self.settings.implicit, &screen);
+        frame.base_setting = self.settings.base;
+        frame.selection = selection;
+        frame
+            .build(&screen, geometry, &mut self.engine, &self.attrs, sprites)
+            .ok()?;
+        let renderer = offscreen.target(size)?;
+        draw(renderer, &frame)
+    }
+}
+
+/// A thumbnail of `pixels` (`size`) that fits the `limit` Windows gave.
+pub(super) fn thumbnail(
+    pixels: &[u8],
+    size: (u32, u32),
+    limit: (u32, u32),
+) -> (Vec<u8>, (u32, u32)) {
+    let fitted = v7_core::taskbar_tabs::fit(size, limit);
+    let mut out = alloc::vec![0; fitted.0 as usize * fitted.1 as usize * 4];
+    v7_core::taskbar_tabs::scale(pixels, size, size.0 as usize * 4, &mut out, fitted);
+    (out, fitted)
+}
+
+/// A top-down 32-bit BMP file of packed BGRA (`--diag-taskbar-thumbs`).
+pub(super) fn bmp(pixels: &[u8], size: (u32, u32)) -> Vec<u8> {
+    let bytes = u32::try_from(pixels.len()).unwrap_or(0);
+    let mut out = alloc::vec![0_u8; 54];
+    for (offset, value) in [
+        (2, 54 + bytes),
+        (10, 54),
+        (14, 40),
+        (18, size.0),
+        (22, 0_u32.wrapping_sub(size.1)),
+        (26, 1 | (32 << 16)),
+        (34, bytes),
+    ] {
+        if let Some(field) = out.get_mut(offset..offset + 4) {
+            field.copy_from_slice(&u32::to_le_bytes(value));
+        }
+    }
+    if let Some(magic) = out.get_mut(..2) {
+        magic.copy_from_slice(b"BM");
+    }
+    out.extend_from_slice(pixels);
+    out
+}

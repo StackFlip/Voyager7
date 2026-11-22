@@ -292,13 +292,15 @@ impl SurfaceInput {
         replies(backend, terminal)?;
         Ok((changed, backend.exit_code().is_some()))
     }
+    /// Drain a background tab: whether its program exited, and whether its
+    /// screen received output.
     pub fn background(
         &mut self,
         window: &crate::platform::Window,
         terminal: &mut v7_vt::Terminal,
-    ) -> Result<bool, ()> {
+    ) -> Result<(bool, bool), ()> {
         let Some(backend) = &mut self.backend else {
-            return Ok(false);
+            return Ok((false, false));
         };
         if self.focused {
             self.focused = false;
@@ -309,7 +311,7 @@ impl SurfaceInput {
         if !window.inspector_open() {
             self.inspector = None;
         }
-        drain_inspected(
+        let output = drain_inspected(
             backend,
             terminal,
             self.inspector.as_deref_mut(),
@@ -318,7 +320,7 @@ impl SurfaceInput {
         );
         backend.rearm();
         replies(backend, terminal)?;
-        Ok(backend.exit_code().is_some())
+        Ok((backend.exit_code().is_some(), output))
     }
     fn preview_key(
         &mut self,

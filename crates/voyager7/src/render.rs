@@ -357,6 +357,8 @@ struct Presentation {
 mod actions;
 #[path = "tabs.rs"]
 mod tabs;
+#[path = "thumbnails.rs"]
+mod thumbnails;
 fn window_loop(
     window: platform::Window,
     terminal: &mut v7_vt::Terminal,

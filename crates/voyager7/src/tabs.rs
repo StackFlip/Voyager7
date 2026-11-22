@@ -26,6 +26,8 @@ struct Tab {
     /// The window size and grid this tab was last laid out for.
     viewport: Option<((u32, u32), (u16, u16))>,
     progress: crate::progress::TabProgress,
+    /// This tab's own taskbar progress (`TBPF_*`, value) for its thumbnail.
+    taskbar: (u32, u8),
 }
 impl Tab {
     fn new(
@@ -61,6 +63,7 @@ impl Tab {
             font_size,
             viewport: None,
             progress: crate::progress::TabProgress::default(),
+            taskbar: (0, 0),
         })
     }
     /// The program's title this frame (`v7_core::manual_title::Program`),
@@ -296,6 +299,11 @@ impl Tabs {
         let (mut active, mut since, mut deadline) = (None, 0, None::<u64>);
         for (index, tab) in self.items.iter_mut().enumerate() {
             let shown = tab.progress.update(&mut tab.terminal, settings, now);
+            tab.taskbar = if settings.taskbar_mirror() {
+                v7_core::progress::taskbar(shown)
+            } else {
+                (0, 0)
+            };
             if let Some(due) = tab.progress.deadline() {
                 deadline = Some(deadline.map_or(due, |d| d.min(due)));
             }
@@ -327,6 +335,100 @@ impl Tabs {
             scene.screen.background,
             platform::system_dpi(),
         ));
+    }
+    /// One taskbar thumbnail per tab (`v7-taskbar-tabs`), in tab order.
+    fn taskbar(&self, window: &platform::Window, scene: &Presentation) {
+        let option = scene.settings.taskbar_tabs;
+        let list: Vec<_> = if option {
+            self.items
+                .iter()
+                .map(|t| v7_core::taskbar_tabs::Tab {
+                    id: t.id,
+                    title: &t.title,
+                    progress: t.taskbar,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        window.taskbar_tabs(option, &list, self.items.get(self.active).map(|t| t.id));
+    }
+    /// A tab's terminal as its thumbnail shows it: packed top-down BGRA of
+    /// `scene.terminal_size()`.
+    fn bitmap(
+        &mut self,
+        index: usize,
+        scene: &mut Presentation,
+        offscreen: &mut super::thumbnails::Offscreen,
+        session: Session<'_>,
+    ) -> Option<Vec<u8>> {
+        if index == self.active {
+            return scene.active_bitmap(offscreen);
+        }
+        let tab = self.items.get_mut(index)?;
+        scene.tab_bitmap(
+            offscreen,
+            &mut tab.terminal,
+            tab.font_size,
+            tab.mouse.selection,
+            session.sprites,
+        )
+    }
+    /// `--diag-taskbar-thumbs DIR`: on the diagnostic message, write each
+    /// tab's thumbnail drawing (`tab-N.bmp`) and a 200x120 thumbnail
+    /// (`thumb-N.bmp`), N from 1 in tab order, without asking Windows.
+    fn dump_thumbnails(
+        &mut self,
+        scene: &mut Presentation,
+        offscreen: &mut super::thumbnails::Offscreen,
+        session: Session<'_>,
+    ) {
+        let arguments = platform::arguments();
+        let Some(directory) = arguments
+            .iter()
+            .position(|a| a == "--diag-taskbar-thumbs")
+            .and_then(|i| arguments.get(i + 1))
+        else {
+            return;
+        };
+        let size = scene.terminal_size();
+        for index in 0..self.items.len() {
+            let Some(pixels) = self.bitmap(index, scene, offscreen, session) else {
+                continue;
+            };
+            let (thumbnail, fitted) = super::thumbnails::thumbnail(&pixels, size, (200, 120));
+            for (name, data, size) in [("tab", &pixels, size), ("thumb", &thumbnail, fitted)] {
+                let path = alloc::format!("{directory}\\{name}-{}.bmp", index + 1);
+                let _ = platform::write_file(&path, &super::thumbnails::bmp(data, size));
+            }
+        }
+    }
+    /// Answer the thumbnails and previews Windows asked for.
+    fn iconic(
+        &mut self,
+        window: &platform::Window,
+        scene: &mut Presentation,
+        offscreen: &mut super::thumbnails::Offscreen,
+        session: Session<'_>,
+    ) {
+        let size = scene.terminal_size();
+        for (id, request) in window.iconic_requests() {
+            let Some(index) = self.items.iter().position(|t| t.id == id) else {
+                continue;
+            };
+            let Some(pixels) = self.bitmap(index, scene, offscreen, session) else {
+                platform::debug("Voyager7: a tab thumbnail could not be drawn\n");
+                continue;
+            };
+            match request {
+                platform::Iconic::Thumbnail(width, height) => {
+                    let (thumbnail, fitted) =
+                        super::thumbnails::thumbnail(&pixels, size, (width, height));
+                    window.iconic_thumbnail(id, &thumbnail, fitted);
+                }
+                platform::Iconic::Preview => window.iconic_preview(id, &pixels, size),
+            }
+        }
     }
     /// Apply a title prompt's answer, then each tab's title, and the
     /// window's: its override, else the active tab's.
@@ -421,9 +523,15 @@ impl Tabs {
                 if active_exited {
                     continue;
                 }
-            } else if tab.input.background(window, &mut tab.terminal)? {
-                ended.push(index);
-                continue;
+            } else {
+                let (exited, output) = tab.input.background(window, &mut tab.terminal)?;
+                if output {
+                    window.taskbar_tab_dirty(tab.id);
+                }
+                if exited {
+                    ended.push(index);
+                    continue;
+                }
             }
             if let Some(request) = tab.input.column_resize(&mut tab.terminal)?
                 && let Some(columns) =
@@ -460,6 +568,7 @@ impl Tabs {
         scene: &Presentation,
         session: Session<'_>,
     ) -> Result<(), ()> {
+        window.taskbar_tabs_dirty();
         let configured = scene.settings.title.is_some();
         for tab in &mut self.items {
             // A static title replaces `set_surface_title:` again (Ghostty).
@@ -498,6 +607,8 @@ struct LiveWindow {
     builds: u64,
     changed: bool,
     events: platform::Events,
+    /// Draws tab thumbnails while Windows asks for them.
+    offscreen: super::thumbnails::Offscreen,
 }
 impl LiveWindow {
     fn new(
@@ -522,6 +633,7 @@ impl LiveWindow {
                 font_size: scene.font_size,
                 viewport: None,
                 progress: crate::progress::TabProgress::default(),
+                taskbar: (0, 0),
             }],
             active: 0,
             capture: false,
@@ -537,9 +649,43 @@ impl LiveWindow {
             builds: 1,
             changed: false,
             events: platform::Events::default(),
+            offscreen: super::thumbnails::Offscreen::default(),
         })
     }
     fn present(&mut self, session: Session<'_>) -> Result<(), ()> {
+        let built = self.builds;
+        self.draw(session)?;
+        let Self {
+            window,
+            scene,
+            tabs,
+            events,
+            offscreen,
+            ..
+        } = self;
+        if self.builds != built
+            && let Some(tab) = tabs.items.get(tabs.active)
+        {
+            window.taskbar_tab_dirty(tab.id);
+        }
+        if events.client_resize() {
+            window.taskbar_tabs_dirty();
+        }
+        tabs.taskbar(window, scene);
+        if events.iconic_idle() {
+            offscreen.free();
+        }
+        if events.iconic() {
+            tabs.iconic(window, scene, offscreen, session);
+        }
+        if events.diagnostic() {
+            tabs.dump_thumbnails(scene, offscreen, session);
+        }
+        *events = platform::Events::default();
+        Ok(())
+    }
+    /// Lay out, retitle and draw the active tab.
+    fn draw(&mut self, session: Session<'_>) -> Result<(), ()> {
         let Self {
             window,
             scene,
@@ -607,7 +753,6 @@ impl LiveWindow {
             scene.snapshot(path, *dispatches, *builds)?;
             scene.snapshot_grid(path, &tab.terminal, &arguments)?;
         }
-        *events = platform::Events::default();
         Ok(())
     }
 }
