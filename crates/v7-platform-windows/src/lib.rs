@@ -193,6 +193,13 @@ pub fn accent() -> [u8; 3] {
 pub fn toast(owner: *mut core::ffi::c_void, text: &str) {
     toast::show(owner, text);
 }
+/// `--diag-toast-sheet`: the toast drawn offscreen in every style, to a BMP.
+/// # Errors
+/// Fails when drawing or writing the file fails.
+#[cfg(windows)]
+pub fn toast_sheet(path: &str) -> Result<(), u32> {
+    toast::sheet(path)
+}
 
 #[cfg(windows)]
 mod app_focus;

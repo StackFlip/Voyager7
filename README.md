@@ -260,8 +260,11 @@ right-click copy, `copy-on-select = clipboard` or `both`, and programs that
 write it with OSC 52 (Claude Code's auto-copy, for example). `copy-on-select =
 true` stands for Ghostty's selection clipboard and shows no toast. A successful
 reload shows "Reloaded the configuration". `app-notifications` controls both,
-with Ghostty's syntax (`no-clipboard-copy`, `false`, ...). The toast never
-takes focus or keystrokes; hovering it pauses its timer.
+with Ghostty's syntax (`no-clipboard-copy`, `false`, ...). The toast is drawn
+like a Windows tooltip, in the system's own visual style and tooltip font, so it
+matches each Windows version and theme, including Classic and High Contrast. It
+never takes focus or keystrokes; hovering it pauses its timer. It fades in and
+out unless Windows' animation or tooltip-fade settings are off.
 
 Programs report progress with OSC 9;4 (`ESC ] 9 ; 4 ; state ; percent ST`, the
 ConEmu and Windows Terminal protocol): 0 removes it, 1 sets a percentage, 2 is

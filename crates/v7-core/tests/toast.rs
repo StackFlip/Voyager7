@@ -1,13 +1,13 @@
-#![allow(
-    clippy::many_single_char_names,
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation
-)]
-use v7_core::toast::{FADE_MS, Hit, Layout, TIMEOUT_MS, fade, layout, shade};
+use v7_core::toast::{FADE_MS, Hit, Metrics, TIMEOUT_MS, corner, fade, layout, matte, ring};
 
-fn pill() -> Layout {
-    // Segoe UI 9pt at 96 DPI: a 38 px toast, 120 px of text, a wide window.
-    layout(38, 120, 1000, true)
+/// The status (tooltip) font Segoe UI 9pt at 96 DPI and a 10-pixel close glyph.
+fn segoe() -> Metrics {
+    Metrics {
+        line: 15,
+        char_width: 7,
+        glyph: (10, 10),
+        radius: 0,
+    }
 }
 
 #[test]
@@ -17,98 +17,144 @@ fn ghostty_timing() {
 }
 
 #[test]
-fn layout_wraps_text_and_close_button_in_a_pill_with_a_shadow_margin() {
-    let l = pill();
-    assert!(l.margin > 0);
-    assert_eq!(l.size.1, 38 + 2 * l.margin);
-    assert_eq!(l.pill, (l.size.0 - 2 * l.margin, 38));
-    // Text starts a third of the height in, as in Ghostty's toast.
-    assert_eq!(l.text[0], l.margin + 38 / 3);
+fn layout_is_a_tooltip_box_with_the_text_then_a_square_close_button() {
+    let l = layout(&segoe(), 120, 1000);
+    // A tooltip-sized box: the text line plus a little padding above and below.
+    assert!((24..=30).contains(&l.size.1), "{:?}", l.size);
+    // Text first, vertically filling the box, as wide as measured.
+    assert!(l.text[0] >= 6 && l.text[0] <= 12, "{:?}", l.text);
     assert_eq!(l.text[2] - l.text[0], 120);
-    let close_left = l.close.0 - l.close_radius;
-    assert!(close_left > l.text[2] as f32);
-    assert!(l.close.0 + l.close_radius < (l.margin + l.pill.0) as f32);
-    assert!((l.close.1 - (l.margin as f32 + 19.0)).abs() < 0.01);
+    assert_eq!((l.text[1], l.text[3]), (0, l.size.1));
+    // The close button is a square, vertically centred, at the right end.
+    let [left, top, right, bottom] = l.close;
+    assert_eq!(right - left, bottom - top);
+    assert_eq!(top, l.size.1 - bottom);
+    assert!(left > l.text[2]);
+    assert_eq!(l.size.0 - right, top);
+    // Big enough to hold the glyph with room to light up around it.
+    assert!(right - left >= 10 + 4);
+}
+
+#[test]
+fn layout_scales_with_the_system_font() {
+    let small = layout(&segoe(), 100, 4000);
+    let large = layout(
+        &Metrics {
+            line: 30,
+            char_width: 14,
+            glyph: (20, 20),
+            radius: 0,
+        },
+        200,
+        4000,
+    );
+    assert!(
+        (large.size.1 - 2 * small.size.1).abs() <= 2,
+        "{small:?} {large:?}"
+    );
+    let button = |l: &v7_core::toast::Layout| l.close[2] - l.close[0];
+    assert!((button(&large) - 2 * button(&small)).abs() <= 2);
+}
+
+#[test]
+fn a_large_theme_glyph_grows_the_button() {
+    let mut metrics = segoe();
+    metrics.glyph = (22, 22);
+    let l = layout(&metrics, 100, 1000);
+    assert!(l.close[2] - l.close[0] >= 22);
+    assert!(l.size.1 >= l.close[3] - l.close[1]);
 }
 
 #[test]
 fn layout_shrinks_the_text_to_fit_a_narrow_window() {
-    let wide = layout(38, 900, 300, true);
+    let wide = layout(&segoe(), 900, 300);
     assert_eq!(wide.size.0, 300);
     assert!(wide.text[2] - wide.text[0] < 900);
-    assert!(wide.close.0 + wide.close_radius <= (wide.margin + wide.pill.0) as f32);
-    // Never narrower than the close button and the padding.
-    let tiny = layout(38, 900, 10, true);
+    assert!(wide.close[2] <= wide.size.0);
+    assert!(wide.close[0] > wide.text[2]);
+    // Never narrower than the padding and the close button.
+    let tiny = layout(&segoe(), 900, 10);
     assert!(tiny.text[2] >= tiny.text[0]);
-    assert!(tiny.size.0 >= 38);
+    assert!(tiny.close[0] >= tiny.text[2]);
+    assert!(tiny.size.0 >= tiny.close[2]);
 }
 
 #[test]
-fn the_system_style_is_a_plain_rectangle_without_a_shadow() {
-    let l = layout(30, 100, 1000, false);
-    assert_eq!(l.margin, 0);
-    assert_eq!(l.size.1, 30);
-    // Square corners: the corner pixel is part of the toast.
+fn hits_cover_the_box_and_the_close_button() {
+    let l = layout(&segoe(), 120, 1000);
+    // Square corners belong to the toast.
     assert_eq!(l.hit(0, 0), Hit::Body);
-}
-
-#[test]
-fn hits_follow_the_pill_shape() {
-    let l = pill();
-    assert_eq!(l.hit(0, 0), Hit::Outside);
-    assert_eq!(l.hit(l.margin + 1, l.margin + 1), Hit::Outside);
+    assert_eq!(l.hit(l.size.0 - 1, l.size.1 - 1), Hit::Body);
     assert_eq!(l.hit(l.size.0 / 3, l.size.1 / 2), Hit::Body);
-    assert_eq!(l.hit(l.close.0 as i32, l.close.1 as i32), Hit::Close);
-    assert_eq!(l.hit(-5, 3), Hit::Outside);
-    assert_eq!(l.hit(l.size.0 + 5, 3), Hit::Outside);
+    let middle = (
+        l.close[0].midpoint(l.close[2]),
+        l.close[1].midpoint(l.close[3]),
+    );
+    assert_eq!(l.hit(middle.0, middle.1), Hit::Close);
+    assert_eq!(l.hit(l.close[0], l.close[1]), Hit::Close);
+    assert_eq!(l.hit(l.close[2], middle.1), Hit::Body);
+    assert_eq!(l.hit(-1, 3), Hit::Outside);
+    assert_eq!(l.hit(l.size.0, 3), Hit::Outside);
+    assert_eq!(l.hit(3, l.size.1), Hit::Outside);
 }
 
 #[test]
-fn shading_is_translucent_black_with_white_text() {
-    let l = pill();
-    let middle = (l.text[0] + 2, l.size.1 / 2);
-    let [b, g, r, a] = shade(&l, middle.0, middle.1, 0, false);
-    assert_eq!((b, g, r), (0, 0, 0));
-    assert!((180..=210).contains(&a), "{a}");
-    let [b, g, r, a] = shade(&l, middle.0, middle.1, 255, false);
-    assert!(a >= 250);
-    assert!(b >= 225 && b == g && g == r, "{b}");
-    // Outside the pill only the soft shadow remains, fading out.
-    let [_, _, _, near] = shade(&l, l.size.0 / 2, l.margin - 1, 0, false);
-    let [_, _, _, far] = shade(&l, l.size.0 / 2, 0, 0, false);
-    assert!(near > far, "{near} {far}");
-    assert!(near < 100);
-    assert_eq!(shade(&l, 0, 0, 0, false), [0; 4]);
+fn windows_11_corners_are_rounded_and_transparent_to_the_mouse() {
+    let mut metrics = segoe();
+    metrics.radius = 4;
+    let l = layout(&metrics, 120, 1000);
+    assert_eq!(l.radius, 4);
+    assert_eq!(corner(&l, 0, 0), 0);
+    assert_eq!(corner(&l, l.size.0 - 1, 0), 0);
+    assert_eq!(corner(&l, 0, l.size.1 - 1), 0);
+    assert_eq!(corner(&l, l.size.0 - 1, l.size.1 - 1), 0);
+    assert_eq!(corner(&l, 4, 4), 255);
+    assert_eq!(corner(&l, l.size.0 / 2, 0), 255);
+    assert_eq!(corner(&l, 0, l.size.1 / 2), 255);
+    // Antialiased along the arc.
+    let edge = corner(&l, 1, 1);
+    assert!(edge > 0 && edge < 255, "{edge}");
+    assert_eq!(l.hit(0, 0), Hit::Outside);
+    assert_eq!(l.hit(4, 4), Hit::Body);
+    // Square corners are fully covered.
+    let square = layout(&segoe(), 120, 1000);
+    assert_eq!(corner(&square, 0, 0), 255);
 }
 
 #[test]
-fn hovering_the_close_button_lights_its_circle() {
-    let l = pill();
-    // A point inside the circle but off the × strokes.
-    let x = l.close.0 as i32;
-    let y = (l.close.1 - l.close_radius * 0.8) as i32;
-    let idle = shade(&l, x, y, 0, false);
-    let hot = shade(&l, x, y, 0, true);
-    assert!(hot[0] > idle[0], "{hot:?} {idle:?}");
-    assert!(hot[3] >= idle[3]);
-    // The × itself is drawn in both states.
-    let centre = shade(&l, l.close.0 as i32, l.close.1 as i32, 0, false);
-    assert!(centre[0] > 150, "{centre:?}");
+fn the_border_follows_the_rounded_corners() {
+    let mut metrics = segoe();
+    metrics.radius = 4;
+    let l = layout(&metrics, 120, 1000);
+    // On the arc, inside the shape.
+    assert!(ring(&l, 1, 1) > 128, "{}", ring(&l, 1, 1));
+    assert!(ring(&l, 0, 3) > 0);
+    // Away from the corners the painted square border stays as it is.
+    assert_eq!(ring(&l, l.size.0 / 2, 0), 0);
+    assert_eq!(ring(&l, 0, l.size.1 / 2), 0);
+    // Deep inside the corner square and outside the shape: nothing.
+    assert_eq!(ring(&l, 3, 3), 0);
+    assert_eq!(ring(&l, 0, 0), 0);
+    // Square corners have no ring.
+    assert_eq!(ring(&layout(&segoe(), 120, 1000), 0, 0), 0);
 }
 
 #[test]
-fn every_pixel_is_premultiplied() {
-    for shadow in [true, false] {
-        let l = layout(38, 120, 1000, shadow);
-        for hover in [false, true] {
-            for y in 0..l.size.1 {
-                for x in 0..l.size.0 {
-                    let text = u8::try_from((x * 7 + y * 13) % 256).unwrap();
-                    let [b, g, r, a] = shade(&l, x, y, text, hover);
-                    assert!(b <= a && g <= a && r <= a, "{x},{y}: {b} {g} {r} {a}");
-                }
-            }
-        }
+fn matting_recovers_premultiplied_alpha_from_black_and_white_passes() {
+    // BGRA little-endian words: 0xAARRGGBB with alpha ignored on input.
+    // Opaque: both passes agree.
+    assert_eq!(matte(0x0012_3456, 0x0012_3456), 0xff12_3456);
+    // Transparent: the backgrounds show through unchanged.
+    assert_eq!(matte(0x0000_0000, 0x00ff_ffff), 0x0000_0000);
+    // Half-covered mid grey: 64 on black, 191 on white.
+    let half = matte(0x0040_4040, 0x00bf_bfbf);
+    assert_eq!(half >> 24, 0x80);
+    assert_eq!(half & 0xff, 0x40);
+    // Premultiplied colour never exceeds alpha.
+    let odd = matte(0x00ff_0000, 0x00ff_00ff);
+    let alpha = odd >> 24;
+    for shift in [0, 8, 16] {
+        assert!((odd >> shift) & 0xff <= alpha, "{odd:08x}");
     }
 }
 
@@ -119,5 +165,6 @@ fn fades_rise_and_fall_over_the_fade_time() {
     assert_eq!(fade(FADE_MS * 4, true), 255);
     assert_eq!(fade(0, false), 255);
     assert_eq!(fade(FADE_MS, false), 0);
-    assert!(fade(FADE_MS / 2, true) > 0 && fade(FADE_MS / 2, true) < 255);
+    let mid = fade(FADE_MS / 2, true);
+    assert!((120..=135).contains(&mid), "{mid}");
 }

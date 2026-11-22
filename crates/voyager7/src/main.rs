@@ -34,6 +34,13 @@ fn run() -> u32 {
     if let Some(code) = cli::dispatch(&arguments) {
         return code;
     }
+    if let Some(i) = arguments.iter().position(|a| a == "--diag-toast-sheet") {
+        return u32::from(
+            arguments
+                .get(i + 1)
+                .is_none_or(|path| platform::toast_sheet(path).is_err()),
+        );
+    }
     if arguments.iter().any(|a| a == "--render-burst") {
         return u32::from(render::burst(&arguments).is_err());
     }
