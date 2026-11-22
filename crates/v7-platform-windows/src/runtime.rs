@@ -50,10 +50,125 @@ pub fn exit(code: u32) -> ! {
 }
 
 #[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: The static message is NUL-terminated and readable for the call.
     unsafe { OutputDebugStringA(c"Voyager7: panic; terminating.\n".as_ptr().cast()) };
+    let (file, line) = info.location().map_or(("?", 0), |l| (l.file(), l.line()));
+    trace(format_args!("panic at {file}:{line}: {}", info.message()));
     exit(101)
+}
+
+/// Append one line to `%LOCALAPPDATA%\Voyager7\voyager7.log`, for an error that
+/// ends the app or a console agent. Allocation-free (the panic handler calls
+/// it); any failure is ignored. A log over 1 MiB starts over.
+pub fn trace(message: core::fmt::Arguments<'_>) {
+    use core::fmt::Write;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    let mut path = [0_u16; 400];
+    if !trace_path(&mut path) {
+        return;
+    }
+    // SAFETY: Plain struct written by the call.
+    let time = unsafe {
+        let mut time = core::mem::zeroed();
+        GetLocalTime(&raw mut time);
+        time
+    };
+    // SAFETY: No arguments.
+    let process = unsafe { GetCurrentProcessId() };
+    let mut line = v7_core::trace_log::Line::new(
+        [
+            time.wYear,
+            time.wMonth,
+            time.wDay,
+            time.wHour,
+            time.wMinute,
+            time.wSecond,
+        ],
+        process,
+    );
+    let _ = line.write_fmt(message);
+    append(&path, line.finish());
+}
+/// The NUL-terminated log path, creating its directory; false without one.
+fn trace_path(path: &mut [u16; 400]) -> bool {
+    // SAFETY: The name is NUL terminated; the buffer bounds the write.
+    let root = unsafe {
+        windows_sys::Win32::System::Environment::GetEnvironmentVariableW(
+            windows_sys::core::w!("LOCALAPPDATA"),
+            path.as_mut_ptr(),
+            300,
+        )
+    } as usize;
+    if root == 0 || root >= 300 {
+        return false;
+    }
+    let mut end = root;
+    let mut push = |text: &str, path: &mut [u16; 400]| {
+        for unit in text.encode_utf16() {
+            if let Some(slot) = path.get_mut(end) {
+                *slot = unit;
+                end += 1;
+            }
+        }
+        if let Some(slot) = path.get_mut(end) {
+            *slot = 0;
+        }
+    };
+    push("\\Voyager7", path);
+    // SAFETY: NUL-terminated path; an existing directory is fine.
+    unsafe {
+        windows_sys::Win32::Storage::FileSystem::CreateDirectoryW(path.as_ptr(), core::ptr::null());
+    }
+    push("\\", path);
+    push(v7_core::trace_log::FILE, path);
+    true
+}
+fn append(path: &[u16; 400], bytes: &[u8]) {
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_ALWAYS, CreateFileW, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, GetFileSizeEx, OPEN_ALWAYS,
+    };
+    // SAFETY: NUL-terminated path; the handle is closed below; the line lives
+    // through the synchronous write.
+    unsafe {
+        let open = |mode, access| {
+            CreateFileW(
+                path.as_ptr(),
+                access,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                core::ptr::null(),
+                mode,
+                FILE_ATTRIBUTE_NORMAL,
+                core::ptr::null_mut(),
+            )
+        };
+        let mut file = open(OPEN_ALWAYS, FILE_APPEND_DATA);
+        if file == INVALID_HANDLE_VALUE {
+            return;
+        }
+        let mut size = 0_i64;
+        if GetFileSizeEx(file, &raw mut size) != 0
+            && u64::try_from(size).unwrap_or(0) > v7_core::trace_log::LIMIT_BYTES
+        {
+            CloseHandle(file);
+            file = open(CREATE_ALWAYS, GENERIC_WRITE);
+            if file == INVALID_HANDLE_VALUE {
+                return;
+            }
+        }
+        let mut written = 0;
+        WriteFile(
+            file,
+            bytes.as_ptr(),
+            u32::try_from(bytes.len()).unwrap_or(0),
+            &raw mut written,
+            core::ptr::null_mut(),
+        );
+        CloseHandle(file);
+    }
 }
 
 // Unwinding is forbidden (panic=abort), but prebuilt core may reference these.

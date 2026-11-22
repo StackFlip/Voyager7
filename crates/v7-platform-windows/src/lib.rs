@@ -31,7 +31,7 @@ pub use files::{Trace, read_file, write_file};
 #[cfg(windows)]
 pub use heap::{allocation_bytes, allocation_count};
 #[cfg(windows)]
-pub use runtime::{arguments, debug, exit, pause_ms, shell};
+pub use runtime::{arguments, debug, exit, pause_ms, shell, trace};
 #[cfg(windows)]
 pub use window::{Events, Message, Window, system_dpi};
 #[cfg(windows)]

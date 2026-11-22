@@ -174,6 +174,13 @@ pub fn agent() -> Option<u32> {
         return None;
     }
     let result = run(&args);
+    // A closed pipe is the app ending the tab; anything else ended the shell's
+    // session from here, which the owner otherwise sees only as a closed tab.
+    if let Err(error) = result
+        && !matches!(error, 109 | 232 | 233)
+    {
+        v7_platform_windows::trace(format_args!("console agent stopped: error {error}"));
+    }
     let path = v7_platform_windows::fonts::environment("V7_SCRAPER_DIAGNOSTIC");
     if !path.is_empty() {
         let _ =

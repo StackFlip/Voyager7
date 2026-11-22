@@ -135,18 +135,20 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
         bidi_base: settings.base,
         shell: Some(shell),
     };
-    u32::from(
-        render::render(
-            &mut terminal,
-            font,
-            None,
-            arguments.iter().any(|a| a == "--warp"),
-            false,
-            start,
-            session,
-        )
-        .is_err(),
+    let failed = render::render(
+        &mut terminal,
+        font,
+        None,
+        arguments.iter().any(|a| a == "--warp"),
+        false,
+        start,
+        session,
     )
+    .is_err();
+    if failed {
+        platform::trace(format_args!("stopped after an internal error"));
+    }
+    u32::from(failed)
 }
 
 fn replay(arguments: &[String], start: i64) -> Result<(), ()> {

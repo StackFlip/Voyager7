@@ -490,3 +490,5 @@ pub mod notifications;
 pub mod progress;
 
 pub mod toast;
+
+pub mod trace_log;
