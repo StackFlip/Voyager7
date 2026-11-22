@@ -1948,32 +1948,19 @@ fn exact(pipe: HANDLE, bytes: &mut [u8]) -> Result<(), u32> {
 }
 
 fn keys(keyboard: HANDLE, bytes: &[u8]) -> Result<(), u32> {
-    let mut offset = 0;
-    while offset < bytes.len() {
-        if bytes.get(offset..).ok_or(87_u32)?.starts_with(b"\x1b[")
-            && let Some(end) = bytes
-                .get(offset + 2..)
-                .ok_or(87_u32)?
-                .iter()
-                .position(|&b| b == b'_')
-        {
-            let text = core::str::from_utf8(bytes.get(offset + 2..offset + 2 + end).ok_or(87_u32)?)
-                .map_err(|_| 87_u32)?;
-            let values = v7_backend_scraper::input::fields(text).ok_or(87_u32)?;
-            record(keyboard, values)?;
-            offset += end + 3;
-            continue;
-        }
-        // Paste and terminal replies use UTF-8 text. Keyboard events use win32-input-mode.
-        let text = core::str::from_utf8(bytes.get(offset..).ok_or(87_u32)?).map_err(|_| 87_u32)?;
-        for unit in text.encode_utf16() {
-            let (key, scan) = crate::console_input::text_key(unit);
-            record(keyboard, [key, scan, u32::from(unit), 1, 0, 1])?;
-            record(keyboard, [key, scan, u32::from(unit), 0, 0, 1])?;
-        }
-        break;
-    }
-    Ok(())
+    // Keyboard events arrive as win32-input-mode records. Pastes and terminal
+    // replies are literal text, which may contain `ESC [` and `_` (a bracketed
+    // paste of `XDG_RUNTIME_DIR`): only a complete record is a key.
+    let text = |unit: u16| {
+        let (key, scan) = crate::console_input::text_key(unit);
+        record(keyboard, [key, scan, u32::from(unit), 1, 0, 1])?;
+        record(keyboard, [key, scan, u32::from(unit), 0, 0, 1])
+    };
+    v7_backend_scraper::input::decode(bytes, |input| match input {
+        v7_backend_scraper::input::Input::Record(values) => record(keyboard, values),
+        v7_backend_scraper::input::Input::Text(chunk) => chunk.encode_utf16().try_for_each(text),
+        v7_backend_scraper::input::Input::Invalid => text(0xfffd),
+    })
 }
 fn record(keyboard: HANDLE, values: [u32; 6]) -> Result<(), u32> {
     let mode = || {
