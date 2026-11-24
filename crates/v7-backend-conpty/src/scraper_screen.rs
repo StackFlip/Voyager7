@@ -87,8 +87,9 @@ pub(super) fn observe(primary: HANDLE) -> Result<(Observed, Option<Handle>), u32
 /// Give an activated buffer the terminal's `cols` by `rows` window, as conhost
 /// does when its window is resized. A buffer the size of its window (what
 /// `CreateConsoleScreenBuffer` makes) stays exactly that size, so the program
-/// gets a `WINDOW_BUFFER_SIZE_EVENT` and redraws; a taller one keeps its rows.
-pub(super) fn fit(console: HANDLE, cols: u16, rows: u16) -> Result<(), u32> {
+/// gets a `WINDOW_BUFFER_SIZE_EVENT` and redraws; a taller one keeps its rows,
+/// and the agent queues that event itself when only the window changed.
+pub(super) fn fit(console: HANDLE, keyboard: HANDLE, cols: u16, rows: u16) -> Result<(), u32> {
     let width = i16::try_from(cols).map_err(|_| 87_u32)?;
     let height = i16::try_from(rows).map_err(|_| 87_u32)?;
     let info = info(console)?;
@@ -139,5 +140,12 @@ pub(super) fn fit(console: HANDLE, cols: u16, rows: u16) -> Result<(), u32> {
             return Err(GetLastError());
         }
     }
-    Ok(())
+    crate::scraper::announce_resize(
+        keyboard,
+        crate::scraper::console_size(&info),
+        crate::console_input::ConsoleSize {
+            buffer: (width, buffer_rows),
+            window: (width, height),
+        },
+    )
 }

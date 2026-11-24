@@ -216,7 +216,7 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
     let keyboard = console_file(w!("CONIN$"))?;
     // Before any program writes: a raster face would turn non-OEM text into `?`.
     let _ = crate::scraper_font::keep_unicode(console.0);
-    resize(console.0, cols, rows, true)?;
+    resize(console.0, None, cols, rows, true)?;
     // SAFETY: Retain the pipes privately; descendants receive console handles only.
     unsafe {
         SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0);
@@ -390,8 +390,15 @@ fn buffer_rows(
 /// Give the console a `cols` by `rows` window. `fresh` is the console the agent has
 /// just allocated, before any program wrote to it: its buffer is then set to the
 /// 2048 rows every supported width fits the snapshot bound with, whatever height
-/// the system's defaults gave it (Windows 10 starts with 9001 rows).
-fn resize(console: HANDLE, cols: u16, rows: u16, fresh: bool) -> Result<(), u32> {
+/// the system's defaults gave it (Windows 10 starts with 9001 rows). With `keyboard`,
+/// a resize conhost does not announce reaches the console's programs anyway.
+fn resize(
+    console: HANDLE,
+    keyboard: Option<HANDLE>,
+    cols: u16,
+    rows: u16,
+    fresh: bool,
+) -> Result<(), u32> {
     if !(2..=512).contains(&cols) || !(2..=200).contains(&rows) {
         return Err(87);
     }
@@ -453,6 +460,54 @@ fn resize(console: HANDLE, cols: u16, rows: u16, fresh: bool) -> Result<(), u32>
             return Err(GetLastError());
         }
     }
+    if let Some(keyboard) = keyboard {
+        announce_resize(
+            keyboard,
+            console_size(&info),
+            crate::console_input::ConsoleSize {
+                buffer: (width, buffer_rows),
+                window: (width, height),
+            },
+        )?;
+    }
+    Ok(())
+}
+/// A console's buffer and window sizes from its screen buffer information.
+pub(super) fn console_size(
+    info: &CONSOLE_SCREEN_BUFFER_INFOEX,
+) -> crate::console_input::ConsoleSize {
+    let window = info.srWindow;
+    crate::console_input::ConsoleSize {
+        buffer: (info.dwSize.X, info.dwSize.Y),
+        window: (
+            window.Right - window.Left + 1,
+            window.Bottom - window.Top + 1,
+        ),
+    }
+}
+/// Queue the `WINDOW_BUFFER_SIZE_EVENT` conhost leaves out when the agent resized a
+/// console without changing its buffer size (`console_input::resize_notice`).
+pub(super) fn announce_resize(
+    keyboard: HANDLE,
+    before: crate::console_input::ConsoleSize,
+    after: crate::console_input::ConsoleSize,
+) -> Result<(), u32> {
+    let mode = || {
+        let mut mode = 0;
+        // SAFETY: The console input handle is live; the mode is the console's current input mode.
+        (unsafe { GetConsoleMode(keyboard, &raw mut mode) } != 0).then_some(mode)
+    };
+    let Some(size) = crate::console_input::resize_notice(before, after, mode) else {
+        return Ok(());
+    };
+    let input = crate::console_input::buffer_size_record(size).ok_or(87_u32)?;
+    // SAFETY: The console input handle is live and the tagged record is initialized.
+    unsafe {
+        let mut count = 0;
+        if WriteConsoleInputW(keyboard, &raw const input, 1, &raw mut count) == 0 || count != 1 {
+            return Err(GetLastError());
+        }
+    }
     Ok(())
 }
 
@@ -476,7 +531,7 @@ fn pump(
     let (child, mut hook) = child;
     let mut old = blank_snapshot(cols, rows)?;
     let mut new = blank_snapshot(cols, rows)?;
-    let mut diff = Reconciler::new(diff, cols, rows)?;
+    let mut diff = Reconciler::new(diff, cols, rows, keyboard)?;
     let mut metadata = crate::scraper_metadata::Metadata::new(output)?;
     let mut first = true;
     let mut alternate = Alternate::new(cols, rows)?;
@@ -878,7 +933,13 @@ fn follow_screen(
                 hook.alternate = false;
             }
             // The primary was not resized while it was hidden.
-            resize(console, diff.geometry.0, diff.geometry.1, false)?;
+            resize(
+                console,
+                Some(diff.keyboard),
+                diff.geometry.0,
+                diff.geometry.1,
+                false,
+            )?;
             diff.native_seeded = false;
             *first = true;
             Ok(None)
@@ -894,7 +955,7 @@ fn render_alternate(
     let (cols, rows) = diff.geometry;
     // A buffer that refuses the terminal's size is drawn once it accepts it;
     // read at another size it would resize the agent's model.
-    if crate::scraper_screen::fit(active, cols, rows).is_err() {
+    if crate::scraper_screen::fit(active, diff.keyboard, cols, rows).is_err() {
         return Ok(false);
     }
     let first = alternate.first;
@@ -946,7 +1007,7 @@ fn resize_screens(
     let (cols, rows) = size;
     let (old, new) = snapshots;
     if !alternate.shown() {
-        resize(console, cols, rows, false)?;
+        resize(console, Some(diff.keyboard), cols, rows, false)?;
     }
     diff.resize(cols, rows)?;
     *old = blank_snapshot(cols, rows)?;
@@ -1024,7 +1085,7 @@ fn follow_columns(
     };
     let (old, new) = snapshots;
     let result = (|| {
-        resize(console, cols, rows, false)?;
+        resize(console, Some(diff.keyboard), cols, rows, false)?;
         diff.resize(cols, rows)?;
         *old = blank_snapshot(cols, rows)?;
         *new = blank_snapshot(cols, rows)?;
@@ -1363,6 +1424,8 @@ struct NativeCapture {
 }
 struct Reconciler {
     diff: Diff,
+    /// The console's input buffer, for the notices the agent queues to its programs.
+    keyboard: HANDLE,
     model: Diff,
     trace: alloc::string::String,
     terminal: v7_vt::Terminal,
@@ -1394,7 +1457,7 @@ impl Reconciler {
         }
         Ok(())
     }
-    fn new(diff: Diff, cols: u16, rows: u16) -> Result<Self, u32> {
+    fn new(diff: Diff, cols: u16, rows: u16, keyboard: HANDLE) -> Result<Self, u32> {
         let mut terminal = v7_vt::Terminal::new(cols, rows).map_err(|_| 8_u32)?;
         terminal.set_resize_reflow(false);
         // Hooked VT output can switch DECCOLM; the hidden console follows it.
@@ -1402,6 +1465,7 @@ impl Reconciler {
             .enable_column_resize_requests(false)
             .map_err(|_| 87_u32)?;
         Ok(Self {
+            keyboard,
             model: diff.fork().map_err(|_| 8_u32)?,
             terminal,
             geometry: (cols, rows),

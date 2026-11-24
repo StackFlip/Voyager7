@@ -1,5 +1,6 @@
 use windows_sys::Win32::System::Console::{
-    INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0,
+    COORD, INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0,
+    WINDOW_BUFFER_SIZE_EVENT, WINDOW_BUFFER_SIZE_RECORD,
 };
 
 /// How the agent hands one decoded key to the hidden console.
@@ -12,6 +13,7 @@ pub(crate) enum Delivery {
 }
 
 const VK_CANCEL: u32 = 3;
+const ENABLE_WINDOW_INPUT: u32 = 8;
 const ENABLE_PROCESSED_INPUT: u32 = 1;
 const CTRL_C_EVENT: u32 = 0;
 const CTRL_BREAK_EVENT: u32 = 1;
@@ -35,6 +37,47 @@ pub(crate) fn delivery(values: [u32; 6], mode: impl FnOnce() -> Option<u32>) -> 
         return Delivery::Signal(CTRL_C_EVENT);
     }
     Delivery::Record
+}
+
+/// A console's buffer and window sizes, in cells (columns, rows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ConsoleSize {
+    pub(crate) buffer: (i16, i16),
+    pub(crate) window: (i16, i16),
+}
+
+/// The buffer size for the `WINDOW_BUFFER_SIZE_EVENT` the agent queues after it
+/// resized a console from `before` to `after`, if any. Conhost raises the event only
+/// when the buffer size changes, and the agent's buffers keep their rows, so a resize
+/// that changes only the window would never reach the program. `ConPTY`, whose buffer is
+/// its viewport, raises one for every resize. As conhost does, the event goes only to an
+/// input mode with `ENABLE_WINDOW_INPUT`; `mode` is called only when it is needed.
+pub(crate) fn resize_notice(
+    before: ConsoleSize,
+    after: ConsoleSize,
+    mode: impl FnOnce() -> Option<u32>,
+) -> Option<(i16, i16)> {
+    if before.buffer != after.buffer || before.window == after.window {
+        return None;
+    }
+    mode()
+        .filter(|mode| mode & ENABLE_WINDOW_INPUT != 0)
+        .map(|_| after.buffer)
+}
+
+/// The record `resize_notice` asks for, as conhost writes it: the buffer size.
+pub(crate) fn buffer_size_record(size: (i16, i16)) -> Option<INPUT_RECORD> {
+    Some(INPUT_RECORD {
+        EventType: u16::try_from(WINDOW_BUFFER_SIZE_EVENT).ok()?,
+        Event: INPUT_RECORD_0 {
+            WindowBufferSizeEvent: WINDOW_BUFFER_SIZE_RECORD {
+                dwSize: COORD {
+                    X: size.0,
+                    Y: size.1,
+                },
+            },
+        },
+    })
 }
 
 /// Virtual key and scan code for one UTF-16 unit of injected text (paste, terminal replies).
@@ -72,7 +115,10 @@ pub(crate) fn key_record(values: [u32; 6]) -> Option<INPUT_RECORD> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Delivery, KEY_EVENT, delivery, key_record, text_key};
+    use super::{
+        ConsoleSize, Delivery, KEY_EVENT, WINDOW_BUFFER_SIZE_EVENT, buffer_size_record, delivery,
+        key_record, resize_notice, text_key,
+    };
     use v7_backend_scraper::input::fields;
 
     const CTRL_C_DOWN: &str = "67;46;3;1;8;1";
@@ -152,5 +198,75 @@ mod tests {
                 Some(expected)
             );
         }
+    }
+
+    /// cmd's input mode, and Win32-OpenSSH's raw mode: both ask for window input.
+    const WINDOW_INPUT_MODES: [u32; 2] = [0x1ff, 0x1f8 | 8];
+
+    fn size(buffer: (i16, i16), window: (i16, i16)) -> ConsoleSize {
+        ConsoleSize { buffer, window }
+    }
+
+    #[test]
+    fn a_height_only_resize_is_announced() {
+        // The agent's primary keeps a 2048-row buffer, so a resize that changes only the
+        // rows leaves the buffer as it was and conhost raises no WINDOW_BUFFER_SIZE_EVENT.
+        // ConPTY's buffer is its viewport: there, every resize reaches the program.
+        let before = size((108, 2048), (108, 31));
+        for rows in [35, 24] {
+            let after = size((108, 2048), (108, rows));
+            for mode in WINDOW_INPUT_MODES {
+                assert_eq!(
+                    resize_notice(before, after, || Some(mode)),
+                    Some((108, 2048))
+                );
+            }
+        }
+        // An activated buffer taller than its window keeps its rows too.
+        let before = size((80, 300), (80, 25));
+        let after = size((80, 300), (80, 30));
+        assert_eq!(
+            resize_notice(before, after, || Some(0x1ff)),
+            Some((80, 300))
+        );
+    }
+
+    #[test]
+    fn conhost_announces_a_buffer_change_itself() {
+        let before = size((108, 2048), (108, 31));
+        for after in [size((122, 2048), (122, 40)), size((97, 2048), (97, 31))] {
+            assert_eq!(resize_notice(before, after, || Some(0x1ff)), None);
+        }
+        // A screen-sized activated buffer changes with its window.
+        assert_eq!(
+            resize_notice(size((80, 25), (80, 25)), size((80, 30), (80, 30)), || Some(
+                0x1ff
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn nothing_is_announced_without_a_change_or_window_input() {
+        let before = size((108, 2048), (108, 31));
+        assert_eq!(resize_notice(before, before, || Some(0x1ff)), None);
+        let after = size((108, 2048), (108, 35));
+        // Conhost queues the event only for ENABLE_WINDOW_INPUT; cooked cmd without it
+        // and an unreadable mode get nothing.
+        for mode in [Some(0x1f7), Some(0), None] {
+            assert_eq!(resize_notice(before, after, || mode), None);
+        }
+    }
+
+    #[test]
+    fn the_notice_is_a_buffer_size_record() {
+        let record = buffer_size_record((108, 2048));
+        assert_eq!(
+            record.map(|record| u32::from(record.EventType)),
+            Some(WINDOW_BUFFER_SIZE_EVENT)
+        );
+        // SAFETY: The constructor sets the WINDOW_BUFFER_SIZE_EVENT tag and its union member.
+        let size = record.map(|record| unsafe { record.Event.WindowBufferSizeEvent.dwSize });
+        assert_eq!(size.map(|size| (size.X, size.Y)), Some((108, 2048)));
     }
 }
