@@ -392,3 +392,21 @@ The console scraper can be forced for testing with `v7-conpty = scraper`
 API is absent. It runs a private agent mode of the same executable, with a hidden
 console per Surface. Pure scraping can lose output that leaves the retained
 console buffer between polls; hook integration is still pending.
+
+## FAQ
+
+### Over Plink on Windows 7, why do Right arrow, the remote size and Ctrl+C misbehave?
+
+That is how Plink 0.85 works on a Windows 7 console, and plain conhost shows the same
+three things:
+
+- Plink reads the console with `ReadFile` and only processed input (mode `0x1`). Arrow
+  keys produce no characters that way, so Right never reaches the remote shell.
+- Plink asks for an 80×24 terminal and never sends a new size. Run
+  `stty rows R cols C` after login.
+- With processed input, Ctrl+C is a `CTRL_C_EVENT` for every program on the console.
+  Plink exits, and a batch file that started it asks "Terminate batch job (Y/N)?".
+
+Win32-OpenSSH's `ssh.exe` reads raw input with window events in Voyager7: arrows, Ctrl+C
+and resizes reach the remote side. In plain Windows 7 conhost it cannot, because it
+needs a console with VT support.
