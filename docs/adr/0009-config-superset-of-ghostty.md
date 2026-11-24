@@ -118,9 +118,11 @@ or end of the title, set apart from the rest by whitespace; an OSC 9;4 report wi
 Both default to true and reset to true on an empty value.
 `v7-taskbar-tabs = true|false` (default true, empty resets to true) gives each
 tab its own taskbar thumbnail (`ITaskbarList3::RegisterTab` proxies, the
-Windows counterpart of Ghostty's macOS native tabs in the Window menu); it needs
-desktop composition and changes nothing on the Windows 7 Basic and Classic
-themes. A Ghostty
+Windows counterpart of Ghostty's macOS native tabs in the Window menu) once a
+window has two or more tabs; a window with one tab keeps Windows' own
+whole-window thumbnail, peek and button progress. Background tabs' thumbnails
+draw the hollow cursor of an unfocused window. It needs desktop composition
+and changes nothing on the Windows 7 Basic and Classic themes. A Ghostty
 `copy-on-select = true` targets the selection clipboard, which Windows lacks;
 Voyager7 copies to the system clipboard there without the copy toast, which
 `clipboard` and `both` show as in Ghostty.

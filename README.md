@@ -244,8 +244,13 @@ own taskbar thumbnail (Windows 7 and later, with Aero or any later Windows):
 hovering the Voyager7 taskbar button shows one thumbnail per tab, in tab order
 and titled like the tab. Clicking a thumbnail switches to that tab, hovering one
 previews the window with that tab shown, and its close button closes the tab.
-Each window keeps its own set. The Windows 7 Basic and Classic themes keep the
-single button; `false` does too. Reload applies it.
+A background tab's thumbnail draws its cursor hollow, like an unfocused window.
+A window with one tab keeps Windows' usual whole-window thumbnail and preview;
+the per-tab thumbnails appear with the second tab and go when one tab is left.
+Each thumbnail shows its tab's progress and the window's button keeps the
+combined progress (with one tab, only the button's). Each window keeps its own
+set. The Windows 7 Basic and Classic themes keep the single button; `false`
+does too. Reload applies it.
 Unprefixed extension names are unknown keys; there are no legacy aliases.
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
 report and exits. See [ADR 0009](docs/adr/0009-config-superset-of-ghostty.md) for
