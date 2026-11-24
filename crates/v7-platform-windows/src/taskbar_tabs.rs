@@ -115,6 +115,12 @@ impl Tabs {
         }
         self.refresh(main);
     }
+    /// Whether `sync` has anything to do: thumbnails can show, or proxies
+    /// remain to be removed. False on Windows 7 Basic and Classic.
+    pub(crate) fn wanted(&self, option: bool) -> bool {
+        v7_core::taskbar_tabs::enabled(option, self.force || self.composed())
+            || !self.registry.borrow().is_empty()
+    }
     /// The taskbar (re)created the window's button: Explorer restarted, or
     /// the button appeared after the first registration. Register the same
     /// proxies again; nothing is destroyed, so this cannot repeat itself.

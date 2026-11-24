@@ -955,6 +955,12 @@ impl Window {
     ) {
         self.taskbar_tabs.sync(self.handle, option, tabs, active);
     }
+    /// Whether `taskbar_tabs` has anything to do for `option`; without
+    /// desktop composition nothing does, so callers skip building the list.
+    #[must_use]
+    pub fn taskbar_tabs_wanted(&self, option: bool) -> bool {
+        self.taskbar_tabs.wanted(option)
+    }
     /// The tab's content changed; its thumbnail refreshes if Windows shows it.
     pub fn taskbar_tab_dirty(&self, id: u64) {
         self.taskbar_tabs.dirty(id);

@@ -339,6 +339,9 @@ impl Tabs {
     /// One taskbar thumbnail per tab (`v7-taskbar-tabs`), in tab order.
     fn taskbar(&self, window: &platform::Window, scene: &Presentation) {
         let option = scene.settings.taskbar_tabs;
+        if !window.taskbar_tabs_wanted(option) {
+            return;
+        }
         let list: Vec<_> = if option {
             self.items
                 .iter()
