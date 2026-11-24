@@ -1,5 +1,6 @@
 use v7_core::taskbar_tabs::{
-    KEY, MIN_TABS, Op, REFRESH_MS, Registry, Tab, enabled, fit, grouped, parse, scale,
+    HOLLOW_CURSOR, KEY, MIN_TABS, Op, REFRESH_MS, Registry, Tab, cursor, enabled, fit, grouped,
+    parse, scale,
 };
 
 fn tab(id: u64, title: &str) -> Tab<'_> {
@@ -440,4 +441,15 @@ fn each_window_keeps_its_own_set() {
     );
     assert_eq!(right.ids().collect::<Vec<_>>(), [3, 4]);
     assert_eq!(right.replay().len(), 3);
+}
+
+#[test]
+fn background_thumbnails_draw_a_hollow_cursor() {
+    assert_eq!(HOLLOW_CURSOR, 3);
+    for shape in 0..4 {
+        // A background tab: hollow, like an unfocused window.
+        assert_eq!(cursor(false, shape), HOLLOW_CURSOR);
+        // The active tab: whatever the live window shows.
+        assert_eq!(cursor(true, shape), shape);
+    }
 }

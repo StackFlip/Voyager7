@@ -52,6 +52,18 @@ pub fn grouped(on: bool, tabs: usize) -> bool {
     on && tabs >= MIN_TABS
 }
 
+/// The hollow block (`v7_vt::render::Cursor::shape` 3), an unfocused window's cursor.
+pub const HOLLOW_CURSOR: u32 = 3;
+
+/// The cursor shape (as `v7_vt::render::Cursor::shape`) a tab's thumbnail
+/// and its live preview draw. The active tab's is the live window's, as
+/// shown; a background tab's is hollow, as in an unfocused window, since
+/// typing does not reach it.
+#[must_use]
+pub fn cursor(active: bool, shape: u32) -> u32 {
+    if active { shape } else { HOLLOW_CURSOR }
+}
+
 /// One tab as the window shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tab<'a> {

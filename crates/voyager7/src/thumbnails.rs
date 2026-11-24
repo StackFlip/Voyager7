@@ -4,8 +4,9 @@
 //! The active tab's last frame is replayed into an offscreen target: its
 //! atlas and instances are already built, so this is one upload and one
 //! draw. A background tab is drawn the way a tab switch would draw it (a
-//! fresh render state, screen and frame), into the same offscreen target,
-//! without touching the window's own frame. The offscreen target is a WARP
+//! fresh render state, screen and frame) but with the hollow cursor of an
+//! unfocused window, into the same offscreen target, without touching the
+//! window's own frame. The offscreen target is a WARP
 //! device created on the first request and freed once Windows has not asked
 //! for a while (`Events::iconic_idle`).
 use super::{Frame, Presentation, Renderer, Screen, Vec, geometry_size, pixels};
@@ -60,7 +61,7 @@ impl Presentation {
         let renderer = offscreen.target(self.terminal_size())?;
         draw(renderer, &self.frame)
     }
-    /// A background tab as a switch to it would show it.
+    /// A background tab as a switch to it would show it, its cursor hollow.
     pub(super) fn tab_bitmap(
         &mut self,
         offscreen: &mut Offscreen,
@@ -72,7 +73,9 @@ impl Presentation {
         let size = self.terminal_size();
         let mut state = v7_vt::render::RenderState::new().ok()?;
         state.update(terminal).ok()?;
-        let screen = Screen::capture(&mut state).ok()?;
+        let mut screen = Screen::capture(&mut state).ok()?;
+        // Typing does not reach a background tab: hollow, as unfocused.
+        screen.cursor.shape = v7_core::taskbar_tabs::cursor(false, screen.cursor.shape);
         let geometry =
             geometry_size(&screen, &mut self.engine, &self.attrs, pixels(font_size)).ok()?;
         let mut frame = Frame::new(size.0, size.1, self.settings.implicit, &screen);
