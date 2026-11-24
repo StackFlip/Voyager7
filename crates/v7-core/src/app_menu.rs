@@ -408,36 +408,48 @@ fn write_description(w: WriteFile) -> &'static str {
         }
     }
 }
+/// How well a palette search names a command, best first: the whole phrase
+/// in the title (3), every word of it in the title, in any order (2), the
+/// phrase in the description or action name (1), or no match (0). Words let
+/// "change title", the tab menu's "Change Title…", find "Change Tab
+/// Title…". `query` is trimmed and lowercase.
+fn rank(title: &str, description: &str, name: &str, query: &str) -> u8 {
+    let title = title.to_lowercase();
+    if title.contains(query) {
+        3
+    } else if query.split_whitespace().all(|word| title.contains(word)) {
+        2
+    } else {
+        u8::from(description.to_lowercase().contains(query) || name.contains(query))
+    }
+}
 #[must_use]
 pub fn filter(bindings: &Bindings, selection: bool, query: &str) -> Vec<Item> {
     let query = query.trim().to_lowercase();
-    let items = ITEMS
+    let mut items = ITEMS
         .iter()
         .flatten()
         .chain(EXTRA.iter())
-        .filter(|(a, title)| {
-            (!needs_selection(*a) || selection)
-                && (plain(title).to_lowercase().contains(&query)
-                    || description(*a).to_lowercase().contains(&query)
-                    || a.name().contains(&query))
+        .filter(|(a, _)| !needs_selection(*a) || selection)
+        .map(|(a, title)| {
+            (
+                rank(&plain(title), description(*a), a.name(), &query),
+                a,
+                title,
+            )
         })
-        .map(|(action, title)| Item {
+        .filter(|(rank, _, _)| *rank > 0)
+        .collect::<Vec<_>>();
+    // Best rank first; the menu order within a rank (the sort is stable).
+    items.sort_by_key(|(rank, _, _)| core::cmp::Reverse(*rank));
+    items
+        .into_iter()
+        .map(|(_, action, title)| Item {
             action: Some(*action),
             label: bindings.menu_label(&plain(title), *action),
             enabled: true,
         })
-        .collect::<Vec<_>>();
-    // Title matches first; description and action-name matches after, in order.
-    let (mut first, rest): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|item| {
-        item.label
-            .split('\t')
-            .next()
-            .unwrap_or_default()
-            .to_lowercase()
-            .contains(&query)
-    });
-    first.extend(rest);
-    first
+        .collect()
 }
 #[cfg(test)]
 mod filter_tests {
@@ -518,6 +530,39 @@ mod filter_tests {
         assert_eq!(
             description(Action::PromptTitle(TitleTarget::Window)),
             "Prompt for a new title for the current window."
+        );
+    }
+    #[test]
+    fn words_match_in_any_order() {
+        // The tab menu says "Change Title…": that search finds all three
+        // prompts, as typed or reordered, after any whole-phrase match.
+        let b = Bindings::default();
+        let actions = |query| -> Vec<Option<Action>> {
+            filter(&b, false, query)
+                .into_iter()
+                .map(|i| i.action)
+                .collect()
+        };
+        let prompts = [
+            Some(Action::PromptTitle(TitleTarget::Window)),
+            Some(Action::PromptTitle(TitleTarget::Tab)),
+            Some(Action::PromptTitle(TitleTarget::Surface)),
+        ];
+        assert_eq!(actions("change title"), prompts);
+        assert_eq!(actions("  Title   CHANGE "), prompts);
+        // Every word must match the same field.
+        assert!(actions("change clipboard").is_empty());
+        // A whole-phrase title match still comes before a words match.
+        let tab = actions("tab title");
+        assert_eq!(tab[0], Some(Action::PromptTitle(TitleTarget::Tab)));
+        assert_eq!(actions("title tab")[0], tab[0]);
+        // Descriptions and action names still need the whole phrase.
+        assert_eq!(actions("terminal clipboard"), [Some(Action::CopyTitle)]);
+        assert_eq!(actions("has no effect"), [Some(Action::CopyTitle)]);
+        assert!(actions("effect has").is_empty());
+        assert_eq!(
+            actions("prompt_window"),
+            [Some(Action::PromptTitle(TitleTarget::Window))]
         );
     }
     #[test]

@@ -278,6 +278,9 @@ with Ghostty's title actions:
   palette. It changes only the caption and the taskbar button.
 - **Change Terminal Title…** (`prompt_surface_title`): in the palette.
 
+The palette (Ctrl+Shift+P) matches a search by its whole phrase first, then by
+its words in any order, so "change title" lists all three.
+
 Each one opens a small dialog with the current title selected. Enter or OK
 applies the title, and Esc or Cancel leaves it unchanged. Leave it blank to
 restore the default title. As in Ghostty, a title you set this way stays when
