@@ -564,10 +564,10 @@ fn configured_nerd_font_family_is_the_primary() {
 #[ignore = "requires cargo xtask sidecar; real upstream font, not an approved golden fixture"]
 fn real_nerd_font_sidecar_is_named_and_covers_prompt_symbols() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/sidecar/fonts");
-    let data = std::fs::read(root.join("CascadiaMonoNF.ttf")).unwrap();
-    let faces = v7_text::discovery::inspect(&data, "CascadiaMonoNF.ttf", true);
+    let data = std::fs::read(root.join("SymbolsNerdFont-Regular.ttf")).unwrap();
+    let faces = v7_text::discovery::inspect(&data, "SymbolsNerdFont-Regular.ttf", true);
     assert_eq!(faces.len(), 1);
-    assert_eq!(faces[0].family, "Cascadia Mono NF");
+    assert_eq!(faces[0].family, v7_text::discovery::SYMBOLS_FAMILY);
     assert_eq!(faces[0].style, 400);
     for cluster in [
         "\u{e0a0}",
@@ -575,7 +575,7 @@ fn real_nerd_font_sidecar_is_named_and_covers_prompt_symbols() {
         "\u{f0e7}",
         "\u{e5ff}",
         "\u{f0001}",
-        "A",
+        "\u{23fb}",
     ] {
         assert!(
             v7_text::discovery::supports(&data, 0, cluster),

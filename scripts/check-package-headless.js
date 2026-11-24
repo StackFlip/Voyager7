@@ -106,7 +106,7 @@ var inherited = sh.Environment('PROCESS')('PATH');
 try {
     var cmd = install('CURRENTUSER', userDest, '');
     run(cmd); links(peruser, userDest);
-    assert(fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font not installed by default');
+    assert(fs.FileExists(userDest+'\\fonts\\SymbolsNerdFont-Regular.ttf'), 'Nerd Font not installed by default');
     assert(fs.FileExists(userDest+'\\fonts\\anakron-8x12.v7bf.z') && fs.FileExists(userDest+'\\fonts\\ANAKRON-OFL.txt'), 'ANAKRON not installed by default');
     assert(!fs.FileExists(userDest+'\\ANAKRON-OFL.txt'), 'ANAKRON notice outside fonts');
     pathType(userEnv); stringTypes('HKCU');
@@ -116,8 +116,12 @@ try {
     sh.RegWrite('HKCU\\'+key+'\\Choices', '11111', 'REG_EXPAND_SZ');
     // A build that embedded ANAKRON left its notice in the install root.
     var retired = fs.CreateTextFile(userDest+'\\ANAKRON-OFL.txt',true); retired.WriteLine('old'); retired.Close();
+    // A build before Symbols Nerd Font shipped Cascadia Mono NF as the Nerd Font component.
+    var oldNerd = ['CascadiaMonoNF.ttf','CascadiaMonoNF-LICENSE.txt'];
+    for (var n = 0; n < oldNerd.length; n++) { var f = fs.CreateTextFile(userDest+'\\fonts\\'+oldNerd[n],true); f.WriteLine('old'); f.Close(); }
     run(root+'\\setup.exe /S /CURRENTUSER'); stringTypes('HKCU');
     assert(!fs.FileExists(userDest+'\\ANAKRON-OFL.txt'), 'upgrade removes the retired root ANAKRON notice');
+    assert(!fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf') && !fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF-LICENSE.txt'), 'upgrade removes the retired Cascadia Mono NF files');
     var upgraded = sh.RegRead('HKCU\\'+key+'\\Choices');
     assert(upgraded.length === 7 && upgraded.substr(5) === '11', 'five-choice upgrade adds both optional fonts');
     assert(fs.FileExists(userDest+'\\fonts\\CascadiaMono.ttf') && fs.FileExists(userDest+'\\fonts\\NotoColorEmoji.ttf'), 'full font files');
@@ -135,11 +139,11 @@ try {
     run(cmd+' /choices=11111'); links(peruser,userDest);
     // The Nerd Font (checked by default): opt out removes it and is retained, opt in restores it.
     run(cmd+' /nonerdfont');
-    assert(!fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf') && !fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF-LICENSE.txt'), 'Nerd Font opt-out removes the files');
+    assert(!fs.FileExists(userDest+'\\fonts\\SymbolsNerdFont-Regular.ttf') && !fs.FileExists(userDest+'\\fonts\\SymbolsNerdFont-LICENSE.txt'), 'Nerd Font opt-out removes the files');
     assert(sh.RegRead('HKCU\\'+key+'\\Choices').charAt(5) === '0', 'Nerd Font opt-out saved');
-    run(cmd); assert(!fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf'), 'Nerd Font opt-out retained');
+    run(cmd); assert(!fs.FileExists(userDest+'\\fonts\\SymbolsNerdFont-Regular.ttf'), 'Nerd Font opt-out retained');
     run(cmd+' /nerdfont');
-    assert(fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf') && fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF-LICENSE.txt'), 'Nerd Font opt-in restores it');
+    assert(fs.FileExists(userDest+'\\fonts\\SymbolsNerdFont-Regular.ttf') && fs.FileExists(userDest+'\\fonts\\SymbolsNerdFont-LICENSE.txt'), 'Nerd Font opt-in restores it');
     // The nostalgia font (checked by default): the same opt-out, retention and opt-in.
     run(cmd+' /noanakron');
     assert(!fs.FileExists(userDest+'\\fonts\\anakron-8x12.v7bf.z') && !fs.FileExists(userDest+'\\fonts\\ANAKRON-OFL.txt'), 'ANAKRON opt-out removes the files');
@@ -151,7 +155,7 @@ try {
     sh.RegWrite('HKCU\\'+key+'\\InstallLocation',userDest.toUpperCase()+'\\','REG_SZ');
     run(quote(userDest+'\\uninstall.exe')+' /S '+quote('/D='+root+'\\ignored'));
     WScript.Sleep(1500);
-    assert(!exists('HKCU\\'+key) && noLinks(peruser) && !fs.FileExists(userDest+'\\uninstall.exe') && !fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf') && !fs.FileExists(userDest+'\\fonts\\anakron-8x12.v7bf.z'), 'user uninstall leftovers');
+    assert(!exists('HKCU\\'+key) && noLinks(peruser) && !fs.FileExists(userDest+'\\uninstall.exe') && !fs.FileExists(userDest+'\\fonts\\SymbolsNerdFont-Regular.ttf') && !fs.FileExists(userDest+'\\fonts\\anakron-8x12.v7bf.z'), 'user uninstall leftovers');
     cmd = install('ALLUSERS', allDest, '');
     run(cmd); links(common, allDest);
     pathType(machineEnv); stringTypes('HKLM');

@@ -149,6 +149,10 @@ pub fn execute(
     })?;
     // ANAKRON now ships in fonts\ with its own notice; drop the old copy.
     util::delete(&format!("{path}\\{RETIRED_ANAKRON_NOTICE}"));
+    // Symbols Nerd Font replaced the Cascadia Mono NF component.
+    for name in RETIRED_NERD_FONT {
+        util::delete(&format!("{path}\\{name}"));
+    }
     write_uninstaller(path, stub)?;
     shortcut(
         options.scope,
@@ -284,6 +288,11 @@ fn shortcut(scope: Scope, directory: &str, enabled: bool) -> Result<(), u32> {
 }
 /// Where builds that embedded ANAKRON put its notice (the install root).
 const RETIRED_ANAKRON_NOTICE: &str = "ANAKRON-OFL.txt";
+/// The Nerd Font component's files before Symbols Nerd Font replaced it.
+const RETIRED_NERD_FONT: [&str; 2] = [
+    "fonts\\CascadiaMonoNF.ttf",
+    "fonts\\CascadiaMonoNF-LICENSE.txt",
+];
 fn remove(options: &Options) -> Result<(), u32> {
     let path = &options.directory;
     // Recheck under the setup lock, including after elevation. A moved/copied
@@ -307,8 +316,8 @@ fn remove(options: &Options) -> Result<(), u32> {
         "LICENSE",
         "NOTICE",
         "fonts\\CascadiaMono.ttf",
-        "fonts\\CascadiaMonoNF.ttf",
-        "fonts\\CascadiaMonoNF-LICENSE.txt",
+        "fonts\\SymbolsNerdFont-Regular.ttf",
+        "fonts\\SymbolsNerdFont-LICENSE.txt",
         "fonts\\anakron-8x12.v7bf.z",
         "fonts\\ANAKRON-OFL.txt",
         "fonts\\NotoColorEmoji.ttf",
@@ -316,7 +325,10 @@ fn remove(options: &Options) -> Result<(), u32> {
         "fonts\\LICENSE",
         "fonts\\NotoEmoji-OFL.txt",
         "fonts\\NotoEmoji-Mono-OFL.txt",
-    ] {
+    ]
+    .into_iter()
+    .chain(RETIRED_NERD_FONT)
+    {
         util::delete(&format!("{path}\\{name}"));
     }
     unsafe {

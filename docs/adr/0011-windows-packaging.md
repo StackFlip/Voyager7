@@ -106,17 +106,21 @@ replaces the options with a per-file progress bar and status line; the done
 view offers Launch Voyager7 and Finish. Uninstall shows its location read-only.
 Component sizes come from inflating the payload once when the dialog opens. The
 terminal and emoji font groups, Start menu shortcut and user PATH default on.
-“Nerd Font symbols (Cascadia Mono NF)” is offered beside the terminal font and
-is checked by default too (`/nonerdfont` opts out): Microsoft's Nerd Font build of the same Cascadia Mono v2407.24
-release (`ttf/CascadiaMonoNF.ttf` from the already pinned ZIP, 2,526,924 bytes,
-SHA-256 pinned too), with its own copy of the OFL as
-`fonts/CascadiaMonoNF-LICENSE.txt`. It is payload category 4 (0 core, 1 terminal
+“Nerd Font symbols (Symbols Nerd Font)” is offered beside the terminal font and
+is checked by default too (`/nonerdfont` opts out): `SymbolsNerdFont-Regular.ttf`
+(2,440,316 bytes) and its MIT `LICENSE` (as `fonts/SymbolsNerdFont-LICENSE.txt`)
+from the Nerd Fonts 3.4.0 Symbols Only archive Ghostty pins and embeds
+(`NerdFontsSymbolsOnly-3.4.0.tar.gz`; archive and member SHA-256 pinned in
+`cargo xtask sidecar`). It replaced Microsoft's Cascadia Mono NF on 2026-11-22:
+that build squeezes every icon into one cell, so Ghostty's Nerd Font
+constraints keep its icons small, while Symbols Nerd Font icons are drawn
+about 1.5 cells wide, as in Ghostty. Install and upgrade delete the old
+`fonts/CascadiaMonoNF*` files; uninstall removes them too. It is payload category 4 (0 core, 1 terminal
 font, 2 emoji font, 3 modern console host); the retained choices string gains a
 sixth digit; a five-digit value from an older install takes the default, so
 the upgrade adds it, and a saved `0` keeps it off. When
 installed, it is the fallback for Nerd Font symbols right after the configured
-family and Consolas (see `v7_text::discovery::candidates`), and
-`font-family = "Cascadia Mono NF"` selects it as the primary. The portable ZIP
+family and Consolas (see `v7_text::discovery::candidates`). The portable ZIP
 carries it; standalone-min does not. “Nostalgia pixel font (ANAKRON)” follows
 the same pattern as category 5 (checked by default, `/noanakron` opts out and
 `/anakron` back in): `fonts/anakron-8x12.v7bf.z`, the `v7-nostalgia` bitmap

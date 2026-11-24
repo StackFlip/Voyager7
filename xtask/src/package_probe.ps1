@@ -71,7 +71,7 @@ try {
  $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($config))
  Setup "/S /D=$target"
  foreach ($file in @('voyager7.exe','voyager7.com','uninstall.exe','fonts\CascadiaMono.ttf','fonts\NotoColorEmoji.ttf','fonts\NotoEmoji-Regular.ttf','fonts\LICENSE','NOTICE','LICENSE','fonts\anakron-8x12.v7bf.z','fonts\ANAKRON-OFL.txt')) { Check (Test-Path "$target\$file") "installed $file" }
- Check (Test-Path "$target\fonts\CascadiaMonoNF.ttf") 'Nerd Font on by default'
+ Check (Test-Path "$target\fonts\SymbolsNerdFont-Regular.ttf") 'Nerd Font on by default'
  Copy-Item "$target\uninstall.exe" "$base\uninstall.exe" -Force
  Check ((Test-Path "$target\conpty.dll") -eq $modern) 'OS-gated ConPTY DLL'
  Check ((Test-Path "$target\OpenConsole.exe") -eq $modern) 'OS-gated modern console host'

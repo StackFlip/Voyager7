@@ -186,7 +186,8 @@ pub const fn product(test_build: bool) -> Product {
 /// terminal font, emoji font, Start menu shortcut, PATH, modern console host,
 /// the Nerd Font symbols font and the nostalgia pixel font.
 pub const CHOICES: usize = 7;
-/// The choice slot of the optional Cascadia Mono NF font. It starts checked
+/// The choice slot of the optional Nerd Font symbols font (Symbols Nerd Font,
+/// which replaced Cascadia Mono NF). It starts checked
 /// like the others; `/nonerdfont` opts out.
 pub const NERD_FONT: usize = 5;
 /// The choice slot of the optional ANAKRON pixel font (`v7-nostalgia`). It

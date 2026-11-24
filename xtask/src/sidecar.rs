@@ -15,6 +15,7 @@ pub fn sidecar() -> TaskResult {
     noto()?;
     conpty()?;
     anakron()?;
+    symbols()?;
     run(Command::new("python3")
         .arg("-c")
         .arg(
@@ -28,21 +29,15 @@ for path, expected in [(archive, archive_sha), (license_path, license_sha)]:
 # Verify both inputs before writing any shipping output; extract named members only.
 with zipfile.ZipFile(archive) as release:
     font = release.read('ttf/CascadiaMono.ttf')
-    # Microsoft's Nerd Font build of the same face, for the optional component.
-    nerd = release.read('ttf/CascadiaMonoNF.ttf')
-nerd_sha = hashlib.sha256(nerd).hexdigest()
-if len(nerd) != 2526924 or nerd_sha != '5b12cbef13b6de9e773f585917783583d40d944a2578c3dae99b5e4fd913a14e':
-    sys.exit(f'CascadiaMonoNF.ttf mismatch: {len(nerd)} bytes, SHA-256 {nerd_sha}')
 output = pathlib.Path('build/sidecar/fonts')
 output.mkdir(parents=True, exist_ok=True)
 license = pathlib.Path(license_path).read_bytes()
 (output / 'CascadiaMono.ttf').write_bytes(font)
 (output / 'LICENSE').write_bytes(license)
-(output / 'CascadiaMonoNF.ttf').write_bytes(nerd)
-# Its own copy of the same OFL text: the component can be chosen without the plain font.
-(output / 'CascadiaMonoNF-LICENSE.txt').write_bytes(license)
+# Symbols Nerd Font replaced the Cascadia Mono NF component; drop its old files.
+for stale in ('CascadiaMonoNF.ttf', 'CascadiaMonoNF-LICENSE.txt'):
+    (output / stale).unlink(missing_ok=True)
 print(f'Cascadia Mono v2407.24 variable (wght 200..700): {len(font)} bytes')
-print(f'Cascadia Mono NF v2407.24 variable: {len(nerd)} bytes; SHA-256 {nerd_sha}')
 print(f'archive SHA-256: {archive_sha}')
 ",
         )
@@ -63,6 +58,38 @@ fn fetch(url: &str, path: &str) -> TaskResult {
         fs::rename(temporary, path)?;
     }
     Ok(())
+}
+
+/// Symbols Nerd Font 3.4.0, the Nerd Font component: the exact archive Ghostty
+/// pins (`vendor/ghostty/build.zig.zon`, `nerd_fonts_symbols_only`), whose
+/// non-Mono font Ghostty embeds as its symbol fallback. MIT.
+fn symbols() -> TaskResult {
+    const URL: &str = "https://deps.files.ghostty.org/NerdFontsSymbolsOnly-3.4.0.tar.gz";
+    const ARCHIVE: &str = "build/NerdFontsSymbolsOnly-3.4.0.tar.gz";
+    fetch(URL, ARCHIVE)?;
+    run(Command::new("python3").args([
+        "-c",
+        r"
+import hashlib, pathlib, sys, tarfile
+archive = pathlib.Path(sys.argv[1])
+if hashlib.sha256(archive.read_bytes()).hexdigest() != '1164d1b956d4bde248d7b2f0998c43cc94f5202431a1564a793895b1e73b0d04':
+    sys.exit(f'SHA-256 mismatch for {archive}; remove it and retry')
+output = pathlib.Path('build/sidecar/fonts')
+output.mkdir(parents=True, exist_ok=True)
+members = [('./SymbolsNerdFont-Regular.ttf', 'SymbolsNerdFont-Regular.ttf', '71db104aa66567d0efe0b98758f9dfc1895573a453fe85fb53d1c38544a55106'),
+           ('./LICENSE', 'SymbolsNerdFont-LICENSE.txt', '84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847')]
+with tarfile.open(archive) as release:
+    # Read named members only; nothing is extracted by path.
+    data = {name: release.extractfile(source).read() for source, name, _ in members}
+for _, name, expected in members:
+    if hashlib.sha256(data[name]).hexdigest() != expected:
+        sys.exit(f'Symbols Nerd Font member SHA-256 mismatch: {name}')
+for _, name, expected in members:
+    (output / name).write_bytes(data[name])
+    print(f'{name}: {len(data[name])} bytes; SHA-256 {expected}')
+",
+        ARCHIVE,
+    ]))
 }
 
 /// Static upstream releases; SHA verification also covers cached downloads.

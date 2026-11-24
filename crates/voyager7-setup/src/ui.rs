@@ -558,7 +558,7 @@ fn components(window: HWND, look: &Look, state: &State, top: i32) -> i32 {
     let mut y = top + look.unit.1 + look.y(RELATED_GAP);
     let rows = [
         (20, "&Terminal font (Cascadia Mono)", 1, 55),
-        (NERD_FONT, "&Nerd Font symbols (Cascadia Mono NF)", 4, 56),
+        (NERD_FONT, "&Nerd Font symbols (Symbols Nerd Font)", 4, 56),
         (21, "&Emoji font (Noto)", 2, 57),
         (NOSTALGIA_FONT, "N&ostalgia pixel font (ANAKRON)", 5, 62),
         (CONPTY, "&Modern console host (recommended)", 3, 60),

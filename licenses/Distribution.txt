@@ -7,10 +7,10 @@ apply to the bundled components and data:
 Ghostty CLI documentation, color data, boo frames and libghostty-vt: MIT;
 see NOTICE. Microsoft ConPTY sidecars: MIT; see Microsoft-ConPTY-MIT.txt.
 Fonts are distributed under the SIL Open Font License;
-see fonts/LICENSE, fonts/CascadiaMonoNF-LICENSE.txt (the Nerd Font symbols
-component, checked by default), fonts/ANAKRON-OFL.txt (the nostalgia pixel
-font component, checked by default), fonts/NotoEmoji-OFL.txt and
-fonts/NotoEmoji-Mono-OFL.txt.
+see fonts/LICENSE, fonts/ANAKRON-OFL.txt (the nostalgia pixel font
+component, checked by default), fonts/NotoEmoji-OFL.txt and
+fonts/NotoEmoji-Mono-OFL.txt. The Nerd Font symbols component (Symbols Nerd
+Font, checked by default) is MIT; see fonts/SymbolsNerdFont-LICENSE.txt.
 
 The Rust crates built into the programs (cosmic-text, its font and Unicode
 crates, miniz_oxide, windows-sys and others) and the code built into

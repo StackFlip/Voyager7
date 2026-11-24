@@ -111,7 +111,7 @@ Each step is test-first per [docs/testing.md](docs/testing.md).
    borders, Powerline, emoji presentation and fallback, sizes and scales. Discovery walks the
    font folders, the registry Fonts key and the `fonts` sidecar folder; fallback order is
    configured family (default Cascadia Mono from the sidecar, then Consolas), user
-   fallback list, the optional Cascadia Mono NF sidecar for Nerd Font symbols, platform per-script list, any installed font, other sidecar fonts last. Explicit families and system emoji preference win; Noto sidecars are last resorts. Windows 7 uses Noto Color before monochrome symbols when no system color emoji font exists.
+   fallback list, the optional Symbols Nerd Font sidecar for Nerd Font symbols (as Ghostty embeds), platform per-script list, any installed font, other sidecar fonts last. Explicit families and system emoji preference win; Noto sidecars are last resorts. Windows 7 uses Noto Color before monochrome symbols when no system color emoji font exists.
 
 4. **Renderer.** Win32 window, D3D11 backend with the feature-level chain and WARP, the frame
    builder, fed from a `.vt` file. One instanced draw per pass. WARP offscreen goldens on the
@@ -356,8 +356,8 @@ Python 3 and curl). Outputs go to `dist/`:
 
 - Run `Voyager7-Setup.exe` for a per-user install, defaulting to
   `%LOCALAPPDATA%\Programs\Voyager7`. Fonts, a Start menu shortcut and user PATH
-  are enabled by default. The Nerd Font symbols component (Microsoft's
-  Cascadia Mono NF) is checked by default too, so prompt icons from fish, starship
+  are enabled by default. The Nerd Font symbols component (Symbols
+  Nerd Font 3.4.0, the symbols font Ghostty embeds) is checked by default too, so prompt icons from fish, starship
   and the like render with no config change; untick it to leave it out. The
   Nostalgia pixel font component (ANAKRON, for `v7-nostalgia`) is checked by
   default as well. On Windows 10 build 17763 or later, the recommended
@@ -366,7 +366,7 @@ Python 3 and curl). Outputs go to `dist/`:
   unless you explicitly select their removal. Alpha packages are unsigned.
 - Extract `voyager7-<version>-win64.zip` to use the portable package. Keep
   `voyager7.com` beside `voyager7.exe`, the optional `fonts/` directory, and the
-  included license notices. `fonts/CascadiaMonoNF.ttf` adds Nerd Font symbols;
+  included license notices. `fonts/SymbolsNerdFont-Regular.ttf` adds Nerd Font symbols;
   delete it to fall back to system fonts for them. `fonts/anakron-8x12.v7bf.z`
   is the nostalgia pixel font; without it nostalgia uses Terminal. The modern `conpty.dll` and `OpenConsole.exe` are
   optional Windows 10 1809+ sidecars; older Windows uses its supported backend.
