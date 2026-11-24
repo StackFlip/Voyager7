@@ -50,11 +50,10 @@ pub fn exit(code: u32) -> ! {
 }
 
 #[panic_handler]
-fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: The static message is NUL-terminated and readable for the call.
     unsafe { OutputDebugStringA(c"Voyager7: panic; terminating.\n".as_ptr().cast()) };
-    let (file, line) = info.location().map_or(("?", 0), |l| (l.file(), l.line()));
-    trace(format_args!("panic at {file}:{line}: {}", info.message()));
+    trace(format_args!("panic; terminating"));
     exit(101)
 }
 
