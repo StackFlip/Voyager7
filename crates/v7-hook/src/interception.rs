@@ -13,7 +13,10 @@ use v7_hook::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, FreeLibrary, GetLastError, HANDLE, HMODULE, SetLastError},
     System::{
-        Console::{COORD, SetConsoleScreenBufferSize},
+        Console::{
+            CONSOLE_SCREEN_BUFFER_INFO, COORD, GetConsoleScreenBufferInfo, SMALL_RECT,
+            SetConsoleScreenBufferSize, SetConsoleWindowInfo,
+        },
         Diagnostics::Debug::ReadProcessMemory,
         LibraryLoader::{
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GetModuleHandleExW, GetModuleHandleW,
@@ -172,7 +175,8 @@ fn terminated(name: &[u16]) -> &[u16] {
         .unwrap_or(&[])
 }
 
-fn mutation(handle: HANDLE, mut native: impl FnMut() -> i32) -> i32 {
+/// A console mutation; `native` learns whether VT owns the buffer it changes.
+fn mutation(handle: HANDLE, mut native: impl FnMut(bool) -> i32) -> i32 {
     crate::runtime::access(|runtime| {
         let entry = runtime.handle(handle);
         let result = if runtime.active
@@ -186,13 +190,13 @@ fn mutation(handle: HANDLE, mut native: impl FnMut() -> i32) -> i32 {
             let Some(endpoint) = runtime.endpoint.as_mut() else {
                 return 0;
             };
-            endpoint.control_call(buffer, |_| {
-                let result = native();
+            endpoint.control_call(buffer, |endpoint| {
+                let result = native(endpoint.output_vt(buffer) == Some(true));
                 // SAFETY: LastError is thread-local and captured immediately after the native API.
                 Ok((result, unsafe { GetLastError() }))
             })
         } else {
-            let result = native();
+            let result = native(false);
             // SAFETY: Preserve the original API error through activity publication.
             Ok((result, unsafe { GetLastError() }))
         };
@@ -211,12 +215,29 @@ fn mutation(handle: HANDLE, mut native: impl FnMut() -> i32) -> i32 {
         }
         result
     })
-    .unwrap_or_else(native)
+    .unwrap_or_else(|| native(false))
+}
+/// The buffer's size and window, if it can be read.
+fn console_info(handle: HANDLE) -> Option<CONSOLE_SCREEN_BUFFER_INFO> {
+    // SAFETY: Zeroed plain-data output for a borrowed console handle.
+    let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { core::mem::zeroed() };
+    // SAFETY: As above; the native call validates the handle.
+    (unsafe { GetConsoleScreenBufferInfo(handle, &raw mut info) } != 0).then_some(info)
 }
 unsafe extern "system" fn resize(handle: HANDLE, size: COORD) -> i32 {
-    // SAFETY: Native API validates the borrowed console and coordinates.
-    mutation(handle, || unsafe {
-        SetConsoleScreenBufferSize(handle, size)
+    mutation(handle, |vt| {
+        let size = match console_info(handle).filter(|_| vt) {
+            Some(info) => {
+                let (x, y) = v7_hook::device::terminal_buffer(
+                    (info.dwSize.X, info.dwSize.Y),
+                    (size.X, size.Y),
+                );
+                COORD { X: x, Y: y }
+            }
+            None => size,
+        };
+        // SAFETY: Native API validates the borrowed console and coordinates.
+        unsafe { SetConsoleScreenBufferSize(handle, size) }
     })
 }
 unsafe extern "system" fn window(
@@ -224,9 +245,30 @@ unsafe extern "system" fn window(
     absolute: i32,
     region: *const windows_sys::Win32::System::Console::SMALL_RECT,
 ) -> i32 {
-    // SAFETY: Native API retains all pointer and coordinate validation.
-    mutation(handle, || unsafe {
-        windows_sys::Win32::System::Console::SetConsoleWindowInfo(handle, absolute, region)
+    mutation(handle, |vt| {
+        if !region.is_null()
+            && let Some(info) = console_info(handle).filter(|_| vt)
+        {
+            // SAFETY: Non-null caller rectangle, read before the native call as conhost does.
+            let r = unsafe { *region };
+            let w = info.srWindow;
+            let (left, top, right, bottom) = v7_hook::device::terminal_window(
+                (w.Left, w.Top, w.Right, w.Bottom),
+                (info.dwSize.X, info.dwSize.Y),
+                (r.Left, r.Top, r.Right, r.Bottom),
+                absolute != 0,
+            );
+            let window = SMALL_RECT {
+                Left: left,
+                Top: top,
+                Right: right,
+                Bottom: bottom,
+            };
+            // SAFETY: Live console handle; the rectangle is local and absolute.
+            return unsafe { SetConsoleWindowInfo(handle, 1, &raw const window) };
+        }
+        // SAFETY: Native API retains all pointer and coordinate validation.
+        unsafe { SetConsoleWindowInfo(handle, absolute, region) }
     })
 }
 unsafe extern "system" fn screen_info(
@@ -234,7 +276,7 @@ unsafe extern "system" fn screen_info(
     info: *const windows_sys::Win32::System::Console::CONSOLE_SCREEN_BUFFER_INFOEX,
 ) -> i32 {
     // SAFETY: Native API validates the caller's sized metadata structure.
-    mutation(handle, || unsafe {
+    mutation(handle, |_| unsafe {
         windows_sys::Win32::System::Console::SetConsoleScreenBufferInfoEx(handle, info)
     })
 }

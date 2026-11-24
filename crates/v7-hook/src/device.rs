@@ -80,3 +80,45 @@ fn matches_ascii(name: &[u16], expected: &[u8]) -> bool {
             u8::try_from(unit).is_ok_and(|unit| unit.to_ascii_uppercase() == byte)
         })
 }
+
+/// A console rectangle as `SMALL_RECT` holds it: left, top, right, bottom, inclusive.
+pub type Rect = (i16, i16, i16, i16);
+
+/// The window `SetConsoleWindowInfo` gets on a buffer VT owns. While VT owns a buffer
+/// the terminal shows the VT model, which is always the terminal's size, and the
+/// console's window only reports that size back to programs: as a terminal owns its
+/// tty's size, a program may move the window but not resize it. Win32-OpenSSH without
+/// `ConPTY` puts back the rectangle it saved after its previous write before every
+/// write, which after a terminal resize is the old size.
+#[must_use]
+pub fn terminal_window(window: Rect, buffer: (i16, i16), requested: Rect, absolute: bool) -> Rect {
+    let (left, top) = if absolute {
+        (requested.0, requested.1)
+    } else {
+        (
+            window.0.saturating_add(requested.0),
+            window.1.saturating_add(requested.1),
+        )
+    };
+    let width = window.2.saturating_sub(window.0);
+    let height = window.3.saturating_sub(window.1);
+    let left = left
+        .min(buffer.0.saturating_sub(width).saturating_sub(1))
+        .max(0);
+    let top = top
+        .min(buffer.1.saturating_sub(height).saturating_sub(1))
+        .max(0);
+    (
+        left,
+        top,
+        left.saturating_add(width),
+        top.saturating_add(height),
+    )
+}
+
+/// The size `SetConsoleScreenBufferSize` gets on a buffer VT owns: its rows change,
+/// its width stays the terminal's (see `terminal_window`).
+#[must_use]
+pub fn terminal_buffer(buffer: (i16, i16), requested: (i16, i16)) -> (i16, i16) {
+    (buffer.0, requested.1)
+}

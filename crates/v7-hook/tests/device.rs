@@ -1,4 +1,4 @@
-use v7_hook::device::opens_output;
+use v7_hook::device::{opens_output, terminal_buffer, terminal_window};
 
 const GENERIC_READ: u32 = 0x8000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
@@ -114,4 +114,49 @@ fn a_console_write_without_a_count_is_still_taken_over() {
     // WriteFile(h, buf, len, NULL, NULL) and WriteFile(h, buf, len, &count, NULL).
     assert!(takes_over_byte_write(false));
     assert!(!takes_over_byte_write(true));
+}
+
+/// Win32-OpenSSH without `ConPTY` (`ConRestoreViewRect_NoPtyHack`) sets the window back to
+/// the rectangle it saved after its previous write. After a terminal resize that is the
+/// old size: the console would keep the old rows and report them to the remote.
+#[test]
+fn restoring_an_older_view_keeps_the_terminal_size() {
+    // Widened 80x24 -> 108x31.
+    assert_eq!(
+        terminal_window((0, 0, 107, 30), (108, 2048), (0, 0, 79, 23), true),
+        (0, 0, 107, 30)
+    );
+    // Narrowed to 64x16.
+    assert_eq!(
+        terminal_window((0, 0, 63, 15), (64, 2048), (0, 0, 79, 23), true),
+        (0, 0, 63, 15)
+    );
+    // ...after it widened the buffer back to its old width: the width stays the terminal's.
+    assert_eq!(terminal_buffer((64, 2048), (79, 2048)), (64, 2048));
+    assert_eq!(terminal_buffer((108, 2048), (79, 2048)), (108, 2048));
+}
+
+/// Scrolling the view (what that restore is for) still works.
+#[test]
+fn the_view_still_moves() {
+    assert_eq!(
+        terminal_window((0, 100, 107, 130), (108, 2048), (0, 40, 107, 70), true),
+        (0, 40, 107, 70)
+    );
+    // An origin past the end of the buffer stops at its last full window.
+    assert_eq!(
+        terminal_window((0, 100, 107, 130), (108, 2048), (0, 2040, 107, 2070), true),
+        (0, 2017, 107, 2047)
+    );
+    // Relative: five rows up; a relative size change keeps the size.
+    assert_eq!(
+        terminal_window((0, 100, 107, 130), (108, 2048), (0, -5, 0, -5), false),
+        (0, 95, 107, 125)
+    );
+    assert_eq!(
+        terminal_window((0, 100, 107, 130), (108, 2048), (0, 0, 10, 10), false),
+        (0, 100, 107, 130)
+    );
+    // A buffer height change is kept.
+    assert_eq!(terminal_buffer((108, 2048), (108, 300)), (108, 300));
 }
