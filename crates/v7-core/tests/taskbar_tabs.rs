@@ -1,4 +1,6 @@
-use v7_core::taskbar_tabs::{KEY, Op, REFRESH_MS, Registry, Tab, enabled, fit, parse, scale};
+use v7_core::taskbar_tabs::{
+    KEY, MIN_TABS, Op, REFRESH_MS, Registry, Tab, enabled, fit, grouped, parse, scale,
+};
 
 fn tab(id: u64, title: &str) -> Tab<'_> {
     Tab {
@@ -152,10 +154,10 @@ fn new_tab_in_the_middle_and_closed_tabs() {
     assert_eq!(ops, [Op::Destroy(3), Op::Activate(2)]);
     replay(&mut taskbar, &ops);
     assert_eq!(taskbar, [1, 2]);
-    // The last tab closing (the window closes) or the option turning off
-    // removes every proxy, so the window's own button returns.
+    // Back to one tab, the window closing or the option turning off removes
+    // every proxy, so the window's own button returns.
     let ops = registry.sync(true, &[], None);
-    assert_eq!(ops, [Op::Destroy(1), Op::Destroy(2)]);
+    assert_eq!(ops, [Op::Destroy(1), Op::Destroy(2), Op::Restore]);
     assert!(registry.is_empty());
 }
 
@@ -167,7 +169,7 @@ fn turning_off_unregisters_and_turning_on_registers_again() {
     // Composition off (WM_DWMCOMPOSITIONCHANGED) or v7-taskbar-tabs = false.
     assert_eq!(
         registry.sync(false, &tabs, Some(2)),
-        [Op::Destroy(1), Op::Destroy(2)]
+        [Op::Destroy(1), Op::Destroy(2), Op::Restore]
     );
     assert!(registry.sync(false, &tabs, Some(2)).is_empty());
     let ops = registry.sync(true, &tabs, Some(2));
@@ -212,7 +214,7 @@ fn a_changed_tab_invalidates_once_then_waits_for_the_next_request() {
 #[test]
 fn live_thumbnails_refresh_at_most_every_refresh_interval() {
     let mut registry = Registry::default();
-    registry.sync(true, &[tab(1, "")], Some(1));
+    registry.sync(true, &[tab(1, ""), tab(2, "")], Some(1));
     registry.provided(1, 10_000);
     registry.dirty(1);
     // Too soon after the last bitmap: wake up when the interval ends.
@@ -244,10 +246,10 @@ fn switching_tabs_or_resizing_marks_bitmaps_stale() {
 #[test]
 fn closed_tabs_forget_their_bitmaps() {
     let mut registry = Registry::default();
-    registry.sync(true, &[tab(1, ""), tab(2, "")], Some(1));
+    registry.sync(true, &[tab(1, ""), tab(2, ""), tab(3, "")], Some(1));
     registry.provided(2, 0);
     registry.dirty(2);
-    registry.sync(true, &[tab(1, "")], Some(1));
+    registry.sync(true, &[tab(1, ""), tab(3, "")], Some(1));
     assert_eq!(registry.invalidations(1_000), (vec![], None));
     // Marking or providing unknown tabs is harmless.
     registry.dirty(9);
@@ -323,4 +325,119 @@ fn a_new_taskbar_hears_every_tab_again_without_new_proxies() {
     }
     assert_eq!(taskbar, registry.ids().collect::<Vec<_>>());
     assert!(Registry::default().replay().is_empty());
+}
+
+#[test]
+fn only_two_or_more_tabs_get_their_own_thumbnails() {
+    assert_eq!(MIN_TABS, 2);
+    assert!(!grouped(true, 0));
+    // One tab: Windows' own whole-window thumbnail and peek, as before.
+    assert!(!grouped(true, 1));
+    assert!(grouped(true, 2));
+    assert!(grouped(true, 9));
+    assert!(!grouped(false, 2));
+}
+
+#[test]
+fn a_single_tab_registers_nothing() {
+    let mut registry = Registry::default();
+    let mut busy = tab(1, "cmd");
+    busy.progress = (2, 50);
+    // A new window, its title and progress changing: no proxy, no call.
+    assert!(registry.sync(true, &[tab(1, "cmd")], Some(1)).is_empty());
+    assert!(registry.sync(true, &[busy], Some(1)).is_empty());
+    assert!(registry.is_empty());
+    assert!(registry.replay().is_empty());
+    assert_eq!(registry.index(1), None);
+    // Nothing held, nothing to refresh.
+    registry.dirty(1);
+    registry.all_dirty();
+    assert_eq!(registry.invalidations(10_000), (vec![], None));
+}
+
+#[test]
+fn the_second_tab_registers_both_and_back_to_one_restores_the_button() {
+    let mut registry = Registry::default();
+    let mut first = tab(1, "cmd");
+    first.progress = (2, 40);
+    registry.sync(true, &[first], Some(1));
+    // A new tab: both proxies, in order, with the first tab's title and
+    // progress and the new active tab.
+    let ops = registry.sync(true, &[first, tab(2, "nu")], Some(2));
+    assert_eq!(
+        ops,
+        [
+            Op::Create(1),
+            Op::Title(1, "cmd".into()),
+            Op::Progress(1, 2, 40),
+            Op::Create(2),
+            Op::Title(2, "nu".into()),
+            Op::Activate(2),
+        ]
+    );
+    // Closing either tab removes both; the window's button comes back with
+    // its own progress (Restore), exactly once.
+    let ops = registry.sync(true, &[tab(2, "nu")], Some(2));
+    assert_eq!(ops, [Op::Destroy(1), Op::Destroy(2), Op::Restore]);
+    assert!(registry.is_empty());
+    assert!(registry.sync(true, &[tab(2, "nu")], Some(2)).is_empty());
+    assert!(registry.replay().is_empty());
+    // And again: a fresh pair, nothing left over from before.
+    let ops = registry.sync(true, &[tab(2, "nu"), tab(3, "pwsh")], Some(3));
+    assert_eq!(ops.first(), Some(&Op::Create(2)));
+    assert!(ops.contains(&Op::Create(3)));
+    assert_eq!(ops.last(), Some(&Op::Activate(3)));
+    assert_eq!(registry.ids().collect::<Vec<_>>(), [2, 3]);
+}
+
+#[test]
+fn closing_from_a_thumbnail_down_to_one_tab_ungroups() {
+    let mut registry = Registry::default();
+    registry.sync(true, &[tab(1, ""), tab(2, ""), tab(3, "")], Some(3));
+    registry.provided(1, 0);
+    // Three to two: still grouped, no restore.
+    let ops = registry.sync(true, &[tab(1, ""), tab(2, "")], Some(2));
+    assert_eq!(ops, [Op::Destroy(3), Op::Activate(2)]);
+    // Two to one: everything goes, the held bitmap with it.
+    let ops = registry.sync(true, &[tab(1, "")], Some(1));
+    assert_eq!(ops, [Op::Destroy(1), Op::Destroy(2), Op::Restore]);
+    registry.dirty(1);
+    assert_eq!(registry.invalidations(1_000), (vec![], None));
+}
+
+#[test]
+fn reload_and_composition_with_one_or_more_tabs() {
+    let mut registry = Registry::default();
+    let one = [tab(1, "a")];
+    let two = [tab(1, "a"), tab(2, "b")];
+    // Option or compositor off with one tab: nothing was registered, so
+    // nothing to undo and no restore.
+    assert!(registry.sync(false, &one, Some(1)).is_empty());
+    assert!(registry.sync(true, &one, Some(1)).is_empty());
+    // Two tabs, then the option off: restore once; on again: registered.
+    registry.sync(true, &two, Some(1));
+    assert_eq!(
+        registry.sync(false, &two, Some(1)),
+        [Op::Destroy(1), Op::Destroy(2), Op::Restore]
+    );
+    assert!(registry.sync(false, &two, Some(1)).is_empty());
+    assert_eq!(registry.sync(true, &two, Some(1)).len(), 5);
+}
+
+#[test]
+fn each_window_keeps_its_own_set() {
+    let (mut left, mut right) = (Registry::default(), Registry::default());
+    left.sync(true, &[tab(1, ""), tab(2, "")], Some(1));
+    assert!(right.sync(true, &[tab(3, "")], Some(3)).is_empty());
+    // One window back to one tab leaves the other's thumbnails alone.
+    assert_eq!(
+        right.sync(true, &[tab(3, ""), tab(4, "")], Some(4)),
+        [Op::Create(3), Op::Create(4), Op::Activate(4)]
+    );
+    assert_eq!(
+        left.sync(true, &[tab(2, "")], Some(2)),
+        [Op::Destroy(1), Op::Destroy(2), Op::Restore]
+    );
+    assert_eq!(right.ids().collect::<Vec<_>>(), [3, 4]);
+    assert_eq!(right.replay().len(), 3);
 }

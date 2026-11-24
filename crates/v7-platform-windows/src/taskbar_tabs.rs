@@ -12,6 +12,10 @@
 //! proxy, which switches the main window to the tab; its close button closes
 //! the tab. `v7_core::taskbar_tabs` decides every taskbar call.
 //!
+//! A window with a single tab has no proxy: its button is Windows' own, with
+//! the whole-window thumbnail and peek. The proxies are registered with the
+//! second tab and all unregistered when one tab is left.
+//!
 //! Thumbnails need the desktop compositor. Without it (Windows 7 Basic or
 //! Classic) no proxy exists and the window keeps its single button; the
 //! window re-checks on `WM_DWMCOMPOSITIONCHANGED`. DWM is bound at run time.
@@ -103,17 +107,28 @@ impl Default for Tabs {
 
 impl Tabs {
     /// Bring the taskbar to `tabs` with `active` selected. `option` is
-    /// `v7-taskbar-tabs`; without composition every proxy goes away.
-    pub(crate) fn sync(&self, main: HWND, option: bool, tabs: &[Tab<'_>], active: Option<u64>) {
+    /// `v7-taskbar-tabs`; without composition, or with a single tab, every
+    /// proxy goes away. True when the last proxy went and the window's own
+    /// button is back, which then needs its progress again.
+    pub(crate) fn sync(
+        &self,
+        main: HWND,
+        option: bool,
+        tabs: &[Tab<'_>],
+        active: Option<u64>,
+    ) -> bool {
         let on = v7_core::taskbar_tabs::enabled(option, self.force || self.composed());
-        if !on && self.registry.borrow().is_empty() {
-            return;
+        if !v7_core::taskbar_tabs::grouped(on, tabs.len()) && self.registry.borrow().is_empty() {
+            return false;
         }
         let ops = self.registry.borrow_mut().sync(on, tabs, active);
+        let mut restored = false;
         for op in ops {
+            restored |= op == Op::Restore;
             self.apply(main, op);
         }
         self.refresh(main);
+        restored
     }
     /// Whether `sync` has anything to do: thumbnails can show, or proxies
     /// remain to be removed. False on Windows 7 Basic and Classic.
@@ -225,6 +240,8 @@ impl Tabs {
                     crate::taskbar::set(window, flags, value.min(100));
                 }
             }
+            // The window re-sends its own progress (`Window::taskbar_tabs`).
+            Op::Restore => {}
         }
     }
     /// Invalidate stale bitmaps Windows holds; wake up later for one that

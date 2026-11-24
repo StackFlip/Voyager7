@@ -669,6 +669,9 @@ impl Window {
         }
         if flags & TASKBAR_CREATED != 0 {
             self.taskbar_tabs.taskbar_created(self.handle);
+            if self.taskbar.get() != (0, 0) {
+                self.taskbar_progress_again();
+            }
         }
         Events(flags)
     }
@@ -953,7 +956,15 @@ impl Window {
         tabs: &[v7_core::taskbar_tabs::Tab<'_>],
         active: Option<u64>,
     ) {
-        self.taskbar_tabs.sync(self.handle, option, tabs, active);
+        if self.taskbar_tabs.sync(self.handle, option, tabs, active) {
+            self.taskbar_progress_again();
+        }
+    }
+    /// Tell the taskbar the window button's progress again: its button came
+    /// back from tab thumbnails, or Explorer made a new one.
+    fn taskbar_progress_again(&self) {
+        let (flags, value) = self.taskbar.get();
+        crate::taskbar::set(self.handle, flags, value.min(100));
     }
     /// Whether `taskbar_tabs` has anything to do for `option`; without
     /// desktop composition nothing does, so callers skip building the list.

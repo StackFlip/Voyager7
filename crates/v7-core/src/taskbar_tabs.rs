@@ -8,6 +8,11 @@
 //! the active one, their titles and progress, and when a bitmap Windows holds
 //! has gone stale. It never touches the OS.
 //!
+//! A window with a single tab registers no proxy: its button shows Windows'
+//! own thumbnail and peek of the whole window, as without this feature. The
+//! proxies come with the second tab and all go when the window is back to
+//! one, which gives the window its own button (and progress) back.
+//!
 //! Nothing here costs anything while nobody looks: Windows asks for a bitmap
 //! only while it shows a thumbnail, so a stale bitmap is invalidated once and
 //! then forgotten until Windows asks again.
@@ -34,6 +39,17 @@ pub fn parse(value: &str) -> Option<bool> {
 #[must_use]
 pub fn enabled(option: bool, composition: bool) -> bool {
     option && composition
+}
+
+/// The fewest tabs that get their own thumbnails; fewer keep the window's
+/// own button.
+pub const MIN_TABS: usize = 2;
+
+/// Whether a window with `tabs` tabs shows one thumbnail per tab, given
+/// [`enabled`]. One tab keeps Windows' whole-window thumbnail and peek.
+#[must_use]
+pub fn grouped(on: bool, tabs: usize) -> bool {
+    on && tabs >= MIN_TABS
 }
 
 /// One tab as the window shows it.
@@ -63,6 +79,9 @@ pub enum Op {
     Title(u64, String),
     /// The proxy's progress state and value.
     Progress(u64, u32, u8),
+    /// The last proxy went: the window's own button shows again. Give it
+    /// its progress again, which the taskbar may have dropped meanwhile.
+    Restore,
 }
 
 #[derive(Clone, Debug)]
@@ -86,10 +105,11 @@ pub struct Registry {
 
 impl Registry {
     /// Bring the taskbar to `tabs` (in tab order) with `active` selected;
-    /// `on` false removes every proxy. Returns the calls to make, in order.
+    /// `on` false, or a single tab ([`grouped`]), removes every proxy.
+    /// Returns the calls to make, in order.
     pub fn sync(&mut self, on: bool, tabs: &[Tab<'_>], active: Option<u64>) -> Vec<Op> {
         let mut ops = Vec::new();
-        let tabs = if on { tabs } else { &[] };
+        let tabs = if grouped(on, tabs.len()) { tabs } else { &[] };
         // Closed tabs first, so a moved thumbnail never lands next to one.
         let before = self.entries.len();
         for entry in &self.entries {
@@ -100,6 +120,9 @@ impl Registry {
         self.entries.retain(|e| tabs.iter().any(|t| t.id == e.id));
         if self.entries.len() != before && self.active.is_some_and(|id| self.index(id).is_none()) {
             self.active = None;
+        }
+        if before != 0 && self.entries.is_empty() {
+            ops.push(Op::Restore);
         }
         for tab in tabs {
             if self.index(tab.id).is_none() {
