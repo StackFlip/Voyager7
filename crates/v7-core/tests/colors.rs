@@ -105,3 +105,28 @@ fn config_includes_and_repeatable_palette_keep_order() {
         256
     );
 }
+#[test]
+fn search_colors_take_ghostty_defaults_and_cell_references() {
+    let mut c = Colors::default();
+    // Black on golden yellow; the selected match black on soft peach.
+    assert_eq!(c.search_foreground, Color::Rgb([0, 0, 0]));
+    assert_eq!(c.search_background, Color::Rgb([0xff, 0xe0, 0x82]));
+    assert_eq!(c.search_selected_foreground, Color::Rgb([0, 0, 0]));
+    assert_eq!(c.search_selected_background, Color::Rgb([0xf2, 0xa5, 0x7e]));
+    for key in [
+        "search-foreground",
+        "search-background",
+        "search-selected-foreground",
+        "search-selected-background",
+    ] {
+        assert!(v7_core::colors::KEYS.contains(&key));
+        assert!(c.set(key, "cell-background"));
+        assert!(c.set(key, "#123456"));
+        assert!(!c.set(key, "broken"));
+        assert!(c.entries().contains(&(key.into(), "#123456".into())));
+        assert!(c.set(key, ""));
+    }
+    assert_eq!(c, Colors::default());
+    assert!(c.set("search-selected-background", "cell-foreground"));
+    assert_eq!(c.search_selected_background, Color::CellForeground);
+}

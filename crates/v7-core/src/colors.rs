@@ -9,6 +9,10 @@ pub const KEYS: &[&str] = &[
     "cursor-text",
     "selection-foreground",
     "selection-background",
+    "search-foreground",
+    "search-background",
+    "search-selected-foreground",
+    "search-selected-background",
 ];
 pub const X11: &str = include_str!("colors.txt");
 pub type Rgb = [u8; 3];
@@ -44,6 +48,11 @@ pub struct Colors {
     pub cursor_text: Option<Color>,
     pub selection_foreground: Option<Color>,
     pub selection_background: Option<Color>,
+    /// Ghostty's `search-*` colors: candidate matches and the selected one.
+    pub search_foreground: Color,
+    pub search_background: Color,
+    pub search_selected_foreground: Color,
+    pub search_selected_background: Color,
 }
 impl Default for Colors {
     fn default() -> Self {
@@ -85,6 +94,10 @@ impl Default for Colors {
             cursor_text: None,
             selection_foreground: None,
             selection_background: None,
+            search_foreground: Color::Rgb([0, 0, 0]),
+            search_background: Color::Rgb([0xff, 0xe0, 0x82]),
+            search_selected_foreground: Color::Rgb([0, 0, 0]),
+            search_selected_background: Color::Rgb([0xf2, 0xa5, 0x7e]),
         }
     }
 }
@@ -137,6 +150,10 @@ impl Colors {
                     *target = color;
                 }
             }
+            "search-foreground"
+            | "search-background"
+            | "search-selected-foreground"
+            | "search-selected-background" => return self.set_search(key, value),
             _ => {
                 let target = match key {
                     "cursor-color" => &mut self.cursor,
@@ -157,6 +174,31 @@ impl Colors {
         }
         true
     }
+    /// Ghostty's `search-*` colors; an empty value restores the default.
+    fn set_search(&mut self, key: &str, value: &str) -> bool {
+        let defaults = Self::default();
+        let (target, default) = match key {
+            "search-foreground" => (&mut self.search_foreground, defaults.search_foreground),
+            "search-background" => (&mut self.search_background, defaults.search_background),
+            "search-selected-foreground" => (
+                &mut self.search_selected_foreground,
+                defaults.search_selected_foreground,
+            ),
+            _ => (
+                &mut self.search_selected_background,
+                defaults.search_selected_background,
+            ),
+        };
+        let Some(color) = (if value.is_empty() {
+            Some(default)
+        } else {
+            Color::parse(value)
+        }) else {
+            return false;
+        };
+        *target = color;
+        true
+    }
     #[must_use]
     pub fn entries(&self) -> Vec<(String, String)> {
         let mut entries = Vec::new();
@@ -167,6 +209,16 @@ impl Colors {
             ("cursor-text", self.cursor_text),
             ("selection-foreground", self.selection_foreground),
             ("selection-background", self.selection_background),
+            ("search-foreground", Some(self.search_foreground)),
+            ("search-background", Some(self.search_background)),
+            (
+                "search-selected-foreground",
+                Some(self.search_selected_foreground),
+            ),
+            (
+                "search-selected-background",
+                Some(self.search_selected_background),
+            ),
         ] {
             let value = match color {
                 None => String::new(),
