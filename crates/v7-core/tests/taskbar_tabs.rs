@@ -1,6 +1,6 @@
 use v7_core::taskbar_tabs::{
     HOLLOW_CURSOR, KEY, MIN_TABS, Op, REFRESH_MS, Registry, Tab, cursor, enabled, fit, grouped,
-    letterbox, parse, placement, scale,
+    letterbox, parse, placement, preview_origin, scale,
 };
 
 fn tab(id: u64, title: &str) -> Tab<'_> {
@@ -500,4 +500,20 @@ fn background_thumbnails_draw_a_hollow_cursor() {
         // The active tab: whatever the live window shows.
         assert_eq!(cursor(true, shape), shape);
     }
+}
+
+/// Windows 10 places a live preview bitmap from the window's visible frame
+/// (DWM's extended frame bounds), not from `GetWindowRect`, which also counts
+/// the invisible resize borders left, right and below. Measured from the
+/// window rect, a background tab's peek sat 8 px to the right.
+#[test]
+fn live_preview_offset_is_measured_from_the_visible_frame() {
+    // Win10, 100 % DPI: window rect from x 20, visible frame from x 27, the
+    // client (custom caption, so no title bar) at (28, 20).
+    let window = (20, 20);
+    assert_eq!(preview_origin((28, 20), window, Some((27, 20))), (1, 0));
+    // Without DWM's bounds (Windows 7 Basic/Classic), the window rect.
+    assert_eq!(preview_origin((28, 20), window, None), (8, 0));
+    // Windows 7 Aero: no invisible borders, both agree.
+    assert_eq!(preview_origin((28, 50), window, Some((20, 20))), (8, 30));
 }

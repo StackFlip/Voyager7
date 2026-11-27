@@ -624,13 +624,12 @@ fn client_origin(main: HWND) -> (POINT, bool) {
             let mut outer = RECT::default();
             GetWindowRect(main, &raw mut outer);
             windows_sys::Win32::Graphics::Gdi::ClientToScreen(main, &raw mut origin);
-            return (
-                POINT {
-                    x: origin.x - outer.left,
-                    y: origin.y - outer.top,
-                },
-                framed,
+            let (x, y) = v7_core::taskbar_tabs::preview_origin(
+                (origin.x, origin.y),
+                (outer.left, outer.top),
+                visible_frame(main),
             );
+            return (POINT { x, y }, framed);
         }
         // Minimized: the frame a restored window has.
         let mut frame = RECT::default();
@@ -648,6 +647,20 @@ fn client_origin(main: HWND) -> (POINT, bool) {
             framed,
         )
     }
+}
+
+/// The top-left of the window's visible frame (`DWMWA_EXTENDED_FRAME_BOUNDS`),
+/// without Windows 10's invisible resize borders; None without composition.
+fn visible_frame(main: HWND) -> Option<(i32, i32)> {
+    let query = dwm(c"DwmGetWindowAttribute")?;
+    let mut frame = RECT::default();
+    // SAFETY: Documented signature; the output is a RECT of the size passed.
+    let result = unsafe {
+        let query: unsafe extern "system" fn(HWND, u32, *mut c_void, u32) -> i32 =
+            core::mem::transmute(query);
+        query(main, 9, (&raw mut frame).cast(), 16)
+    };
+    (result >= 0).then_some((frame.left, frame.top))
 }
 
 /// A dwmapi export, or None where DWM is missing.

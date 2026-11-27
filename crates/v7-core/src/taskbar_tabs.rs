@@ -304,6 +304,20 @@ pub fn placement(source: (u32, u32), size: (u32, u32)) -> (u32, u32, u32, u32) {
     ((size.0 - w) / 2, (size.1 - h) / 2, w, h)
 }
 
+/// The live preview's `pptClient`: the client origin's offset from the frame
+/// Windows draws the preview in. That is DWM's extended frame bounds when
+/// known (`frame`), else the window rect; Windows 10's window rect includes
+/// invisible resize borders the preview does not. Screen coordinates.
+#[must_use]
+pub fn preview_origin(
+    client: (i32, i32),
+    window: (i32, i32),
+    frame: Option<(i32, i32)>,
+) -> (i32, i32) {
+    let (left, top) = frame.unwrap_or(window);
+    (client.0 - left, client.1 - top)
+}
+
 /// Draw top-down 32-bit BGRA pixels (`from`, `stride` bytes per source row)
 /// into `out`, a tightly packed thumbnail of exactly `size`: scaled into
 /// [`placement`], the bars around it in the terminal's `background` (RGB),
