@@ -1,0 +1,17 @@
+# Voyager7 installs no lib-vt log callback (ghostty_sys_set), so release C ABI builds
+# compile out warning/info/debug logs and their formatting instead of formatting
+# them for nobody. Error logs still reach an installed callback; Debug keeps all.
+--- a/src/lib_vt.zig
++++ b/src/lib_vt.zig
+@@ -469,6 +469,11 @@
+         // For C ABI builds, use a custom log function that dispatches to an
+         // embedder-provided callback (or silently discards when none is set).
+         options.logFn = @import("terminal/c/sys.zig").logFn;
++
++        // Voyager7 installs no log callback, so release builds compile out
++        // warning, info and debug messages (their strings and formatting)
++        // instead of formatting them for nobody. Errors still reach a callback.
++        if (builtin.mode != .debug) options.log_level = .err;
+     }
+ 
+     if (builtin.target.os.tag.isDarwin() and builtin.target.os.tag != .macos) {
