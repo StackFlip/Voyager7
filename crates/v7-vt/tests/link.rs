@@ -144,3 +144,47 @@ fn osc_8_hyperlinks_are_read_from_the_cell() {
     );
     assert_eq!(terminal.hyperlink_at(6, 0).unwrap(), None);
 }
+#[test]
+fn link_at_underlines_the_url_cells_across_a_wrap() {
+    let mut terminal = Terminal::new(10, 5).unwrap();
+    terminal.write(b"$ x https://exa\r\nnext");
+    let link = terminal.link_at(2, 1, true, true).unwrap().unwrap();
+    assert_eq!(link.url, "https://exa");
+    // Row 0 columns 4..=9, row 1 columns 0..=4.
+    let expected: Vec<u32> = (4..10).chain(10..15).collect();
+    assert_eq!(link.cells, expected);
+    assert_eq!(terminal.link_at(0, 2, true, true).unwrap(), None);
+    // `link-url = false`: no URL links.
+    assert_eq!(terminal.link_at(2, 1, true, false).unwrap(), None);
+    // A wide character's cell is listed once.
+    terminal.write("\r\n日 https://a.jp".as_bytes());
+    let wide = terminal.link_at(5, 3, true, true).unwrap().unwrap();
+    assert_eq!(wide.url, "https://a.jp");
+    assert_eq!(wide.cells.first(), Some(&33));
+}
+#[test]
+fn link_at_underlines_every_cell_of_an_osc_8_target() {
+    let mut terminal = Terminal::new(30, 3).unwrap();
+    terminal.write(
+        b"\x1b]8;;https://example.com/doc\x1b\\docs\x1b]8;;\x1b\\ https://b.example\r\n\x1b]8;;https://example.com/doc\x1b\\again\x1b]8;;\x1b\\",
+    );
+    let link = terminal.link_at(1, 0, true, true).unwrap().unwrap();
+    assert_eq!(link.url, "https://example.com/doc");
+    assert_eq!(link.cells, [0, 1, 2, 3, 30, 31, 32, 33, 34]);
+    // `link-osc8 = false`: the text itself has no URL.
+    assert_eq!(terminal.link_at(1, 0, false, true).unwrap(), None);
+    // The plain URL beside it.
+    let plain = terminal.link_at(6, 0, true, true).unwrap().unwrap();
+    assert_eq!(plain.url, "https://b.example");
+    assert_eq!(plain.cells, (5..22).collect::<Vec<u32>>());
+}
+#[test]
+fn link_at_cells_follow_a_scrolled_viewport() {
+    let mut terminal = Terminal::new(20, 3).unwrap();
+    terminal.write(b"a\r\nb\r\nx https://s.example\r\nc\r\nd\r\ne");
+    // Scrolled up two rows (viewport b, x…, c): the URL is on row 1.
+    terminal.scroll(Some(-2));
+    let link = terminal.link_at(4, 1, true, true).unwrap().unwrap();
+    assert_eq!(link.url, "https://s.example");
+    assert_eq!(link.cells, (22..39).collect::<Vec<u32>>());
+}

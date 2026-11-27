@@ -39,6 +39,18 @@ unsafe extern "C" {
 pub struct Line {
     pub text: Vec<char>,
     pub pointer: usize,
+    /// The screen cell (column, row) of each character.
+    pub cells: Vec<(u16, u32)>,
+    /// Screen row of viewport row 0.
+    pub top: u32,
+}
+
+/// A link under the mouse as Ghostty finds it: its target and the viewport
+/// cells (`row * cols + column`) it underlines.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Link {
+    pub url: String,
+    pub cells: Vec<u32>,
 }
 
 impl Terminal {
@@ -61,36 +73,102 @@ impl Terminal {
     /// # Errors
     /// Returns an invalid position or allocation failure.
     pub fn hyperlink_at(&self, column: u16, row: u16) -> Result<Option<String>, Error> {
-        let reference = self.viewport_ref(column, row)?;
-        let mut length = 0;
-        // SAFETY: A NULL buffer with no capacity queries the length; the
-        // result is GHOSTTY_OUT_OF_SPACE for a link and success without one.
-        unsafe {
-            ghostty_grid_ref_hyperlink_uri(
-                &raw const reference,
-                core::ptr::null_mut(),
-                0,
-                &raw mut length,
-            );
-        }
-        if length == 0 || length > URI_BYTES_MAX {
-            return Ok(None);
-        }
         let mut bytes = Vec::new();
-        bytes.try_reserve_exact(length).map_err(|_| Error(-1))?;
-        bytes.resize(length, 0);
-        // SAFETY: The buffer has the queried capacity; nothing mutated since.
-        unsafe {
-            check(ghostty_grid_ref_hyperlink_uri(
-                &raw const reference,
-                bytes.as_mut_ptr(),
-                bytes.len(),
-                &raw mut length,
-            ))?;
-        }
-        bytes.truncate(length);
-        Ok(Some(String::from_utf8_lossy(&bytes).into()))
+        Ok(uri(&self.viewport_ref(column, row)?, &mut bytes)?
+            .then(|| String::from_utf8_lossy(&bytes).into()))
     }
+    /// Ghostty's link under a viewport cell (`linkAtPos`): the cell's OSC 8
+    /// hyperlink when `osc8` (`link-osc8`), underlining every viewport cell
+    /// with that target, else when `url` (`link-url`) the URL in its line.
+    /// # Errors
+    /// Returns an invalid position or allocation failure.
+    pub fn link_at(
+        &self,
+        column: u16,
+        row: u16,
+        osc8: bool,
+        url: bool,
+    ) -> Result<Option<Link>, Error> {
+        let (cols, rows) = self.size()?;
+        if osc8 && let Some(target) = self.hyperlink_at(column, row)? {
+            let mut cells = Vec::new();
+            let mut bytes = Vec::new();
+            for y in 0..rows {
+                let mut row_handle = 0_u64;
+                let mut any = false;
+                let first = self.viewport_ref(0, y)?;
+                // SAFETY: Fresh viewport ref; bool output per the header.
+                unsafe {
+                    check(ffi::ghostty_grid_ref_row(
+                        &raw const first,
+                        &raw mut row_handle,
+                    ))?;
+                    check(ffi::ghostty_row_get(
+                        row_handle,
+                        5,
+                        core::ptr::from_mut(&mut any).cast(),
+                    ))?;
+                }
+                for x in (0..cols).filter(|_| any) {
+                    if uri(&self.viewport_ref(x, y)?, &mut bytes)? && bytes == target.as_bytes() {
+                        cells.push(u32::from(y) * u32::from(cols) + u32::from(x));
+                    }
+                }
+            }
+            return Ok(Some(Link { url: target, cells }));
+        }
+        let Some(line) = (if url {
+            self.line_at(column, row)?
+        } else {
+            None
+        }) else {
+            return Ok(None);
+        };
+        let Some(range) = v7_core::url::url_at(&line.text, line.pointer) else {
+            return Ok(None);
+        };
+        let mut found = Link::default();
+        for i in range {
+            let (Some(c), Some(&(x, y))) = (line.text.get(i), line.cells.get(i)) else {
+                break;
+            };
+            found.url.push(*c);
+            let y = y.wrapping_sub(line.top);
+            let index = y.wrapping_mul(u32::from(cols)) + u32::from(x);
+            if y < u32::from(rows) && found.cells.last() != Some(&index) {
+                found.cells.push(index);
+            }
+        }
+        Ok(Some(found))
+    }
+}
+/// The OSC 8 URI of a cell into `bytes`; false without one.
+fn uri(reference: &ffi::GridRef, bytes: &mut Vec<u8>) -> Result<bool, Error> {
+    bytes.clear();
+    let mut length = 0;
+    // SAFETY: A NULL buffer with no capacity queries the length; the
+    // result is GHOSTTY_OUT_OF_SPACE for a link and success without one.
+    unsafe {
+        ghostty_grid_ref_hyperlink_uri(reference, core::ptr::null_mut(), 0, &raw mut length);
+    }
+    if length == 0 || length > URI_BYTES_MAX {
+        return Ok(false);
+    }
+    bytes.try_reserve_exact(length).map_err(|_| Error(-1))?;
+    bytes.resize(length, 0);
+    // SAFETY: The buffer has the queried capacity; nothing mutated since.
+    unsafe {
+        check(ghostty_grid_ref_hyperlink_uri(
+            reference,
+            bytes.as_mut_ptr(),
+            bytes.len(),
+            &raw mut length,
+        ))?;
+    }
+    bytes.truncate(length);
+    Ok(true)
+}
+impl Terminal {
     /// The logical line through a viewport cell, soft wraps joined and
     /// bounded by shell prompts, as Ghostty's link search reads it: blank
     /// cells are spaces and wide characters count once.
@@ -146,7 +224,9 @@ impl Terminal {
                 y: pointer.y + LINE_ROWS_AROUND,
             };
         }
-        self.line_text(start, end, pointer, cols).map(Some)
+        let mut line = self.line_text(start, end, pointer, cols)?;
+        line.top = pointer.y.saturating_sub(u32::from(row));
+        Ok(Some(line))
     }
     /// Read screen cells `start..=end` row by row.
     fn line_text(
@@ -173,6 +253,7 @@ impl Terminal {
                     line.pointer = line.text.len();
                 }
                 self.cell_text(point(2, x, y), &mut line.text)?;
+                line.cells.resize(line.text.len(), (x, y));
             }
         }
         Ok(line)
