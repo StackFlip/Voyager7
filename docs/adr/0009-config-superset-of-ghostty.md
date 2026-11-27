@@ -223,6 +223,16 @@ as copy-or-paste. Other supported actions are copy, paste and ignore.
 | `link-url` | `true` (Ctrl+hover finds URLs) |
 | `link-osc8` | `true` (Ctrl+hover finds OSC 8 hyperlinks) |
 
+Ctrl+click opens a link with Ghostty's Linux behaviour on Windows and Linux
+builds (owner decision 2026-11-27): at once, any scheme, no confirmation and
+no blocked list. Ghostty's `xdg-open` never runs a program and never reaches
+another computer for a `file:` link, so on Windows, where `ShellExecute`
+"open" does both, Voyager7 keeps that meaning by not opening local targets
+Windows would run (executable file types, or a name without a type that is
+not an existing folder) or files on another computer, and offers to copy them.
+Ghostty's stricter macOS `UntrustedURL` policy (`v7_core::link::untrusted`)
+is compiled only for macOS builds (and host tests).
+
 The existing packaged font choice remains Cascadia Mono, then Consolas (README
 and ADR 0001). Font configuration keys remain accepted but unsupported in this
 migration; this does not change that existing application default.

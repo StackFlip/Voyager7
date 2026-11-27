@@ -377,14 +377,18 @@ Ctrl+click opens it with the program Windows has registered for it; the
 click selects nothing. Without Ctrl, clicks select as usual, and a double
 click on a URL selects the whole URL. While a program reads the mouse,
 Ctrl+Shift does what Ctrl does (unless `mouse-shift-capture` gives Shift to
-the program) and a plain Ctrl+click goes to the program. What opens follows
-Ghostty's rules for links from terminal output: `http`/`https` links with a
-host and `mailto:` with an address open at once; any other scheme, and a
-`file:` link, asks first ("Open Link from Terminal Output?", Cancel by
-default); a target without a scheme, with invisible or line-breaking
-characters, a `file:` link to another computer or to a file that runs code
-(`.exe`, `.bat`, `.cmd`, `.ps1`, `.lnk`, `.msi` and the like) is blocked, with
-an offer to copy it instead. `link-url = false` turns URL detection off and
+the program) and a plain Ctrl+click goes to the program. A link opens at once,
+as in Ghostty on Linux: whatever its scheme, with the program Windows has
+registered for it, and a `file:` link or a path in its application. Ghostty on
+Linux opens files with `xdg-open`, which never runs a program and never
+reaches another computer for a `file:` link; Windows' "open" would do both, so
+to keep that meaning Voyager7 does not open a target Windows would run (a file
+type such as `.exe`, `.bat`, `.cmd`, `.ps1`, `.lnk` or `.msi`, or a name
+without a file type that is not a folder, which Windows would look up as a
+program) or a file on another computer (`file://server/…`, `\\server\…`), and
+offers to copy it instead. This is the Windows equivalent of `xdg-open`, not
+an extra check. A macOS build would follow Ghostty's stricter macOS rules
+(web and mail links open, other schemes ask first). `link-url = false` turns URL detection off and
 `link-osc8 = false` OSC 8 hyperlinks. Not yet: Ghostty's file-path matches
 (`/tmp/x`, `src/main.rs`), `link` rules of your own (Ghostty cannot set them
 either) and `link-previews` (the URL shown in a corner while hovering).
