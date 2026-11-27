@@ -1,5 +1,6 @@
 //! Tab bitmaps for the taskbar's per-tab thumbnails (`v7-taskbar-tabs`),
-//! drawn only when Windows asks for one.
+//! drawn when Windows asks for one and when a tab's thumbnail is new or
+//! changed (Windows must hold one before it pops up).
 //!
 //! The active tab's last frame is replayed into an offscreen target: its
 //! atlas and instances are already built, so this is one upload and one

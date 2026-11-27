@@ -6,11 +6,16 @@
 //! taskbar lists the proxies in the window's group, in tab order, titled with
 //! their window text. Windows asks a proxy for a thumbnail
 //! (`WM_DWMSENDICONICTHUMBNAIL`) or for the window as it would look with that
-//! tab shown (`WM_DWMSENDICONICLIVEPREVIEWBITMAP`) only while it shows one;
-//! the proxy records the request and wakes the main window, whose loop draws
-//! the tab and hands the bitmap back. Clicking a thumbnail activates its
-//! proxy, which switches the main window to the tab; its close button closes
-//! the tab. `v7_core::taskbar_tabs` decides every taskbar call.
+//! tab shown (`WM_DWMSENDICONICLIVEPREVIEWBITMAP`) when it holds none; the
+//! proxy records the request and wakes the main window, whose loop draws the
+//! tab and hands the bitmap back. Windows 10 sizes a thumbnail's slot from
+//! the bitmap it holds when the thumbnail pops up and stretches a bitmap that
+//! arrives later, so the proxy also asks for its own thumbnail when it is
+//! created and whenever its bitmap went stale, within the box Windows last
+//! asked for or, before that, the largest bitmap DWM takes. Clicking a
+//! thumbnail activates its proxy, which switches the main window to the tab;
+//! its close button closes the tab. `v7_core::taskbar_tabs` decides every
+//! taskbar call.
 //!
 //! A window with a single tab has no proxy: its button is Windows' own, with
 //! the whole-window thumbnail and peek. The proxies are registered with the
@@ -86,6 +91,8 @@ pub(crate) struct Tabs {
     composition: Cell<Option<bool>>,
     /// The refresh timer is set.
     timer: Cell<bool>,
+    /// The thumbnail box Windows asks for (or takes), once known.
+    limit: Cell<Option<(u32, u32)>>,
     /// `--diag-taskbar-tabs`: register without composition (Basic theme
     /// lists the proxies by title), to check registration and clicks.
     force: bool,
@@ -98,6 +105,7 @@ impl Default for Tabs {
             proxies: RefCell::default(),
             composition: Cell::new(None),
             timer: Cell::new(false),
+            limit: Cell::new(None),
             force: crate::arguments()
                 .iter()
                 .any(|a| a == "--diag-taskbar-tabs"),
@@ -189,6 +197,24 @@ impl Tabs {
         set_attribute(window, DWMWA_HAS_ICONIC_BITMAP);
         self.proxies.borrow_mut().push((proxy, window));
         self.apply(main, Op::Register(id));
+        self.push(main, id);
+    }
+    /// Draw the tab's thumbnail before anyone looks, so Windows never pops
+    /// up a thumbnail without one.
+    fn push(&self, main: HWND, id: u64) {
+        let proxies = self.proxies.borrow();
+        let Some((proxy, window)) = proxies.iter().find(|(p, _)| p.id == id) else {
+            return;
+        };
+        let Some(limit) = self.limit.get().or_else(|| probe(*window)) else {
+            return;
+        };
+        self.limit.set(Some(limit));
+        proxy.thumbnail.set(Some(limit));
+        // SAFETY: The main window is live; a posted message only wakes it.
+        unsafe {
+            PostMessageW(main, WM_ICONIC, 0, 0);
+        }
     }
     fn apply(&self, main: HWND, op: Op) {
         match op {
@@ -244,7 +270,7 @@ impl Tabs {
             Op::Restore => {}
         }
     }
-    /// Invalidate stale bitmaps Windows holds; wake up later for one that
+    /// Replace stale bitmaps Windows holds; wake up later for one that
     /// changed too soon after its last bitmap.
     pub(crate) fn refresh(&self, main: HWND) {
         let (stale, later) = self
@@ -253,7 +279,9 @@ impl Tabs {
             .invalidations(crate::fonts::milliseconds());
         for id in stale {
             if let Some(window) = self.proxy(id) {
+                // Drops the live preview too, which Windows asks for again.
                 invalidate(window);
+                self.push(main, id);
             }
         }
         // SAFETY: The timer belongs to the live main window; destruction cancels it.
@@ -287,6 +315,7 @@ impl Tabs {
         let mut requests = Vec::new();
         for (proxy, _) in self.proxies.borrow().iter() {
             if let Some((width, height)) = proxy.thumbnail.take() {
+                self.limit.set(Some((width, height)));
                 requests.push((proxy.id, Iconic::Thumbnail(width, height)));
             }
             if proxy.preview.replace(false) {
@@ -710,6 +739,21 @@ fn set_attribute(window: HWND, attribute: u32) {
             core::mem::transmute(set);
         set(window, attribute, (&raw const on).cast(), 4);
     }
+}
+
+/// The largest thumbnail DWM takes for `window`, which is the box it would
+/// ask for: it refuses a larger bitmap. None without the compositor. The
+/// window is left holding a blank bitmap, replaced when the tab is drawn.
+fn probe(window: HWND) -> Option<(u32, u32)> {
+    let set = dwm(c"DwmSetIconicThumbnail")?;
+    // SAFETY: Documented dwmapi export; DWM copies the bitmap.
+    let set: unsafe extern "system" fn(HWND, *mut c_void, u32) -> i32 =
+        unsafe { core::mem::transmute(set) };
+    // SAFETY: As above, with a live bitmap.
+    let fits = |size| Dib::new(size).is_some_and(|b| unsafe { set(window, b.handle, 0) } >= 0);
+    let width = v7_core::taskbar_tabs::largest(4096, |w| fits((w, 1)));
+    let height = v7_core::taskbar_tabs::largest(4096, |h| fits((1, h)));
+    (width > 0 && height > 0).then_some((width, height))
 }
 
 fn invalidate(window: HWND) {

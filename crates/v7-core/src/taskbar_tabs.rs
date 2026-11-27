@@ -13,9 +13,13 @@
 //! proxies come with the second tab and all go when the window is back to
 //! one, which gives the window its own button (and progress) back.
 //!
-//! Nothing here costs anything while nobody looks: Windows asks for a bitmap
-//! only while it shows a thumbnail, so a stale bitmap is invalidated once and
-//! then forgotten until Windows asks again.
+//! Windows 10 sizes a thumbnail's slot from the bitmap it holds when the
+//! thumbnail pops up; holding none, it stretches the bitmap it gets moments
+//! later across its whole box. So Windows always holds a bitmap: a new tab's
+//! is handed over at once, and a stale one is invalidated (which also drops
+//! the live preview) and replaced, at most every [`REFRESH_MS`] while the tab
+//! changes. Before Windows has asked, the box is the largest bitmap it takes
+//! ([`largest`]). Nothing is drawn while the tabs do not change.
 extern crate alloc;
 use alloc::{string::String, vec::Vec};
 
@@ -284,6 +288,23 @@ pub fn fit(source: (u32, u32), limit: (u32, u32)) -> (u32, u32) {
         u32::try_from(w.clamp(1, lw)).unwrap_or(limit.0),
         u32::try_from(h.clamp(1, lh)).unwrap_or(limit.1),
     )
+}
+
+/// The largest value up to `max` that `fits` accepts, given that it accepts
+/// every value up to some bound and none above; 0 when it accepts none.
+/// Windows refuses a thumbnail larger than the box it would ask for, so
+/// probing widths and heights with this finds the box in a dozen offers.
+pub fn largest(max: u32, mut fits: impl FnMut(u32) -> bool) -> u32 {
+    let (mut low, mut high) = (0, max);
+    while low < high {
+        let middle = low + (high - low).div_ceil(2);
+        if fits(middle) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    low
 }
 
 /// Downscale top-down 32-bit BGRA pixels (`stride` bytes per source row)
