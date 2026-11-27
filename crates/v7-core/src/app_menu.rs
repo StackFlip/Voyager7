@@ -191,6 +191,7 @@ pub const EXTRA: &[(Action, &str)] = &[
     (Action::ScrollToSelection, "Scroll to Selection"),
     (Action::ScrollPageUp, "Scroll Page Up"),
     (Action::ScrollPageDown, "Scroll Page Down"),
+    (Action::CopyUrl, "Copy URL to Clipboard"),
     (Action::CopyTitle, "Copy Terminal Title to Clipboard"),
     (
         Action::PromptTitle(TitleTarget::Surface),
@@ -313,6 +314,7 @@ pub fn description(action: Action) -> &'static str {
         Action::LastTab => "Switch to the rightmost tab.",
         Action::MoveTab(offset) if offset < 0 => "Move the current tab one place to the left.",
         Action::MoveTab(_) => "Move the current tab one place to the right.",
+        Action::CopyUrl => "Copy the URL under the cursor to the clipboard.",
         Action::AppMenu => "Open the application menu.",
         Action::GotoTab(_) => "Switch to the tab with this number.",
         Action::IncreaseFontSize(_) => "Increase the font size by 1 point.",
@@ -465,7 +467,9 @@ mod filter_tests {
         // Selection commands wait for a selection; the screen ones do not.
         let copies = filter(&b, false, "copy");
         assert!(copies.iter().all(|i| !needs_selection(i.action.unwrap())));
-        assert_eq!(copies[0].action, Some(Action::CopyTitle));
+        // Ghostty's order: the URL, then the title.
+        assert_eq!(copies[0].action, Some(Action::CopyUrl));
+        assert_eq!(copies[1].action, Some(Action::CopyTitle));
         assert_eq!(filter(&b, true, "copy")[0].action, Some(Action::Copy));
         assert_eq!(
             filter(&b, false, "open configuration")[0].label,

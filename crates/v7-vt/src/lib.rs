@@ -543,6 +543,7 @@ impl Terminal {
         [9, 1000, 1002, 1003].iter().any(|&mode| self.mode(mode))
     }
 }
+pub mod link;
 pub mod selection;
 pub mod viewport;
 

@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)] // The helpers below run only inside tests.
 //! `adjust_selection` against the expectations of pinned Ghostty's
-//! `Selection: adjust *` tests.
+//! `Selection: adjust *` tests, and the line and hyperlink reads behind
+//! `copy_url_to_clipboard`.
 use v7_core::bindings::Adjust;
 use v7_vt::Terminal;
 
@@ -104,4 +105,42 @@ fn adjust_needs_a_selection_and_scrolls_the_end_into_view() {
         terminal.selected_visible(10, 4).unwrap().map(|r| r.0),
         Some(0)
     );
+}
+#[test]
+fn line_under_a_cell_joins_soft_wraps() {
+    let mut terminal = Terminal::new(10, 5).unwrap();
+    terminal.write(b"$ x https://exa\r\nnext");
+    // The URL wraps: row 0 "$ x https:", row 1 "//exa".
+    let line = terminal.line_at(2, 1).unwrap().unwrap();
+    let text: String = line.text.iter().collect();
+    assert!(text.starts_with("$ x https://exa"), "{text:?}");
+    assert_eq!(line.text.get(line.pointer), Some(&'e'));
+    let url = v7_core::url::url_at(&line.text, line.pointer).unwrap();
+    assert_eq!(
+        line.text.get(url).unwrap().iter().collect::<String>(),
+        "https://exa"
+    );
+    // The next line is its own.
+    let next = terminal.line_at(0, 2).unwrap().unwrap();
+    assert!(next.text.iter().collect::<String>().starts_with("next"));
+    // Wide characters count once.
+    terminal.write("\r\n日本 https://a.jp".as_bytes());
+    let wide = terminal.line_at(7, 3).unwrap().unwrap();
+    assert!(
+        wide.text
+            .iter()
+            .collect::<String>()
+            .starts_with("日本 https://a.jp")
+    );
+    assert_eq!(wide.text.get(wide.pointer), Some(&'t'));
+}
+#[test]
+fn osc_8_hyperlinks_are_read_from_the_cell() {
+    let mut terminal = Terminal::new(20, 3).unwrap();
+    terminal.write(b"\x1b]8;;https://example.com/doc\x1b\\docs\x1b]8;;\x1b\\ plain");
+    assert_eq!(
+        terminal.hyperlink_at(1, 0).unwrap().as_deref(),
+        Some("https://example.com/doc")
+    );
+    assert_eq!(terminal.hyperlink_at(6, 0).unwrap(), None);
 }

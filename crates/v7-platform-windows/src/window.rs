@@ -126,6 +126,9 @@ pub struct Window {
     title_reply: crate::title_ui::Reply,
     menu_bindings: core::cell::RefCell<v7_core::bindings::Bindings>,
     pub mouse: Option<crate::Mouse>,
+    /// Where the last mouse message put the pointer, in `mouse` coordinates;
+    /// None once it leaves the window.
+    pointer: Option<(i32, i32)>,
     hover: crate::inspector_model::Hover,
     /// The last `caret` input: the placement is recomputed only when it changes.
     caret_key: core::cell::Cell<Option<CaretKey>>,
@@ -286,6 +289,14 @@ impl Window {
                 .map_err(|_| 8_u32)?
                 .saturating_sub(self.top()),
         ))
+    }
+    /// The mouse pointer as the last mouse message over the terminal left
+    /// it, in [`crate::Mouse`] coordinates, as Ghostty keeps its surface's
+    /// cursor position from motion events. None before any, or after the
+    /// pointer left a window that tracks leaving.
+    #[must_use]
+    pub fn pointer(&self) -> Option<(i32, i32)> {
+        self.pointer
     }
     /// Fit a column-mode change inside the monitor work area, retaining the current height.
     /// # Errors
@@ -569,6 +580,7 @@ impl Window {
                 title_reply: alloc::rc::Rc::default(),
                 menu_bindings: core::cell::RefCell::default(),
                 mouse: None,
+                pointer: None,
                 hover: crate::inspector_model::Hover::default(),
                 caret_key: core::cell::Cell::new(None),
                 fullscreen: core::cell::Cell::new(None),
@@ -1134,6 +1146,10 @@ impl Window {
                 self.mouse = crate::mouse::resolve(&message);
                 if let Some(mouse) = &mut self.mouse {
                     mouse.y -= i32::try_from(self.strip.top()).unwrap_or(0);
+                    self.pointer = Some((mouse.x, mouse.y));
+                }
+                if message.message == 0x02a3 {
+                    self.pointer = None;
                 }
                 if matches!(message.message, 0x0200..=0x0208 | 0x02a3 | 0x0215) {
                     self.inspector_mouse(&message);
