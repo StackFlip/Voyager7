@@ -227,3 +227,75 @@ regression; the 538 KB saving is kept. The `s` override is kept too, but shaping
 rasterization speed are not measured yet; re-check it with the Renderer benchmark
 once one exists, and revert it if shaping regresses beyond 5%. A quiet-host rerun on
 Windows 7 is still worth doing when the VM is free.
+
+## Size hunt (2026-11-27)
+
+Splits, search and the small actions brought standalone-min (voyager7.exe plus its
+appended hook DLL) to 4,946,476 of 5,000,000 bytes. These changes cut it without
+removing features. Each saving was measured on its own; the exe is what
+`cargo xtask size` reports.
+
+| Change | voyager7.exe | standalone-min |
+|---|---:|---:|
+| Before (main 4a225fc) | 4,809,728 | 4,946,476 |
+| swash resolves skrifa 0.40, as cosmic-text does (one font stack) | -99,840 | |
+| Patch 0008: function/data sections in the static lib-vt | -354,816 | |
+| v7-platform-windows, v7-core, v7-tab-strip at opt-level `s` | -114,688 | |
+| Hook DLL appended zlib-compressed (`V7HOOK02`) | +512 | -72,028 |
+| Patch 0009: lib-vt logs below error compiled out in release | -132,096 | |
+| After | 4,108,800 | 4,173,520 |
+
+- **One font stack.** swash 0.2.10 accepts skrifa `>=0.31.1, <=0.44`, so Cargo can
+  give it the skrifa 0.40 / read-fonts 0.37 that cosmic-text and harfrust already
+  use; the earlier note that the versions could not be unified was wrong. 288,532
+  glyph rasters (seven fonts, hinted and unhinted, two weights, seven sizes) hash
+  identically with both lockfiles. Keep swash's skrifa on cosmic-text's version
+  when either is bumped.
+- **Function sections.** Zig emitted the static lib-vt as one `.text`/`.rdata`
+  section, so lld kept every exported C API function and all it reaches. Code
+  generation is unchanged; the link now drops unreferenced sections.
+- **Logs.** Voyager7 installs no `ghostty_sys_set` log callback, so warn/info/debug
+  messages were formatted for nobody inside the stream handlers.
+- **Cold crates at `s`.** Win7 first-frame time (`--replay --render`, 24 rounds) did
+  not move with `s`; the same crates at `z` were 8-14% slower, so they stay at `s`.
+- **Hook overlay.** The trailer hash is of the inflated DLL, so the cache directory
+  for a given DLL keeps its name. The exe inflates and verifies before using it.
+
+VT throughput (`throughput` example, best of three per run, median of runs) with
+patches 0008 and 0009 against 0001-0007 alone, MB/s:
+
+| Platform | Plain | SGR | CJK/emoji | Cursor |
+|---|---|---|---|---|
+| Linux, 8 rounds | 283.5 → 283.2 | 90.8 → 96.7 | 151.4 → 154.4 | 107.6 → 114.5 |
+| Win7, 5 rounds | 253.0 → 263.0 | 92.2 → 92.6 | 132.0 → 131.8 | 100.1 → 106.1 |
+| Win10, 5 rounds | 222.2 → 226.9 | 60.3 → 61.6 | 112.3 → 113.6 | 69.7 → 73.0 |
+
+`--render-burst` row-miss cost (µs per shaped row) and `--replay --render`
+first-frame time stayed within run-to-run noise on Win7 and Win10, and the rendered
+bitmaps were byte-identical to main's.
+
+Measured and rejected:
+
+- External dependencies at `z` instead of `s` (-76 KB): host shaping of mixed
+  Latin/Arabic/box rows 35-45% slower, rasterization 20-40% slower, Win10 first frame
+  about 30% slower.
+- v7-text at `s` (-45 KB): shaping about 6% slower on the host, about 3.5% in the
+  Win10 row-miss benchmark. It is a hot crate.
+- lld identical code folding: already on by default in lld-link; no change.
+- `log` crate `release_max_level_off` for fontdb/cosmic-text: no saving.
+
+Not done; these need a decision:
+
+- `voyager7` at `s` (-232 KB). The row-miss and first-frame benchmarks didn't move,
+  but the binary crate's opt-level sets the fat-LTO pipeline for the whole program:
+  `-Os` everywhere and no loop vectorization in any Rust crate, including the Win7
+  scraper, which has no quick throughput benchmark.
+- `-glyph_protocol` in the lib-vt features (-47 KB). Voyager7 doesn't render
+  registered glyphs, yet lib-vt answers the support query and accepts registrations.
+  Turning it off would stop that reply, which changes what TUIs see.
+- lib-vt error logs as well (-23.5 KB), with a no-op log function.
+- v7-backend-conpty at `s` (-39 KB). It holds the ConPTY pump and the Win7 scraper.
+
+The `cargo xtask size` attribution charges unnamed constants to the preceding
+named symbol. "unicode_linebreak" (about 157 KB) is really a 5.7 KB trie index
+followed by about 137 KB of anonymous Rust `.rdata`; its whole crate is about 21 KB.
