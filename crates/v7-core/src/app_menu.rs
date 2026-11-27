@@ -426,7 +426,7 @@ fn rank(title: &str, description: &str, name: &str, query: &str) -> u8 {
 #[must_use]
 pub fn filter(bindings: &Bindings, selection: bool, query: &str) -> Vec<Item> {
     let query = query.trim().to_lowercase();
-    let mut items = ITEMS
+    let items = ITEMS
         .iter()
         .flatten()
         .chain(EXTRA.iter())
@@ -438,15 +438,15 @@ pub fn filter(bindings: &Bindings, selection: bool, query: &str) -> Vec<Item> {
                 title,
             )
         })
-        .filter(|(rank, _, _)| *rank > 0)
         .collect::<Vec<_>>();
-    // Best rank first; the menu order within a rank (the sort is stable).
-    items.sort_by_key(|(rank, _, _)| core::cmp::Reverse(*rank));
-    items
-        .into_iter()
-        .map(|(_, action, title)| Item {
-            action: Some(*action),
-            label: bindings.menu_label(&plain(title), *action),
+    // Best rank first, in menu order within a rank: one pass per rank, as a
+    // sort would pull a general sort routine into the executable.
+    (1..=3)
+        .rev()
+        .flat_map(|best| items.iter().filter(move |(rank, _, _)| *rank == best))
+        .map(|&(_, &action, title)| Item {
+            action: Some(action),
+            label: bindings.menu_label(&plain(title), action),
             enabled: true,
         })
         .collect()
