@@ -61,3 +61,25 @@ implementation. Experimental resize policies remain diagnostic only.
 on Win10, and ten strict live storms for each provider. Bundled losses fail the
 gate; system losses are reported as a known inbox limit. Native mouse receipt is
 reported independently rather than inferred from keyboard record support.
+
+## Inbox conhost crash on a height shrink during a cooked read (2026-11-27)
+
+Windows 10 inbox conhost (10.0.19041, on 22H2 19045.6456) fail-fasts with
+STATUS_STACK_BUFFER_OVERRUN (0xC0000409, "conhost.exe - System Error") when
+`ResizePseudoConsole` shrinks the height below the prompt row while a cooked
+read holds typed text, e.g. cmd at its prompt with `echo hi` typed but not
+entered. The console session dies with it, so cmd exits and the pane closes.
+A direct kernel32 harness (no Voyager7 code) reproduced it in 14 of 15 such
+resizes. It needs all three conditions: pending text (an idle prompt survives),
+a height change (width-only shrinks and growth survive), and a prompt row at or
+below the new height (prompt row 3 or 12 with 19 rows survives). Creation flags
+2, 4 and 6 did not prevent it. The bundled OpenConsole 1.25 survived the same
+sequence 3/3. This is microsoft/terminal#1856, fixed by microsoft/terminal#5620
+(April 2020, after the 19041 inbox conhost was frozen). That fix hides the cooked
+read's command line around the resize, which only the host can do.
+
+No resize order, size clamp or flag avoids it from the client side. Keeping the
+pseudoconsole taller than the grid would misplace conhost's absolute repaints.
+The installer and zip ship the sidecar and are not affected; standalone-min on
+Windows 10 is, as is `v7-conpty = system`. Evidence:
+`build/fixes/backend-bugs/NOTES.md`.
