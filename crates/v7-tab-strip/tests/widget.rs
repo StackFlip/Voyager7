@@ -41,7 +41,7 @@ fn dragging_reorders_only_after_threshold_and_inside_strip() {
     widget.pointer(500.0, 16.0);
     assert!(widget.frame(0.016, true));
     assert_eq!(widget.tab_bounds(0).map(|r| r.x), Some(480.0));
-    assert_eq!(widget.release(), Some(2));
+    assert_eq!(widget.release(), Some((0, 2)));
     widget.press(0, 20.0, 16.0);
     widget.pointer(500.0, 80.0);
     assert_eq!(widget.release(), None);
@@ -75,6 +75,39 @@ fn a_tab_leaves_a_unit_past_the_row_or_outside_the_window() {
     // Below the drag threshold nothing leaves, even far below the row.
     widget.press(1, left + 30.0, 16.0);
     assert_eq!(widget.leaving(800.0), None);
+}
+#[test]
+fn a_tab_from_another_window_opens_a_gap_at_its_slot_and_closes_it() {
+    let mut engine = Engine::new(
+        &[include_bytes!("../../v7-text/tests/fonts/Latin.ttf")],
+        Limits::default(),
+    )
+    .unwrap_or_else(|_| unreachable!());
+    let mut widget = widget(3);
+    let model = widget.model.clone();
+    let row = Rect::new(0.0, 0.0, 800.0, 32.0);
+    let first = widget.tab_bounds(0).map_or(0.0, |r| r.x);
+    let width = widget.tab_bounds(0).map_or(0.0, |r| r.width);
+    widget.set_incoming(Some(first + width * 0.5 + 1.0));
+    assert!(widget.dirty);
+    widget.update(&model, row, 12.0, &mut engine);
+    widget.frame(0.016, false);
+    // Laid out for four: the incoming slot 1 opens, tab 1 and 2 move right.
+    assert_eq!(widget.gap(), Some(1));
+    let pitch = widget.layout.pitch();
+    assert_eq!(widget.tab_bounds(0).map(|r| r.x), Some(first));
+    assert_eq!(widget.tab_bounds(1).map(|r| r.x), Some(first + 2.0 * pitch));
+    assert_eq!(widget.tab_bounds(2).map(|r| r.x), Some(first + 3.0 * pitch));
+    // The drop slot reads the resting layout, not the opened gap.
+    assert_eq!(widget.slot_at(first + width * 0.5 + 1.0), 1);
+    widget.set_incoming(None);
+    widget.update(&model, row, 12.0, &mut engine);
+    widget.frame(0.016, false);
+    assert_eq!(widget.gap(), None);
+    assert_eq!(
+        widget.tab_bounds(1).map(|r| r.x),
+        Some(first + widget.layout.pitch())
+    );
 }
 #[test]
 fn a_lone_tab_leaves_as_soon_as_it_is_dragged() {

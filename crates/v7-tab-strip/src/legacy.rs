@@ -784,6 +784,7 @@ pub(crate) fn draw(w: &mut Widget) {
         .map(|tab| w.tab_rect(tab))
         .map(|r| intersect(viewport, r))
         .filter(|r| r.width > 0.0);
+    let open = w.gap();
     let out = &mut w.instances;
     match look.chrome {
         crate::Chrome::Basic => {
@@ -815,8 +816,8 @@ pub(crate) fn draw(w: &mut Widget) {
         }
         None => fill(out, full, line, look.edge),
     }
-    if let Some(drag) = w.drag.filter(|d| d.started) {
-        let mut slot = w.layout.tab(drag.slot as u16, w.scroll.value);
+    if let Some(open) = open {
+        let mut slot = w.layout.tab(open as u16, w.scroll.value);
         slot.y += pixels(2.0 * s);
         slot.height = floor - one - slot.y;
         if look.classic() {

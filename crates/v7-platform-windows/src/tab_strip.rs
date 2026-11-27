@@ -688,7 +688,14 @@ impl Strip {
                 Hit::Empty => None,
             },
             0x0202 => {
-                let action = widget.release().filter(|n| *n != 0).map(Action::MoveTab);
+                let action = widget
+                    .release()
+                    .filter(|(source, slot)| slot != source)
+                    .map(|(source, slot)| {
+                        Action::MoveTab(
+                            i16::try_from(slot).unwrap_or(0) - i16::try_from(source).unwrap_or(0),
+                        )
+                    });
                 // SAFETY: Release only our capture.
                 if captured {
                     unsafe {

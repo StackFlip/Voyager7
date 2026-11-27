@@ -123,6 +123,8 @@ pub struct Widget {
     scroll: Motion,
     scroll_target: f32,
     drag: Option<Drag>,
+    /// The pointer x of a tab dragged in from another window.
+    incoming: Option<f32>,
 }
 impl Widget {
     #[must_use]
@@ -152,6 +154,7 @@ impl Widget {
             scroll: Motion::new(0.0),
             scroll_target: 0.0,
             drag: None,
+            incoming: None,
         }
     }
     /// Returns whether text atlas contents changed. Stable IDs retain motion.
@@ -173,7 +176,9 @@ impl Widget {
         let changed =
             self.model != model || self.layout.unit != unit || self.layout.row.width != row.width;
         self.dirty |= changed || self.layout.row != row;
-        self.layout = Layout::new(row, unit, model.len() as u16);
+        // An incoming tab lays out one more slot, so the gap fits.
+        let count = model.len() + usize::from(self.incoming.is_some());
+        self.layout = Layout::new(row, unit, count.min(64) as u16);
         if changed {
             let mut previous = core::mem::take(&mut self.tabs);
             let initial = previous.is_empty();
@@ -213,6 +218,23 @@ impl Widget {
         changed
     }
     /// Replace the progress marks; returns whether they changed.
+    /// A tab dragged from another window hovers at `x` (None: it left):
+    /// the slot under it opens as an own drag's does.
+    #[allow(clippy::float_cmp)] // Pointer positions are exact message coordinates.
+    pub fn set_incoming(&mut self, x: Option<f32>) {
+        if self.incoming != x {
+            self.incoming = x;
+            self.dirty = true;
+        }
+    }
+    /// The slot that stands open: an own drag's, else an incoming tab's.
+    #[must_use]
+    pub fn gap(&self) -> Option<usize> {
+        self.drag
+            .filter(|d| d.started)
+            .map(|d| d.slot)
+            .or_else(|| self.incoming.map(|x| self.slot_at(x)))
+    }
     pub fn set_marks(&mut self, marks: &[Option<Mark>]) -> bool {
         if self.marks.as_slice() == marks {
             return false;
@@ -339,12 +361,13 @@ impl Widget {
         }
     }
     /// Reordering only commits inside this host. Esc/capture loss cancels it.
-    pub fn release(&mut self) -> Option<i16> {
+    /// The dragged tab and its slot among the others, for a drop inside the
+    /// row; the host moves or copies it there.
+    pub fn release(&mut self) -> Option<(usize, usize)> {
         let drag = self.drag.take()?;
         self.dirty = true;
-        (drag.started && self.layout.row.contains(drag.pointer.0, drag.pointer.1)).then_some(
-            i16::try_from(drag.slot).unwrap_or(0) - i16::try_from(drag.source).unwrap_or(0),
-        )
+        (drag.started && self.layout.row.contains(drag.pointer.0, drag.pointer.1))
+            .then_some((drag.source, drag.slot))
     }
     pub fn cancel(&mut self) {
         self.drag = None;
@@ -367,8 +390,15 @@ impl Widget {
     }
     /// The insertion index for a tab dropped at `x` from elsewhere.
     #[must_use]
+    /// Read from the resting layout, so an open gap does not move it.
     pub fn slot_at(&self, x: f32) -> usize {
-        self.slot(x, usize::MAX)
+        let mut spans = [(0.0, 0.0); 64];
+        let count = self.tabs.len().min(64);
+        for (i, span) in spans.iter_mut().enumerate().take(count) {
+            let rect = self.layout.tab(i as u16, self.scroll.value);
+            *span = (rect.x, rect.width);
+        }
+        drop_slot(spans.get(..count).unwrap_or(&[]), x)
     }
     /// The drop slot at `x` among the tabs other than `skip`.
     fn slot(&self, x: f32, skip: usize) -> usize {
@@ -399,8 +429,13 @@ impl Widget {
         let mut moving = self.scroll.step(self.scroll_target, dt, animations);
         let mut position = self.layout.viewport.x;
         let drag = self.drag.filter(|d| d.started);
+        let incoming = self
+            .incoming
+            .map(|x| self.slot_at(x))
+            .filter(|_| drag.is_none());
         for (i, tab) in self.tabs.iter_mut().enumerate() {
-            let slot = drag.map_or(i, |d| {
+            let slot = incoming.map_or(i, |gap| i + usize::from(i >= gap));
+            let slot = drag.map_or(slot, |d| {
                 if i == d.source {
                     d.slot
                 } else {
@@ -410,7 +445,7 @@ impl Widget {
             });
             let target = if let Some(d) = drag.filter(|d| d.source == i) {
                 d.pointer.0 + self.scroll.value - d.offset
-            } else if drag.is_some() {
+            } else if drag.is_some() || incoming.is_some() {
                 self.layout.viewport.x + slot as f32 * self.layout.pitch()
             } else {
                 position
@@ -537,8 +572,8 @@ impl Widget {
         let row = self.layout.row;
         quad(&mut self.instances, row, row, self.theme.background, None);
         let clip = self.layout.viewport;
-        if let Some(drag) = self.drag.filter(|d| d.started) {
-            let mut slot = self.layout.tab(drag.slot as u16, self.scroll.value);
+        if let Some(gap) = self.gap() {
+            let mut slot = self.layout.tab(gap as u16, self.scroll.value);
             slot.x += self.layout.gap * 0.5;
             rounded_top(
                 &mut self.instances,
