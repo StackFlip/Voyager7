@@ -130,6 +130,23 @@ and changes nothing on the Windows 7 Basic and Classic themes. A Ghostty
 Voyager7 copies to the system clipboard there without the copy toast, which
 `clipboard` and `both` show as in Ghostty.
 
+## Search
+
+Ghostty's search actions are implemented with its semantics: `start_search`
+(default `ctrl+shift+f`), `end_search` (default `escape`), `search_selection`,
+`navigate_search:next|previous` and `search:TEXT`, on libghostty-vt's own search
+(`search.h`), so matching is Ghostty's: byte-exact except ASCII letters, across
+soft wraps, over scrollback and both screens. `search-foreground`,
+`search-background`, `search-selected-foreground` and
+`search-selected-background` take Ghostty's defaults and `cell-foreground` /
+`cell-background`. Keybinds accept Ghostty's `performable:` prefix; Ghostty's
+search defaults use it, so Escape reaches the program unless a search or the
+find bar is open. The find bar follows Ghostty's GTK overlay (top right, "n/m",
+Enter/Shift+Enter, Esc). Deliberate differences: `end_search` also acts while
+the bar is open without a needle (Ghostty passes that Escape on as well); F3
+navigates like Enter (Windows convention); the bar cannot be dragged to another
+corner; `search:TEXT` shows its text in an open bar.
+
 ## Selection and clipboard policy
 
 This decision supersedes ADR 0008's defaults and clearing policy. Selection is
