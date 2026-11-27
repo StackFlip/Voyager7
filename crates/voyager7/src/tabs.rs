@@ -13,6 +13,8 @@ use v7_core::split_tree::{Metrics, Panes, Rect, SplitTree};
 #[path = "tab_splits.rs"]
 mod tab_splits;
 const MAX_TABS: usize = 64;
+/// A zoomed tab's title mark (Ghostty's GTK `tab.zig`).
+const ZOOMED: &str = "🔍 ";
 /// One terminal: a split of a tab, with its own Backend and VT.
 struct Surface {
     id: u64,
@@ -151,7 +153,7 @@ struct Tab {
     surfaces: Vec<Surface>,
     tree: SplitTree,
     focused: u64,
-    /// `prompt_title_override` / `set_title_override:`.
+    /// `prompt_tab_title` / `set_tab_title:`.
     title_override: Option<String>,
     /// What the tab shows: its override, else the focused surface's.
     title: String,
@@ -203,23 +205,33 @@ impl Tab {
             surface.program_title(configured, integrated_title);
         }
         let zoomed = self.tree.zoomed().is_some();
-        let Some(surface) = self.surface() else {
+        let Self {
+            surfaces,
+            focused,
+            title_override,
+            title,
+            ..
+        } = self;
+        let Some(surface) = surfaces.iter().find(|s| s.id == *focused) else {
             return;
         };
-        let plain = self
-            .title_override
+        let plain = title_override
             .as_deref()
             .unwrap_or_else(|| surface.titles.shown(&surface.program));
-        let shown = if zoomed {
-            alloc::format!("🔍 {plain}")
+        let current = if zoomed {
+            title.strip_prefix(ZOOMED)
         } else {
-            plain.to_owned()
+            Some(title.as_str())
         };
-        if shown != self.title {
-            self.title = shown;
+        if current != Some(plain) {
+            title.clear();
+            if zoomed {
+                title.push_str(ZOOMED);
+            }
+            title.push_str(plain);
         }
     }
-    /// Apply `set_surface_title:` or `set_title_override:` from a keybind.
+    /// Apply `set_surface_title:` or `set_tab_title:` from a keybind.
     fn set_title(&mut self, target: TitleTarget, title: &str) {
         match target {
             TitleTarget::Surface => {
@@ -468,10 +480,10 @@ impl Tabs {
         let settings = scene.settings.notifications;
         let mut marks = Vec::with_capacity(self.items.len());
         let mut background = Vec::with_capacity(self.items.len());
-        let mut others = Vec::with_capacity(v7_core::split_tree::SPLITS_MAX);
         let (mut active, mut since, mut deadline) = (None, 0, None::<u64>);
         for (index, tab) in self.items.iter_mut().enumerate() {
-            others.clear();
+            let mut others = [None; v7_core::split_tree::SPLITS_MAX];
+            let mut count = 0;
             let (mut focused, mut focused_since) = (None, 0);
             for surface in &mut tab.surfaces {
                 surface.shown = surface
@@ -482,11 +494,12 @@ impl Tabs {
                 }
                 if surface.id == tab.focused {
                     (focused, focused_since) = (surface.shown, surface.progress.since());
-                } else {
-                    others.push(surface.shown);
+                } else if let Some(slot) = others.get_mut(count) {
+                    *slot = surface.shown;
+                    count += 1;
                 }
             }
-            let shown = v7_core::progress::window(focused, &others);
+            let shown = v7_core::progress::window(focused, others.get(..count).unwrap_or_default());
             if focused.is_none()
                 && let Some(surface) = tab.surfaces.iter().find(|s| s.shown == shown)
             {
