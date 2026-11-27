@@ -679,3 +679,58 @@ fn ghostty_tab_defaults_are_performable() {
     let menu = v7_core::app_menu::filter(&b, false, "next tab");
     assert_eq!(menu[0].label, "Next Tab\tCtrl+PgDn");
 }
+
+
+#[test]
+fn search_actions_parse_and_bind_like_ghostty() {
+    for (name, action) in [
+        ("start_search", Action::StartSearch),
+        ("end_search", Action::EndSearch),
+        ("search_selection", Action::SearchSelection),
+        ("navigate_search:next", Action::NavigateSearch(true)),
+        ("navigate_search:previous", Action::NavigateSearch(false)),
+    ] {
+        assert_eq!(Action::parse(name), Some(action), "{name}");
+        assert_eq!(action.label(), name);
+    }
+    assert!(Action::parse("navigate_search").is_none());
+    assert!(Action::parse("navigate_search:up").is_none());
+    assert!(Action::parse("start_search:x").is_none());
+    // `search:` keeps its text verbatim, even empty (which ends the search).
+    assert!(Action::parse("search").is_none());
+    let mut b = Bindings::default();
+    assert!(b.set("ctrl+shift+e=search:Error: =1 "));
+    let search = b.action(event(Key::E, 3)).unwrap();
+    assert!(matches!(search, Action::Search(_)));
+    assert_eq!(b.search_text(search), Some("Error: =1 "));
+    assert_eq!(b.action_label(search), "search:Error: =1 ");
+    assert_eq!(b.title(search), None);
+    assert!(b.set("ctrl+shift+r=search:"));
+    assert_eq!(b.search_text(b.action(event(Key::R, 3)).unwrap()), Some(""));
+    // Ghostty's Linux and Windows defaults.
+    let b = Bindings::default();
+    assert_eq!(b.action(event(Key::F, 3)), Some(Action::StartSearch));
+    assert_eq!(b.action(event(Key::ESCAPE, 0)), Some(Action::EndSearch));
+    assert_eq!(b.shortcut(Action::StartSearch), Some("ctrl+shift+f"));
+}
+
+#[test]
+fn escape_reaches_the_terminal_unless_a_search_can_end() {
+    let b = Bindings::default();
+    let mut presses = v7_core::bindings::Presses::default();
+    let escape = event(Key::ESCAPE, 0);
+    let mut release = escape;
+    release.action = KeyAction::Release;
+    // No search: Escape reaches the terminal, press and release.
+    assert_eq!(
+        presses.dispatch_performable(&b, escape, |_| false),
+        (false, None)
+    );
+    assert_eq!(presses.dispatch(&b, release), (false, None));
+    // A search to end: the binding consumes the press and its release.
+    assert_eq!(
+        presses.dispatch_performable(&b, escape, |a| a == Action::EndSearch),
+        (true, Some(Action::EndSearch))
+    );
+    assert_eq!(presses.dispatch(&b, release), (true, None));
+}

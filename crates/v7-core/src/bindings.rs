@@ -82,6 +82,16 @@ pub enum Action {
     /// `move_tab_to_new_window`: the active tab, its terminal and program
     /// kept running, into a new window. Does nothing with one tab.
     MoveTabToNewWindow,
+    /// Ghostty's `start_search`: open the find bar without a needle.
+    StartSearch,
+    /// `end_search`: end the search and close the find bar.
+    EndSearch,
+    /// `search_selection`: search for the selected text.
+    SearchSelection,
+    /// `navigate_search:next` (true, toward older output) or `:previous`.
+    NavigateSearch(bool),
+    /// `search:TEXT`; the text lives in [`Bindings::search_text`].
+    Search(u16),
 }
 /// Ghostty's `adjust_selection` directions (`Binding.zig` `AdjustSelection`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -359,6 +369,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("performable:shift+arrow_right", "adjust_selection:right"),
     ("performable:shift+arrow_up", "adjust_selection:up"),
     ("performable:shift+arrow_down", "adjust_selection:down"),
+    // Ghostty's search bindings act only when they can, so Escape reaches
+    // the program while no search is open.
+    ("performable:ctrl+shift+f", "start_search"),
+    ("performable:escape", "end_search"),
 ];
 #[derive(Debug, Clone)]
 pub struct Bindings {
@@ -367,6 +381,7 @@ pub struct Bindings {
     table: Vec<(Trigger, u16, Action, String, bool)>,
     /// `text:`/`csi:`/`esc:` bytes and `set_*_title:` titles, each with the
     /// action as written.
+    /// `search:` needles share this table.
     texts: Vec<(Vec<u8>, String)>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -433,8 +448,8 @@ impl Bindings {
         let Some((key, mods)) = trigger_key(trigger) else {
             return false;
         };
-        if let Action::Text(_) | Action::SetTitle(..) = action {
-            let bytes = if let Action::SetTitle(..) = action {
+        if let Action::Text(_) | Action::SetTitle(..) | Action::Search(_) = action {
+            let bytes = if let Action::SetTitle(..) | Action::Search(_) = action {
                 name.split_once(':')
                     .map_or_else(Vec::new, |(_, t)| t.as_bytes().to_vec())
             } else if let Some(bytes) = text_bytes(name) {
@@ -454,6 +469,7 @@ impl Bindings {
             let index = u16::try_from(index).unwrap_or(u16::MAX);
             action = match action {
                 Action::SetTitle(target, _) => Action::SetTitle(target, index),
+                Action::Search(_) => Action::Search(index),
                 _ => Action::Text(index),
             };
         }
@@ -520,6 +536,16 @@ impl Bindings {
             .get(usize::from(index))
             .map(|(b, _)| b.as_slice())
     }
+    /// The needle a `search:` action searches for; empty ends the search.
+    #[must_use]
+    pub fn search_text(&self, action: Action) -> Option<&str> {
+        let Action::Search(index) = action else {
+            return None;
+        };
+        self.texts
+            .get(usize::from(index))
+            .and_then(|(b, _)| core::str::from_utf8(b).ok())
+    }
     /// The title a `set_*_title:` action sets; it may be empty.
     #[must_use]
     pub fn title(&self, action: Action) -> Option<&str> {
@@ -534,7 +560,7 @@ impl Bindings {
     /// `set_*_title:` payloads included.
     #[must_use]
     pub fn action_label(&self, action: Action) -> String {
-        if let Action::Text(index) | Action::SetTitle(_, index) = action
+        if let Action::Text(index) | Action::SetTitle(_, index) | Action::Search(index) = action
             && let Some((_, name)) = self.texts.get(usize::from(index))
         {
             return name.clone();
@@ -668,6 +694,12 @@ impl Action {
             "set_tab_title" => Self::SetTitle(TitleTarget::Tab, 0),
             "set_window_title" => Self::SetTitle(TitleTarget::Window, 0),
             "adjust_selection" => Self::AdjustSelection(Adjust::parse(value)?),
+            "search" => Self::Search(0),
+            "navigate_search" => match value {
+                "next" => Self::NavigateSearch(true),
+                "previous" => Self::NavigateSearch(false),
+                _ => return None,
+            },
             _ => return None,
         })
     }
@@ -690,6 +722,8 @@ impl Action {
                 | Self::WriteFile(_)
                 | Self::SetTitle(..)
                 | Self::AdjustSelection(_)
+                | Self::NavigateSearch(_)
+                | Self::Search(_)
         )
     }
     /// The action as a configuration writes it. `Text` needs
@@ -714,6 +748,8 @@ impl Action {
             Self::GotoWindow(false) => "goto_window:previous".into(),
             Self::WriteFile(w) => w.label(),
             Self::AdjustSelection(a) => format!("adjust_selection:{}", a.name()),
+            Self::NavigateSearch(true) => "navigate_search:next".into(),
+            Self::NavigateSearch(false) => "navigate_search:previous".into(),
             _ => self.name().into(),
         }
     }
@@ -790,6 +826,11 @@ impl Action {
             then: WriteThen::Paste,
             format: WriteFormat::Plain,
         }),
+        Self::StartSearch,
+        Self::EndSearch,
+        Self::SearchSelection,
+        Self::NavigateSearch(true),
+        Self::NavigateSearch(false),
     ];
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -854,6 +895,11 @@ impl Action {
             Self::AdjustSelection(_) => "adjust_selection",
             Self::CopyUrl => "copy_url_to_clipboard",
             Self::MoveTabToNewWindow => "move_tab_to_new_window",
+            Self::StartSearch => "start_search",
+            Self::EndSearch => "end_search",
+            Self::SearchSelection => "search_selection",
+            Self::NavigateSearch(_) => "navigate_search",
+            Self::Search(_) => "search",
         }
     }
 }
