@@ -53,11 +53,77 @@ pub const SPLIT: &[(Action, &str)] = &[
 ];
 /// The ☰ item that opens [`SPLIT`].
 pub const SPLIT_MENU: Action = Action::NewSplit(None);
-/// The Split submenu with live shortcuts.
-#[must_use]
-pub fn split_items(bindings: &Bindings) -> Vec<Item> {
-    SPLIT
-        .iter()
+/// A submenu's rows: actions and titles with their access keys.
+type Rows = &'static [(Action, &'static str)];
+/// The terminal context menu: Ghostty's GTK `context_menu_model`
+/// (`surface.blp`), then Voyager7's Command Palette and ☰ menu. A row with
+/// rows of its own opens them as a submenu; its action only picks its icon.
+/// Ghostty's "Notify on Next Command Finish" is left out: Voyager7 has no
+/// command-finish notifications.
+pub const CONTEXT: &[Option<(Action, &str, Rows)>] = &[
+    Some((Action::Copy, "&Copy", &[])),
+    Some((Action::Paste, "&Paste", &[])),
+    None,
+    Some((Action::ClearScreen, "C&lear", &[])),
+    Some((Action::Reset, "&Reset", &[])),
+    None,
+    Some((
+        SPLIT_MENU,
+        "&Split",
+        &[
+            (Action::PromptTitle(TitleTarget::Surface), "Change &Title…"),
+            (Action::NewSplit(Some(Direction::Up)), "Split &Up"),
+            (Action::NewSplit(Some(Direction::Down)), "Split &Down"),
+            (Action::NewSplit(Some(Direction::Left)), "Split &Left"),
+            (Action::NewSplit(Some(Direction::Right)), "Split &Right"),
+            (Action::CloseSurface, "&Close Split"),
+        ],
+    )),
+    Some((
+        Action::NewTab,
+        "&Tab",
+        &[
+            (Action::PromptTitle(TitleTarget::Tab), "Chan&ge Tab Title…"),
+            (Action::NewTab, "New &Tab"),
+            (Action::CloseTab, "Close Ta&b"),
+        ],
+    )),
+    Some((
+        Action::NewWindow,
+        "&Window",
+        &[
+            (
+                Action::PromptTitle(TitleTarget::Window),
+                "C&hange Window Title…",
+            ),
+            (Action::NewWindow, "&New Window"),
+            (Action::CloseWindow, "Close &Window"),
+        ],
+    )),
+    None,
+    // Ghostty opens the file in the OS editor or in a new window running
+    // $EDITOR; Voyager7's own editor window is Settings.
+    Some((
+        Action::Settings,
+        "Co&nfig",
+        &[
+            (Action::Open, "&Open Configuration"),
+            (Action::Settings, "&Settings…"),
+            (Action::Reload, "Reloa&d Configuration"),
+        ],
+    )),
+    None,
+    Some((Action::Palette, "Co&mmand Palette", &[])),
+    Some((Action::AppMenu, "Application M&enu…", &[])),
+];
+/// A popup's rows and the submenus some of them open: (row, its rows).
+#[derive(Debug)]
+pub struct Menu {
+    pub items: Vec<Item>,
+    pub submenus: Vec<(usize, Vec<Item>)>,
+}
+fn rows(bindings: &Bindings, rows: Rows) -> Vec<Item> {
+    rows.iter()
         .map(|(action, title)| Item {
             action: Some(*action),
             label: bindings.menu_label(title, *action),
@@ -65,8 +131,56 @@ pub fn split_items(bindings: &Bindings) -> Vec<Item> {
         })
         .collect()
 }
-/// The context menu's extra entry; its access key is unique there too.
-pub const CONTEXT_APP_MENU: &str = "Application M&enu…";
+/// The Split submenu with live shortcuts.
+#[must_use]
+pub fn split_items(bindings: &Bindings) -> Vec<Item> {
+    rows(bindings, SPLIT)
+}
+/// The ☰ menu with its Split submenu.
+#[must_use]
+pub fn app(bindings: &Bindings, selection: bool) -> Menu {
+    let items = build(bindings, selection);
+    let split = items.iter().position(|i| i.action == Some(SPLIT_MENU));
+    Menu {
+        submenus: split
+            .map(|at| (at, split_items(bindings)))
+            .into_iter()
+            .collect(),
+        items,
+    }
+}
+/// The terminal context menu ([`CONTEXT`]); Copy needs a selection.
+#[must_use]
+pub fn context(bindings: &Bindings, selection: bool) -> Menu {
+    let mut menu = Menu {
+        items: Vec::with_capacity(CONTEXT.len()),
+        submenus: Vec::with_capacity(4),
+    };
+    for row in CONTEXT {
+        menu.items.push(match row {
+            Some((action, title, sub)) => {
+                if !sub.is_empty() {
+                    menu.submenus.push((menu.items.len(), rows(bindings, sub)));
+                }
+                Item {
+                    action: Some(*action),
+                    label: if sub.is_empty() {
+                        bindings.menu_label(title, *action)
+                    } else {
+                        String::from(*title)
+                    },
+                    enabled: *action != Action::Copy || selection,
+                }
+            }
+            None => Item {
+                action: None,
+                label: String::new(),
+                enabled: false,
+            },
+        });
+    }
+    menu
+}
 /// A menu title without its access-key marker.
 #[must_use]
 pub fn plain(title: &str) -> String {
@@ -149,12 +263,10 @@ mod tests {
         assert_eq!(menu[22].label, "Reloa&d Configuration\tCtrl+Shift+,");
         assert_eq!(menu.last().unwrap().action, Some(Action::Quit));
     }
-    #[test]
-    fn access_keys_are_unique_and_hidden_from_the_palette() {
-        let mut keys: Vec<char> = ITEMS
-            .iter()
-            .flatten()
-            .map(|(_, t)| {
+    /// Every title in `titles` has one access key, unique among them.
+    fn unique_keys<'a>(titles: impl Iterator<Item = &'a str>) {
+        let mut keys: Vec<char> = titles
+            .map(|t| {
                 t.split_once('&')
                     .and_then(|(_, r)| r.chars().next())
                     .unwrap()
@@ -165,10 +277,14 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), count);
-        // The context menu's own entry does not collide with its items.
-        let context = ['c', 'p', 'm', 'i'];
-        assert!(!context.contains(&'e'));
-        assert!(CONTEXT_APP_MENU.contains("&e"));
+    }
+    #[test]
+    fn access_keys_are_unique_and_hidden_from_the_palette() {
+        unique_keys(ITEMS.iter().flatten().map(|(_, t)| *t));
+        unique_keys(CONTEXT.iter().flatten().map(|(_, t, _)| *t));
+        for (_, _, rows) in CONTEXT.iter().flatten() {
+            unique_keys(rows.iter().map(|(_, t)| *t));
+        }
         let b = Bindings::default();
         assert!(filter(&b, true, "").iter().all(|i| !i.label.contains('&')));
         assert_eq!(filter(&b, true, "about")[0].label, "About Voyager7");
@@ -210,6 +326,95 @@ mod tests {
         );
         // Every command id fits the range the window routes.
         assert!(EXTRA.len() <= EXTRA_MAX);
+    }
+    #[test]
+    fn context_menu_is_ghosttys_with_palette_and_app_menu() {
+        let b = Bindings::default();
+        let menu = context(&b, false);
+        let labels: Vec<&str> = menu.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "&Copy\tCtrl+Shift+C",
+                "&Paste\tCtrl+Shift+V",
+                "",
+                "C&lear",
+                "&Reset",
+                "",
+                "&Split",
+                "&Tab",
+                "&Window",
+                "",
+                "Co&nfig",
+                "",
+                "Co&mmand Palette\tCtrl+Shift+P",
+                "Application M&enu…\tShift+F10",
+            ]
+        );
+        // Copy needs a selection; everything else is always enabled.
+        assert!(!menu.items[0].enabled);
+        assert!(context(&b, true).items[0].enabled);
+        assert!(
+            menu.items
+                .iter()
+                .skip(1)
+                .all(|i| i.enabled || i.action.is_none())
+        );
+        // The Inspector stays in the ☰ menu and the palette only.
+        assert!(
+            menu.items
+                .iter()
+                .all(|i| i.action != Some(Action::Inspector))
+        );
+    }
+    #[test]
+    fn context_submenus_are_ghosttys() {
+        let b = Bindings::default();
+        let menu = context(&b, false);
+        let sub = |at: usize| -> Vec<&str> {
+            let (_, rows) = menu.submenus.iter().find(|(row, _)| *row == at).unwrap();
+            rows.iter().map(|i| i.label.as_str()).collect()
+        };
+        assert_eq!(menu.submenus.len(), 4);
+        assert_eq!(
+            sub(6),
+            [
+                "Change &Title…",
+                "Split &Up",
+                "Split &Down\tCtrl+Shift+E",
+                "Split &Left",
+                "Split &Right\tCtrl+Shift+O",
+                "&Close Split",
+            ]
+        );
+        assert_eq!(
+            sub(7),
+            [
+                "Chan&ge Tab Title…",
+                "New &Tab\tCtrl+Shift+T",
+                "Close Ta&b\tCtrl+Shift+W"
+            ]
+        );
+        assert_eq!(
+            sub(8),
+            [
+                "C&hange Window Title…",
+                "&New Window\tCtrl+Shift+N",
+                "Close &Window\tAlt+F4"
+            ]
+        );
+        assert_eq!(
+            sub(10),
+            [
+                "&Open Configuration\tCtrl+Alt+,",
+                "&Settings…\tCtrl+,",
+                "Reloa&d Configuration\tCtrl+Shift+,",
+            ]
+        );
+        // The ☰ menu opens its Split submenu from the Split row.
+        let app = app(&b, true);
+        assert_eq!(app.submenus.len(), 1);
+        assert_eq!(app.items[app.submenus[0].0].action, Some(SPLIT_MENU));
     }
     #[test]
     fn preferred_and_native_shortcut_labels() {

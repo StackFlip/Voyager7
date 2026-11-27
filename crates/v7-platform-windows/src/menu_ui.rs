@@ -200,10 +200,8 @@ struct MenuPaint {
     line: i32,
     dpi_scale: f32,
     hover_inset: i32,
-    menu: HMENU,
-    /// The Split submenu; its entries start at `split_start`.
-    submenu: HMENU,
-    split_start: usize,
+    /// Each popup (the menu, then its submenus) and its first entry.
+    menus: Vec<(HMENU, usize)>,
     entries: Vec<Entry>,
     icon: HICON,
     draws: Cell<usize>,
@@ -295,19 +293,14 @@ pub fn menu(
     height: u32,
     ink: Ink,
 ) {
-    // Flags, command, label and action of each shown item, in menu order.
-    let mut shown: Vec<(u32, usize, String, Option<Action>)> = Vec::new();
-    for (index, item) in app_menu::build(bindings, selection).into_iter().enumerate() {
-        if context
-            && !item.action.is_some_and(|a| {
-                matches!(
-                    a,
-                    Action::Copy | Action::Paste | Action::Palette | Action::Inspector
-                )
-            })
-        {
-            continue;
-        }
+    let model = if context {
+        app_menu::context(bindings, selection)
+    } else {
+        app_menu::app(bindings, selection)
+    };
+    // Flags, command, label and action of each row: the menu's, then each
+    // submenu's. A row's command is the ☰ or palette command of its action.
+    let row = |item: app_menu::Item| -> Row {
         let flags = if item.action.is_none() {
             MF_SEPARATOR
         } else if item.enabled {
@@ -315,46 +308,37 @@ pub fn menu(
         } else {
             MF_STRING | MF_GRAYED
         };
-        // Titles carry their access keys (app_menu::ITEMS).
-        shown.push((flags, BASE + index, item.label, item.action));
-    }
-    if context {
-        shown.push((
-            MF_STRING,
-            CONTEXT_APP_MENU,
-            String::from(app_menu::CONTEXT_APP_MENU),
-            Some(Action::AppMenu),
-        ));
-    }
-    // Ghostty's Split submenu; its commands are the palette's.
-    let split: Vec<(u32, usize, String, Option<Action>)> = if context {
-        Vec::new()
-    } else {
-        app_menu::split_items(bindings)
-            .into_iter()
-            .filter_map(|item| {
-                let id = EXTRA_BASE
-                    + app_menu::EXTRA
-                        .iter()
-                        .position(|(a, _)| Some(*a) == item.action)?;
-                Some((MF_STRING, id, item.label, item.action))
-            })
-            .collect()
+        (
+            flags,
+            item.action.and_then(command).unwrap_or(0),
+            item.label,
+            item.action,
+        )
     };
+    let opens: Vec<usize> = model.submenus.iter().map(|(at, _)| *at).collect();
+    let lists: Vec<Vec<Row>> = core::iter::once(model.items)
+        .chain(model.submenus.into_iter().map(|(_, items)| items))
+        .map(|items| items.into_iter().map(row).collect())
+        .collect();
+    let header = usize::from(!context);
     let drawn = style(owner).map(|style| {
-        let mut entries = Vec::with_capacity(shown.len() + split.len() + 1);
+        let mut entries = Vec::with_capacity(lists.iter().map(Vec::len).sum::<usize>() + 1);
+        let mut starts = Vec::with_capacity(lists.len());
         if !context {
             entries.push(entry("", Kind::Header));
         }
-        for (flags, _, text, action) in shown.iter().chain(&split) {
-            entries.push(entry(
-                text,
-                if *flags == MF_SEPARATOR {
-                    Kind::Separator
-                } else {
-                    Kind::Item(action.and_then(Glyph::for_action))
-                },
-            ));
+        for list in &lists {
+            starts.push(if starts.is_empty() { 0 } else { entries.len() });
+            for (flags, _, text, action) in list {
+                entries.push(entry(
+                    text,
+                    if *flags == MF_SEPARATOR {
+                        Kind::Separator
+                    } else {
+                        Kind::Item(action.and_then(Glyph::for_action))
+                    },
+                ));
+            }
         }
         let (fonts, line) = fonts(style);
         Box::new(MenuPaint {
@@ -370,9 +354,10 @@ pub fn menu(
             line,
             dpi_scale: scale(),
             hover_inset: px(4),
-            menu: ptr::null_mut(),
-            submenu: ptr::null_mut(),
-            split_start: entries.len() - split.len(),
+            menus: starts
+                .into_iter()
+                .map(|start| (ptr::null_mut(), start))
+                .collect(),
             entries,
             icon: if context {
                 ptr::null_mut()
@@ -381,59 +366,55 @@ pub fn menu(
             },
         })
     });
-    // SAFETY: The popup, its copied strings and the owner-draw data live for this
-    // synchronous native menu loop; MENU is cleared before they are freed.
+    // SAFETY: The popups, their copied strings and the owner-draw data live
+    // for this synchronous native menu loop; MENU is cleared before they are
+    // freed. Destroying the menu destroys the submenus attached to it.
     unsafe {
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
+        let popups: Vec<HMENU> = lists.iter().map(|_| CreatePopupMenu()).collect();
+        if popups.iter().any(|p| p.is_null()) {
+            for popup in popups.into_iter().filter(|p| !p.is_null()) {
+                DestroyMenu(popup);
+            }
             return;
         }
-        let submenu = if split.is_empty() {
-            ptr::null_mut()
-        } else {
-            CreatePopupMenu()
+        let Some(&menu) = popups.first() else {
+            return;
         };
+        // Every row with its popup, its position there and the submenu it
+        // opens, in entry order.
+        let (opens, popups) = (&opens, &popups);
+        let rows = lists
+            .iter()
+            .zip(popups)
+            .enumerate()
+            .flat_map(|(list, (rows, &popup))| {
+                let header = if list == 0 { header } else { 0 };
+                rows.iter().enumerate().map(move |(position, row)| {
+                    let opens = (list == 0)
+                        .then(|| opens.iter().position(|&at| at == position))
+                        .flatten()
+                        .and_then(|k| popups.get(k + 1).copied());
+                    (popup, position + header, row, opens)
+                })
+            });
         if let Some(paint) = &drawn {
             // Owner-drawn, but each label stays the item's string: menu text
             // queries, automation and native mnemonics keep working.
-            let mut rows = shown.iter().chain(&split);
-            for (position, entry) in paint.entries.iter().enumerate() {
-                let (flags, id, action) = if entry.kind == Kind::Header {
-                    (MF_SEPARATOR, 0, None)
-                } else {
-                    rows.next()
-                        .map_or((MF_SEPARATOR, 0, None), |s| (s.0, s.1, s.3))
-                };
-                let (target, position) = if position < paint.split_start {
-                    (menu, position)
-                } else {
-                    (submenu, position - paint.split_start)
-                };
-                let opens = action == Some(app_menu::SPLIT_MENU) && !submenu.is_null();
-                insert_drawn(
-                    target,
-                    position,
-                    entry,
-                    (flags, id),
-                    opens.then_some(submenu),
-                );
+            let mut entries = paint.entries.iter();
+            if !context && let Some(entry) = entries.next() {
+                insert_drawn(menu, 0, entry, (MF_SEPARATOR, 0), None);
+            }
+            for ((popup, at, (flags, id, _, _), opens), entry) in rows.zip(entries) {
+                insert_drawn(popup, at, entry, (*flags, *id), opens);
             }
         } else {
-            for (flags, id, text, action) in &shown {
-                if *action == Some(app_menu::SPLIT_MENU) && !submenu.is_null() {
-                    AppendMenuW(menu, MF_POPUP, submenu as usize, wide(text).as_ptr());
-                } else {
-                    AppendMenuW(menu, *flags, *id, wide(text).as_ptr());
-                }
-            }
-            for (flags, id, text, _) in &split {
-                AppendMenuW(submenu, *flags, *id, wide(text).as_ptr());
+            for (popup, _, (flags, id, text, _), opens) in rows {
+                let (flags, id) = opens.map_or((*flags, *id), |sub| (MF_POPUP, sub as usize));
+                AppendMenuW(popup, flags, id, wide(text).as_ptr());
             }
         }
         let mut brush = ptr::null_mut();
         let drawn = drawn.map(|mut paint| {
-            paint.menu = menu;
-            paint.submenu = submenu;
             brush = CreateSolidBrush(paint.colors.surface);
             let info = MENUINFO {
                 cbSize: core::mem::size_of::<MENUINFO>() as u32,
@@ -441,9 +422,9 @@ pub fn menu(
                 hbrBack: brush,
                 ..core::mem::zeroed()
             };
-            SetMenuInfo(menu, &raw const info);
-            if !submenu.is_null() {
-                SetMenuInfo(submenu, &raw const info);
+            for (slot, popup) in paint.menus.iter_mut().zip(popups) {
+                slot.0 = *popup;
+                SetMenuInfo(*popup, &raw const info);
             }
             Box::into_raw(paint)
         });
@@ -538,6 +519,22 @@ pub fn menu(
         }
         PostMessageW(owner, WM_NULL, 0, 0);
     }
+}
+/// A menu row: flags, command, label and action.
+type Row = (u32, usize, String, Option<Action>);
+/// The ☰ or palette command id that runs `action` ([`crate::app_ui::action`]).
+fn command(action: Action) -> Option<usize> {
+    let row = |i: &Option<(Action, &str)>| i.is_some_and(|(a, _)| a == action);
+    app_menu::ITEMS
+        .iter()
+        .position(row)
+        .map(|i| BASE + i)
+        .or_else(|| {
+            app_menu::EXTRA
+                .iter()
+                .position(|(a, _)| *a == action)
+                .map(|i| EXTRA_BASE + i)
+        })
 }
 /// Insert one owner-drawn item; `opens` makes it open a submenu.
 /// # Safety
@@ -647,13 +644,9 @@ pub fn menu_message(message: u32, word: WPARAM, long: LPARAM) -> Option<LRESULT>
                 Some(1)
             }
             _ => {
-                let range = if long as HMENU == paint.menu {
-                    0..paint.split_start
-                } else if long as HMENU == paint.submenu && !paint.submenu.is_null() {
-                    paint.split_start..paint.entries.len()
-                } else {
-                    return None;
-                };
+                let k = paint.menus.iter().position(|m| m.0 == long as HMENU)?;
+                let end = paint.menus.get(k + 1).map_or(paint.entries.len(), |m| m.1);
+                let range = paint.menus.get(k)?.1..end;
                 let key = char::from_u32((word & 0xffff) as u32)?.to_ascii_lowercase();
                 let index = paint.entries.get(range)?.iter().position(|e| {
                     matches!(e.kind, Kind::Item(_))

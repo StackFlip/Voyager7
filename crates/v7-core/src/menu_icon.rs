@@ -57,7 +57,7 @@ impl Glyph {
             Action::NewWindow => Self::NewWindow,
             Action::CloseWindow => Self::CloseWindow,
             Action::NewTab => Self::NewTab,
-            Action::CloseTab => Self::CloseTab,
+            Action::CloseTab | Action::CloseSurface => Self::CloseTab,
             Action::PromptTitle(crate::manual_title::TitleTarget::Window) => Self::WindowTitle,
             Action::PromptTitle(crate::manual_title::TitleTarget::Tab) => Self::TabTitle,
             Action::ClearScreen => Self::Clear,
