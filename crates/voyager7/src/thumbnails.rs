@@ -22,7 +22,7 @@ use super::{Frame, Presentation, Renderer, Screen, Vec, geometry_size, pixels};
 pub(super) struct Offscreen(Option<(Renderer, (u32, u32))>);
 impl Offscreen {
     /// A target of `size`, created or resized as needed.
-    fn target(&mut self, size: (u32, u32)) -> Option<&mut Renderer> {
+    pub(super) fn target(&mut self, size: (u32, u32)) -> Option<&mut Renderer> {
         if let Some((renderer, current)) = &mut self.0
             && *current != size
         {
@@ -60,7 +60,7 @@ fn draw(renderer: &mut Renderer, frame: &Frame) -> Option<Vec<u8>> {
 impl Presentation {
     /// The terminal area's size: every tab fills it.
     pub(super) fn terminal_size(&self) -> (u32, u32) {
-        (self.frame.width, self.frame.height)
+        self.target
     }
     /// The active tab as shown now, and its default background.
     pub(super) fn active_bitmap(&self, offscreen: &mut Offscreen) -> Option<(Vec<u8>, [u8; 3])> {

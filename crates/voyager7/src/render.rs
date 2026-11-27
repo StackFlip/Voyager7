@@ -143,6 +143,11 @@ fn prepare(
             Presentation {
                 top: initial_top,
                 font_size,
+                layer: 0,
+                target: (width, height),
+                pointer_origin: (0, 0),
+                defer_paint: false,
+                paint_pending: false,
                 settings,
                 attrs,
                 renderer,
@@ -341,8 +346,18 @@ fn capture_diagnostic(input: &mut crate::backend::SurfaceInput, arguments: &[Str
 }
 struct Presentation {
     top: u32,
-    /// The active tab's font size; geometry, frame and atlas follow it.
+    /// The focused split's font size; geometry, frame and atlas follow it.
     font_size: v7_core::font_size::FontSize,
+    /// The renderer layer of the shown drawing (one per visible split).
+    layer: usize,
+    /// The renderer target's size: the terminal area.
+    target: (u32, u32),
+    /// The focused split's pane origin: `Window::pointer` is in
+    /// terminal-area pixels, this drawing in its pane's.
+    pointer_origin: (i32, i32),
+    /// Several splits present before one paint.
+    defer_paint: bool,
+    paint_pending: bool,
     settings: Rc<crate::settings::Settings>,
     attrs: Attrs<'static>,
     renderer: Renderer,
@@ -355,6 +370,8 @@ struct Presentation {
 }
 #[path = "actions.rs"]
 mod actions;
+#[path = "splits.rs"]
+mod splits;
 #[path = "tabs.rs"]
 mod tabs;
 #[path = "thumbnails.rs"]
@@ -546,7 +563,11 @@ impl Presentation {
             self.frame.selection = mouse.selection;
         }
         if dirty || visibility.0 || resized || self.renderer.recovering() {
-            self.paint()?;
+            if self.defer_paint {
+                self.paint_pending = true;
+            } else {
+                self.paint()?;
+            }
         }
         Ok(builds)
     }
@@ -724,10 +745,11 @@ impl Presentation {
         sprites: bool,
         selection: crate::selection::Selection,
     ) -> Result<(), String> {
-        let highlights = core::mem::take(&mut self.frame.highlights);
+        let (highlights, dim) = (core::mem::take(&mut self.frame.highlights), self.frame.dim);
         self.frame = Frame::new(size.0, size.1, self.settings.implicit, &self.screen);
         self.frame.base_setting = self.settings.base;
         self.frame.selection = selection;
+        self.frame.dim = dim;
         self.frame.set_highlights(&highlights, &self.screen);
         self.frame
             .build(
@@ -745,7 +767,11 @@ impl Presentation {
                 &self.frame.instances,
             )
             .map_err(|_| String::from("atlas failed"))?;
-        self.paint().map_err(|()| String::from("paint failed"))?;
+        if self.defer_paint {
+            self.paint_pending = true;
+        } else {
+            self.paint().map_err(|()| String::from("paint failed"))?;
+        }
         Ok(())
     }
 
@@ -758,6 +784,76 @@ impl Presentation {
         Ok(())
     }
 
+    /// The window's mouse event, in this drawing's pixels; whether it
+    /// scrolled the view.
+    fn pointer(
+        &mut self,
+        mouse: &mut crate::mouse::Input,
+        window: &platform::Window,
+        terminal: &mut v7_vt::Terminal,
+        input: &mut crate::backend::SurfaceInput,
+    ) -> Result<bool, ()> {
+        let Some(event) = window.mouse else {
+            return Ok(false);
+        };
+        let bounds = self.geometry.grid_rect();
+        let captured = event.pressed || event.action == 1;
+        let point = v7_core::PhysicalPoint {
+            x: v7_core::PhysicalPx(if captured {
+                event.x.clamp(bounds.left.0, bounds.right.0 - 1)
+            } else {
+                event.x
+            }),
+            y: v7_core::PhysicalPx(if captured {
+                event.y.clamp(bounds.top.0, bounds.bottom.0 - 1)
+            } else {
+                event.y
+            }),
+        };
+        let cell = self.geometry.hit_test(point).and_then(|c| {
+            v7_core::logical_hit(
+                self.geometry,
+                point,
+                self.frame.inverse_maps.get(usize::from(c.row.0))?,
+            )
+        });
+        if let Some(inspector) = &mut input.inspector
+            && event.wheel == 0
+        {
+            if event.action == 0 {
+                inspector.picked = cell;
+                inspector.last_click = Some(point);
+            }
+            return Ok(false);
+        }
+        mouse.event(event, cell, window, &self.screen, terminal, input)
+    }
+    /// A mouse event for an unfocused split: reports, wheel and selection,
+    /// without its keyboard or its output (`backend::SurfaceInput::tick`).
+    fn pointer_only(
+        &mut self,
+        mouse: &mut crate::mouse::Input,
+        window: &platform::Window,
+        terminal: &mut v7_vt::Terminal,
+        input: &mut crate::backend::SurfaceInput,
+    ) -> Result<bool, ()> {
+        let previous = mouse.selection;
+        let scrolled = self.pointer(mouse, window, terminal, input)?;
+        if previous != mouse.selection {
+            terminal
+                .select(
+                    mouse.selection.anchor.map(|a| (a, mouse.selection.end)),
+                    self.screen.cols,
+                )
+                .map_err(|_| ())?;
+        }
+        mouse.refresh(terminal, &self.screen)?;
+        if previous != mouse.selection {
+            self.frame.selection = mouse.selection;
+            self.frame.selection_dirty = true;
+        }
+        Ok(scrolled || previous != mouse.selection)
+    }
     fn input(
         &mut self,
         mouse: &mut crate::mouse::Input,
@@ -770,41 +866,7 @@ impl Presentation {
         let skip_key = mouse.key(window, terminal, bound) || bound;
         // A key that types scrolls to the bottom in `tick`.
         let mut scrolled = window.input().is_some() && !skip_key;
-        if let Some(event) = window.mouse {
-            let bounds = self.geometry.grid_rect();
-            let captured = event.pressed || event.action == 1;
-            let point = v7_core::PhysicalPoint {
-                x: v7_core::PhysicalPx(if captured {
-                    event.x.clamp(bounds.left.0, bounds.right.0 - 1)
-                } else {
-                    event.x
-                }),
-                y: v7_core::PhysicalPx(if captured {
-                    event.y.clamp(bounds.top.0, bounds.bottom.0 - 1)
-                } else {
-                    event.y
-                }),
-            };
-            let cell = self.geometry.hit_test(point).and_then(|c| {
-                v7_core::logical_hit(
-                    self.geometry,
-                    point,
-                    self.frame.inverse_maps.get(usize::from(c.row.0))?,
-                )
-            });
-            if let Some(inspector) = &mut input.inspector {
-                if event.wheel == 0 {
-                    if event.action == 0 {
-                        inspector.picked = cell;
-                        inspector.last_click = Some(point);
-                    }
-                } else {
-                    scrolled |= mouse.event(event, cell, window, &self.screen, terminal, input)?;
-                }
-            } else {
-                scrolled |= mouse.event(event, cell, window, &self.screen, terminal, input)?;
-            }
-        }
+        scrolled |= self.pointer(mouse, window, terminal, input)?;
         if previous != mouse.selection {
             terminal
                 .select(
@@ -933,7 +995,7 @@ impl Presentation {
         }
         let rows_changed = changed && self.screen.dirty.iter().any(|row| *row);
         if rows_changed && self.fallback.refresh(&self.screen, &mut self.engine)? {
-            let selection = self.frame.selection;
+            let (selection, dim) = (self.frame.selection, self.frame.dim);
             let highlights = core::mem::take(&mut self.frame.highlights);
             self.frame = Frame::new(
                 self.frame.width,
@@ -943,6 +1005,7 @@ impl Presentation {
             );
             self.frame.base_setting = self.settings.base;
             self.frame.selection = selection;
+            self.frame.dim = dim;
             self.frame.set_highlights(&highlights, &self.screen);
             self.screen.dirty.fill(true);
         }
@@ -985,7 +1048,6 @@ impl Presentation {
             return Ok(false);
         }
         if terminal.size().map_err(|_| ())? == (self.screen.cols, self.screen.rows) {
-            self.renderer.resize(size.0, size.1).map_err(|_| ())?;
             self.frame.viewport(size)?;
             self.frame.assemble(&self.screen, self.geometry)?;
             self.renderer
@@ -995,7 +1057,6 @@ impl Presentation {
         }
         self.state.update(terminal).map_err(|_| ())?;
         self.screen = Screen::capture(&mut self.state)?;
-        self.renderer.resize(size.0, size.1).map_err(|_| ())?;
         self.regrid(size, session)?;
         self.state.clean().map_err(|_| ())?;
         Ok(true)
@@ -1174,6 +1235,9 @@ type RasterPolicy = (
 #[derive(Debug)]
 struct Frame {
     selection: crate::selection::Selection,
+    /// An unfocused split's dimming rectangle: premultiplied RGBA over the
+    /// whole frame, drawn last (`unfocused-split-fill`, `-opacity`).
+    dim: Option<[f32; 4]>,
     selection_dirty: bool,
     /// Search highlights per viewport cell (`v7_vt::search::MATCH`,
     /// `SELECTED`), sized with the grid; `searching` while any is set.
@@ -1228,6 +1292,7 @@ impl Frame {
         }
         Self {
             selection: crate::selection::Selection::default(),
+            dim: None,
             selection_dirty: false,
             highlights: vec![0; usize::from(screen.cols) * usize::from(screen.rows)],
             searching: false,
@@ -1300,10 +1365,11 @@ impl Frame {
         Ok(())
     }
     fn resize(&mut self, width: u32, height: u32, screen: &mut Screen, bidi: bool) {
-        let setting = self.base_setting;
+        let (setting, dim) = (self.base_setting, self.dim);
         let highlights = core::mem::take(&mut self.highlights);
         *self = Self::new(width, height, bidi, screen);
         self.base_setting = setting;
+        self.dim = dim;
         self.set_highlights(&highlights, screen);
         screen.dirty.fill(true);
     }
@@ -1648,6 +1714,20 @@ impl Frame {
             }
         }
         self.cursor(screen, geometry);
+        self.dim_quad()
+    }
+    /// An unfocused split's dimming rectangle over everything, last.
+    fn dim_quad(&mut self) -> Result<(), ()> {
+        if let Some(color) = self.dim {
+            let (width, height) = (
+                i32::try_from(self.width).map_err(|_| ())?,
+                i32::try_from(self.height).map_err(|_| ())?,
+            );
+            self.quad([0, 0, width, height], [0.5 / 2048.0; 4], [0; 3]);
+            if let Some(last) = self.instances.last_mut() {
+                last.color = color;
+            }
+        }
         Ok(())
     }
     fn selection_glyphs(

@@ -82,10 +82,18 @@ impl Presentation {
     /// The terminal cell under the mouse pointer, in logical order.
     fn pointer_cell(&self, window: &platform::Window) -> Option<v7_core::Cell> {
         let (x, y) = window.pointer()?;
+        // Splits: the pointer over another pane is not over this terminal.
         let point = v7_core::PhysicalPoint {
-            x: v7_core::PhysicalPx(x),
-            y: v7_core::PhysicalPx(y),
+            x: v7_core::PhysicalPx(x - self.pointer_origin.0),
+            y: v7_core::PhysicalPx(y - self.pointer_origin.1),
         };
+        if point.x.0 < 0
+            || point.y.0 < 0
+            || u32::try_from(point.x.0).is_ok_and(|x| x >= self.frame.width)
+            || u32::try_from(point.y.0).is_ok_and(|y| y >= self.frame.height)
+        {
+            return None;
+        }
         let row = self.geometry.hit_test(point)?.row;
         v7_core::logical_hit(
             self.geometry,

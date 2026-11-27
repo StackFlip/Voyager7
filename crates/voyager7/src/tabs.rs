@@ -1,4 +1,6 @@
-//! Window-owned sessions; only the active capture reaches the shared renderer.
+//! Window-owned sessions. A tab is a split tree of surfaces; the focused
+//! surface of the active tab drives the shared renderer, its other visible
+//! surfaces draw on their own layers (`splits.rs`).
 use super::{
     Presentation, RenderHold, Screen, Session, String, Vec, bound_action, capture_diagnostic,
     diagnostic_path, diagnostic_write, geometry_size, install_clipboard, pixels, platform,
@@ -7,42 +9,50 @@ use super::{
 use alloc::borrow::ToOwned;
 use v7_core::font_size::FontSize;
 use v7_core::manual_title::{Program, TabTitles, TitleTarget};
+use v7_core::split_tree::{Metrics, Panes, Rect, SplitTree};
+#[path = "tab_splits.rs"]
+mod tab_splits;
 const MAX_TABS: usize = 64;
-struct Tab {
+/// One terminal: a split of a tab, with its own Backend and VT.
+struct Surface {
     id: u64,
     terminal: v7_vt::Terminal,
     input: crate::backend::SurfaceInput,
     mouse: crate::mouse::Input,
     hold: RenderHold,
-    /// What the tab shows: a manual title, else `program`.
-    title: String,
     /// The program's title, resolved (or the static title).
     program: String,
     fixed_title: Option<String>,
-    /// Ghostty's manual titles and `set_surface_title:`.
+    /// Ghostty's surface title override and `set_surface_title:`.
     titles: TabTitles,
-    /// Ghostty scopes font size to the surface; a Voyager7 tab is one.
+    /// Ghostty scopes font size to the surface.
     font_size: FontSize,
-    /// The window size and grid this tab was last laid out for.
+    /// The pane size and grid this surface was last laid out for.
     viewport: Option<((u32, u32), (u16, u16))>,
     progress: crate::progress::TabProgress,
-    /// This tab's own taskbar progress (`TBPF_*`, value) for its thumbnail.
-    taskbar: (u32, u8),
+    /// What this surface's progress shows this frame.
+    shown: Option<v7_core::progress::Shown>,
+    /// Its drawing while it is visible and not focused.
+    view: Option<super::splits::View>,
+    /// Output arrived since it was last drawn (unfocused surfaces).
+    dirty: bool,
     /// Ghostty's per-surface search and its find bar state.
     search: crate::search::SurfaceSearch,
 }
-impl Tab {
+impl Surface {
+    /// A surface laid out at `size` (its pane), or the Presentation's grid
+    /// before the window has a size.
     fn new(
         window: &platform::Window,
         scene: &mut Presentation,
         session: Session<'_>,
         font_size: FontSize,
+        size: (u32, u32),
     ) -> Result<Self, ()> {
-        let (width, height) = window.client_size().map_err(|_| ())?;
-        let (cols, rows) = if width == 0 || height == 0 {
+        let (cols, rows) = if size.0 == 0 || size.1 == 0 {
             (scene.screen.cols, scene.screen.rows)
         } else {
-            resized_grid(width, height, scene.geometry_for(font_size)?)?
+            resized_grid(size.0, size.1, scene.geometry_for(font_size)?)?
         };
         let mut terminal = v7_vt::Terminal::new(cols, rows).map_err(|_| ())?;
         terminal
@@ -52,26 +62,35 @@ impl Tab {
             terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
         }
         let (input, mouse) = scene.surface_input(window, &mut terminal, session)?;
-        Ok(Self {
+        Ok(Self::with(terminal, input, mouse, session, font_size))
+    }
+    fn with(
+        terminal: v7_vt::Terminal,
+        input: crate::backend::SurfaceInput,
+        mouse: crate::mouse::Input,
+        session: Session<'_>,
+        font_size: FontSize,
+    ) -> Self {
+        Self {
             id: next_id(),
             terminal,
             input,
             mouse,
             hold: RenderHold::default(),
-            title: String::new(),
             program: String::new(),
             fixed_title: session.title.map(String::from),
             titles: TabTitles::default(),
             font_size,
             viewport: None,
             progress: crate::progress::TabProgress::default(),
-            taskbar: (0, 0),
+            shown: None,
+            view: None,
+            dirty: false,
             search: crate::search::SurfaceSearch::default(),
-        })
+        }
     }
-    /// The program's title this frame (`v7_core::manual_title::Program`),
-    /// then the manual titles over it.
-    fn title(&mut self, configured: Option<&str>, integrated_title: bool) {
+    /// The program's title this frame (`v7_core::manual_title::Program`).
+    fn program_title(&mut self, configured: Option<&str>, integrated_title: bool) {
         let serial = self.terminal.title_serial();
         let report = self.terminal.inspector_screen();
         let fixed = self.fixed_title.as_deref().or(configured);
@@ -87,21 +106,6 @@ impl Tab {
                     self.terminal.cmd_directory.directory.as_deref(),
                 );
             }
-        }
-        let shown = self.titles.shown(&self.program);
-        if shown != self.title {
-            shown.clone_into(&mut self.title);
-        }
-    }
-    /// Apply `set_surface_title:` or `set_tab_title:` from a keybind.
-    fn set_title(&mut self, target: TitleTarget, title: &str) {
-        match target {
-            TitleTarget::Surface => {
-                let serial = self.terminal.title_serial();
-                self.titles.set_program(title, serial);
-            }
-            TitleTarget::Tab => self.titles.set_override(target, title),
-            TitleTarget::Window => {}
         }
     }
     fn cwd(&self) -> Option<String> {
@@ -141,20 +145,126 @@ fn program_title(
         &platform::fonts::environment("COMPUTERNAME"),
     )
 }
+/// A tab: its surfaces, their split tree and the focused one.
+struct Tab {
+    id: u64,
+    surfaces: Vec<Surface>,
+    tree: SplitTree,
+    focused: u64,
+    /// `prompt_title_override` / `set_title_override:`.
+    title_override: Option<String>,
+    /// What the tab shows: its override, else the focused surface's.
+    title: String,
+    /// This tab's own taskbar progress (`TBPF_*`, value) for its thumbnail.
+    taskbar: (u32, u8),
+    /// The tree laid out for `laid_out`'s area, generation and metrics.
+    panes: Panes,
+    laid_out: Option<(Rect, u64, Metrics)>,
+}
+impl Tab {
+    fn new(surface: Surface) -> Self {
+        let mut panes = Panes::default();
+        panes.panes.reserve(v7_core::split_tree::SPLITS_MAX);
+        panes.dividers.reserve(v7_core::split_tree::SPLITS_MAX);
+        Self {
+            id: next_id(),
+            tree: SplitTree::new(surface.id),
+            focused: surface.id,
+            surfaces: vec![surface],
+            title_override: None,
+            title: String::new(),
+            taskbar: (0, 0),
+            panes,
+            laid_out: None,
+        }
+    }
+    fn surface(&self) -> Option<&Surface> {
+        self.surfaces.iter().find(|s| s.id == self.focused)
+    }
+    fn surface_mut(&mut self) -> Option<&mut Surface> {
+        let focused = self.focused;
+        self.surfaces.iter_mut().find(|s| s.id == focused)
+    }
+    fn find_mut(&mut self, id: u64) -> Option<&mut Surface> {
+        self.surfaces.iter_mut().find(|s| s.id == id)
+    }
+    /// Lay the tree out in `area`, reusing the last layout when nothing changed.
+    fn lay_out(&mut self, area: Rect, metrics: Metrics) {
+        let key = (area, self.tree.generation(), metrics);
+        if self.laid_out != Some(key) {
+            self.tree.layout(area, metrics, &mut self.panes);
+            self.laid_out = Some(key);
+        }
+    }
+    /// Each surface's program title, then the tab's: its override, else the
+    /// focused surface's override or program title; "🔍 " when zoomed (GTK).
+    fn title(&mut self, configured: Option<&str>, integrated_title: bool) {
+        for surface in &mut self.surfaces {
+            surface.program_title(configured, integrated_title);
+        }
+        let zoomed = self.tree.zoomed().is_some();
+        let Some(surface) = self.surface() else {
+            return;
+        };
+        let plain = self
+            .title_override
+            .as_deref()
+            .unwrap_or_else(|| surface.titles.shown(&surface.program));
+        let shown = if zoomed {
+            alloc::format!("🔍 {plain}")
+        } else {
+            plain.to_owned()
+        };
+        if shown != self.title {
+            self.title = shown;
+        }
+    }
+    /// Apply `set_surface_title:` or `set_title_override:` from a keybind.
+    fn set_title(&mut self, target: TitleTarget, title: &str) {
+        match target {
+            TitleTarget::Surface => {
+                if let Some(surface) = self.surface_mut() {
+                    let serial = surface.terminal.title_serial();
+                    surface.titles.set_program(title, serial);
+                }
+            }
+            TitleTarget::Tab => self.title_override = v7_core::manual_title::manual(title),
+            TitleTarget::Window => {}
+        }
+    }
+}
 struct Tabs {
     items: Vec<Tab>,
     active: usize,
+    /// Rebuild the active tab's drawings: a tab switch or a new split
+    /// layout. Pane moves alone only place the layers again.
     capture: bool,
+    /// The active tab's panes as the renderer's layers are placed.
+    placed: Vec<(u64, Rect)>,
     /// `prompt_window_title` / `set_window_title:`: overrides the active
     /// tab's title in the window's caption and taskbar button.
     window_title: Option<String>,
-    /// What the open title prompt changes: its target and, for a surface or
-    /// tab, the tab's id.
+    /// What the open title prompt changes: its target and the surface or
+    /// tab id.
     prompt: Option<(TitleTarget, u64)>,
+    /// The surface a mouse button went down in; it keeps the drag.
+    pointer: Option<u64>,
+    /// The divider being dragged.
+    drag: Option<v7_core::split_tree::Divider>,
 }
 impl Tabs {
+    fn tab(&self) -> Option<&Tab> {
+        self.items.get(self.active)
+    }
+    fn tab_mut(&mut self) -> Option<&mut Tab> {
+        self.items.get_mut(self.active)
+    }
+    /// The active tab's focused surface.
+    fn surface_mut(&mut self) -> Option<&mut Surface> {
+        self.tab_mut()?.surface_mut()
+    }
     /// Ghostty's title actions and `copy_title_to_clipboard`, on the active
-    /// tab. False for any other action.
+    /// tab and its focused surface. False for any other action.
     fn title_action(
         &mut self,
         action: v7_core::bindings::Action,
@@ -172,16 +282,26 @@ impl Tabs {
                     window.prompt_title(target.heading(), "");
                     return true;
                 }
-                let initial = match target {
-                    TitleTarget::Window => {
-                        v7_core::manual_title::window(self.window_title.as_deref(), &tab.title)
-                    }
-                    TitleTarget::Surface | TitleTarget::Tab => {
-                        tab.titles.initial(target, &tab.program)
+                let Some(surface) = tab.surface() else {
+                    return false;
+                };
+                let (initial, id) = match target {
+                    TitleTarget::Window => (
+                        v7_core::manual_title::window(self.window_title.as_deref(), &tab.title),
+                        tab.id,
+                    ),
+                    TitleTarget::Tab => (
+                        tab.title_override
+                            .as_deref()
+                            .unwrap_or_else(|| surface.titles.shown(&surface.program)),
+                        tab.id,
+                    ),
+                    TitleTarget::Surface => {
+                        (surface.titles.initial(target, &surface.program), surface.id)
                     }
                 };
                 window.prompt_title(target.heading(), initial);
-                self.prompt = Some((target, tab.id));
+                self.prompt = Some((target, id));
             }
             Action::SetTitle(target, _) => {
                 let title = settings.bindings.title(action).unwrap_or_default();
@@ -192,8 +312,11 @@ impl Tabs {
                 }
             }
             Action::CopyTitle => {
-                let osc = tab.terminal.inspector_screen().title;
-                let title = tab.titles.copy(&osc, tab.terminal.title_serial());
+                let Some(surface) = tab.surface() else {
+                    return false;
+                };
+                let osc = surface.terminal.inspector_screen().title;
+                let title = surface.titles.copy(&osc, surface.terminal.title_serial());
                 if !title.is_empty() {
                     match platform::set_clipboard(window, title) {
                         Ok(()) => super::actions::copied_toast(window, settings),
@@ -209,17 +332,17 @@ impl Tabs {
         }
         true
     }
-    /// Ghostty's search actions on the active surface. False for any other.
+    /// Ghostty's search actions on the focused split. False for any other.
     fn search_action(
         &mut self,
         action: v7_core::bindings::Action,
         settings: &crate::settings::Settings,
     ) -> bool {
         use v7_core::bindings::Action;
-        let Some(tab) = self.items.get_mut(self.active) else {
+        let Some(surface) = self.surface_mut() else {
             return false;
         };
-        let (search, terminal) = (&mut tab.search, &mut tab.terminal);
+        let (search, terminal) = (&mut surface.search, &mut surface.terminal);
         match action {
             Action::StartSearch => search.start(terminal),
             Action::SearchSelection => {
@@ -244,10 +367,23 @@ impl Tabs {
         let Some((target, id)) = self.prompt.take() else {
             return;
         };
-        if target == TitleTarget::Window {
-            self.window_title = v7_core::manual_title::manual(answer);
-        } else if let Some(tab) = self.items.iter_mut().find(|t| t.id == id) {
-            tab.titles.set_override(target, answer);
+        match target {
+            TitleTarget::Window => self.window_title = v7_core::manual_title::manual(answer),
+            TitleTarget::Tab => {
+                if let Some(tab) = self.items.iter_mut().find(|t| t.id == id) {
+                    tab.title_override = v7_core::manual_title::manual(answer);
+                }
+            }
+            TitleTarget::Surface => {
+                if let Some(surface) = self
+                    .items
+                    .iter_mut()
+                    .flat_map(|t| t.surfaces.iter_mut())
+                    .find(|s| s.id == id)
+                {
+                    surface.titles.set_override(target, answer);
+                }
+            }
         }
     }
     fn action(
@@ -263,15 +399,17 @@ impl Tabs {
         match action {
             Action::NewTab => {
                 if count < MAX_TABS {
+                    let focused = self.tab().and_then(Tab::surface);
                     let inherited = (scene.settings.tab_inherit && inherit)
-                        .then(|| self.items.get(self.active).and_then(Tab::cwd))
+                        .then(|| focused.and_then(Surface::cwd))
                         .flatten();
                     let font_size = FontSize::inherit(
-                        self.items.get(self.active).map(|t| t.font_size),
+                        focused.map(|s| s.font_size),
                         scene.settings.font_inherit,
                         scene.settings.font.size,
                     );
-                    let tab = Tab::new(
+                    let size = window.client_size().map_err(|_| ())?;
+                    let surface = Surface::new(
                         window,
                         scene,
                         Session {
@@ -279,12 +417,13 @@ impl Tabs {
                             ..session
                         },
                         font_size,
+                        size,
                     )?;
                     self.active += 1;
-                    self.items.insert(self.active, tab);
+                    self.items.insert(self.active, Tab::new(surface));
                 }
             }
-            Action::CloseTab | Action::CloseSurface => {
+            Action::CloseTab => {
                 self.close(self.active);
             }
             Action::CloseIndex(index) => {
@@ -313,35 +452,57 @@ impl Tabs {
                 self.items.insert(target, tab);
                 self.active = target;
             }
-            _ => return Ok(false),
+            _ => return self.split_action(action, window, scene, session),
         }
+        // Another tab's drawings replace this one's.
+        self.capture = true;
         Ok(true)
     }
-    /// Apply every tab's progress: background tab marks, the taskbar button,
-    /// the wakeup timer and the active tab's bar.
+    /// Apply every surface's progress: background tab marks, the taskbar
+    /// button, the wakeup timer and the active tab's bar. A tab shows its
+    /// focused surface's progress, else its other surfaces' (as a window
+    /// shows its active tab's, else its other tabs').
     fn progress(&mut self, window: &mut platform::Window, scene: &Presentation) {
         let now = platform::fonts::milliseconds();
         let visible = window.client_size().is_ok_and(|s| s.0 > 0 && s.1 > 0);
         let settings = scene.settings.notifications;
         let mut marks = Vec::with_capacity(self.items.len());
         let mut background = Vec::with_capacity(self.items.len());
+        let mut others = Vec::with_capacity(v7_core::split_tree::SPLITS_MAX);
         let (mut active, mut since, mut deadline) = (None, 0, None::<u64>);
         for (index, tab) in self.items.iter_mut().enumerate() {
-            let shown = tab.progress.update(&mut tab.terminal, settings, now);
+            others.clear();
+            let (mut focused, mut focused_since) = (None, 0);
+            for surface in &mut tab.surfaces {
+                surface.shown = surface
+                    .progress
+                    .update(&mut surface.terminal, settings, now);
+                if let Some(due) = surface.progress.deadline() {
+                    deadline = Some(deadline.map_or(due, |d| d.min(due)));
+                }
+                if surface.id == tab.focused {
+                    (focused, focused_since) = (surface.shown, surface.progress.since());
+                } else {
+                    others.push(surface.shown);
+                }
+            }
+            let shown = v7_core::progress::window(focused, &others);
+            if focused.is_none()
+                && let Some(surface) = tab.surfaces.iter().find(|s| s.shown == shown)
+            {
+                focused_since = surface.progress.since();
+            }
             tab.taskbar = if settings.taskbar_mirror() {
                 v7_core::progress::taskbar(shown)
             } else {
                 (0, 0)
             };
-            if let Some(due) = tab.progress.deadline() {
-                deadline = Some(deadline.map_or(due, |d| d.min(due)));
-            }
             marks.push(shown.map(|s| platform::TabMark {
                 color: crate::progress::color(s.tone),
                 value: s.value,
             }));
             if index == self.active {
-                (active, since) = (shown, tab.progress.since());
+                (active, since) = (shown, focused_since);
                 background.push(None);
             } else {
                 background.push(shown);
@@ -385,8 +546,9 @@ impl Tabs {
         };
         window.taskbar_tabs(option, &list, self.items.get(self.active).map(|t| t.id));
     }
-    /// A tab's terminal as its thumbnail shows it: packed top-down BGRA of
-    /// `scene.terminal_size()`, and the tab's default background.
+    /// A tab as its thumbnail shows it: every visible split, packed top-down
+    /// BGRA of `scene.terminal_size()`, and the focused split's default
+    /// background for the letterbox.
     fn bitmap(
         &mut self,
         index: usize,
@@ -394,17 +556,22 @@ impl Tabs {
         offscreen: &mut super::thumbnails::Offscreen,
         session: Session<'_>,
     ) -> Option<(Vec<u8>, [u8; 3])> {
-        if index == self.active {
-            return scene.active_bitmap(offscreen);
-        }
+        let active = index == self.active;
         let tab = self.items.get_mut(index)?;
-        scene.tab_bitmap(
-            offscreen,
-            &mut tab.terminal,
-            tab.font_size,
-            tab.mouse.selection,
-            session.sprites,
-        )
+        if tab.panes.panes.len() <= 1 {
+            if active {
+                return scene.active_bitmap(offscreen);
+            }
+            let surface = tab.surface_mut()?;
+            return scene.tab_bitmap(
+                offscreen,
+                &mut surface.terminal,
+                surface.font_size,
+                surface.mouse.selection,
+                session.sprites,
+            );
+        }
+        tab_splits::tab_bitmap(tab, active, scene, offscreen, session)
     }
     /// `--diag-taskbar-thumbs DIR`: on the diagnostic message, write each
     /// tab's thumbnail drawing (`tab-N.bmp`) and a 200x120 thumbnail
@@ -483,23 +650,29 @@ impl Tabs {
             ));
         }
     }
+    /// Close a whole tab and every split in it.
     fn close(&mut self, index: usize) {
         drop(self.take(index));
     }
-    /// Remove a tab, keeping its terminal and program, and show the next.
+    /// Remove a tab, keeping its splits' terminals and programs, and show
+    /// the next.
     fn take(&mut self, index: usize) -> Option<Tab> {
         if index >= self.items.len() {
             return None;
         }
         self.capture = true;
-        let tab = self.items.remove(index);
+        let mut tab = self.items.remove(index);
+        for surface in &mut tab.surfaces {
+            surface.view = None;
+        }
         if index < self.active {
             self.active -= 1;
         }
         self.active = self.active.min(self.items.len().saturating_sub(1));
         Some(tab)
     }
-    /// Whether `action` can run now, for a `performable:` key binding.
+    /// Whether `action` can run now, for a `performable:` key binding: on
+    /// the active tab and its focused split.
     fn performable(
         &self,
         action: v7_core::bindings::Action,
@@ -508,17 +681,24 @@ impl Tabs {
     ) -> bool {
         use v7_core::bindings::Action;
         let tab = self.items.get(self.active);
+        if let Action::GotoSplit(goto) = action {
+            // Ghostty's GTK: nowhere to go is not performed.
+            return tab.is_some_and(|t| t.tree.goto(t.focused, goto).is_some());
+        }
+        let surface = tab.and_then(Tab::surface);
         let state = v7_core::surface_actions::State {
             tabs: self.items.len(),
             active: self.active,
-            selection: tab.is_some_and(|t| t.terminal.has_selection()),
-            search: tab.is_some_and(|t| t.search.active()),
-            find_bar: tab.is_some_and(|t| t.search.open),
+            selection: surface.is_some_and(|s| s.terminal.has_selection()),
+            search: surface.is_some_and(|s| s.search.active()),
+            find_bar: surface.is_some_and(|s| s.search.open),
             link: action == Action::CopyUrl
-                && tab.is_some_and(|t| scene.pointer_link(window, &t.terminal).is_some()),
+                && surface.is_some_and(|s| scene.pointer_link(window, &s.terminal).is_some()),
         };
         v7_core::surface_actions::performable(action, state)
     }
+    /// Lay every tab out in the terminal area and resize each surface's
+    /// Backend to its pane; true when the active tab's drawing changed.
     fn layout(
         &mut self,
         window: &mut platform::Window,
@@ -553,16 +733,45 @@ impl Tabs {
         if size.0 == 0 || size.1 == 0 || window.sizing() {
             return Ok(changed);
         }
-        // Each tab fills the window with its own cell size.
+        changed |= scene.target(size)?;
+        let area = Rect {
+            left: 0,
+            top: 0,
+            right: i32::try_from(size.0).map_err(|_| ())?,
+            bottom: i32::try_from(size.1).map_err(|_| ())?,
+        };
+        let metrics = tab_splits::metrics(scene)?;
         for (index, tab) in self.items.iter_mut().enumerate() {
-            let grid = resized_grid(size.0, size.1, scene.geometry_for(tab.font_size)?)?;
-            if tab.viewport == Some((size, grid)) {
-                continue;
+            tab.lay_out(area, metrics);
+            let Tab {
+                panes, surfaces, ..
+            } = tab;
+            // Each surface fills its pane with its own cell size.
+            for pane in &panes.panes {
+                let Some(surface) = surfaces.iter_mut().find(|s| s.id == pane.id) else {
+                    continue;
+                };
+                let pane_size = (
+                    u32::try_from(pane.rect.width()).map_err(|_| ())?,
+                    u32::try_from(pane.rect.height()).map_err(|_| ())?,
+                );
+                let grid = resized_grid(
+                    pane_size.0,
+                    pane_size.1,
+                    scene.geometry_for(surface.font_size)?,
+                )?;
+                if surface.viewport == Some((pane_size, grid)) {
+                    continue;
+                }
+                surface.viewport = Some((pane_size, grid));
+                let resized = surface
+                    .input
+                    .resize(grid.0, grid.1, &mut surface.terminal)?;
+                surface.dirty |= resized;
+                changed |= resized && index == self.active;
             }
-            tab.viewport = Some((size, grid));
-            let resized = tab.input.resize(grid.0, grid.1, &mut tab.terminal)?;
-            changed |= resized && index == self.active;
         }
+        changed |= self.place(scene)?;
         Ok(changed)
     }
     fn finish_output(
@@ -572,52 +781,54 @@ impl Tabs {
         active_exited: bool,
     ) -> Result<bool, ()> {
         let geometry = scene.geometry;
-        let mut ended = Vec::new();
+        let mut ended: Vec<(usize, u64)> = Vec::new();
         let mut deccolm = false;
-        if active_exited {
-            ended.push(self.active);
-        }
         for (index, tab) in self.items.iter_mut().enumerate() {
-            if index == self.active {
-                if active_exited {
-                    continue;
+            let alone = tab.panes.panes.len() <= 1;
+            for surface in &mut tab.surfaces {
+                let driving = index == self.active && surface.id == tab.focused;
+                if driving {
+                    if active_exited {
+                        ended.push((index, surface.id));
+                        continue;
+                    }
+                } else {
+                    let (exited, output) =
+                        surface.input.background(window, &mut surface.terminal)?;
+                    if output {
+                        window.taskbar_tab_dirty(tab.id);
+                        surface.dirty = true;
+                    }
+                    if exited {
+                        ended.push((index, surface.id));
+                        continue;
+                    }
                 }
-            } else {
-                let (exited, output) = tab.input.background(window, &mut tab.terminal)?;
-                if output {
-                    window.taskbar_tab_dirty(tab.id);
-                }
-                if exited {
-                    ended.push(index);
-                    continue;
-                }
-            }
-            if let Some(request) = tab.input.column_resize(&mut tab.terminal)?
-                && let Some(columns) =
-                    v7_core::column_resize::window_request(request.columns, index, self.active)
-            {
-                let cell_width = u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?;
-                if window
-                    .resize_columns(columns, cell_width, super::PADDING * 2)
-                    .is_err()
+                // DECCOLM resizes the window only for a tab's only pane.
+                if let Some(request) = surface.input.column_resize(&mut surface.terminal)?
+                    && alone
+                    && surface.id == tab.focused
+                    && let Some(columns) =
+                        v7_core::column_resize::window_request(request.columns, index, self.active)
                 {
-                    platform::debug("Voyager7: could not resize the window for DECCOLM\n");
+                    let cell_width = u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?;
+                    if window
+                        .resize_columns(columns, cell_width, super::PADDING * 2)
+                        .is_err()
+                    {
+                        platform::debug("Voyager7: could not resize the window for DECCOLM\n");
+                    }
+                    deccolm = true;
                 }
-                deccolm = true;
             }
         }
-        // A DECCOLM viewport change preserves each tab's own grid.
-        let size = window.client_size().map_err(|_| ())?;
-        if deccolm && size.0 != 0 && size.1 != 0 && !window.sizing() {
-            for tab in &mut self.items {
-                let grid = resized_grid(size.0, size.1, scene.geometry_for(tab.font_size)?)?;
-                tab.viewport = Some((size, grid));
-            }
+        // A DECCOLM viewport change preserves each surface's own grid.
+        if deccolm {
+            self.keep_grids(window, scene)?;
         }
-        ended.sort_unstable();
         let closed = !ended.is_empty();
-        for index in ended.into_iter().rev() {
-            self.close(index);
+        for (index, id) in ended.into_iter().rev() {
+            self.close_surface(index, id);
         }
         Ok(closed)
     }
@@ -629,30 +840,37 @@ impl Tabs {
     ) -> Result<(), ()> {
         window.taskbar_tabs_dirty();
         let configured = scene.settings.title.is_some();
+        self.capture = true;
         for tab in &mut self.items {
-            // A static title replaces `set_surface_title:` again (Ghostty).
-            tab.titles.reload(configured || tab.fixed_title.is_some());
-            // An adjusted size survives; others follow the new font-size.
-            tab.font_size.reload(scene.settings.font.size);
-            tab.viewport = None;
-            tab.terminal
-                .set_colors(&scene.settings.colors)
-                .map_err(|_| ())?;
-            tab.input.settings = scene.settings.interaction.clone();
-            tab.mouse.settings = scene.settings.interaction.clone();
-            tab.mouse.notifications = scene.settings.notifications;
-            if let Some(backend) = &mut tab.input.backend {
-                backend.set_legacy_default_colors(scene.settings.legacy_default_colors);
+            tab.laid_out = None;
+            for surface in &mut tab.surfaces {
+                // A static title replaces `set_surface_title:` again (Ghostty).
+                surface
+                    .titles
+                    .reload(configured || surface.fixed_title.is_some());
+                // An adjusted size survives; others follow the new font-size.
+                surface.font_size.reload(scene.settings.font.size);
+                surface.viewport = None;
+                surface
+                    .terminal
+                    .set_colors(&scene.settings.colors)
+                    .map_err(|_| ())?;
+                surface.input.settings = scene.settings.interaction.clone();
+                surface.mouse.settings = scene.settings.interaction.clone();
+                surface.mouse.notifications = scene.settings.notifications;
+                if let Some(backend) = &mut surface.input.backend {
+                    backend.set_legacy_default_colors(scene.settings.legacy_default_colors);
+                }
+                install_clipboard(
+                    &mut surface.terminal,
+                    window,
+                    Session {
+                        interaction: &scene.settings.interaction,
+                        ..session
+                    },
+                    scene.settings.notifications,
+                )?;
             }
-            install_clipboard(
-                &mut tab.terminal,
-                window,
-                Session {
-                    interaction: &scene.settings.interaction,
-                    ..session
-                },
-                scene.settings.notifications,
-            )?;
         }
         Ok(())
     }
@@ -678,27 +896,17 @@ impl LiveWindow {
     ) -> Result<Self, ()> {
         let (input, mouse) = scene.surface_input(&window, terminal, session)?;
         let terminal = core::mem::replace(terminal, v7_vt::Terminal::new(1, 1).map_err(|_| ())?);
+        let surface = Surface::with(terminal, input, mouse, session, scene.font_size);
+        let tab = Tab::new(surface);
         let tabs = Tabs {
-            items: vec![Tab {
-                id: next_id(),
-                terminal,
-                input,
-                mouse,
-                hold: RenderHold::default(),
-                title: String::new(),
-                program: String::new(),
-                fixed_title: session.title.map(String::from),
-                titles: TabTitles::default(),
-                font_size: scene.font_size,
-                viewport: None,
-                progress: crate::progress::TabProgress::default(),
-                taskbar: (0, 0),
-                search: crate::search::SurfaceSearch::default(),
-            }],
+            placed: vec![(tab.focused, Rect::default())],
+            items: vec![tab],
             active: 0,
             capture: false,
             window_title: None,
             prompt: None,
+            pointer: None,
+            drag: None,
         };
         Ok(Self {
             window,
@@ -744,7 +952,7 @@ impl LiveWindow {
         *events = platform::Events::default();
         Ok(())
     }
-    /// Lay out, retitle and draw the active tab.
+    /// Lay out, retitle and draw the active tab's visible splits.
     fn draw(&mut self, session: Session<'_>) -> Result<(), ()> {
         let Self {
             window,
@@ -763,46 +971,35 @@ impl LiveWindow {
             super::hide_software_notice();
         }
         if diagnostic.is_some() && events.surface() {
-            let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
-            diagnostic_write(&mut tab.terminal, &arguments)?;
-            capture_diagnostic(&mut tab.input, &arguments);
+            let surface = tabs.surface_mut().ok_or(())?;
+            diagnostic_write(&mut surface.terminal, &arguments)?;
+            capture_diagnostic(&mut surface.input, &arguments);
             *changed = true;
         }
         tabs.titles(scene, window);
         let layout = tabs.layout(window, scene)?;
-        let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
         if tabs.capture {
-            if let Some(inspector) = &mut tab.input.inspector {
-                inspector.last.clear();
-                inspector.refresh = 0;
-            }
-            window.render_hold_timer(tab.terminal.mode(2026));
-            scene.capture(tab, session)?;
-            tabs.capture = false;
+            tabs.rebuild(window, scene, session)?;
         }
+        let surface = tabs.surface_mut().ok_or(())?;
         if window.inspector_open() {
-            scene.refresh_inspector(window, &tab.terminal, &mut tab.input);
+            scene.refresh_inspector(window, &surface.terminal, &mut surface.input);
         }
-        search_pass(tab, scene, window, *changed || layout);
         let size = window.client_size().map_err(|_| ())?;
-        if !tab.hold.active(&mut tab.terminal, window, changed)?
-            && size.0 > 0
-            && size.1 > 0
-            && !window.sizing()
-        {
-            *builds += scene.present_changes(
-                size,
-                &mut tab.terminal,
-                &mut tab.mouse,
-                session,
-                *changed || layout,
-                (events.exposed(), window.focused()),
-            )?;
+        if size.0 > 0 && size.1 > 0 && !window.sizing() {
+            *builds +=
+                tabs.present(window, scene, session, *changed || layout, events.exposed())?;
             super::gpu_notice(window, &scene.renderer);
             window.gpu_retry_timer(scene.renderer.recovering() || window.graphics_recovering());
             *changed = false;
         }
-        window.caret(scene.caret_cell(), size);
+        // One find bar per window: it shows and edits the focused split's
+        // search, as its pass above left it.
+        if let Some(surface) = tabs.surface_mut() {
+            window.search_bar(surface.search.view());
+        }
+        window.caret(tabs.caret(scene), size);
+        scene.pointer_origin = tabs.focused_origin();
         if events.diagnostic() && arguments.iter().any(|a| a == "--gpu-loss-on-diagnostic") {
             scene.renderer.inject_after.set(Some(0));
             scene.paint()?;
@@ -812,30 +1009,11 @@ impl LiveWindow {
             && let Some(path) = &diagnostic
         {
             scene.snapshot(path, *dispatches, *builds)?;
-            scene.snapshot_grid(path, &tab.terminal, &arguments)?;
+            let surface = tabs.surface_mut().ok_or(())?;
+            scene.snapshot_grid(path, &surface.terminal, &arguments)?;
         }
         Ok(())
     }
-}
-/// Advance the shown tab's search after its terminal changed (`changed`),
-/// show its highlights and its find bar, and ask for the next pass.
-fn search_pass(
-    tab: &mut Tab,
-    scene: &mut Presentation,
-    window: &mut platform::Window,
-    changed: bool,
-) {
-    if changed {
-        tab.search.touch();
-    }
-    let wake = tab.search.pass(&mut tab.terminal);
-    if let Some(cells) = tab.search.take_cells() {
-        scene.search_highlights(cells);
-    }
-    if let Some(delay) = wake {
-        window.wake(delay);
-    }
-    window.search_bar(tab.search.view());
 }
 #[allow(clippy::too_many_lines)] // Application dispatch and bounded surface creation transaction.
 pub(super) fn run(
@@ -903,8 +1081,9 @@ pub(super) fn run(
                             // Ghostty: a lone tab already is a window of its own.
                             if w.tabs.items.len() > 1 {
                                 let index = w.tabs.active;
+                                let size = w.window.client_size().ok();
                                 let tab = w.tabs.take(index).ok_or(())?;
-                                match adopt_window(tab, session, w.scene.settings.clone()) {
+                                match adopt_window(tab, session, w.scene.settings.clone(), size) {
                                     Ok(window) => moved = Some(window),
                                     Err(tab) => {
                                         platform::debug("Voyager7: tab could not be moved\n");
@@ -922,11 +1101,11 @@ pub(super) fn run(
                             )?;
                         }
                         Some(Action::NewWindow) => {
+                            let focused = w.tabs.tab().and_then(Tab::surface);
                             if w.scene.settings.window_inherit {
-                                inherited_window =
-                                    w.tabs.items.get(w.tabs.active).and_then(Tab::cwd);
+                                inherited_window = focused.and_then(Surface::cwd);
                             }
-                            inherited_font = w.tabs.items.get(w.tabs.active).map(|t| t.font_size);
+                            inherited_font = focused.map(|s| s.font_size);
                             w.changed |= dispatch(
                                 &mut w.tabs,
                                 &mut w.window,
@@ -955,13 +1134,13 @@ pub(super) fn run(
                     if w.window.owns_message(&message) {
                         continue;
                     }
-                    let tab = w.tabs.items.get_mut(w.tabs.active).ok_or(())?;
+                    let surface = w.tabs.surface_mut().ok_or(())?;
                     w.scene.action(
                         Action::Reload,
                         &mut w.window,
-                        &mut tab.terminal,
-                        &mut tab.input,
-                        &mut tab.mouse,
+                        &mut surface.terminal,
+                        &mut surface.input,
+                        &mut surface.mouse,
                         session,
                     );
                     w.tabs.reload(&w.window, &w.scene, session)?;
@@ -1017,8 +1196,9 @@ pub(super) fn run(
                     .iter()
                     .find(|w| w.window.focused())
                     .or(windows.last())
-                    .and_then(|w| w.tabs.items.get(w.tabs.active))
-                    .map(|t| t.font_size);
+                    .and_then(|w| w.tabs.tab())
+                    .and_then(Tab::surface)
+                    .map(|s| s.font_size);
             }
             if new_window {
                 let shared = windows.first().map(|w| w.scene.settings.clone());
@@ -1080,16 +1260,24 @@ fn open_window(
     LiveWindow::new(window, &mut terminal, scene, session)
 }
 
-/// `move_tab_to_new_window`: a new window, sized for the tab's grid at its
-/// font size, that takes over the tab with its terminal and program. The
-/// tab comes back when no window could be made.
+/// `move_tab_to_new_window`: a new window that takes over the tab with every
+/// split, its terminals and programs, its focus and zoom. A tab without
+/// splits gets a window sized for its grid at its font size; a split tab
+/// keeps the terminal area it had (`size`). The tab comes back when no
+/// window could be made.
 fn adopt_window(
     mut tab: Tab,
     session: Session<'_>,
     shared: alloc::rc::Rc<crate::settings::Settings>,
+    size: Option<(u32, u32)>,
 ) -> Result<LiveWindow, alloc::boxed::Box<Tab>> {
+    let split = tab.tree.is_split();
+    let focused = tab.focused;
+    let Some(surface) = tab.surfaces.iter_mut().find(|s| s.id == focused) else {
+        return Err(alloc::boxed::Box::new(tab));
+    };
     let prepared = super::prepare(
-        &mut tab.terminal,
+        &mut surface.terminal,
         "",
         None,
         platform::arguments().iter().any(|arg| arg == "--warp"),
@@ -1097,39 +1285,52 @@ fn adopt_window(
         platform::fonts::ticks(),
         session,
         Some(shared),
-        Some(tab.font_size),
+        Some(surface.font_size),
     );
     let Ok(Some((window, scene))) = prepared else {
         return Err(alloc::boxed::Box::new(tab));
     };
+    if split
+        && let Some((width, height)) = size.filter(|s| s.0 > 0 && s.1 > 0)
+        && window.set_client_size(width, height).is_err()
+    {
+        platform::debug("Voyager7: the moved tab's window size could not be kept\n");
+    }
     // Output wakes, clipboard requests and their notices now belong to the
     // new window; the Inspector does not travel.
-    if let Some(backend) = &mut tab.input.backend {
-        backend.set_window(window.handle());
+    for surface in &mut tab.surfaces {
+        if let Some(backend) = &mut surface.input.backend {
+            backend.set_window(window.handle());
+        }
+        let installed = install_clipboard(
+            &mut surface.terminal,
+            &window,
+            Session {
+                interaction: &scene.settings.interaction,
+                ..session
+            },
+            scene.settings.notifications,
+        );
+        if installed.is_err() {
+            platform::debug("Voyager7: the moved tab's clipboard could not be set up\n");
+        }
+        surface.input.inspector = None;
+        surface.viewport = None;
+        surface.view = None;
     }
-    let installed = install_clipboard(
-        &mut tab.terminal,
-        &window,
-        Session {
-            interaction: &scene.settings.interaction,
-            ..session
-        },
-        scene.settings.notifications,
-    );
-    if installed.is_err() {
-        platform::debug("Voyager7: the moved tab's clipboard could not be set up\n");
-    }
-    tab.input.inspector = None;
-    tab.viewport = None;
+    tab.laid_out = None;
     Ok(LiveWindow {
         window,
         scene,
         tabs: Tabs {
+            placed: Vec::new(),
             items: vec![tab],
             active: 0,
             capture: true,
             window_title: None,
             prompt: None,
+            pointer: None,
+            drag: None,
         },
         consumed: v7_core::bindings::Presses::default(),
         dispatches: 0,
@@ -1159,27 +1360,20 @@ fn dispatch(
         if tabs.items.is_empty() {
             return Ok(true);
         }
-        let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
-        if tab.font_size.apply(action) {
+        let surface = tabs.surface_mut().ok_or(())?;
+        if surface.font_size.apply(action) {
             // New cell size: rebuild geometry, frame and glyph atlas now; the
-            // next layout reflows the grid and resizes the PTY to fill the window.
-            tab.viewport = None;
-            scene.capture(tab, session)?;
+            // next layout reflows the grid and resizes the PTY to fill its pane.
+            surface.viewport = None;
+            scene.capture(surface, session)?;
             changed = true;
-        } else if changed {
-            if let Some(inspector) = &mut tab.input.inspector {
-                inspector.last.clear();
-                inspector.refresh = 0;
-            }
-            window.render_hold_timer(tab.terminal.mode(2026));
-            scene.capture(tab, session)?;
-        } else {
+        } else if !changed {
             scene.action(
                 action,
                 window,
-                &mut tab.terminal,
-                &mut tab.input,
-                &mut tab.mouse,
+                &mut surface.terminal,
+                &mut surface.input,
+                &mut surface.mouse,
                 session,
             );
         }
@@ -1187,32 +1381,38 @@ fn dispatch(
             tabs.reload(window, scene, session)?;
         }
     }
-    let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
+    // Splits: a divider drag, or a mouse event for another split.
+    changed |= tabs.route_pointer(window, scene)?;
+    if tabs.capture {
+        // Another tab or a new split layout: draw it before more input.
+        tabs.rebuild(window, scene, session)?;
+    }
+    let surface = tabs.surface_mut().ok_or(())?;
     if let Some(needle) = window.search_text() {
-        tab.search.set_needle(&mut tab.terminal, &needle);
+        surface.search.set_needle(&mut surface.terminal, &needle);
         changed = true;
     }
-    tab.input.inspector_visibility(window.inspector_open());
-    if let Some(inspector) = &mut tab.input.inspector {
+    surface.input.inspector_visibility(window.inspector_open());
+    if let Some(inspector) = &mut surface.input.inspector {
         inspector.matched = action.map_or_else(String::new, v7_core::bindings::Action::label);
     }
     let (updated, exited) = scene.input(
-        &mut tab.mouse,
+        &mut surface.mouse,
         window,
-        &mut tab.terminal,
-        &mut tab.input,
+        &mut surface.terminal,
+        &mut surface.input,
         skip,
     )?;
-    scene.paste_failed(window, &mut tab.mouse);
+    scene.paste_failed(window, &mut surface.mouse);
     changed |= updated || action.is_some();
     Ok(tabs.finish_output(window, scene, exited)? || changed)
 }
 impl Presentation {
-    /// Show a tab: its screen, at its font size, with a fresh frame and atlas,
-    /// and its search highlights.
-    fn capture(&mut self, tab: &mut Tab, session: Session<'_>) -> Result<(), ()> {
-        let (terminal, mouse) = (&mut tab.terminal, &tab.mouse);
-        self.font_size = tab.font_size;
+    /// Show a surface: its screen, at its font size, with a fresh frame and
+    /// atlas, and its search highlights.
+    fn capture(&mut self, surface: &mut Surface, session: Session<'_>) -> Result<(), ()> {
+        let (terminal, mouse) = (&mut surface.terminal, &surface.mouse);
+        self.font_size = surface.font_size;
         self.state = v7_vt::render::RenderState::new().map_err(|_| ())?;
         self.state.update(terminal).map_err(|_| ())?;
         self.screen = Screen::capture(&mut self.state)?;
@@ -1224,7 +1424,10 @@ impl Presentation {
         )?;
         // The rebuilt frame keeps these highlights if they fit its grid.
         self.frame.highlights.clear();
-        self.frame.highlights.extend_from_slice(tab.search.cells());
+        self.frame
+            .highlights
+            .extend_from_slice(surface.search.cells());
+        self.renderer.select(self.layer).map_err(|_| ())?;
         self.rebuild(
             (self.frame.width, self.frame.height),
             session.sprites,
@@ -1235,8 +1438,8 @@ impl Presentation {
 }
 
 impl Presentation {
-    /// Cell geometry at `font_size`: the shown one when it is the active
-    /// size, else measured (a background tab zoomed differently).
+    /// Cell geometry at `font_size`: the shown one when it is the focused
+    /// size, else measured (a surface zoomed differently).
     fn geometry_for(&mut self, font_size: FontSize) -> Result<v7_core::Geometry, ()> {
         if font_size.points.to_bits() == self.font_size.points.to_bits() {
             return Ok(self.geometry);

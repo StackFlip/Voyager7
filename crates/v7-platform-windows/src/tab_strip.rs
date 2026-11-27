@@ -1059,6 +1059,26 @@ unsafe extern "system" fn surface_proc(
                 PostMessageW(owner, message, word, coordinates as isize);
                 0
             }
+            // A split divider's resize pointer (`Window::split_pointer`).
+            0x0020 if long & 0xffff == 1 => {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    GetPropW, IDC_SIZENS, IDC_SIZEWE, LoadCursorW, SetCursor,
+                };
+                let cursor = match GetPropW(window, windows_sys::w!("V7SplitPointer")) as usize {
+                    1 => IDC_SIZEWE,
+                    2 => IDC_SIZENS,
+                    _ => return DefWindowProcW(window, message, word, long),
+                };
+                SetCursor(LoadCursorW(ptr::null_mut(), cursor));
+                1
+            }
+            0x0082 => {
+                windows_sys::Win32::UI::WindowsAndMessaging::RemovePropW(
+                    window,
+                    windows_sys::w!("V7SplitPointer"),
+                );
+                DefWindowProcW(window, message, word, long)
+            }
             0x020a | 0x02a3 => {
                 // Distinguish the terminal child's leave from legacy strip tracking on its owner.
                 PostMessageW(

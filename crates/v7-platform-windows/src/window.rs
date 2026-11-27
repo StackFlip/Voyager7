@@ -228,6 +228,34 @@ impl Window {
     pub fn render_handle(&self) -> HWND {
         self.surface
     }
+    /// The pointer over a split divider: `Some(true)` resizes left-right,
+    /// `Some(false)` up-down, None is the terminal's own pointer.
+    pub fn split_pointer(&self, divider: Option<bool>) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetPropW, IDC_ARROW, IDC_SIZENS, IDC_SIZEWE, SetCursor, SetPropW,
+        };
+        let kind: usize = match divider {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        };
+        // SAFETY: The surface is this window's live child; the property is a
+        // plain integer read by its window procedure on this thread.
+        unsafe {
+            let key = windows_sys::w!("V7SplitPointer");
+            let previous = GetPropW(self.surface, key) as usize;
+            if previous == kind {
+                return;
+            }
+            SetPropW(self.surface, key, kind as _);
+            let cursor = match kind {
+                1 => IDC_SIZEWE,
+                2 => IDC_SIZENS,
+                _ => IDC_ARROW,
+            };
+            SetCursor(LoadCursorW(ptr::null_mut(), cursor));
+        }
+    }
 
     /// The window text for the active tab's title: "Administrator: " first
     /// when elevated (`v7_core::surface_title::window_title`).
