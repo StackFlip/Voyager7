@@ -91,7 +91,7 @@ pub(crate) fn dark(ink: Ink) -> Option<(COLORREF, COLORREF)> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(crate) enum Kind {
     /// Windows 8 and later: flat, following the terminal colors.
     Modern,
     /// Windows 7 Aero and Basic: light, with Explorer's selection gloss.
@@ -100,20 +100,20 @@ enum Kind {
     System,
 }
 #[derive(Clone, Copy, Debug)]
-struct Scheme {
-    kind: Kind,
-    surface: COLORREF,
-    border: COLORREF,
-    field: COLORREF,
-    field_border: COLORREF,
-    text: COLORREF,
-    muted: COLORREF,
-    selected: [COLORREF; 2],
-    selected_border: COLORREF,
-    selected_text: COLORREF,
-    accent: COLORREF,
+pub(crate) struct Scheme {
+    pub(crate) kind: Kind,
+    pub(crate) surface: COLORREF,
+    pub(crate) border: COLORREF,
+    pub(crate) field: COLORREF,
+    pub(crate) field_border: COLORREF,
+    pub(crate) text: COLORREF,
+    pub(crate) muted: COLORREF,
+    pub(crate) selected: [COLORREF; 2],
+    pub(crate) selected_border: COLORREF,
+    pub(crate) selected_text: COLORREF,
+    pub(crate) accent: COLORREF,
 }
-fn kind(owner: HWND, contrast: bool) -> Kind {
+pub(crate) fn kind(owner: HWND, contrast: bool) -> Kind {
     if contrast
         || (crate::caption::legacy()
             && crate::glass::chrome(owner) == v7_tab_strip::Chrome::Classic)
@@ -125,7 +125,7 @@ fn kind(owner: HWND, contrast: bool) -> Kind {
         Kind::Modern
     }
 }
-fn scheme(kind: Kind, ink: Ink) -> Scheme {
+pub(crate) fn scheme(kind: Kind, ink: Ink) -> Scheme {
     let sys = look::sys;
     match kind {
         Kind::System => Scheme {

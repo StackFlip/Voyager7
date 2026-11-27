@@ -21,6 +21,7 @@ use crate::bindings::Action;
 pub enum Glyph {
     Copy,
     Paste,
+    Find,
     NewWindow,
     CloseWindow,
     NewTab,
@@ -44,6 +45,7 @@ impl Glyph {
         Some(match action {
             Action::Copy => Self::Copy,
             Action::Paste => Self::Paste,
+            Action::StartSearch => Self::Find,
             Action::NewWindow => Self::NewWindow,
             Action::CloseWindow => Self::CloseWindow,
             Action::NewTab => Self::NewTab,
@@ -63,9 +65,10 @@ impl Glyph {
             _ => return None,
         })
     }
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Copy,
         Self::Paste,
+        Self::Find,
         Self::NewWindow,
         Self::CloseWindow,
         Self::NewTab,
@@ -149,6 +152,16 @@ const PASTE: &[(Shape, Paint)] = &[
     (Frame([7.0, 6.0, 15.0, 16.0], 1.0), Ink(EDGE)),
     (Rect([9.0, 9.0, 13.0, 10.0], 0.0), Ink(BLUE)),
     (Rect([9.0, 11.0, 13.0, 12.0], 0.0), Ink(BLUE)),
+];
+/// Find: lines of text and a magnifier whose lens has the search highlight.
+const FIND: &[(Shape, Paint)] = &[
+    (Rect([1.0, 2.0, 13.0, 3.0], 0.0), Ink([110, 110, 110])),
+    (Rect([1.0, 5.0, 8.0, 6.0], 0.0), Ink([110, 110, 110])),
+    (Rect([1.0, 8.0, 5.0, 9.0], 0.0), Ink([110, 110, 110])),
+    (Disc((10.0, 9.5), 4.6), Hole),
+    (Disc((10.0, 9.5), 3.0), Paper([255, 224, 130])),
+    (Ring((10.0, 9.5), 3.0, 1.4), Ink(NAVY)),
+    (Line((12.4, 11.9), (14.8, 14.3), 2.0), Ink(NAVY)),
 ];
 /// The window: body, blue title bar, outline and a `>_` prompt.
 const WINDOW: &[(Shape, Paint)] = &[
@@ -270,6 +283,7 @@ fn layers(glyph: Glyph) -> (Layers, Layers) {
     match glyph {
         Glyph::Copy => (COPY, NONE),
         Glyph::Paste => (PASTE, NONE),
+        Glyph::Find => (FIND, NONE),
         Glyph::NewWindow => (WINDOW, NONE),
         Glyph::CloseWindow => (WINDOW, CROSS),
         Glyph::NewTab => (TAB, PLUS),

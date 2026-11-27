@@ -467,6 +467,8 @@ pub mod caption;
 pub mod caret;
 
 pub mod app_menu;
+/// Find bar text (`start_search`).
+pub mod find;
 
 pub mod card;
 

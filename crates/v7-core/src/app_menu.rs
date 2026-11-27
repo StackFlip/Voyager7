@@ -9,6 +9,8 @@ use alloc::{string::String, vec::Vec};
 pub const ITEMS: &[Option<(Action, &str)>] = &[
     Some((Action::Copy, "&Copy")),
     Some((Action::Paste, "&Paste")),
+    // Ghostty's macOS Edit menu "Find…" (`start_search`); GTK has only the bar.
+    Some((Action::StartSearch, "&Find…")),
     None,
     // Ghostty's GTK menu puts each title prompt first in its section.
     Some((
@@ -73,7 +75,7 @@ mod tests {
     fn exact_menu_and_live_shortcuts() {
         let mut b = Bindings::default();
         let menu = build(&b, false);
-        assert_eq!(menu.len(), 23);
+        assert_eq!(menu.len(), 24);
         // Seven groups: windows and tabs are separate.
         let groups: Vec<Vec<Action>> = menu
             .split(|i| i.action.is_none())
@@ -82,7 +84,7 @@ mod tests {
         assert_eq!(
             groups,
             [
-                &[Action::Copy, Action::Paste][..],
+                &[Action::Copy, Action::Paste, Action::StartSearch][..],
                 &[
                     Action::PromptTitle(TitleTarget::Window),
                     Action::NewWindow,
@@ -103,18 +105,19 @@ mod tests {
         assert!(!menu[0].enabled);
         assert!(menu[1].enabled);
         // Ghostty's GTK menu titles, unbound by default.
-        assert_eq!(menu[3].label, "C&hange Window Title…");
-        assert_eq!(menu[7].label, "Chan&ge Tab Title…");
+        assert_eq!(menu[2].label, "&Find…\tCtrl+Shift+F");
+        assert_eq!(menu[4].label, "C&hange Window Title…");
+        assert_eq!(menu[8].label, "Chan&ge Tab Title…");
         b.set("ctrl+shift+e=prompt_tab_title");
-        assert_eq!(build(&b, true)[7].label, "Chan&ge Tab Title…\tCtrl+Shift+E");
-        assert_eq!(menu[17].label, "&Settings…\tCtrl+,");
+        assert_eq!(build(&b, true)[8].label, "Chan&ge Tab Title…\tCtrl+Shift+E");
+        assert_eq!(menu[18].label, "&Settings…\tCtrl+,");
         b.set("ctrl+comma=unbind");
-        assert_eq!(build(&b, true)[17].label, "&Settings…");
+        assert_eq!(build(&b, true)[18].label, "&Settings…");
         b.set("alt+s=v7_open_settings");
-        assert_eq!(build(&b, true)[17].label, "&Settings…\tAlt+S");
+        assert_eq!(build(&b, true)[18].label, "&Settings…\tAlt+S");
         assert!(build(&b, true)[0].enabled);
-        assert_eq!(menu[18].label, "&Open Configuration\tCtrl+Alt+,");
-        assert_eq!(menu[19].label, "Reloa&d Configuration\tCtrl+Shift+,");
+        assert_eq!(menu[19].label, "&Open Configuration\tCtrl+Alt+,");
+        assert_eq!(menu[20].label, "Reloa&d Configuration\tCtrl+Shift+,");
         assert_eq!(menu.last().unwrap().action, Some(Action::Quit));
     }
     #[test]
@@ -147,18 +150,18 @@ mod tests {
         let menu = build(&b, true);
         assert_eq!(menu[0].label, "&Copy\tCtrl+Shift+C");
         assert_eq!(menu[1].label, "&Paste\tCtrl+Shift+V");
-        assert_eq!(menu[5].label, "Close &Window\tAlt+F4");
+        assert_eq!(menu[6].label, "Close &Window\tAlt+F4");
         // A rebinding is still reflected.
         b.set("ctrl+shift+c=unbind");
         assert_eq!(build(&b, true)[0].label, "&Copy\tCtrl+Insert");
         b.set("ctrl+alt+c=copy_to_clipboard");
         assert_eq!(build(&b, true)[0].label, "&Copy\tCtrl+Alt+C");
         b.set("ctrl+shift+f4=close_window");
-        assert_eq!(build(&b, true)[5].label, "Close &Window\tCtrl+Shift+F4");
+        assert_eq!(build(&b, true)[6].label, "Close &Window\tCtrl+Shift+F4");
         // Alt+F4 taken by another action: no false label.
         let mut c = Bindings::default();
         c.set("alt+f4=new_tab");
-        assert_eq!(build(&c, true)[5].label, "Close &Window");
+        assert_eq!(build(&c, true)[6].label, "Close &Window");
         // Palette labels use the same table.
         assert_eq!(filter(&b, true, "paste")[0].label, "Paste\tCtrl+Shift+V");
     }
@@ -279,13 +282,17 @@ pub const EXTRA: &[(Action, &str)] = &[
     (Action::ToggleFullscreen, "Toggle Fullscreen"),
     (Action::ToggleFloatOnTop, "Toggle Float on Top"),
     (Action::ToggleMouseReporting, "Toggle Mouse Reporting"),
+    (Action::SearchSelection, "Search Selection"),
+    (Action::NavigateSearch(true), "Next Search Result"),
+    (Action::NavigateSearch(false), "Previous Search Result"),
+    (Action::EndSearch, "End Search"),
 ];
 /// Commands that act on the selection; the palette lists them only while
 /// there is one, as it does Copy.
 #[must_use]
 pub fn needs_selection(action: Action) -> bool {
     match action {
-        Action::Copy | Action::ScrollToSelection => true,
+        Action::Copy | Action::ScrollToSelection | Action::SearchSelection => true,
         Action::WriteFile(w) => w.source == WriteSource::Selection,
         _ => false,
     }
@@ -350,6 +357,11 @@ pub fn description(action: Action) -> &'static str {
         Action::ToggleMouseReporting => {
             "Toggle whether mouse events are reported to terminal applications."
         }
+        Action::StartSearch => "Start a search if one isn't already active.",
+        Action::SearchSelection => "Start a search for the current text selection.",
+        Action::EndSearch => "End the current search if any and hide any GUI elements.",
+        Action::NavigateSearch(true) => "Navigate to the next search result, if any.",
+        Action::NavigateSearch(false) => "Navigate to the previous search result, if any.",
         _ => "Run this command.",
     }
 }

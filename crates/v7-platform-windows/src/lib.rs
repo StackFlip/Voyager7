@@ -174,6 +174,11 @@ mod taskbar_tabs;
 pub use taskbar_tabs::Iconic;
 
 #[cfg(windows)]
+mod search_ui;
+#[cfg(windows)]
+pub use search_ui::SearchView;
+
+#[cfg(windows)]
 mod progress_bar;
 #[cfg(windows)]
 pub use progress_bar::ProgressBar;

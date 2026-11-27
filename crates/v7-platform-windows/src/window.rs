@@ -39,6 +39,9 @@ struct WindowState {
 /// Applies the caret placement once the cursor has settled (`place_caret`).
 const CARET_TIMER: usize = 0x5743;
 const CARET_SETTLE_MS: u32 = 80;
+/// `Window::wake`: a pass of the message loop with nothing else to do.
+pub(crate) const WM_WAKE: u32 = 0x8062;
+const WAKE_TIMER: usize = 0x5751;
 /// Program progress: bounce frames and the report timeout.
 const PROGRESS_TIMER: usize = 0x5750;
 const EXPOSED: u32 = 1;
@@ -142,6 +145,8 @@ pub struct Window {
     bar: crate::progress_bar::Bar,
     /// One taskbar thumbnail per tab (`v7-taskbar-tabs`).
     taskbar_tabs: crate::taskbar_tabs::Tabs,
+    /// Ghostty's find bar for the active surface.
+    find: crate::search_ui::Bar,
 }
 /// The window style and placement a fullscreen window returns to.
 #[derive(Clone, Copy)]
@@ -211,6 +216,7 @@ impl Window {
             );
         }
         self.bar.follow(self.handle, self.top(), size.0);
+        self.find.follow(self.handle, self.top());
         if (previous_height != self.strip.height || previous_top != self.top())
             && crate::caption::legacy()
         {
@@ -588,6 +594,7 @@ impl Window {
                 taskbar: core::cell::Cell::new((0, 0)),
                 bar: crate::progress_bar::Bar::default(),
                 taskbar_tabs: crate::taskbar_tabs::Tabs::default(),
+                find: crate::search_ui::Bar::default(),
             })
         }
     }
@@ -1014,6 +1021,34 @@ impl Window {
         let width = self.client_size().map_or(0, |s| s.0);
         self.bar.update(self.handle, bar, self.top(), width);
     }
+    /// Show the find bar for the active surface's search, or hide it (None).
+    pub fn search_bar(&mut self, view: Option<crate::SearchView<'_>>) {
+        self.find
+            .update(self.handle, self.top(), self.strip.ink, view);
+    }
+    /// The find field's text after the user edited it, once per edit.
+    #[must_use]
+    pub fn search_text(&self) -> Option<alloc::string::String> {
+        self.find.take_text()
+    }
+    /// Wake the message loop for another pass now (0) or after `delay_ms`,
+    /// as a search in progress or a deferred search refresh needs. Nothing
+    /// repeats unless that pass asks again.
+    pub fn wake(&self, delay_ms: u32) {
+        // SAFETY: A private message or a one-shot timer for this live window.
+        unsafe {
+            if delay_ms == 0 {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    self.handle,
+                    WM_WAKE,
+                    0,
+                    0,
+                );
+            } else {
+                SetTimer(self.handle, WAKE_TIMER, delay_ms.max(10), None);
+            }
+        }
+    }
     /// Show Ghostty's in-app toast (`app-notifications`) over this window.
     pub fn toast(&self, text: &str) {
         crate::toast::show(self.handle, text);
@@ -1106,6 +1141,9 @@ impl Window {
             if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
                 crate::desktop::trace_mark(0);
             }
+            if self.dispatch_find(&message) {
+                return Ok(Some(self.events()));
+            }
             let dialog = self.dialog(&message);
             if self.state.closed.load(Ordering::Relaxed) {
                 return Ok(None);
@@ -1166,6 +1204,27 @@ impl Window {
             Ok(Some(self.events()))
         }
     }
+    /// Keys for the find bar while it has focus; true when it took the
+    /// message. A click in the terminal takes focus back from the bar.
+    fn dispatch_find(&mut self, message: &MSG) -> bool {
+        let (found, action) = self.find.route(message, &self.menu_bindings.borrow());
+        if found {
+            self.input.resolve(&MSG::default(), &self.state.text_input);
+            self.mouse = None;
+            self.command = action;
+            return true;
+        }
+        if message.hwnd == self.handle
+            && matches!(message.message, 0x0201 | 0x0204 | 0x0207)
+            && self.find.has_focus()
+        {
+            // SAFETY: Focus moves to this live window on its own thread.
+            unsafe {
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.handle);
+            }
+        }
+        false
+    }
     #[must_use]
     pub fn closed(&self) -> bool {
         self.state.closed.load(Ordering::Relaxed)
@@ -1189,6 +1248,7 @@ impl Window {
             .or_else(|| crate::app_ui::action(command))
             .or_else(|| tab_command(command))
             .or_else(|| self.proxy_command())
+            .or_else(|| self.find.take_command())
     }
     /// A clicked or closed tab thumbnail, as a tab action.
     fn proxy_command(&self) -> Option<v7_core::bindings::Action> {
@@ -1501,6 +1561,7 @@ unsafe fn window_message(
                 state.damage.fetch_or(EXPOSED, Ordering::Relaxed);
                 0
             }
+            WM_WAKE => 0,
             0x8004 => {
                 crate::desktop::trace_arm();
                 0
@@ -1533,6 +1594,10 @@ unsafe fn window_message(
             WM_TIMER if word == crate::taskbar_tabs::IDLE_TIMER => {
                 windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(window, word);
                 state.damage.fetch_or(ICONIC_IDLE, Ordering::Relaxed);
+                0
+            }
+            WM_TIMER if word == WAKE_TIMER => {
+                windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(window, WAKE_TIMER);
                 0
             }
             WM_TIMER if word == CARET_TIMER => {

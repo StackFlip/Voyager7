@@ -368,6 +368,10 @@ fn window_loop(
     tabs::run(window, terminal, scene, session)
 }
 impl Presentation {
+    /// Show a surface's search highlights from the next frame on.
+    fn search_highlights(&mut self, cells: &[u8]) {
+        self.frame.set_highlights(cells, &self.screen);
+    }
     fn refresh_inspector(
         &mut self,
         window: &platform::Window,
@@ -720,9 +724,11 @@ impl Presentation {
         sprites: bool,
         selection: crate::selection::Selection,
     ) -> Result<(), String> {
+        let highlights = core::mem::take(&mut self.frame.highlights);
         self.frame = Frame::new(size.0, size.1, self.settings.implicit, &self.screen);
         self.frame.base_setting = self.settings.base;
         self.frame.selection = selection;
+        self.frame.set_highlights(&highlights, &self.screen);
         self.frame
             .build(
                 &self.screen,
@@ -928,6 +934,7 @@ impl Presentation {
         let rows_changed = changed && self.screen.dirty.iter().any(|row| *row);
         if rows_changed && self.fallback.refresh(&self.screen, &mut self.engine)? {
             let selection = self.frame.selection;
+            let highlights = core::mem::take(&mut self.frame.highlights);
             self.frame = Frame::new(
                 self.frame.width,
                 self.frame.height,
@@ -936,6 +943,7 @@ impl Presentation {
             );
             self.frame.base_setting = self.settings.base;
             self.frame.selection = selection;
+            self.frame.set_highlights(&highlights, &self.screen);
             self.screen.dirty.fill(true);
         }
         let shape = cursor_shape(focused, self.state.cursor.shape);
@@ -1037,6 +1045,31 @@ fn resized_grid(width: u32, height: u32, geometry: Geometry) -> Result<(u16, u16
     ))
 }
 
+/// Background and foreground of a selected (3) or search-highlighted cell:
+/// the configured colors, resolving `cell-foreground` and `cell-background`
+/// against the cell. An unset selection color inverts the window's colors.
+fn marked_colors(screen: &Screen, cell: &crate::screen::Cell, mark: u8) -> ([u8; 3], [u8; 3]) {
+    let colors = &screen.colors;
+    let resolve = |c: v7_core::colors::Color| c.resolve(cell.foreground, cell.background);
+    match mark {
+        3 => (
+            colors
+                .selection_background
+                .map_or(screen.foreground, resolve),
+            colors
+                .selection_foreground
+                .map_or(screen.background, resolve),
+        ),
+        v7_vt::search::SELECTED => (
+            resolve(colors.search_selected_background),
+            resolve(colors.search_selected_foreground),
+        ),
+        _ => (
+            resolve(colors.search_background),
+            resolve(colors.search_foreground),
+        ),
+    }
+}
 fn live_frame(
     renderer: &mut Renderer,
     frame: &mut Frame,
@@ -1142,6 +1175,10 @@ type RasterPolicy = (
 struct Frame {
     selection: crate::selection::Selection,
     selection_dirty: bool,
+    /// Search highlights per viewport cell (`v7_vt::search::MATCH`,
+    /// `SELECTED`), sized with the grid; `searching` while any is set.
+    highlights: Vec<u8>,
+    searching: bool,
     shape_allocations: u64,
     shape_calls: u64,
     row_cost: [[u64; 3]; 2],
@@ -1192,6 +1229,8 @@ impl Frame {
         Self {
             selection: crate::selection::Selection::default(),
             selection_dirty: false,
+            highlights: vec![0; usize::from(screen.cols) * usize::from(screen.rows)],
+            searching: false,
             shape_allocations: 0,
             shape_calls: 0,
             row_cost: [[0; 3]; 2],
@@ -1262,9 +1301,44 @@ impl Frame {
     }
     fn resize(&mut self, width: u32, height: u32, screen: &mut Screen, bidi: bool) {
         let setting = self.base_setting;
+        let highlights = core::mem::take(&mut self.highlights);
         *self = Self::new(width, height, bidi, screen);
         self.base_setting = setting;
+        self.set_highlights(&highlights, screen);
         screen.dirty.fill(true);
+    }
+    /// Install search highlights; a grid size mismatch clears them until the
+    /// search reads the new grid. A wide character's spacer cell takes its
+    /// head's class, as Ghostty's renderer compares the head column.
+    fn set_highlights(&mut self, cells: &[u8], screen: &Screen) {
+        if cells.len() == self.highlights.len() {
+            self.highlights.copy_from_slice(cells);
+        } else {
+            self.highlights.fill(0);
+        }
+        let cols = usize::from(screen.cols).max(1);
+        for index in 1..self.highlights.len() {
+            if index % cols != 0
+                && screen.cells.get(index).is_some_and(|c| c.wide == 2)
+                && let Some(&head) = self.highlights.get(index - 1)
+                && let Some(tail) = self.highlights.get_mut(index)
+            {
+                *tail = (*tail).max(head);
+            }
+        }
+        self.searching = self.highlights.iter().any(|c| *c != 0);
+        self.selection_dirty = true;
+    }
+    /// What covers a viewport cell: 3 for the selection, which takes
+    /// precedence as in Ghostty, else its search highlight or 0.
+    fn mark(&self, index: u32) -> u8 {
+        if self.selection.contains(index) {
+            return 3;
+        }
+        self.highlights
+            .get(usize::try_from(index).unwrap_or(usize::MAX))
+            .copied()
+            .unwrap_or(0)
     }
     fn quad(&mut self, rect: [i32; 4], uv: [f32; 4], color: [u8; 3]) {
         assert!(self.instances.len() < self.instances.capacity());
@@ -1541,7 +1615,7 @@ impl Frame {
                 if self.instances.len() + instances.len() > self.instances.capacity() {
                     return Err(());
                 }
-                if !backgrounds && self.selection.anchor.is_some() {
+                if !backgrounds && (self.selection.anchor.is_some() || self.searching) {
                     self.selection_glyphs(screen, geometry, row_index)?;
                     continue;
                 }
@@ -1549,10 +1623,11 @@ impl Frame {
                 self.instances.extend_from_slice(instances);
                 if backgrounds {
                     for logical in 0..screen.cols {
-                        if self.selection.contains(
+                        let mark = self.mark(
                             u32::try_from(row_index).map_err(|_| ())? * u32::from(screen.cols)
                                 + u32::from(logical),
-                        ) {
+                        );
+                        if mark != 0 {
                             let instance = self
                                 .instances
                                 .get_mut(offset + usize::from(logical))
@@ -1561,14 +1636,7 @@ impl Frame {
                                 .cells
                                 .get(row_index * usize::from(screen.cols) + usize::from(logical))
                                 .ok_or(())?;
-                            instance.color = rgba(
-                                screen
-                                    .colors
-                                    .selection_background
-                                    .map_or(screen.foreground, |c| {
-                                        c.resolve(source.foreground, source.background)
-                                    }),
-                            );
+                            instance.color = rgba(marked_colors(screen, source, mark).0);
                         }
                     }
                     v7_gpu_d3d11::backgrounds::compact(
@@ -1601,7 +1669,7 @@ impl Frame {
                     .and_then(|m| m.get(usize::from(visual)))
                     .copied()
                     .unwrap_or(visual);
-                let selected = self.selection.contains(
+                let mark = self.mark(
                     u32::try_from(row).map_err(|_| ())? * u32::from(screen.cols)
                         + u32::from(logical),
                 );
@@ -1625,19 +1693,12 @@ impl Frame {
                     glyph.rect[3],
                 ];
                 if let Some(mut clipped) = clip_instance(*glyph, bounds) {
-                    if selected && glyph.color[3] >= 0.0 {
+                    if mark != 0 && glyph.color[3] >= 0.0 {
                         let source = screen
                             .cells
                             .get(row * usize::from(screen.cols) + usize::from(logical))
                             .ok_or(())?;
-                        clipped.color = rgba(
-                            screen
-                                .colors
-                                .selection_foreground
-                                .map_or(screen.background, |c| {
-                                    c.resolve(source.foreground, source.background)
-                                }),
-                        );
+                        clipped.color = rgba(marked_colors(screen, source, mark).1);
                     }
                     if self.instances.len() == self.instances.capacity() {
                         return Err(());

@@ -680,7 +680,6 @@ fn ghostty_tab_defaults_are_performable() {
     assert_eq!(menu[0].label, "Next Tab\tCtrl+PgDn");
 }
 
-
 #[test]
 fn search_actions_parse_and_bind_like_ghostty() {
     for (name, action) in [

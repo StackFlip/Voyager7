@@ -118,6 +118,26 @@ impl Input {
             self.translated(message.hwnd, text_input);
         }
     }
+    /// A key-down's physical key and modifiers for a keybind lookup, leaving
+    /// its characters queued for the control that has focus (the find bar's
+    /// field). `AltGr` chords, which type text, are left alone.
+    pub(crate) fn chord(message: &MSG) -> Option<Self> {
+        if !matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
+            return None;
+        }
+        let mut input = Self {
+            composing: true,
+            ..Self::default()
+        };
+        input.resolve_key(message, &TextInput::default());
+        input.composing = false;
+        if input.modifiers.ctrl != Sides::None
+            && matches!(input.modifiers.alt, Sides::Right | Sides::Both)
+        {
+            return None;
+        }
+        Some(input)
+    }
     fn translated(&mut self, window: windows_sys::Win32::Foundation::HWND, text_input: &TextInput) {
         let mut units = [0_u16; 2];
         let mut count = 0;

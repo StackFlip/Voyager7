@@ -28,6 +28,8 @@ struct Tab {
     progress: crate::progress::TabProgress,
     /// This tab's own taskbar progress (`TBPF_*`, value) for its thumbnail.
     taskbar: (u32, u8),
+    /// Ghostty's per-surface search and its find bar state.
+    search: crate::search::SurfaceSearch,
 }
 impl Tab {
     fn new(
@@ -64,6 +66,7 @@ impl Tab {
             viewport: None,
             progress: crate::progress::TabProgress::default(),
             taskbar: (0, 0),
+            search: crate::search::SurfaceSearch::default(),
         })
     }
     /// The program's title this frame (`v7_core::manual_title::Program`),
@@ -201,6 +204,36 @@ impl Tabs {
                         }
                     }
                 }
+            }
+            _ => return false,
+        }
+        true
+    }
+    /// Ghostty's search actions on the active surface. False for any other.
+    fn search_action(
+        &mut self,
+        action: v7_core::bindings::Action,
+        settings: &crate::settings::Settings,
+    ) -> bool {
+        use v7_core::bindings::Action;
+        let Some(tab) = self.items.get_mut(self.active) else {
+            return false;
+        };
+        let (search, terminal) = (&mut tab.search, &mut tab.terminal);
+        match action {
+            Action::StartSearch => search.start(terminal),
+            Action::SearchSelection => {
+                search.start_selection(terminal);
+            }
+            Action::EndSearch => {
+                search.end();
+            }
+            Action::NavigateSearch(next) => {
+                search.navigate(terminal, next);
+            }
+            Action::Search(_) => {
+                let needle = settings.bindings.search_text(action).unwrap_or_default();
+                search.set_needle(terminal, needle);
             }
             _ => return false,
         }
@@ -479,6 +512,8 @@ impl Tabs {
             tabs: self.items.len(),
             active: self.active,
             selection: tab.is_some_and(|t| t.terminal.has_selection()),
+            search: tab.is_some_and(|t| t.search.active()),
+            find_bar: tab.is_some_and(|t| t.search.open),
             link: action == Action::CopyUrl
                 && tab.is_some_and(|t| scene.pointer_link(window, &t.terminal).is_some()),
         };
@@ -658,6 +693,7 @@ impl LiveWindow {
                 viewport: None,
                 progress: crate::progress::TabProgress::default(),
                 taskbar: (0, 0),
+                search: crate::search::SurfaceSearch::default(),
             }],
             active: 0,
             capture: false,
@@ -741,12 +777,13 @@ impl LiveWindow {
                 inspector.refresh = 0;
             }
             window.render_hold_timer(tab.terminal.mode(2026));
-            scene.capture(&mut tab.terminal, &tab.mouse, tab.font_size, session)?;
+            scene.capture(tab, session)?;
             tabs.capture = false;
         }
         if window.inspector_open() {
             scene.refresh_inspector(window, &tab.terminal, &mut tab.input);
         }
+        search_pass(tab, scene, window, *changed || layout);
         let size = window.client_size().map_err(|_| ())?;
         if !tab.hold.active(&mut tab.terminal, window, changed)?
             && size.0 > 0
@@ -779,6 +816,26 @@ impl LiveWindow {
         }
         Ok(())
     }
+}
+/// Advance the shown tab's search after its terminal changed (`changed`),
+/// show its highlights and its find bar, and ask for the next pass.
+fn search_pass(
+    tab: &mut Tab,
+    scene: &mut Presentation,
+    window: &mut platform::Window,
+    changed: bool,
+) {
+    if changed {
+        tab.search.touch();
+    }
+    let wake = tab.search.pass(&mut tab.terminal);
+    if let Some(cells) = tab.search.take_cells() {
+        scene.search_highlights(cells);
+    }
+    if let Some(delay) = wake {
+        window.wake(delay);
+    }
+    window.search_bar(tab.search.view());
 }
 #[allow(clippy::too_many_lines)] // Application dispatch and bounded surface creation transaction.
 pub(super) fn run(
@@ -1093,7 +1150,8 @@ fn dispatch(
     let (skip, action) = binding;
     let mut changed = false;
     if let Some(action) = action
-        && tabs.title_action(action, window, &scene.settings)
+        && (tabs.title_action(action, window, &scene.settings)
+            || tabs.search_action(action, &scene.settings))
     {
         changed = true;
     } else if let Some(action) = action {
@@ -1106,7 +1164,7 @@ fn dispatch(
             // New cell size: rebuild geometry, frame and glyph atlas now; the
             // next layout reflows the grid and resizes the PTY to fill the window.
             tab.viewport = None;
-            scene.capture(&mut tab.terminal, &tab.mouse, tab.font_size, session)?;
+            scene.capture(tab, session)?;
             changed = true;
         } else if changed {
             if let Some(inspector) = &mut tab.input.inspector {
@@ -1114,7 +1172,7 @@ fn dispatch(
                 inspector.refresh = 0;
             }
             window.render_hold_timer(tab.terminal.mode(2026));
-            scene.capture(&mut tab.terminal, &tab.mouse, tab.font_size, session)?;
+            scene.capture(tab, session)?;
         } else {
             scene.action(
                 action,
@@ -1130,6 +1188,10 @@ fn dispatch(
         }
     }
     let tab = tabs.items.get_mut(tabs.active).ok_or(())?;
+    if let Some(needle) = window.search_text() {
+        tab.search.set_needle(&mut tab.terminal, &needle);
+        changed = true;
+    }
     tab.input.inspector_visibility(window.inspector_open());
     if let Some(inspector) = &mut tab.input.inspector {
         inspector.matched = action.map_or_else(String::new, v7_core::bindings::Action::label);
@@ -1146,15 +1208,11 @@ fn dispatch(
     Ok(tabs.finish_output(window, scene, exited)? || changed)
 }
 impl Presentation {
-    /// Show a tab: its screen, at its font size, with a fresh frame and atlas.
-    fn capture(
-        &mut self,
-        terminal: &mut v7_vt::Terminal,
-        mouse: &crate::mouse::Input,
-        font_size: FontSize,
-        session: Session<'_>,
-    ) -> Result<(), ()> {
-        self.font_size = font_size;
+    /// Show a tab: its screen, at its font size, with a fresh frame and atlas,
+    /// and its search highlights.
+    fn capture(&mut self, tab: &mut Tab, session: Session<'_>) -> Result<(), ()> {
+        let (terminal, mouse) = (&mut tab.terminal, &tab.mouse);
+        self.font_size = tab.font_size;
         self.state = v7_vt::render::RenderState::new().map_err(|_| ())?;
         self.state.update(terminal).map_err(|_| ())?;
         self.screen = Screen::capture(&mut self.state)?;
@@ -1164,6 +1222,9 @@ impl Presentation {
             &self.attrs,
             pixels(self.font_size),
         )?;
+        // The rebuilt frame keeps these highlights if they fit its grid.
+        self.frame.highlights.clear();
+        self.frame.highlights.extend_from_slice(tab.search.cells());
         self.rebuild(
             (self.frame.width, self.frame.height),
             session.sprites,

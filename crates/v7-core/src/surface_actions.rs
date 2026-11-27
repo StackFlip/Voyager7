@@ -45,6 +45,8 @@ pub fn move_target(offset: i16, active: usize, count: usize) -> Option<usize> {
     usize::try_from((active + i64::from(offset)).rem_euclid(count)).ok()
 }
 /// What a `performable:` binding's action depends on.
+// Independent facts about one surface, read once per key.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct State {
     pub tabs: usize,
@@ -52,15 +54,25 @@ pub struct State {
     pub selection: bool,
     /// A URL or hyperlink under the mouse; only asked for `CopyUrl`.
     pub link: bool,
+    /// The surface has a search (a needle is set).
+    pub search: bool,
+    /// The surface's find bar is shown.
+    pub find_bar: bool,
 }
 /// Whether `action` would do something now, Ghostty's test for a
 /// `performable:` binding: copying needs a selection, tab actions another
-/// tab to go to. Actions with nothing to check can always run.
+/// tab to go to, `navigate_search` a search, and `end_search` a search or
+/// (Voyager7) an open find bar. Actions with nothing to check can always run.
 #[must_use]
 pub fn performable(action: Action, state: State) -> bool {
     let other = |target: Option<usize>| target.is_some_and(|t| t != state.active);
     match action {
-        Action::Copy | Action::AdjustSelection(_) | Action::ScrollToSelection => state.selection,
+        Action::Copy
+        | Action::AdjustSelection(_)
+        | Action::ScrollToSelection
+        | Action::SearchSelection => state.selection,
+        Action::NavigateSearch(_) => state.search,
+        Action::EndSearch => state.search || state.find_bar,
         Action::WriteFile(w) if w.source == crate::bindings::WriteSource::Selection => {
             state.selection
         }
@@ -195,6 +207,48 @@ mod tests {
         // Nothing to check: always.
         assert!(performable(Action::Paste, one));
         assert!(performable(Action::NewTab, one));
+    }
+    #[test]
+    fn performable_search_actions() {
+        let one = State {
+            tabs: 1,
+            ..State::default()
+        };
+        let selected = State {
+            selection: true,
+            ..one
+        };
+        // Search: Escape ends a search or closes an open bar, else reaches
+        // the program; navigation needs a search, search_selection a selection.
+        for action in [
+            Action::EndSearch,
+            Action::NavigateSearch(true),
+            Action::SearchSelection,
+        ] {
+            assert!(!performable(action, one), "{action:?}");
+        }
+        let searching = State {
+            search: true,
+            ..one
+        };
+        assert!(performable(Action::EndSearch, searching));
+        assert!(performable(Action::NavigateSearch(false), searching));
+        assert!(performable(
+            Action::EndSearch,
+            State {
+                find_bar: true,
+                ..one
+            }
+        ));
+        assert!(!performable(
+            Action::NavigateSearch(true),
+            State {
+                find_bar: true,
+                ..one
+            }
+        ));
+        assert!(performable(Action::SearchSelection, selected));
+        assert!(performable(Action::StartSearch, one));
     }
     #[test]
     fn window_focus_wraps() {

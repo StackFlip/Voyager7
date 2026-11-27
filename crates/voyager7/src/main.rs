@@ -15,6 +15,7 @@ mod progress;
 mod render;
 mod scraper_smoke;
 mod screen;
+mod search;
 mod selection;
 mod settings;
 use alloc::{format, string::String};
