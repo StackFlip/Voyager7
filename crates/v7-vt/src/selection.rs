@@ -287,6 +287,18 @@ impl Terminal {
         )))
     }
 }
+/// `ghostty_terminal_point_from_grid_ref`, for the search's highlights.
+/// # Safety
+/// `reference` must be a fresh ref of `terminal`, read before any mutation.
+pub(crate) unsafe fn point_from_grid_ref(
+    terminal: *mut c_void,
+    reference: *const ffi::GridRef,
+    tag: u32,
+    output: *mut ffi::Position,
+) -> i32 {
+    // SAFETY: Forwarded under the caller's contract.
+    unsafe { ghostty_terminal_point_from_grid_ref(terminal, reference, tag, output) }
+}
 unsafe extern "C" {
     fn ghostty_terminal_select_all(terminal: *mut c_void, selection: *mut Snapshot) -> i32;
     fn ghostty_terminal_selection_adjust(

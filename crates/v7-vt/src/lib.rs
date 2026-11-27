@@ -544,6 +544,7 @@ impl Terminal {
     }
 }
 pub mod link;
+pub mod search;
 pub mod selection;
 pub mod viewport;
 
