@@ -1,0 +1,17 @@
+# Emit one section per function and data object in the static lib-vt so the
+# embedder's linker can drop unused C API entry points and what only they reach.
+--- a/src/build/GhosttyLibVt.zig
++++ b/src/build/GhosttyLibVt.zig
+@@ -250,6 +250,12 @@
+         // Native freestanding targets don't have a dynamic loader and some,
+         // such as Xtensa, don't support PIC relocations.
+         lib.root_module.pic = target.result.os.tag != .freestanding;
++
++        // Voyager7: one section per function and object, so the final
++        // link can drop C API entry points (and everything only they
++        // reach) that the embedder never calls.
++        lib.link_function_sections = true;
++        lib.link_data_sections = true;
+     }
+ 
+     if (target.result.os.tag == .windows) {
