@@ -10,7 +10,7 @@
     clippy::cast_precision_loss
 )]
 use crate::look::{self, Look, wide};
-use crate::menu_ui::{BASE, CONTEXT_APP_MENU};
+use crate::menu_ui::{BASE, CONTEXT_APP_MENU, EXTRA_BASE};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{
     ptr,
@@ -61,11 +61,12 @@ pub fn action(id: u32) -> Option<Action> {
     if id as usize == CONTEXT_APP_MENU {
         return Some(Action::AppMenu);
     }
-    if (0x4040..0x4080).contains(&id) {
-        return app_menu::EXTRA.get((id - 0x4040) as usize).map(|(a, _)| *a);
+    let id = id as usize;
+    if (EXTRA_BASE..CONTEXT_APP_MENU).contains(&id) {
+        return app_menu::EXTRA.get(id - EXTRA_BASE).map(|(a, _)| *a);
     }
     app_menu::ITEMS
-        .get((id as usize).checked_sub(BASE)?)
+        .get(id.checked_sub(BASE)?)
         .and_then(|i| i.map(|(a, _)| a))
 }
 fn dpi() -> i32 {
@@ -845,7 +846,7 @@ fn command_id(action: Action) -> Option<usize> {
             app_menu::EXTRA
                 .iter()
                 .position(|(a, _)| *a == action)
-                .map(|i| 0x4040 + i)
+                .map(|i| EXTRA_BASE + i)
         })
 }
 

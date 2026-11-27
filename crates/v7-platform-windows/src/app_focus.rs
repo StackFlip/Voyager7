@@ -29,7 +29,7 @@ use windows_sys::Win32::{
 use windows_sys::w;
 
 /// Control id; its `BN_CLICKED` command is the application-menu command.
-pub const ID: usize = 0x4080;
+pub const ID: usize = crate::menu_ui::CONTEXT_APP_MENU;
 
 /// Where the visible ☰ is, in client coordinates; None when no ☰ is shown.
 fn target(owner: HWND) -> Option<RECT> {

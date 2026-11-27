@@ -208,8 +208,8 @@ mod tests {
             filter(&b, false, "close terminal")[0].action,
             Some(Action::CloseSurface)
         );
-        // Every command id fits the range the window routes (0x4040..0x4080).
-        assert!(EXTRA.len() <= 0x40);
+        // Every command id fits the range the window routes.
+        assert!(EXTRA.len() <= EXTRA_MAX);
     }
     #[test]
     fn preferred_and_native_shortcut_labels() {
@@ -242,6 +242,9 @@ const fn write(source: WriteSource, then: WriteThen, format: WriteFormat) -> Act
     })
 }
 use crate::bindings::{WriteFile, WriteFormat, WriteSource, WriteThen};
+/// Palette command ids the window routes for [`EXTRA`]; the context menu's
+/// and the ☰ button's own commands follow them.
+pub const EXTRA_MAX: usize = 0x80;
 /// Only implemented, user-facing commands; parameterized commands use Ghostty's
 /// palette parameters. Titles after the tab commands are Ghostty's
 /// (`src/input/command.zig`).

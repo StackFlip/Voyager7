@@ -69,8 +69,10 @@ use windows_sys::Win32::{
 
 /// First menu command; `app_menu::ITEMS[i]` is `BASE + i`.
 pub const BASE: usize = 0x4000;
-/// The context menu's "Application Menu…" command.
-pub const CONTEXT_APP_MENU: usize = 0x4080;
+/// First palette command; `app_menu::EXTRA[i]` is `EXTRA_BASE + i`.
+pub const EXTRA_BASE: usize = BASE + 0x40;
+/// The context menu's "Application Menu…" command, after the palette's.
+pub const CONTEXT_APP_MENU: usize = EXTRA_BASE + app_menu::EXTRA_MAX;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Style {
@@ -331,7 +333,7 @@ pub fn menu(
         app_menu::split_items(bindings)
             .into_iter()
             .filter_map(|item| {
-                let id = 0x4040
+                let id = EXTRA_BASE
                     + app_menu::EXTRA
                         .iter()
                         .position(|(a, _)| Some(*a) == item.action)?;
