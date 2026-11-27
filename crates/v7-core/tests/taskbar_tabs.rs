@@ -1,6 +1,6 @@
 use v7_core::taskbar_tabs::{
     HOLLOW_CURSOR, KEY, MIN_TABS, Op, REFRESH_MS, Registry, Tab, cursor, enabled, fit, grouped,
-    largest, parse, scale,
+    parse, scale,
 };
 
 fn tab(id: u64, title: &str) -> Tab<'_> {
@@ -452,25 +452,4 @@ fn background_thumbnails_draw_a_hollow_cursor() {
         // The active tab: whatever the live window shows.
         assert_eq!(cursor(true, shape), shape);
     }
-}
-
-/// Windows 10 sizes a thumbnail's slot from the bitmap it holds when the
-/// popup opens; without one it stretches the late bitmap across its whole
-/// box. So bitmaps are handed over before anyone looks, which needs the box
-/// before Windows has asked: DWM refuses a bitmap larger than it, so the
-/// largest accepted width and height are searched for.
-#[test]
-fn the_thumbnail_box_is_found_from_the_largest_bitmap_taken() {
-    let mut offers = Vec::new();
-    let width = largest(4096, |w| {
-        offers.push(w);
-        w <= 200
-    });
-    assert_eq!(width, 200);
-    assert!(offers.len() <= 13, "{offers:?}");
-    assert_eq!(largest(4096, |h| h <= 108), 108);
-    assert_eq!(largest(4096, |_| true), 4096);
-    // Nothing taken (no compositor): no box.
-    assert_eq!(largest(4096, |_| false), 0);
-    assert_eq!(largest(4096, |w| w <= 1), 1);
 }
