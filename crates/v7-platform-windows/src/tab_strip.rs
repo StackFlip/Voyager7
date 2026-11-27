@@ -70,6 +70,10 @@ pub(crate) struct Strip {
     /// A tab dragged out of the strip: its index and the client point the
     /// pointer holds (`Widget::leaving`).
     pub tear: Option<(usize, (i32, i32))>,
+    /// The client x of a tab carried over this window from another one.
+    pub incoming: Option<i32>,
+    /// A tab Ctrl-dragged along the strip: its index and its copy's index.
+    pub copy: Option<(usize, usize)>,
 }
 impl Strip {
     /// The insertion index for a tab dropped at client `x`; past the end
@@ -155,9 +159,10 @@ impl Strip {
                 mode => mode == 1,
             };
         self.band = crate::aero7::band(owner);
+        // A carried tab shows a hidden strip, as libadwaita's tab bars do.
         self.height = if v7_core::caption::strip_visible(
             mode,
-            tabs.len(),
+            tabs.len() + usize::from(self.incoming.is_some()),
             crate::caption::enabled(owner),
             aero,
         ) {
@@ -326,6 +331,7 @@ impl Strip {
                 let _ = engine.add_font(data);
             }
         }
+        widget.set_incoming(self.incoming.map(|x| x as f32));
         let mut atlas_changed = widget.update(tabs, row, unit, engine);
         widget.set_marks(&self.marks);
         if caption && !self.caption_font_tried {
@@ -526,6 +532,14 @@ impl Strip {
             }
             return Some(None);
         }
+        if matches!(message.message, 0x0100 | 0x0101) && message.wParam == 0x11 && widget.pressed()
+        {
+            // Ctrl turns a drag along the strip into a copy.
+            if widget.gap().is_some() {
+                crate::tab_drag::cursor(message.message == 0x0100);
+            }
+            return Some(None);
+        }
         if message.message == 0x0215 && widget.pressed() {
             widget.cancel();
             return None;
@@ -646,6 +660,9 @@ impl Strip {
             return None;
         }
         widget.pointer(x, y);
+        if captured && message.message == 0x0200 && widget.gap().is_some() {
+            crate::tab_drag::cursor(message.wParam & 8 != 0);
+        }
         if captured && let Some((index, grab)) = widget.leaving(self.size.0 as f32) {
             widget.cancel();
             self.tear = Some((index, (grab.0 as i32, grab.1 as i32 + self.band as i32)));
@@ -688,14 +705,17 @@ impl Strip {
                 Hit::Empty => None,
             },
             0x0202 => {
-                let action = widget
-                    .release()
-                    .filter(|(source, slot)| slot != source)
-                    .map(|(source, slot)| {
-                        Action::MoveTab(
-                            i16::try_from(slot).unwrap_or(0) - i16::try_from(source).unwrap_or(0),
-                        )
-                    });
+                // Ctrl drops a copy (File Pilot's "Copy tab"), else a move.
+                let action = match widget.release() {
+                    Some((source, slot)) if message.wParam & 8 != 0 => {
+                        self.copy = Some((source, slot + usize::from(slot >= source)));
+                        None
+                    }
+                    Some((source, slot)) if slot != source => Some(Action::MoveTab(
+                        i16::try_from(slot).unwrap_or(0) - i16::try_from(source).unwrap_or(0),
+                    )),
+                    _ => None,
+                };
                 // SAFETY: Release only our capture.
                 if captured {
                     unsafe {

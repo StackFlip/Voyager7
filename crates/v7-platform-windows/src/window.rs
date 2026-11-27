@@ -35,6 +35,8 @@ struct WindowState {
     caret_size: core::cell::Cell<Option<(i32, i32)>>,
     /// A tab thumbnail's command (`taskbar_tabs::WM_PROXY`): tab id and kind.
     proxy: core::cell::Cell<Option<(usize, isize)>>,
+    /// `WM_CAPTURECHANGED` arrived (a carried tab's capture may be gone).
+    capture_lost: AtomicBool,
 }
 /// The window a dropped tab looks through (`Window::window_below`); it and
 /// its children answer hit tests with HTTRANSPARENT meanwhile.
@@ -60,7 +62,7 @@ pub fn place_next_window(x: i32, y: i32) {
     NEXT_X.store(x, Ordering::Relaxed);
 }
 /// Put `window`'s client origin at screen `(x, y)`.
-fn place_client(window: HWND, x: i32, y: i32) {
+pub(crate) fn place_client(window: HWND, x: i32, y: i32) {
     let mut origin = windows_sys::Win32::Foundation::POINT::default();
     let mut frame = windows_sys::Win32::Foundation::RECT::default();
     // SAFETY: Scalar queries and a move of a live window on this thread.
@@ -167,6 +169,7 @@ type CaretKey = (v7_core::PhysicalRect, u32, (u32, u32));
 pub struct Window {
     surface: HWND,
     strip: crate::tab_strip::Strip,
+    carry: crate::tab_drag::State,
     state: Box<WindowState>,
     handle: HWND,
     input: crate::input::Input,
@@ -375,59 +378,28 @@ impl Window {
     pub fn take_tear(&mut self) -> Option<(usize, (i32, i32))> {
         self.strip.tear.take()
     }
-    /// Move this window with the pointer while the button that dragged a tab
-    /// stays down (the system move loop, as a caption drag), first putting
-    /// client point `grab` under the pointer unless maximized (the loop
-    /// restores it). The drop point, or None when Esc put the window back.
-    #[must_use]
-    pub fn drag_move(&self, grab: (i32, i32)) -> Option<(i32, i32)> {
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture};
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetSystemMetrics, GetWindowRect, IsZoomed,
-        };
-        // SAFETY: Scalar queries and a modal move of this live window.
-        unsafe {
-            // SM_SWAPBUTTON: the physical button behind the logical left one.
-            let button = if GetSystemMetrics(23) == 0 { 1 } else { 2 };
-            let zoomed = IsZoomed(self.handle) != 0;
-            if GetAsyncKeyState(button) >= 0 {
-                // Released already: a drop where the pointer is.
-                let to = cursor();
-                if !zoomed {
-                    place_client(self.handle, to.0 - grab.0, to.1 - grab.1);
-                }
-                return Some(to);
-            }
-            // The move loop measures from the last message's position, so the
-            // grab point goes there; the window still ends under the pointer.
-            let position = windows_sys::Win32::UI::WindowsAndMessaging::GetMessagePos();
-            let from = (
-                (position.cast_signed() << 16) >> 16,
-                position.cast_signed() >> 16,
-            );
-            if !zoomed {
-                place_client(self.handle, from.0 - grab.0, from.1 - grab.1);
-            }
-            let mut before = windows_sys::Win32::Foundation::RECT::default();
-            let mut after = before;
-            GetWindowRect(self.handle, &raw mut before);
-            ReleaseCapture();
-            windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
-                self.handle,
-                0x00a1, // WM_NCLBUTTONDOWN on the caption.
-                2,
-                ((from.0 & 0xffff) | (from.1 << 16)) as isize,
-            );
-            GetWindowRect(self.handle, &raw mut after);
-            let to = cursor();
-            // Esc puts the window back although the pointer moved on (more
-            // than the system's drag threshold, SM_CXDRAG/SM_CYDRAG).
-            let back = (before.left, before.top, before.right, before.bottom)
-                == (after.left, after.top, after.right, after.bottom);
-            let away = (to.0 - from.0).abs() > GetSystemMetrics(68)
-                || (to.1 - from.1).abs() > GetSystemMetrics(69);
-            (!(back && away)).then_some(to)
-        }
+    /// Carry this window with the pointer, client point `grab` under it,
+    /// until the button comes up ([`Window::take_carry`]).
+    pub fn carry(&mut self, grab: (i32, i32)) {
+        self.carry.start(self.handle, grab);
+        self.state.capture_lost.store(false, Ordering::Relaxed);
+    }
+    /// What the carried tab did since the last call.
+    pub fn take_carry(&mut self) -> Option<crate::Carry> {
+        let lost = self.state.capture_lost.swap(false, Ordering::Relaxed);
+        self.carry.take(self.handle, lost)
+    }
+    /// Park a carried window off screen while its tab hovers a strip.
+    pub fn carry_park(&mut self, parked: bool) {
+        self.carry.park(self.handle, parked);
+    }
+    /// Put a carried window back where the drag found it.
+    pub fn carry_back(&self) {
+        self.carry.back(self.handle);
+    }
+    /// A tab Ctrl-dragged along the strip: its index and where its copy goes.
+    pub fn take_copy(&mut self) -> Option<(usize, usize)> {
+        self.strip.copy.take()
     }
     /// The top-level window under screen `(x, y)`, looking through this one.
     #[must_use]
@@ -444,16 +416,20 @@ impl Window {
         PROBED.store(0, Ordering::Relaxed);
         hit
     }
-    /// Where a tab dropped at screen `(x, y)` goes in this window: its strip's
-    /// slot, past the end over a caption without one, else None.
-    #[must_use]
-    pub fn tab_slot(&self, x: i32, y: i32) -> Option<usize> {
-        let mut point = windows_sys::Win32::Foundation::POINT { x, y };
-        // SAFETY: Coordinate conversion for this live window.
-        unsafe {
-            windows_sys::Win32::Graphics::Gdi::ScreenToClient(self.handle, &raw mut point);
-        }
-        (point.y < i32::try_from(self.top()).unwrap_or(0)).then(|| self.strip.slot(point.x))
+    /// A carried tab over screen `(x, y)`, or gone (None). Over the strip or
+    /// the caption the strip opens the tab's slot, showing itself if hidden,
+    /// and the slot is returned (past the end while no strip shows).
+    pub fn tab_hover(&mut self, point: Option<(i32, i32)>) -> Option<usize> {
+        let slot = point.and_then(|(x, y)| {
+            let mut point = windows_sys::Win32::Foundation::POINT { x, y };
+            // SAFETY: Coordinate conversion for this live window.
+            unsafe {
+                windows_sys::Win32::Graphics::Gdi::ScreenToClient(self.handle, &raw mut point);
+            }
+            (point.y < i32::try_from(self.top()).unwrap_or(0)).then_some(point.x)
+        });
+        self.strip.incoming = slot;
+        slot.map(|x| self.strip.slot(x))
     }
 
     /// Current physical client size; minimized windows return zero dimensions.
@@ -763,6 +739,7 @@ impl Window {
             Ok(Self {
                 surface,
                 strip: crate::tab_strip::Strip::default(),
+                carry: crate::tab_drag::State::default(),
                 state,
                 handle: window,
                 input: crate::input::Input::default(),
@@ -1271,6 +1248,16 @@ impl Window {
             crate::config_ui::notice(self.handle, notice)
         });
     }
+    /// Input for a tab this window carries (`tab_drag`); nothing else sees it.
+    fn dispatch_carry(&mut self, message: &MSG) -> bool {
+        if !self.carry.message(self.handle, message) {
+            return false;
+        }
+        self.input.resolve(&MSG::default(), &self.state.text_input);
+        self.mouse = None;
+        self.command = None;
+        true
+    }
     fn dispatch_strip(&mut self, message: &MSG) -> bool {
         if message.hwnd != self.handle {
             return false;
@@ -1345,7 +1332,7 @@ impl Window {
             if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
                 crate::desktop::trace_mark(0);
             }
-            if self.dispatch_find(&message) {
+            if self.dispatch_carry(&message) || self.dispatch_find(&message) {
                 return Ok(Some(self.events()));
             }
             let dialog = self.dialog(&message);
@@ -1569,6 +1556,9 @@ unsafe extern "system" fn window_proc(
         let data = GetWindowLongPtrW(window, GWLP_USERDATA) as *const WindowState;
         if data.is_null() {
             return DefWindowProcW(window, message, word, long);
+        }
+        if message == 0x0215 {
+            (*data).capture_lost.store(true, Ordering::Relaxed);
         }
         if message == 0x0084 && probing(window) {
             return -1; // HTTRANSPARENT: WindowFromPoint looks below.

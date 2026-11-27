@@ -8,12 +8,16 @@ mod input;
 mod memory;
 #[cfg(windows)]
 mod runtime;
+#[cfg(windows)]
+mod tab_drag;
 #[cfg(any(windows, test))]
 mod text_input;
 #[cfg(windows)]
 mod window;
 #[cfg(windows)]
 pub use input::clipboard;
+#[cfg(windows)]
+pub use tab_drag::Carry;
 
 #[cfg(test)]
 extern crate std;

@@ -10,6 +10,8 @@ use alloc::borrow::ToOwned;
 use v7_core::font_size::FontSize;
 use v7_core::manual_title::{Program, TabTitles, TitleTarget};
 use v7_core::split_tree::{Metrics, Panes, Rect, SplitTree};
+#[path = "tab_drag.rs"]
+mod tab_drag;
 #[path = "tab_splits.rs"]
 mod tab_splits;
 const MAX_TABS: usize = 64;
@@ -1067,13 +1069,10 @@ pub(super) fn run(
     let mut windows = vec![LiveWindow::new(window, terminal, scene, session)?];
     // A window carrying a dragged tab, the client point under the pointer
     // and, for a torn-off tab, where it came from.
-    let mut drag: Option<Drag> = None;
-    let mut waited = 0_u8;
+    let mut drag: Option<tab_drag::Drag> = None;
     loop {
         for batch in 0..256 {
-            // A pending drag must not wait for input: it starts once idle.
-            if (batch > 0 || drag.is_some()) && windows.first().is_some_and(|w| !w.window.pending())
-            {
+            if batch > 0 && windows.first().is_some_and(|w| !w.window.pending()) {
                 break;
             }
             let Some(message) = platform::Message::next().map_err(|_| ())? else {
@@ -1115,13 +1114,18 @@ pub(super) fn run(
                             platform::place_next_window(x - grab.0, y - grab.1);
                             moved = move_out(w, index, session);
                             let home = (w.window.handle(), index);
-                            drag = moved
-                                .as_ref()
-                                .map(|m| (m.window.handle(), grab, Some(home)));
+                            if let Some(m) = &mut moved {
+                                m.window.carry(grab);
+                                drag = Some((m.window.handle(), grab, Some(home)));
+                            }
                             w.changed = true;
                         } else {
+                            w.window.carry(grab);
                             drag = Some((w.window.handle(), grab, None));
                         }
+                    }
+                    if let Some((source, at)) = w.window.take_copy() {
+                        tab_drag::copy_in_place(w, source, at, session);
                     }
                     match action {
                         Some(Action::Quit) => return Ok(()),
@@ -1208,6 +1212,12 @@ pub(super) fn run(
                 windows.push(window);
             }
             windows.retain(|w| !w.window.closed() && !w.tabs.items.is_empty());
+            if let Some(carried) = drag
+                && !tab_drag::follow(&mut windows, carried, session)
+            {
+                drag = None;
+                windows.retain(|w| !w.tabs.items.is_empty());
+            }
             let options = request.as_ref().map(|(_, options)| options);
             let create_session = Session {
                 shell: options.and_then(|o| o.command.as_deref()).or(session.shell),
@@ -1277,14 +1287,6 @@ pub(super) fn run(
         }
         for w in &mut windows {
             w.present(session)?;
-        }
-        // The move loop is modal: the window paints everything queued for it
-        // first (a few passes at most), so it never moves half drawn.
-        waited = if drag.is_some() { waited + 1 } else { 0 };
-        let idle = windows.first().is_some_and(|w| !w.window.pending());
-        if let Some(dragged) = drag.take_if(|_| waited > 8 || idle) {
-            drop_tab(&mut windows, dragged, session);
-            windows.retain(|w| !w.tabs.items.is_empty());
         }
     }
 }
@@ -1418,56 +1420,6 @@ fn move_out(w: &mut LiveWindow, index: usize, session: Session<'_>) -> Option<Li
             None
         }
     }
-}
-
-/// A top-level window, as `platform::Window::handle` gives it.
-type Handle = *mut core::ffi::c_void;
-/// A window carrying a dragged tab, the client point the pointer holds, and
-/// a torn-off tab's old window and index.
-type Drag = (Handle, (i32, i32), Option<(Handle, usize)>);
-
-/// The window carrying a dragged tab follows the pointer until the button
-/// comes up. Dropped on a window's tabs or caption, its tab goes in there,
-/// at the slot under the pointer; Esc sends a torn-off tab home. The
-/// emptied window then closes.
-fn drop_tab(windows: &mut [LiveWindow], drag: Drag, session: Session<'_>) {
-    let (dragged, grab, home) = drag;
-    let Some(from) = windows.iter().position(|w| w.window.handle() == dragged) else {
-        return;
-    };
-    let Some(source) = windows.get(from).filter(|w| w.tabs.items.len() == 1) else {
-        return;
-    };
-    let target = match source.window.drag_move(grab) {
-        None => home,
-        Some((x, y)) => {
-            let below = source.window.window_below(x, y);
-            windows
-                .iter()
-                .find(|w| w.window.handle() == below)
-                .and_then(|w| w.window.tab_slot(x, y))
-                .map(|slot| (below, slot))
-        }
-    };
-    let Some((to, slot)) = target.and_then(|(handle, slot)| {
-        let to = windows.iter().position(|w| w.window.handle() == handle)?;
-        (to != from).then_some((to, slot))
-    }) else {
-        return;
-    };
-    let Some(mut tab) = windows.get_mut(from).and_then(|w| w.tabs.take(0)) else {
-        return;
-    };
-    let Some(w) = windows.get_mut(to) else {
-        return;
-    };
-    rehome(&mut tab, &w.window, &w.scene, session);
-    let slot = slot.min(w.tabs.items.len());
-    w.tabs.items.insert(slot, tab);
-    w.tabs.active = slot;
-    w.tabs.capture = true;
-    w.changed = true;
-    w.window.activate();
 }
 
 fn dispatch(
