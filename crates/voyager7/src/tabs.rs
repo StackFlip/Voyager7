@@ -270,16 +270,12 @@ impl Tabs {
             Action::PreviousTab => self.active = (self.active + count - 1) % count,
             Action::LastTab => self.active = count - 1,
             Action::GotoTab(n) => {
-                if usize::from(n) <= count {
-                    self.active = usize::from(n) - 1;
-                }
+                // Past the last tab goes to the last one (Ghostty).
+                self.active = v7_core::surface_actions::goto_target(n, count).ok_or(())?;
             }
             Action::MoveTab(n) => {
-                let target = usize::try_from(
-                    (i64::try_from(self.active).map_err(|_| ())? + i64::from(n))
-                        .rem_euclid(i64::try_from(count).map_err(|_| ())?),
-                )
-                .map_err(|_| ())?;
+                let target =
+                    v7_core::surface_actions::move_target(n, self.active, count).ok_or(())?;
                 let tab = self.items.remove(self.active);
                 self.items.insert(target, tab);
                 self.active = target;

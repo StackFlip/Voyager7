@@ -641,3 +641,41 @@ fn performable_flag_grammar_listing_and_menus() {
             .all(|(_, a)| !matches!(a, Action::CopyUrl | Action::MoveTabToNewWindow))
     );
 }
+
+#[test]
+fn ghostty_tab_defaults_are_performable() {
+    let b = Bindings::default();
+    let performable = |key, mods| b.lookup(event(key, mods)).map(|(_, p)| p);
+    // Ctrl+Shift+Left/Right, Ctrl+PgUp/PgDn, Ctrl+Shift+PgUp/PgDn, Alt+1..9.
+    for (key, mods) in [
+        (Key::ARROW_LEFT, 3),
+        (Key::ARROW_RIGHT, 3),
+        (Key::PAGE_UP, 2),
+        (Key::PAGE_DOWN, 2),
+        (Key::PAGE_UP, 3),
+        (Key::PAGE_DOWN, 3),
+        (Key::DIGIT_1, 4),
+        (Key::DIGIT_8, 4),
+    ] {
+        assert_eq!(performable(key, mods), Some(true), "{key:?} {mods}");
+    }
+    let mut nine = event(Key::DIGIT_9, 4);
+    nine.text = "9";
+    nine.unshifted = Some('9');
+    assert_eq!(b.lookup(nine), Some((Action::LastTab, true)));
+    // Not in Ghostty: Ctrl+Tab, Ctrl+Shift+Tab, new and close tab, and copy
+    // and paste (an owner decision; see the README).
+    for (key, mods) in [
+        (Key::TAB, 2),
+        (Key::TAB, 3),
+        (Key::T, 3),
+        (Key::W, 3),
+        (Key::C, 3),
+        (Key::V, 3),
+    ] {
+        assert_eq!(performable(key, mods), Some(false), "{key:?} {mods}");
+    }
+    // The menus keep showing the keys.
+    let menu = v7_core::app_menu::filter(&b, false, "next tab");
+    assert_eq!(menu[0].label, "Next Tab\tCtrl+PgDn");
+}
