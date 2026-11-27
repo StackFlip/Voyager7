@@ -3,11 +3,13 @@
 A modern terminal emulator for Windows 7 and later, built on
 [libghostty-vt](https://github.com/ghostty-org/ghostty).
 
-> **Status:** pre-alpha. libghostty-vt builds for Windows 7 and passes its test corpus there
-> (see [docs/test-results.md](docs/test-results.md)); no terminal yet. Planning closed on
-> 2026-11-05: the language, text engine, renderer, style and test doctrine are decided and
-> recorded in [docs/adr/](docs/adr/). This README records the goal, the architecture and the
-> roadmap. Vocabulary is fixed in [GLOSSARY.md](GLOSSARY.md).
+> **Status:** alpha, not publicly released yet (packages are unsigned and licensing is pending;
+> see [licenses/Distribution.txt](licenses/Distribution.txt)). All nine roadmap steps are done:
+> Voyager7 runs interactively on 64-bit Windows 7 SP1 (Hook + Scraper) and Windows 10 1809+
+> (ConPTY), with tabs, Ghostty configuration and CLI actions, native Settings and Inspector
+> windows, and a Windows installer. Current builds: 706 active workspace tests, `standalone-min`
+> at 4,847,148 bytes (budget 5,000,000 bytes), and `Voyager7-Setup.exe` at about 15.9 MB.
+> Decisions live in [docs/adr/](docs/adr/); vocabulary is fixed in [GLOSSARY.md](GLOSSARY.md).
 
 ## Goal
 
@@ -67,7 +69,7 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 | Window and platform | Win32 directly, our own platform layer; no C runtime at all: our own entry point, heap allocator and memory routines | [ADR 0004](docs/adr/0004-no-std-on-windows.md) |
 | Backends on Windows 7 | The Hook (in-process, forwards VT bytes) with the Scraper underneath as a fallback | step 7, 8 |
 | Backend on 1809+ | ConPTY | step 5 |
-| Inspector | A second window drawn by our own text UI through the same frame builder | step 6 |
+| Inspector | A native Win32 window showing live Surface, Backend, mode, input, I/O and cell diagnostics | step 6 |
 | Memory | Allocate at initialization and reconfiguration only; every buffer capped | [ADR 0005](docs/adr/0005-allocation-policy.md) |
 
 ## Design decisions
@@ -85,69 +87,94 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 | cosmic-text everywhere, about 1.4 MB | One Text Engine with one set of metrics on all platforms, Arabic handled well, our emoji fixes carried over, and color glyphs rasterized by swash where Windows 7's DirectWrite cannot. |
 | D3D11 on Windows, wgpu elsewhere | wgpu has no D3D11 backend and D3D12 and Vulkan do not fit Windows 7 hardware. D3D11 with WARP covers old Intel GPUs, VMs and Remote Desktop. |
 | Patches stay local | Windows 7 patches to Ghostty and Zig, and any C API additions we need, are carried in `patches/` and not upstreamed. |
-| Fonts ship as sidecar files | No font is embedded in the exe. A `fonts` folder beside it is loaded if present. The release ships Cascadia Mono there as the default family (the same face on Windows 7 and 10, monospace Arabic designed by Mohamad Dakak since release 2106.17, SIL OFL) plus Noto Color Emoji and Noto Emoji under SIL OFL, providing color emoji on Windows 7 and a final fallback for newer emoji without embedding fonts. Without the folder, Voyager7 falls back to Consolas and installed fonts. |
+| Fonts ship as sidecar files | No font is embedded in the exe. A `fonts` folder beside it is loaded if present, and Setup offers each font group as an optional component (checked by default): Cascadia Mono (default family on Windows 7 and 10, monospace Arabic designed by Mohamad Dakak since release 2106.17, SIL OFL), Noto Color Emoji and Noto Emoji (SIL OFL, providing color emoji on Windows 7 and a final fallback for newer emoji), Symbols Nerd Font 3.4.0 (MIT, the symbols font Ghostty embeds), and ANAKRON 8x12 (SIL OFL 1.1, for `v7-nostalgia`). Without the folder, Voyager7 falls back to Consolas, installed fonts, and Windows' Terminal raster font for nostalgia. |
 
 ## Roadmap
 
-Order agreed 2026-11-05. Steps 3 and 4 run in parallel; 3 has no Windows dependency.
-Each step is test-first per [docs/testing.md](docs/testing.md).
+Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](docs/testing.md).
 
-1. **libghostty-vt on Windows 7.** ✅ Done 2026-11-04, test queue closed 2026-11-05. Builds
+1. **libghostty-vt on Windows 7.** Done 2026-11-04, test queue closed 2026-11-05. Builds
    for `x86_64-windows.win7-gnu` with the patches in `patches/`, and the C harness and
    Ghostty's own lib-vt suite pass on a real Windows 7 SP1 VM (7,119 passed, 0 failed). The
    wait/wake, memory-reset and out-of-memory probes pass. See
    [docs/test-results.md](docs/test-results.md) and [tests/win7/REPORT.md](tests/win7/REPORT.md).
 
-2. **Foundations.** Cargo workspace (`v7-core`, `v7-text`, `v7-vt`, `v7-platform-windows`,
-   `v7-gpu-d3d11`, `v7-backend-conpty`, `v7-backend-scraper`, `v7-hook`, `voyager7`, `xtask`),
-   Nix shell with stable Rust and the `x86_64-pc-windows-gnu` target, Zig as the Windows
-   linker, libghostty-vt as a static library without a C runtime, the cosmic-text crate from
-   the 2026-11-05 spike, lints from [docs/STYLE.md](docs/STYLE.md), and a Universal CRT rule in
-   the import checker.
+2. **Foundations.** Done 2026-11-06. Cargo workspace (`v7-core`, `v7-text`, `v7-vt`,
+   `v7-platform-windows`, `v7-gpu-d3d11`, `v7-backend-conpty`, `v7-backend-scraper`,
+   `v7-hook`, `voyager7`, `xtask`, plus later `v7-tab-strip`, `voyager7-console` and
+   `voyager7-setup`), Nix shell with stable Rust and `x86_64-pc-windows-gnu`, Zig as the
+   Windows linker, CRT-free static libghostty-vt, `no_std` cosmic-text, lints from
+   [docs/STYLE.md](docs/STYLE.md), and the Windows 7 / Universal CRT import checker.
 
-3. **Text Engine, font discovery, cell geometry.** CPU-only and tested on Linux with approved
-   PNG goldens (seams 5 and 6): the
+3. **Text Engine, font discovery, cell geometry.** Done 2026-11-06. CPU-only and tested on
+   Linux with approved PNG goldens (seams 5 and 6): the
    [renderer acceptance checks](docs/terminal-rendering.md#renderer-acceptance-checks) for
-   borders, Powerline, emoji presentation and fallback, sizes and scales. Discovery walks the
-   font folders, the registry Fonts key and the `fonts` sidecar folder; fallback order is
-   configured family (default Cascadia Mono from the sidecar, then Consolas), user
-   fallback list, the optional Symbols Nerd Font sidecar for Nerd Font symbols (as Ghostty embeds), platform per-script list, any installed font, other sidecar fonts last. Explicit families and system emoji preference win; Noto sidecars are last resorts. Windows 7 uses Noto Color before monochrome symbols when no system color emoji font exists.
+   borders, Powerline, emoji presentation and fallback, sizes, scales, and bidi. Discovery
+   walks the font folders, the registry Fonts key and the `fonts` sidecar folder; fallback
+   order is configured family (default Cascadia Mono from the sidecar, then Consolas), user
+   fallback list, the optional Symbols Nerd Font sidecar for Nerd Font symbols (as Ghostty
+   embeds), platform per-script list, any installed font, other sidecar fonts last. Explicit
+   families and system emoji preference win; Noto sidecars are last resorts. Windows 7 uses
+   Noto Color before monochrome symbols when no system color emoji font exists.
 
-4. **Renderer.** Win32 window, D3D11 backend with the feature-level chain and WARP, the frame
-   builder, fed from a `.vt` file. One instanced draw per pass. WARP offscreen goldens on the
-   Windows 7 VM (seam 7) once the design settles.
+4. **Renderer.** Done 2026-11-06. Win32 window, D3D11 backend with the feature-level chain
+   and WARP fallback, and the frame builder. One instanced draw per pass, verified with WARP
+   offscreen checks on the Windows 7 and Windows 10 VMs (seam 7).
 
-5. **ConPTY Backend and input.** `CreatePseudoConsole` behind the Backend interface, key and
-   mouse encoding through libghostty-vt (seam 4). First interactive terminal, on the Windows 10
-   VM.
+5. **ConPTY Backend and input.** Done 2026-11-06. `CreatePseudoConsole` behind the Backend
+   interface (with optional bundled `conpty.dll` and `OpenConsole.exe`), key and mouse
+   encoding through libghostty-vt (seam 4). First interactive terminal, on Windows 10.
 
-6. **Inspector.** A second window showing cursor, modes, the cell under the mouse, kitty
-   graphics counts, grid and cell geometry, the font chosen per cell, and renderer timings:
-   what the public C API exposes. More needs local C API patches.
+6. **Inspector.** Done 2026-11-07 (extended 2026-11-08). A native Win32 window showing
+   screen and cursor state, Backend details, modes, keyboard and terminal I/O logs, cell
+   inspection (codepoints, colors, font choice), and Surface info.
 
-7. **Scraper.** Our own implementation from Microsoft's Console API documentation: read the
-   hidden console with `ReadConsoleOutputW` and `GetConsoleScreenBufferInfoEx`, poll at an
-   adaptive interval, clamp every read to the buffer, diff line by line, emit VT with full
-   attributes. The diff is a pure function tested on Linux with libghostty-vt as the oracle
-   (seam 2) before any Windows code.
+7. **Scraper.** Done 2026-11-11 (diff oracle 2026-11-10). Our own implementation from
+   Microsoft's Console API documentation: reads the hidden console in clamped chunks with
+   `ReadConsoleOutputW` and `GetConsoleScreenBufferInfoEx`, polls adaptively, diffs line by
+   line, and emits VT with full attributes. The diff is a pure function tested on Linux with
+   libghostty-vt as the oracle (seam 2).
 
-8. **Minimal Hook.** Detour `SetConsoleMode`, `WriteConsoleA/W` and `WriteFile` on console
-   handles, forward raw bytes, propagate through `CreateProcess`. A `no_std` DLL. Tested
-   against conhost on the Windows 7 VM (seam 3).
+8. **Hook.** Done 2026-11-11 (wired into the Windows 7 Backend 2026-11-15). A `no_std`,
+   kernel32-only x64 DLL (`v7-hook.dll`) that intercepts console writes and mode calls via
+   IAT patching, forwards raw VT bytes through a bounded ring, propagates through
+   `CreateProcess`, and falls back to the Scraper for 32-bit (WOW64) or unhooked children.
+   Validated on the Windows 7 and Windows 10 VMs (seam 3).
 
-9. **Alpha.** One window, one Surface, no tabs or splits. Ghostty-style `key = value` config
-   (font, size, shell, colors, caps), hardcoded keybindings, selection and clipboard, wheel
-   scrollback, the `fonts` sidecar folder, packaging, and the budgets in
-   [docs/testing.md](docs/testing.md#alpha-budgets) green on both VMs.
+9. **Alpha.** Done 2026-11-07 (Windows 7 Backend joined 2026-11-15). Ghostty-style
+   `key = value` config, selection and clipboard, wheel scrollback, the `fonts` sidecar
+   folder, native Windows packaging (`Voyager7-Setup.exe`, portable ZIP, `standalone-min`),
+   and the budgets in [docs/testing.md](docs/testing.md#alpha-budgets).
 
-After the alpha: the full Hook with our own grid semantics, tabs and splits, kitty graphics
-drawn on screen, Linux with wgpu, then macOS.
+### Beyond the initial roadmap
+
+- **Done:** tabs with a File Pilot-style GPU strip (native Windows 10 caption host and
+  Windows 7 glass chrome); Ghostty configuration superset and CLI `+action` superset
+  ([ADR 0009](docs/adr/0009-config-superset-of-ghostty.md),
+  [ADR 0010](docs/adr/0010-cli-superset-of-ghostty.md)); ☰ app menu, Command Palette, About,
+  and native Settings editor; keybinding, scrolling, and per-tab font-size actions; manual
+  titles (`prompt_*_title`, `set_*_title`); native tooltip toasts and OSC 9;4 progress
+  (top bar, background tab marks, taskbar button, and ConEmu title percentages); Setup
+  installer with optional font components plus portable ZIP and `standalone-min` builds
+  (`standalone-full` remains pending); 80- and 132-column mode (DECCOLM); nostalgia pixel
+  font mode (`v7-nostalgia`, with the ANAKRON sidecar or Windows' Terminal raster font);
+  Symbols Nerd Font icons with Ghostty's constraints; per-tab Aero Peek taskbar thumbnails
+  (`v7-taskbar-tabs`); and Windows 7 SSH and TUI fixes.
+- **In progress:** splits; scrollback search (`start_search`); and smaller Ghostty actions
+  (`adjust_selection`, `copy_url_to_clipboard`, `move_tab_to_new_window`).
+- **Deferred:** kitty graphics protocol drawn on screen (compiled out of libghostty-vt for
+  size via `patches/ghostty/0004-voyager7-optional-kitty-graphics.patch`); Linux (`wgpu`)
+  and macOS ports.
+- **Dropped:** CRT/scanline shader.
 
 ## Open questions
 
 - ~~Does libghostty-vt, through Zig's standard library, stay within Windows 7 APIs?~~ Not as shipped
   (it needs Win8 wait/wake and `DiscardVirtualMemory`); yes with `patches/`. Verified 2026-11-04.
-- Are unfrozen console reads safe on Windows 7 if every region is clamped to the buffer size?
+- ~~Are unfrozen console reads safe on Windows 7 if every region is clamped to the buffer size?~~
+  Yes, with clamped chunked reads (requests above ~52 KB fail cleanly with
+  `ERROR_NOT_ENOUGH_MEMORY`) and a resize barrier; validated on Windows 7 SP1 (2026-11-10,
+  2026-11-15).
 - Does the hook DLL coexist with common antivirus on a stock Windows 7 SP1 machine?
 
 ## Known limits on Windows 7
@@ -156,7 +183,8 @@ drawn on screen, Linux with wgpu, then macOS.
   Only programs that emit VT get the full experience.
 - Each Surface needs its own Backend process or hidden console.
 - The scraper path still polls. Only the hooks turn polling into push.
-- SSH sessions and Cygwin-pty sessions get the full libghostty-vt experience regardless.
+- 32-bit (WOW64) children fall back to the Scraper; x64 programs that emit VT (such as
+  Win32-OpenSSH) get the full libghostty-vt experience through the Hook.
 
 ## Engineering notes
 
@@ -189,10 +217,11 @@ them.
 - [Ghostty on Windows discussion](https://github.com/ghostty-org/ghostty/discussions/2563)
 - [Paneflow's libghostty-vt integration on Windows](https://paneflow.dev/blog/libghostty-windows)
 
-Fetch the pinned, SHA-256-verified Cascadia Mono and Noto emoji sidecars with `cargo xtask sidecar`
+Fetch the pinned, SHA-256-verified font and ConPTY sidecars with `cargo xtask sidecar`
 (requires `curl` and Python 3). Copy `build/sidecar/fonts/` beside `voyager7.exe` as
-`fonts/`, including `LICENSE`, `NotoEmoji-OFL.txt` and `NotoEmoji-Mono-OFL.txt`
-(it also holds ANAKRON for `v7-nostalgia`, copied from `crates/v7-text/data/`). The default family is Cascadia Mono, then Consolas,
+`fonts/`, including `LICENSE`, `NotoEmoji-OFL.txt`, `NotoEmoji-Mono-OFL.txt`,
+`SymbolsNerdFont-LICENSE.txt`, and `ANAKRON-OFL.txt` (ANAKRON for `v7-nostalgia` is copied
+from `crates/v7-text/data/`). The default family is Cascadia Mono, then Consolas,
 then the fallback chain; `--font PATH` explicitly selects a different primary.
 Fonts and downloaded archives stay in ignored `build/` storage.
 See [the font manifest](docs/emoji-sidecars.md) for upstream pins, hashes, formats
@@ -395,11 +424,13 @@ or `/noanakron` to leave out the nostalgia pixel font (`/anakron` adds it back).
 remove the known user config files too. See
 [ADR 0011](docs/adr/0011-windows-packaging.md) for scope and alpha limits.
 
-The console scraper can be forced for testing with `v7-conpty = scraper`
+The Windows 7 Backend can be forced for testing with `v7-conpty = scraper`
 (`--v7-conpty=scraper`). It is selected automatically when the system ConPTY
 API is absent. It runs a private agent mode of the same executable, with a hidden
-console per Surface. Pure scraping can lose output that leaves the retained
-console buffer between polls; hook integration is still pending.
+console per Surface, and injects `v7-hook.dll` into x64 children so console and VT
+output stream directly while the Scraper handles 32-bit (WOW64) and unhooked children
+(or all output when `v7-win7-vt = false` or the hook DLL is unavailable). Pure scraping
+without the hook can lose output that leaves the retained console buffer between polls.
 
 ## FAQ
 
