@@ -462,7 +462,7 @@ code. Voyager7 should express them in DIPs from one UI unit
 | Corner radii | tab top 9 DIP; active flare 7 DIP; close button 7 DIP | |
 | Close button | 29 × 0.9·tab height DIP, 8 DIP glyph; shown on hover and on the active tab | Middle-click also closes |
 | "+" button | 29 DIP wide, directly after the last tab, scrolls with the tabs | |
-| Drag start | \|dx\| > 12 DIP (also start on \|dy\| > 12 DIP, for a future tear-off) | |
+| Drag start | \|dx\| > 12 DIP or \|dy\| > 12 DIP; the tab tears off into its own window once the pointer is 12 DIP beyond the row or outside the window (Windows Terminal / Ghostty GTK; File Pilot has none) | |
 | Drop slot | midpoint rule; tab-sized placeholder; neighbours slide | |
 | Animation | `1 − 2^(−50·dt)` per frame; snap at 0.01 (normalized) or 0.25 px; tab open grows width from 0 | ≈ 130 ms settle |
 | Reduce motion | honour `SPI_GETCLIENTAREAANIMATION` **and** a config switch; when off, every animation snaps | File Pilot only has its own switch |

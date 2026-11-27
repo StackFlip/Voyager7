@@ -358,6 +358,15 @@ These Ghostty actions work as they do in Ghostty:
   scrollback, title and font size come along; a tab with splits moves with
   all of them, its focus and its zoom. With one tab it does nothing,
   as in Ghostty.
+- Dragging a tab out of the tab bar does the same with the mouse, as in
+  Windows Terminal and Ghostty's GTK tabs. Once the pointer is a little
+  above or below the tab bar, or outside the window, the tab opens in a new
+  window under the pointer, and that window follows the pointer until you
+  let go. Let go over another Voyager7 window's tabs or title bar and the
+  tab joins that window at the place under the pointer; press Esc while
+  dragging and it goes back where it was. Dragging a window's only tab
+  moves the window, and drops it into another window the same way.
+  Dragging along the tab bar still reorders tabs.
 
 Links work as in Ghostty. Hold Ctrl over a URL (found as Ghostty's default
 link pattern finds URLs with a scheme: `https://`, `mailto:`, `file:`,
