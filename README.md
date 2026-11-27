@@ -7,8 +7,8 @@ A modern terminal emulator for Windows 7 and later, built on
 > see [licenses/Distribution.txt](licenses/Distribution.txt)). All nine roadmap steps are done:
 > Voyager7 runs interactively on 64-bit Windows 7 SP1 (Hook + Scraper) and Windows 10 1809+
 > (ConPTY), with tabs, Ghostty configuration and CLI actions, native Settings and Inspector
-> windows, and a Windows installer. Current builds: 706 active workspace tests, `standalone-min`
-> at 4,847,148 bytes (budget 5,000,000 bytes), and `Voyager7-Setup.exe` at about 15.9 MB.
+> windows, and a Windows installer. Current builds: 761 active workspace tests, `standalone-min`
+> at 4,946,476 bytes (budget 5,000,000 bytes), and `Voyager7-Setup.exe` at about 16.0 MB.
 > Decisions live in [docs/adr/](docs/adr/); vocabulary is fixed in [GLOSSARY.md](GLOSSARY.md).
 
 ## Goal
@@ -159,9 +159,10 @@ Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](do
   (`standalone-full` remains pending); 80- and 132-column mode (DECCOLM); nostalgia pixel
   font mode (`v7-nostalgia`, with the ANAKRON sidecar or Windows' Terminal raster font);
   Symbols Nerd Font icons with Ghostty's constraints; per-tab Aero Peek taskbar thumbnails
-  (`v7-taskbar-tabs`); and Windows 7 SSH and TUI fixes.
-- **In progress:** splits; scrollback search (`start_search`); and smaller Ghostty actions
-  (`adjust_selection`, `copy_url_to_clipboard`, `move_tab_to_new_window`).
+  (`v7-taskbar-tabs`); Ghostty splits (`new_split`, `goto_split`, `toggle_split_zoom`,
+  `resize_split`, `equalize_splits`), each split with its own Backend; search in the screen
+  and scrollback (`start_search` and its find bar); `adjust_selection`,
+  `copy_url_to_clipboard` and `move_tab_to_new_window`; and Windows 7 SSH and TUI fixes.
 - **Deferred:** kitty graphics protocol drawn on screen (compiled out of libghostty-vt for
   size via `patches/ghostty/0004-voyager7-optional-kitty-graphics.patch`); Linux (`wgpu`)
   and macOS ports.
