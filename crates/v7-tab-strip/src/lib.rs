@@ -310,9 +310,14 @@ impl Widget {
     /// "+ ▾" control) extends this slot to the right.
     #[must_use]
     pub fn new_tab_bounds(&self) -> Rect {
-        let right = self.tabs.last().map_or(self.layout.viewport.x, |t| {
+        let last = self.tabs.last().map_or(self.layout.viewport.x, |t| {
             t.x.value + t.width.value + self.layout.gap
-        }) - self.scroll.value;
+        });
+        // An open slot past the last tab keeps the button after it.
+        let open = self.gap().map_or(0.0, |gap| {
+            self.layout.tab(gap as u16, 0.0).x + self.layout.pitch()
+        });
+        let right = last.max(open) - self.scroll.value;
         Rect::new(
             right,
             self.layout.row.y,

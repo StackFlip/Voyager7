@@ -100,6 +100,12 @@ fn a_tab_from_another_window_opens_a_gap_at_its_slot_and_closes_it() {
     assert_eq!(widget.tab_bounds(2).map(|r| r.x), Some(first + 3.0 * pitch));
     // The drop slot reads the resting layout, not the opened gap.
     assert_eq!(widget.slot_at(first + width * 0.5 + 1.0), 1);
+    // A slot opened past the last tab pushes the new-tab button after it.
+    widget.set_incoming(Some(5000.0));
+    widget.update(&model, row, 12.0, &mut engine);
+    widget.frame(0.016, false);
+    assert_eq!(widget.gap(), Some(3));
+    assert_eq!(widget.new_tab_bounds().x, first + 4.0 * pitch);
     widget.set_incoming(None);
     widget.update(&model, row, 12.0, &mut engine);
     widget.frame(0.016, false);
