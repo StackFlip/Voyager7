@@ -1065,9 +1065,15 @@ pub(super) fn run(
     let mut quit_last = scene.settings.quit_last;
     let mut ipc = platform::ipc::Server::open(&scene.settings.class).map_err(|_| ())?;
     let mut windows = vec![LiveWindow::new(window, terminal, scene, session)?];
+    // A window carrying a dragged tab, the client point under the pointer
+    // and, for a torn-off tab, where it came from.
+    let mut drag: Option<Drag> = None;
+    let mut waited = 0_u8;
     loop {
         for batch in 0..256 {
-            if batch > 0 && windows.first().is_some_and(|w| !w.window.pending()) {
+            // A pending drag must not wait for input: it starts once idle.
+            if (batch > 0 || drag.is_some()) && windows.first().is_some_and(|w| !w.window.pending())
+            {
                 break;
             }
             let Some(message) = platform::Message::next().map_err(|_| ())? else {
@@ -1102,6 +1108,21 @@ pub(super) fn run(
                     );
                     flush_tab_selection = w.window.tab_menu_pending() && action.is_some();
                     reload = action == Some(Action::Reload);
+                    if let Some((index, grab)) = w.window.take_tear() {
+                        if w.tabs.items.len() > 1 {
+                            // The new window opens with the pointer on its tab.
+                            let (x, y) = platform::cursor();
+                            platform::place_next_window(x - grab.0, y - grab.1);
+                            moved = move_out(w, index, session);
+                            let home = (w.window.handle(), index);
+                            drag = moved
+                                .as_ref()
+                                .map(|m| (m.window.handle(), grab, Some(home)));
+                            w.changed = true;
+                        } else {
+                            drag = Some((w.window.handle(), grab, None));
+                        }
+                    }
                     match action {
                         Some(Action::Quit) => return Ok(()),
                         Some(Action::CloseWindow) => {
@@ -1119,17 +1140,8 @@ pub(super) fn run(
                         Some(Action::MoveTabToNewWindow) => {
                             // Ghostty: a lone tab already is a window of its own.
                             if w.tabs.items.len() > 1 {
-                                let index = w.tabs.active;
-                                let size = w.window.client_size().ok();
-                                let tab = w.tabs.take(index).ok_or(())?;
-                                match adopt_window(tab, session, w.scene.settings.clone(), size) {
-                                    Ok(window) => moved = Some(window),
-                                    Err(tab) => {
-                                        platform::debug("Voyager7: tab could not be moved\n");
-                                        w.tabs.items.insert(index, *tab);
-                                        w.tabs.active = index;
-                                    }
-                                }
+                                let active = w.tabs.active;
+                                moved = move_out(w, active, session);
                             }
                             w.changed |= dispatch(
                                 &mut w.tabs,
@@ -1266,6 +1278,14 @@ pub(super) fn run(
         for w in &mut windows {
             w.present(session)?;
         }
+        // The move loop is modal: the window paints everything queued for it
+        // first (a few passes at most), so it never moves half drawn.
+        waited = if drag.is_some() { waited + 1 } else { 0 };
+        let idle = windows.first().is_some_and(|w| !w.window.pending());
+        if let Some(dragged) = drag.take_if(|_| waited > 8 || idle) {
+            drop_tab(&mut windows, dragged, session);
+            windows.retain(|w| !w.tabs.items.is_empty());
+        }
     }
 }
 
@@ -1335,29 +1355,7 @@ fn adopt_window(
     {
         platform::debug("Voyager7: the moved tab's window size could not be kept\n");
     }
-    // Output wakes, clipboard requests and their notices now belong to the
-    // new window; the Inspector does not travel.
-    for surface in &mut tab.surfaces {
-        if let Some(backend) = &mut surface.input.backend {
-            backend.set_window(window.handle());
-        }
-        let installed = install_clipboard(
-            &mut surface.terminal,
-            &window,
-            Session {
-                interaction: &scene.settings.interaction,
-                ..session
-            },
-            scene.settings.notifications,
-        );
-        if installed.is_err() {
-            platform::debug("Voyager7: the moved tab's clipboard could not be set up\n");
-        }
-        surface.input.inspector = None;
-        surface.viewport = None;
-        surface.view = None;
-    }
-    tab.laid_out = None;
+    rehome(&mut tab, &window, &scene, session);
     Ok(LiveWindow {
         window,
         scene,
@@ -1378,6 +1376,98 @@ fn adopt_window(
         events: platform::Events::default(),
         offscreen: super::thumbnails::Offscreen::default(),
     })
+}
+
+/// Give `tab` to `window`: output wakes, clipboard requests and their
+/// notices now belong to it; the Inspector does not travel.
+fn rehome(tab: &mut Tab, window: &platform::Window, scene: &Presentation, session: Session<'_>) {
+    for surface in &mut tab.surfaces {
+        if let Some(backend) = &mut surface.input.backend {
+            backend.set_window(window.handle());
+        }
+        let installed = install_clipboard(
+            &mut surface.terminal,
+            window,
+            Session {
+                interaction: &scene.settings.interaction,
+                ..session
+            },
+            scene.settings.notifications,
+        );
+        if installed.is_err() {
+            platform::debug("Voyager7: the moved tab's clipboard could not be set up\n");
+        }
+        surface.input.inspector = None;
+        surface.viewport = None;
+        surface.view = None;
+    }
+    tab.laid_out = None;
+}
+
+/// Move tab `index` of `w` into a new window; the tab stays when no window
+/// could be made.
+fn move_out(w: &mut LiveWindow, index: usize, session: Session<'_>) -> Option<LiveWindow> {
+    let size = w.window.client_size().ok();
+    let tab = w.tabs.take(index)?;
+    match adopt_window(tab, session, w.scene.settings.clone(), size) {
+        Ok(window) => Some(window),
+        Err(tab) => {
+            platform::debug("Voyager7: tab could not be moved\n");
+            w.tabs.items.insert(index, *tab);
+            w.tabs.active = index;
+            None
+        }
+    }
+}
+
+/// A top-level window, as `platform::Window::handle` gives it.
+type Handle = *mut core::ffi::c_void;
+/// A window carrying a dragged tab, the client point the pointer holds, and
+/// a torn-off tab's old window and index.
+type Drag = (Handle, (i32, i32), Option<(Handle, usize)>);
+
+/// The window carrying a dragged tab follows the pointer until the button
+/// comes up. Dropped on a window's tabs or caption, its tab goes in there,
+/// at the slot under the pointer; Esc sends a torn-off tab home. The
+/// emptied window then closes.
+fn drop_tab(windows: &mut [LiveWindow], drag: Drag, session: Session<'_>) {
+    let (dragged, grab, home) = drag;
+    let Some(from) = windows.iter().position(|w| w.window.handle() == dragged) else {
+        return;
+    };
+    let Some(source) = windows.get(from).filter(|w| w.tabs.items.len() == 1) else {
+        return;
+    };
+    let target = match source.window.drag_move(grab) {
+        None => home,
+        Some((x, y)) => {
+            let below = source.window.window_below(x, y);
+            windows
+                .iter()
+                .find(|w| w.window.handle() == below)
+                .and_then(|w| w.window.tab_slot(x, y))
+                .map(|slot| (below, slot))
+        }
+    };
+    let Some((to, slot)) = target.and_then(|(handle, slot)| {
+        let to = windows.iter().position(|w| w.window.handle() == handle)?;
+        (to != from).then_some((to, slot))
+    }) else {
+        return;
+    };
+    let Some(mut tab) = windows.get_mut(from).and_then(|w| w.tabs.take(0)) else {
+        return;
+    };
+    let Some(w) = windows.get_mut(to) else {
+        return;
+    };
+    rehome(&mut tab, &w.window, &w.scene, session);
+    let slot = slot.min(w.tabs.items.len());
+    w.tabs.items.insert(slot, tab);
+    w.tabs.active = slot;
+    w.tabs.capture = true;
+    w.changed = true;
+    w.window.activate();
 }
 
 fn dispatch(

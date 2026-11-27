@@ -67,8 +67,19 @@ pub(crate) struct Strip {
     pub ink: crate::app_ui::Ink,
     /// Background tabs' progress marks, applied at the next update.
     pub marks: Vec<Option<v7_tab_strip::Mark>>,
+    /// A tab dragged out of the strip: its index and the client point the
+    /// pointer holds (`Widget::leaving`).
+    pub tear: Option<(usize, (i32, i32))>,
 }
 impl Strip {
+    /// The insertion index for a tab dropped at client `x`; past the end
+    /// when no strip shows.
+    pub fn slot(&self, x: i32) -> usize {
+        self.widget
+            .as_ref()
+            .filter(|_| self.height > 0)
+            .map_or(usize::MAX, |w| w.slot_at(x as f32))
+    }
     pub fn software_notice(&self) -> bool {
         self.renderer
             .as_ref()
@@ -635,6 +646,15 @@ impl Strip {
             return None;
         }
         widget.pointer(x, y);
+        if captured && let Some((index, grab)) = widget.leaving(self.size.0 as f32) {
+            widget.cancel();
+            self.tear = Some((index, (grab.0 as i32, grab.1 as i32 + self.band as i32)));
+            // SAFETY: The tab drag's own capture; the window move takes over.
+            unsafe {
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+            }
+            return Some(None);
+        }
         let hit = widget.hit(x, y);
         // SAFETY: Bounded scalar input diagnostics, read only by acceptance probes.
         unsafe {
@@ -1043,6 +1063,7 @@ unsafe extern "system" fn surface_proc(
     unsafe {
         let owner = GetParent(window);
         match message {
+            0x0084 if crate::window::probing(window) => -1,
             0x0200..=0x0209 => {
                 let bytes = long.to_le_bytes();
                 let mut point = windows_sys::Win32::Foundation::POINT {

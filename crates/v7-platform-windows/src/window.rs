@@ -36,6 +36,58 @@ struct WindowState {
     /// A tab thumbnail's command (`taskbar_tabs::WM_PROXY`): tab id and kind.
     proxy: core::cell::Cell<Option<(usize, isize)>>,
 }
+/// The window a dropped tab looks through (`Window::window_below`); it and
+/// its children answer hit tests with HTTRANSPARENT meanwhile.
+static PROBED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// Whether `window` (or its top-level window) is being looked through.
+pub(crate) fn probing(window: HWND) -> bool {
+    let probed = PROBED.load(Ordering::Relaxed);
+    // SAFETY: Read-only ancestry query on the owning UI thread.
+    probed != 0
+        && (window as usize == probed
+            || unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::GetAncestor(window, 2) as usize
+            } == probed)
+}
+/// Where the next window's client origin goes (`place_next_window`);
+/// `i32::MIN` leaves it to Windows.
+static NEXT_X: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(i32::MIN);
+static NEXT_Y: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+/// Open the next window with its client origin at screen `(x, y)`, as a
+/// tab torn out of a strip needs, instead of where Windows would put it.
+pub fn place_next_window(x: i32, y: i32) {
+    NEXT_Y.store(y, Ordering::Relaxed);
+    NEXT_X.store(x, Ordering::Relaxed);
+}
+/// Put `window`'s client origin at screen `(x, y)`.
+fn place_client(window: HWND, x: i32, y: i32) {
+    let mut origin = windows_sys::Win32::Foundation::POINT::default();
+    let mut frame = windows_sys::Win32::Foundation::RECT::default();
+    // SAFETY: Scalar queries and a move of a live window on this thread.
+    unsafe {
+        windows_sys::Win32::Graphics::Gdi::ClientToScreen(window, &raw mut origin);
+        windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(window, &raw mut frame);
+        windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
+            window,
+            ptr::null_mut(),
+            x - (origin.x - frame.left),
+            y - (origin.y - frame.top),
+            0,
+            0,
+            0x0001 | 0x0004 | 0x0010, // No size, z-order or activation change.
+        );
+    }
+}
+/// The pointer in screen coordinates.
+#[must_use]
+pub fn cursor() -> (i32, i32) {
+    let mut point = windows_sys::Win32::Foundation::POINT::default();
+    // SAFETY: Writes one POINT owned by this frame.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&raw mut point);
+    }
+    (point.x, point.y)
+}
 /// Applies the caret placement once the cursor has settled (`place_caret`).
 const CARET_TIMER: usize = 0x5743;
 const CARET_SETTLE_MS: u32 = 80;
@@ -318,6 +370,91 @@ impl Window {
     pub fn handle(&self) -> HWND {
         self.handle
     }
+    /// A tab dragged out of the strip: its index and the client point the
+    /// pointer should hold in the tab's new window.
+    pub fn take_tear(&mut self) -> Option<(usize, (i32, i32))> {
+        self.strip.tear.take()
+    }
+    /// Move this window with the pointer while the button that dragged a tab
+    /// stays down (the system move loop, as a caption drag), first putting
+    /// client point `grab` under the pointer unless maximized (the loop
+    /// restores it). The drop point, or None when Esc put the window back.
+    #[must_use]
+    pub fn drag_move(&self, grab: (i32, i32)) -> Option<(i32, i32)> {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, GetWindowRect, IsZoomed,
+        };
+        // SAFETY: Scalar queries and a modal move of this live window.
+        unsafe {
+            // SM_SWAPBUTTON: the physical button behind the logical left one.
+            let button = if GetSystemMetrics(23) == 0 { 1 } else { 2 };
+            let zoomed = IsZoomed(self.handle) != 0;
+            if GetAsyncKeyState(button) >= 0 {
+                // Released already: a drop where the pointer is.
+                let to = cursor();
+                if !zoomed {
+                    place_client(self.handle, to.0 - grab.0, to.1 - grab.1);
+                }
+                return Some(to);
+            }
+            // The move loop measures from the last message's position, so the
+            // grab point goes there; the window still ends under the pointer.
+            let position = windows_sys::Win32::UI::WindowsAndMessaging::GetMessagePos();
+            let from = (
+                (position.cast_signed() << 16) >> 16,
+                position.cast_signed() >> 16,
+            );
+            if !zoomed {
+                place_client(self.handle, from.0 - grab.0, from.1 - grab.1);
+            }
+            let mut before = windows_sys::Win32::Foundation::RECT::default();
+            let mut after = before;
+            GetWindowRect(self.handle, &raw mut before);
+            ReleaseCapture();
+            windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+                self.handle,
+                0x00a1, // WM_NCLBUTTONDOWN on the caption.
+                2,
+                ((from.0 & 0xffff) | (from.1 << 16)) as isize,
+            );
+            GetWindowRect(self.handle, &raw mut after);
+            let to = cursor();
+            // Esc puts the window back although the pointer moved on (more
+            // than the system's drag threshold, SM_CXDRAG/SM_CYDRAG).
+            let back = (before.left, before.top, before.right, before.bottom)
+                == (after.left, after.top, after.right, after.bottom);
+            let away = (to.0 - from.0).abs() > GetSystemMetrics(68)
+                || (to.1 - from.1).abs() > GetSystemMetrics(69);
+            (!(back && away)).then_some(to)
+        }
+    }
+    /// The top-level window under screen `(x, y)`, looking through this one.
+    #[must_use]
+    pub fn window_below(&self, x: i32, y: i32) -> HWND {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
+        PROBED.store(self.handle as usize, Ordering::Relaxed);
+        // SAFETY: A hit test on this thread; our own windows answer it.
+        let hit = unsafe {
+            GetAncestor(
+                WindowFromPoint(windows_sys::Win32::Foundation::POINT { x, y }),
+                GA_ROOT,
+            )
+        };
+        PROBED.store(0, Ordering::Relaxed);
+        hit
+    }
+    /// Where a tab dropped at screen `(x, y)` goes in this window: its strip's
+    /// slot, past the end over a caption without one, else None.
+    #[must_use]
+    pub fn tab_slot(&self, x: i32, y: i32) -> Option<usize> {
+        let mut point = windows_sys::Win32::Foundation::POINT { x, y };
+        // SAFETY: Coordinate conversion for this live window.
+        unsafe {
+            windows_sys::Win32::Graphics::Gdi::ScreenToClient(self.handle, &raw mut point);
+        }
+        (point.y < i32::try_from(self.top()).unwrap_or(0)).then(|| self.strip.slot(point.x))
+    }
 
     /// Current physical client size; minimized windows return zero dimensions.
     /// # Errors
@@ -599,6 +736,10 @@ impl Window {
             );
             if window.is_null() {
                 return Err(3);
+            }
+            let next = NEXT_X.swap(i32::MIN, Ordering::Relaxed);
+            if next != i32::MIN {
+                place_client(window, next, NEXT_Y.load(Ordering::Relaxed));
             }
             crate::taskbar_tabs::allow(window, crate::taskbar_tabs::taskbar_created_message());
             if crate::caption::enabled(window) {
@@ -1407,6 +1548,7 @@ impl Drop for Window {
     }
 }
 
+#[allow(clippy::too_many_lines)] // Ordered routing ahead of the per-chrome handlers.
 unsafe extern "system" fn window_proc(
     window: HWND,
     message: u32,
@@ -1427,6 +1569,9 @@ unsafe extern "system" fn window_proc(
         let data = GetWindowLongPtrW(window, GWLP_USERDATA) as *const WindowState;
         if data.is_null() {
             return DefWindowProcW(window, message, word, long);
+        }
+        if message == 0x0084 && probing(window) {
+            return -1; // HTTRANSPARENT: WindowFromPoint looks below.
         }
         if message == WM_NCCREATE
             && (*data).custom_frame.load(Ordering::Relaxed)

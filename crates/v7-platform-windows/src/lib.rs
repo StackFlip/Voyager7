@@ -33,7 +33,7 @@ pub use heap::{allocation_bytes, allocation_count};
 #[cfg(windows)]
 pub use runtime::{arguments, debug, exit, pause_ms, shell, trace};
 #[cfg(windows)]
-pub use window::{Events, Message, Window, system_dpi};
+pub use window::{Events, Message, Window, cursor, place_next_window, system_dpi};
 #[cfg(windows)]
 pub mod desktop;
 #[cfg(windows)]
