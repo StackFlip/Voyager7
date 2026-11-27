@@ -165,8 +165,9 @@ Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](do
   and scrollback (`start_search` and its find bar); `adjust_selection`,
   `copy_url_to_clipboard` and `move_tab_to_new_window`; and Windows 7 SSH and TUI fixes.
 - **Deferred:** kitty graphics protocol drawn on screen (compiled out of libghostty-vt for
-  size via `patches/ghostty/0004-voyager7-optional-kitty-graphics.patch`); Linux (`wgpu`)
-  and macOS ports.
+  size via `patches/ghostty/0004-voyager7-optional-kitty-graphics.patch`; the APC Glyph
+  Protocol remains enabled in libghostty-vt, see [Known limits](#known-limits)); Linux
+  (`wgpu`) and macOS ports.
 - **Dropped:** CRT/scanline shader.
 
 ## Open questions
@@ -179,7 +180,17 @@ Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](do
   2026-11-15).
 - Does the hook DLL coexist with common antivirus on a stock Windows 7 SP1 machine?
 
-## Known limits on Windows 7
+## Known limits
+
+- **APC Glyph Protocol (`ESC _ 25a1 ; ... ESC \`).** libghostty-vt's Glyph Protocol is still
+  compiled in and enabled: Voyager7 answers the support query (`ESC _ 25a1 ; s ESC \`) with
+  `fmt=glyf` and accepts Private Use Area glyph registrations, but the Renderer does not draw
+  registered glyphs yet (and libghostty-vt has no C API to read them). Printing a registered
+  codepoint draws whatever normal font or built-in sprite covers it, or the primary font's
+  missing-glyph fallback (`.notdef`) when none does. The protocol may be turned off (saving
+  about 47 KB; see [docs/size.md](docs/size.md#size-hunt-2026-11-27)) or implemented later.
+
+### On Windows 7
 
 - Native programs that use the Console API are limited to 16 colours and the API's mouse support.
   Only programs that emit VT get the full experience.
