@@ -132,11 +132,30 @@ Voyager7 copies to the system clipboard there without the copy toast, which
 
 Splits use Ghostty's keys with Ghostty's semantics and defaults:
 `unfocused-split-opacity` (0.7, clamped to 0.15..1), `unfocused-split-fill`
-(unset: the background), `split-divider-color` (unset: Ghostty's macOS
-default, the background darkened in HSB brightness by 8 % when light and 40 %
-when dark, since Windows has no GTK theme colour), `focus-follows-mouse`
+(unset: the background), `split-divider-color`, `focus-follows-mouse`
 (false), `split-inherit-working-directory` (true) and `split-preserve-zoom`
-(`no-navigation`), implemented in `v7_core::splits`.
+(`no-navigation`), implemented in `v7_core::splits`. Ghostty leaves an unset
+`split-divider-color` to the platform: GTK draws its window chrome colour,
+macOS darkens the background (8 % when light, 40 % when dark), which all but
+vanishes on a dark background. Windows has no such chrome colour, so Voyager7
+mixes a fifth of the foreground into the background: a clear one-pixel line,
+lighter than a dark background and darker than a light one (the owner asked
+on 2026-11-27 for a divider at least as visible as Ghostty's on Linux).
+`resize-overlay` (`after-first`), `resize-overlay-position` (`center`) and
+`resize-overlay-duration` (750ms, Ghostty's duration syntax) are implemented
+in `v7_core::resize_overlay`: a resized surface shows its grid size,
+"80 x 24", in a small label for that long. `after-first` skips a surface's
+first size and `always` shows it too, as Ghostty documents (its GTK and macOS
+front ends also wait a moment after creation before either shows anything).
+
+As a Windows addition to Ghostty's Linux defaults, `alt+shift+arrow_*` are
+also bound to `resize_split:<direction>,10` (`performable:`), Windows
+Terminal's keys: Windows 10 and later reserve Win+Ctrl+arrows, so Ghostty's
+`super+ctrl+shift+arrow_*`, which stay bound, may never arrive. The terminal
+context menu is Ghostty's GTK `context_menu_model` (Copy, Paste; Clear,
+Reset; Split, Tab and Window submenus; Config), followed by Voyager7's Command
+Palette and Application Menu…; "Notify on Next Command Finish" is left out
+until command-finish notifications exist.
 
 ## Search
 
