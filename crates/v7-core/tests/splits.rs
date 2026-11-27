@@ -82,12 +82,13 @@ fn dimming_and_divider_follow_the_background() {
     let (fill, alpha) = s.dim([40, 44, 52]);
     assert_eq!(fill, [40, 44, 52]);
     assert!((alpha - 0.3).abs() < 1e-6);
-    // macOS: a dark background darkens by 40 %, a light one by 8 % (HSB brightness).
-    assert_eq!(s.divider_color([40, 44, 52]), [24, 26, 31]);
-    assert_eq!(s.divider_color([255, 255, 255]), [235, 235, 235]);
+    // A fifth of the way to the foreground: lighter than a dark background,
+    // darker than a light one.
+    assert_eq!(s.divider_color([40, 44, 52], [255, 255, 255]), [83, 86, 93]);
+    assert_eq!(s.divider_color([255, 255, 255], [0, 0, 0]), [204, 204, 204]);
     let mut set = Splits::default();
     assert!(set.set("split-divider-color", "#010203"));
     assert!(set.set("unfocused-split-fill", "#ffffff"));
-    assert_eq!(set.divider_color([40, 44, 52]), [1, 2, 3]);
+    assert_eq!(set.divider_color([40, 44, 52], [0, 0, 0]), [1, 2, 3]);
     assert_eq!(set.dim([0, 0, 0]).0, [255, 255, 255]);
 }

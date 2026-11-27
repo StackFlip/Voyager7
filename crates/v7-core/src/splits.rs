@@ -152,19 +152,24 @@ impl Splits {
     pub fn dim(&self, background: Rgb) -> (Rgb, f32) {
         (self.fill.unwrap_or(background), 1.0 - self.opacity)
     }
-    /// `split-divider-color`, else Ghostty's macOS default: the background
-    /// darkened in HSB brightness, 8 % when it is light, 40 % when dark.
+    /// `split-divider-color`, else a fifth of the way from the background
+    /// to the foreground: a clear hairline, lighter than a dark background
+    /// and darker than a light one. Ghostty's GTK divider is the window
+    /// chrome's colour (libadwaita's, never the terminal's), which Windows
+    /// lacks; its macOS rule (the background darkened) all but vanishes on
+    /// a dark background.
     #[must_use]
-    pub fn divider_color(&self, background: Rgb) -> Rgb {
+    pub fn divider_color(&self, background: Rgb, foreground: Rgb) -> Rgb {
         if let Some(color) = self.divider {
             return color;
         }
-        let [r, g, b] = background.map(|c| f32::from(c) / 255.0);
-        let light = 0.299 * r + 0.587 * g + 0.114 * b > 0.5;
-        let keep = if light { 0.92 } else { 0.6 };
-        // Scaling HSB brightness keeps hue and saturation: every channel
-        // scales alike.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        background.map(|c| libm::roundf(f32::from(c) * keep).clamp(0.0, 255.0) as u8)
+        let mut mixed = background;
+        for (channel, toward) in mixed.iter_mut().zip(foreground) {
+            let (from, to) = (i32::from(*channel), i32::from(toward));
+            // Rounded to nearest; stays within 0..=255.
+            *channel =
+                u8::try_from(from + ((to - from) * 2 + 5).div_euclid(10)).unwrap_or(*channel);
+        }
+        mixed
     }
 }

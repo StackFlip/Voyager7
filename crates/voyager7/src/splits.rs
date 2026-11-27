@@ -115,7 +115,10 @@ impl Presentation {
         let [r, g, b] = self
             .settings
             .splits
-            .divider_color(self.settings.colors.background)
+            .divider_color(
+                self.settings.colors.background,
+                self.settings.colors.foreground,
+            )
             .map(|c| f32::from(c) / 255.0);
         if let Err(code) = self
             .renderer
@@ -182,7 +185,10 @@ impl Presentation {
         let [r, g, b] = self
             .settings
             .splits
-            .divider_color(self.settings.colors.background)
+            .divider_color(
+                self.settings.colors.background,
+                self.settings.colors.foreground,
+            )
             .map(|c| f32::from(c) / 255.0);
         renderer.set_layers(&rects, [r, g, b, 1.0]).ok()?;
         for (index, (_, frame)) in panes.iter().enumerate() {
