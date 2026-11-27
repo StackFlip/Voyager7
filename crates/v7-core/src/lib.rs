@@ -450,6 +450,7 @@ pub mod colors;
 pub mod font_config;
 pub mod font_size;
 pub mod surface_actions;
+pub mod url;
 
 pub mod inspector_events;
 pub mod inspector_view;
