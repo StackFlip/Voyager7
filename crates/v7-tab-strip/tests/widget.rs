@@ -51,6 +51,53 @@ fn dragging_reorders_only_after_threshold_and_inside_strip() {
     assert_eq!(widget.release(), None);
 }
 #[test]
+fn a_tab_leaves_a_unit_past_the_row_or_outside_the_window() {
+    let mut widget = widget(5);
+    let left = widget.tab_bounds(1).map_or(0.0, |r| r.x);
+    let first = widget.tab_bounds(0).map_or(0.0, |r| r.x);
+    widget.press(1, left + 30.0, 16.0);
+    widget.pointer(left + 300.0, 16.0);
+    assert_eq!(widget.leaving(800.0), None);
+    // Within a unit (12) of the row's bottom (32): still reordering.
+    widget.pointer(left + 30.0, 43.0);
+    assert_eq!(widget.leaving(800.0), None);
+    // The grab point maps the pointer onto the first slot of a new strip.
+    widget.pointer(left + 30.0, 45.0);
+    assert_eq!(widget.leaving(800.0), Some((1, (first + 30.0, 16.0))));
+    widget.pointer(left + 30.0, -13.0);
+    assert!(widget.leaving(800.0).is_some());
+    widget.pointer(801.0, 16.0);
+    assert!(widget.leaving(800.0).is_some());
+    widget.pointer(-1.0, 16.0);
+    assert!(widget.leaving(800.0).is_some());
+    widget.cancel();
+    assert_eq!(widget.leaving(800.0), None);
+    // Below the drag threshold nothing leaves, even far below the row.
+    widget.press(1, left + 30.0, 16.0);
+    assert_eq!(widget.leaving(800.0), None);
+}
+#[test]
+fn a_lone_tab_leaves_as_soon_as_it_is_dragged() {
+    let mut widget = widget(1);
+    widget.press(0, 20.0, 16.0);
+    widget.pointer(25.0, 16.0);
+    assert_eq!(widget.leaving(800.0), None);
+    widget.pointer(40.0, 16.0);
+    assert!(widget.leaving(800.0).is_some_and(|(index, _)| index == 0));
+}
+#[test]
+fn a_dropped_tab_takes_the_slot_by_the_midpoint_rule() {
+    let widget = widget(5);
+    let pitch = widget.layout.pitch();
+    let first = widget.tab_bounds(0).map_or(0.0, |r| r.x);
+    let width = widget.tab_bounds(0).map_or(0.0, |r| r.width);
+    assert_eq!(widget.slot_at(-50.0), 0);
+    assert_eq!(widget.slot_at(first + width * 0.5 - 1.0), 0);
+    assert_eq!(widget.slot_at(first + width * 0.5 + 1.0), 1);
+    assert_eq!(widget.slot_at(first + pitch * 2.0 + width * 0.5 + 1.0), 3);
+    assert_eq!(widget.slot_at(5000.0), 5);
+}
+#[test]
 fn scrolling_and_reorder_eventually_stop_requesting_frames() {
     let mut widget = widget(20);
     widget.pointer(100.0, 16.0);

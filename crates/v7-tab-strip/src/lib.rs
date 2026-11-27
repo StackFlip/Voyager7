@@ -307,20 +307,15 @@ impl Widget {
             drag.pointer = (x, y);
             drag.started |= (x - drag.press.0).abs() > self.layout.unit
                 || (y - drag.press.1).abs() > self.layout.unit;
-            if drag.started && self.layout.row.contains(x, y) {
-                let mut spans = [(0.0, 0.0); 64];
-                let mut length = 0;
-                for (index, tab) in self.tabs.iter().enumerate() {
-                    if index != drag.source
-                        && let Some(span) = spans.get_mut(length)
-                    {
-                        *span = (tab.x.value - self.scroll.value, self.layout.width);
-                        length += 1;
-                    }
-                }
-                drag.slot = drop_slot(spans.get(..length).unwrap_or(&[]), x);
-            }
+            let started = drag.started;
+            let source = drag.source;
             self.dirty = true;
+            if started && self.layout.row.contains(x, y) {
+                let slot = self.slot(x, source);
+                if let Some(drag) = &mut self.drag {
+                    drag.slot = slot;
+                }
+            }
         }
     }
     #[must_use]
@@ -354,6 +349,40 @@ impl Widget {
     pub fn cancel(&mut self) {
         self.drag = None;
         self.dirty = true;
+    }
+    /// A started drag that leaves the strip: the dragged tab and the grab
+    /// point that puts the pointer on the first slot of a new strip. A lone
+    /// tab leaves as soon as it moves (its window follows); others once the
+    /// pointer is a unit beyond the row or outside `width`.
+    #[must_use]
+    pub fn leaving(&self, width: f32) -> Option<(usize, (f32, f32))> {
+        let d = self.drag.filter(|d| d.started)?;
+        let (row, unit, (x, y)) = (self.layout.row, self.layout.unit, d.pointer);
+        (self.tabs.len() == 1
+            || y < row.y - unit
+            || y > row.y + row.height + unit
+            || x < 0.0
+            || x > width)
+            .then_some((d.source, (self.layout.viewport.x + d.offset, d.press.1)))
+    }
+    /// The insertion index for a tab dropped at `x` from elsewhere.
+    #[must_use]
+    pub fn slot_at(&self, x: f32) -> usize {
+        self.slot(x, usize::MAX)
+    }
+    /// The drop slot at `x` among the tabs other than `skip`.
+    fn slot(&self, x: f32, skip: usize) -> usize {
+        let mut spans = [(0.0, 0.0); 64];
+        let mut length = 0;
+        for (index, tab) in self.tabs.iter().enumerate() {
+            if index != skip
+                && let Some(span) = spans.get_mut(length)
+            {
+                *span = (tab.x.value - self.scroll.value, self.layout.width);
+                length += 1;
+            }
+        }
+        drop_slot(spans.get(..length).unwrap_or(&[]), x)
     }
     fn tab_rect(&self, tab: &Tab) -> Rect {
         let row = self.layout.tab(0, 0.0);
