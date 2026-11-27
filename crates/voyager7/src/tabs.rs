@@ -453,15 +453,20 @@ impl Tabs {
         }
     }
     fn close(&mut self, index: usize) {
+        drop(self.take(index));
+    }
+    /// Remove a tab, keeping its terminal and program, and show the next.
+    fn take(&mut self, index: usize) -> Option<Tab> {
         if index >= self.items.len() {
-            return;
+            return None;
         }
         self.capture = true;
-        self.items.remove(index);
+        let tab = self.items.remove(index);
         if index < self.active {
             self.active -= 1;
         }
         self.active = self.active.min(self.items.len().saturating_sub(1));
+        Some(tab)
     }
     /// Whether `action` can run now, for a `performable:` key binding.
     fn performable(
@@ -810,6 +815,7 @@ pub(super) fn run(
             let mut inherited_font = None;
             let mut reload = false;
             let mut flush_tab_selection = false;
+            let mut moved = None;
             if let Some(index) = windows.iter().position(|w| w.window.owns_message(&message)) {
                 let w = windows.get_mut(index).ok_or(())?;
                 if let Some(event) = w.window.dispatch_message(&message).map_err(|_| ())? {
@@ -837,6 +843,28 @@ pub(super) fn run(
                             {
                                 other.window.activate();
                             }
+                        }
+                        Some(Action::MoveTabToNewWindow) => {
+                            // Ghostty: a lone tab already is a window of its own.
+                            if w.tabs.items.len() > 1 {
+                                let index = w.tabs.active;
+                                let tab = w.tabs.take(index).ok_or(())?;
+                                match adopt_window(tab, session, w.scene.settings.clone()) {
+                                    Ok(window) => moved = Some(window),
+                                    Err(tab) => {
+                                        platform::debug("Voyager7: tab could not be moved\n");
+                                        w.tabs.items.insert(index, *tab);
+                                        w.tabs.active = index;
+                                    }
+                                }
+                            }
+                            w.changed |= dispatch(
+                                &mut w.tabs,
+                                &mut w.window,
+                                &mut w.scene,
+                                session,
+                                binding,
+                            )?;
                         }
                         Some(Action::NewWindow) => {
                             if w.scene.settings.window_inherit {
@@ -890,6 +918,9 @@ pub(super) fn run(
                 for w in &mut windows {
                     w.scene.settings = settings.clone();
                 }
+            }
+            if let Some(window) = moved {
+                windows.push(window);
             }
             windows.retain(|w| !w.window.closed() && !w.tabs.items.is_empty());
             let options = request.as_ref().map(|(_, options)| options);
@@ -992,6 +1023,66 @@ fn open_window(
     )?
     .ok_or(())?;
     LiveWindow::new(window, &mut terminal, scene, session)
+}
+
+/// `move_tab_to_new_window`: a new window, sized for the tab's grid at its
+/// font size, that takes over the tab with its terminal and program. The
+/// tab comes back when no window could be made.
+fn adopt_window(
+    mut tab: Tab,
+    session: Session<'_>,
+    shared: alloc::rc::Rc<crate::settings::Settings>,
+) -> Result<LiveWindow, alloc::boxed::Box<Tab>> {
+    let prepared = super::prepare(
+        &mut tab.terminal,
+        "",
+        None,
+        platform::arguments().iter().any(|arg| arg == "--warp"),
+        false,
+        platform::fonts::ticks(),
+        session,
+        Some(shared),
+        Some(tab.font_size),
+    );
+    let Ok(Some((window, scene))) = prepared else {
+        return Err(alloc::boxed::Box::new(tab));
+    };
+    // Output wakes, clipboard requests and their notices now belong to the
+    // new window; the Inspector does not travel.
+    if let Some(backend) = &mut tab.input.backend {
+        backend.set_window(window.handle());
+    }
+    let installed = install_clipboard(
+        &mut tab.terminal,
+        &window,
+        Session {
+            interaction: &scene.settings.interaction,
+            ..session
+        },
+        scene.settings.notifications,
+    );
+    if installed.is_err() {
+        platform::debug("Voyager7: the moved tab's clipboard could not be set up\n");
+    }
+    tab.input.inspector = None;
+    tab.viewport = None;
+    Ok(LiveWindow {
+        window,
+        scene,
+        tabs: Tabs {
+            items: vec![tab],
+            active: 0,
+            capture: true,
+            window_title: None,
+            prompt: None,
+        },
+        consumed: v7_core::bindings::Presses::default(),
+        dispatches: 0,
+        builds: 1,
+        changed: true,
+        events: platform::Events::default(),
+        offscreen: super::thumbnails::Offscreen::default(),
+    })
 }
 
 fn dispatch(

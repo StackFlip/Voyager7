@@ -1,7 +1,7 @@
 use alloc::{boxed::Box, vec, vec::Vec};
 use core::{
     ptr,
-    sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering},
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, HANDLE, HWND, WAIT_OBJECT_0},
@@ -160,14 +160,17 @@ struct Shared {
     done: AtomicBool,
     process: AtomicUsize,
     output: Handle,
-    window: HWND,
+    /// The window that drains this console; a tab moved to another window
+    /// moves it (`ConPty::set_window`).
+    window: AtomicPtr<core::ffi::c_void>,
 }
 impl Shared {
     fn wake(&self) {
-        if !self.pending.swap(true, Ordering::AcqRel) && !self.window.is_null() {
+        let window = self.window.load(Ordering::Acquire);
+        if !self.pending.swap(true, Ordering::AcqRel) && !window.is_null() {
             // SAFETY: Posting does not dereference the HWND and carries no borrowed data.
             unsafe {
-                PostMessageW(self.window, WAKE, 0, 0);
+                PostMessageW(window, WAKE, 0, 0);
             }
         }
     }
@@ -434,7 +437,7 @@ impl ConPty {
                 done: AtomicBool::new(false),
                 process: AtomicUsize::new(0),
                 output,
-                window,
+                window: AtomicPtr::new(window),
             }),
         };
         backend.start_reader()?;
@@ -643,6 +646,14 @@ impl ConPty {
         }
         self.shared.read.store(read, Ordering::Release);
         count
+    }
+    /// Wake `window` from now on, as when this console's tab moves to a new
+    /// window. A wake already posted to the old window is posted again, so
+    /// output that arrived during the move is drained by the new one.
+    pub fn set_window(&mut self, window: HWND) {
+        self.shared.window.store(window, Ordering::Release);
+        self.shared.pending.store(false, Ordering::Release);
+        self.shared.wake();
     }
     /// Acknowledge a delivered UI wake after the whole bounded batch has drained.
     pub fn rearm(&mut self) {

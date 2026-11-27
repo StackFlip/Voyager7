@@ -181,6 +181,7 @@ pub const EXTRA: &[(Action, &str)] = &[
     (Action::LastTab, "Last Tab"),
     (Action::MoveTab(-1), "Move Tab Left"),
     (Action::MoveTab(1), "Move Tab Right"),
+    (Action::MoveTabToNewWindow, "Move Tab to New Window"),
     (Action::AppMenu, "Application Menu"),
     (Action::IncreaseFontSize(100), "Increase Font Size"),
     (Action::DecreaseFontSize(100), "Decrease Font Size"),
@@ -314,6 +315,7 @@ pub fn description(action: Action) -> &'static str {
         Action::LastTab => "Switch to the rightmost tab.",
         Action::MoveTab(offset) if offset < 0 => "Move the current tab one place to the left.",
         Action::MoveTab(_) => "Move the current tab one place to the right.",
+        Action::MoveTabToNewWindow => "Move the current tab to a new window.",
         Action::CopyUrl => "Copy the URL under the cursor to the clipboard.",
         Action::AppMenu => "Open the application menu.",
         Action::GotoTab(_) => "Switch to the tab with this number.",
@@ -459,7 +461,11 @@ mod filter_tests {
     #[test]
     fn substring_case_description_and_applicability() {
         let b = Bindings::default();
-        assert_eq!(filter(&b, false, "  nEw tAb  ").len(), 1);
+        // The phrase first, then "Move Tab to New Window" by its words.
+        let new_tab = filter(&b, false, "  nEw tAb  ");
+        assert_eq!(new_tab.len(), 2);
+        assert_eq!(new_tab[0].action, Some(Action::NewTab));
+        assert_eq!(new_tab[1].action, Some(Action::MoveTabToNewWindow));
         assert_eq!(
             filter(&b, false, "scrollback")[0].action,
             Some(Action::ClearScreen)
