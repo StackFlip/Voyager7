@@ -15,6 +15,7 @@
     clippy::cast_precision_loss
 )]
 use crate::bindings::Action;
+use crate::split_tree::Direction;
 
 /// One glyph per app-menu command, plus the context menu's "Application Menu".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +39,13 @@ pub enum Glyph {
     About,
     Quit,
     Menu,
+    /// The Split submenu and its items: a pane with its new half shaded.
+    Split,
+    SplitTitle,
+    SplitUp,
+    SplitDown,
+    SplitLeft,
+    SplitRight,
 }
 impl Glyph {
     #[must_use]
@@ -62,10 +70,18 @@ impl Glyph {
             Action::About => Self::About,
             Action::Quit => Self::Quit,
             Action::AppMenu => Self::Menu,
+            Action::NewSplit(None) => Self::Split,
+            Action::PromptTitle(crate::manual_title::TitleTarget::Surface) => Self::SplitTitle,
+            Action::NewSplit(Some(direction)) => match direction {
+                Direction::Up => Self::SplitUp,
+                Direction::Down => Self::SplitDown,
+                Direction::Left => Self::SplitLeft,
+                Direction::Right => Self::SplitRight,
+            },
             _ => return None,
         })
     }
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 25] = [
         Self::Copy,
         Self::Paste,
         Self::Find,
@@ -85,6 +101,12 @@ impl Glyph {
         Self::About,
         Self::Quit,
         Self::Menu,
+        Self::Split,
+        Self::SplitTitle,
+        Self::SplitUp,
+        Self::SplitDown,
+        Self::SplitLeft,
+        Self::SplitRight,
     ];
 }
 
@@ -275,6 +297,39 @@ const MENU: &[(Shape, Paint)] = &[
     (Rect([2.0, 7.0, 14.0, 9.0], 1.0), Ink(BLUE)),
     (Rect([2.0, 11.0, 14.0, 13.0], 1.0), Ink(BLUE)),
 ];
+/// A pane split side by side or stacked, with one half shaded: the body,
+/// the new half, the outline and the divider.
+const PANE: Rgb = [240, 244, 250];
+const NEW: Rgb = [190, 214, 244];
+const SPLIT: &[(Shape, Paint)] = &[
+    (Rect([1.0, 2.0, 15.0, 14.0], 1.0), Paper(PANE)),
+    (Frame([1.0, 2.0, 15.0, 14.0], 1.0), Ink(NAVY)),
+    (Rect([7.0, 2.0, 9.0, 14.0], 0.0), Ink(NAVY)),
+];
+const SPLIT_LEFT: &[(Shape, Paint)] = &[
+    (Rect([1.0, 2.0, 15.0, 14.0], 1.0), Paper(PANE)),
+    (Rect([1.0, 2.0, 8.0, 14.0], 1.0), Paper(NEW)),
+    (Frame([1.0, 2.0, 15.0, 14.0], 1.0), Ink(NAVY)),
+    (Rect([7.0, 2.0, 9.0, 14.0], 0.0), Ink(NAVY)),
+];
+const SPLIT_RIGHT: &[(Shape, Paint)] = &[
+    (Rect([1.0, 2.0, 15.0, 14.0], 1.0), Paper(PANE)),
+    (Rect([8.0, 2.0, 15.0, 14.0], 1.0), Paper(NEW)),
+    (Frame([1.0, 2.0, 15.0, 14.0], 1.0), Ink(NAVY)),
+    (Rect([7.0, 2.0, 9.0, 14.0], 0.0), Ink(NAVY)),
+];
+const SPLIT_UP: &[(Shape, Paint)] = &[
+    (Rect([1.0, 2.0, 15.0, 14.0], 1.0), Paper(PANE)),
+    (Rect([1.0, 2.0, 15.0, 8.0], 1.0), Paper(NEW)),
+    (Frame([1.0, 2.0, 15.0, 14.0], 1.0), Ink(NAVY)),
+    (Rect([1.0, 7.0, 15.0, 9.0], 0.0), Ink(NAVY)),
+];
+const SPLIT_DOWN: &[(Shape, Paint)] = &[
+    (Rect([1.0, 2.0, 15.0, 14.0], 1.0), Paper(PANE)),
+    (Rect([1.0, 8.0, 15.0, 14.0], 1.0), Paper(NEW)),
+    (Frame([1.0, 2.0, 15.0, 14.0], 1.0), Ink(NAVY)),
+    (Rect([1.0, 7.0, 15.0, 9.0], 0.0), Ink(NAVY)),
+];
 
 /// A glyph's shapes, painted in order.
 type Layers = &'static [(Shape, Paint)];
@@ -300,6 +355,12 @@ fn layers(glyph: Glyph) -> (Layers, Layers) {
         Glyph::About => (ABOUT, NONE),
         Glyph::Quit => (QUIT, NONE),
         Glyph::Menu => (MENU, NONE),
+        Glyph::Split => (SPLIT, NONE),
+        Glyph::SplitTitle => (SPLIT, PENCIL),
+        Glyph::SplitUp => (SPLIT_UP, NONE),
+        Glyph::SplitDown => (SPLIT_DOWN, NONE),
+        Glyph::SplitLeft => (SPLIT_LEFT, NONE),
+        Glyph::SplitRight => (SPLIT_RIGHT, NONE),
     }
 }
 

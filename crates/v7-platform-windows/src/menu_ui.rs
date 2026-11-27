@@ -57,12 +57,12 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, DI_NORMAL, DestroyIcon, DestroyMenu, DrawIconEx,
             GetCursorPos, HICON, HMENU, InsertMenuItemW, MENUINFO, MENUITEMINFOW, MF_GRAYED,
-            MF_SEPARATOR, MF_STRING, MFS_GRAYED, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA,
-            MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIM_BACKGROUND, MNC_EXECUTE,
-            NONCLIENTMETRICSW, PostMessageW, SPI_GETGRADIENTCAPTIONS, SPI_GETNONCLIENTMETRICS,
-            SetForegroundWindow, SetMenuInfo, SetPropW, SystemParametersInfoW, TPM_RETURNCMD,
-            TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_COMMAND, WM_DRAWITEM, WM_MEASUREITEM,
-            WM_MENUCHAR, WM_NULL,
+            MF_POPUP, MF_SEPARATOR, MF_STRING, MFS_GRAYED, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA,
+            MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MIM_BACKGROUND,
+            MNC_EXECUTE, NONCLIENTMETRICSW, PostMessageW, SPI_GETGRADIENTCAPTIONS,
+            SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SetPropW,
+            SystemParametersInfoW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_COMMAND,
+            WM_DRAWITEM, WM_MEASUREITEM, WM_MENUCHAR, WM_NULL,
         },
     },
 };
@@ -199,6 +199,9 @@ struct MenuPaint {
     dpi_scale: f32,
     hover_inset: i32,
     menu: HMENU,
+    /// The Split submenu; its entries start at `split_start`.
+    submenu: HMENU,
+    split_start: usize,
     entries: Vec<Entry>,
     icon: HICON,
     draws: Cell<usize>,
@@ -321,12 +324,27 @@ pub fn menu(
             Some(Action::AppMenu),
         ));
     }
+    // Ghostty's Split submenu; its commands are the palette's.
+    let split: Vec<(u32, usize, String, Option<Action>)> = if context {
+        Vec::new()
+    } else {
+        app_menu::split_items(bindings)
+            .into_iter()
+            .filter_map(|item| {
+                let id = 0x4040
+                    + app_menu::EXTRA
+                        .iter()
+                        .position(|(a, _)| Some(*a) == item.action)?;
+                Some((MF_STRING, id, item.label, item.action))
+            })
+            .collect()
+    };
     let drawn = style(owner).map(|style| {
-        let mut entries = Vec::with_capacity(shown.len() + 1);
+        let mut entries = Vec::with_capacity(shown.len() + split.len() + 1);
         if !context {
             entries.push(entry("", Kind::Header));
         }
-        for (flags, _, text, action) in &shown {
+        for (flags, _, text, action) in shown.iter().chain(&split) {
             entries.push(entry(
                 text,
                 if *flags == MF_SEPARATOR {
@@ -351,6 +369,8 @@ pub fn menu(
             dpi_scale: scale(),
             hover_inset: px(4),
             menu: ptr::null_mut(),
+            submenu: ptr::null_mut(),
+            split_start: entries.len() - split.len(),
             entries,
             icon: if context {
                 ptr::null_mut()
@@ -366,46 +386,52 @@ pub fn menu(
         if menu.is_null() {
             return;
         }
+        let submenu = if split.is_empty() {
+            ptr::null_mut()
+        } else {
+            CreatePopupMenu()
+        };
         if let Some(paint) = &drawn {
             // Owner-drawn, but each label stays the item's string: menu text
             // queries, automation and native mnemonics keep working.
-            let mut rows = shown.iter();
+            let mut rows = shown.iter().chain(&split);
             for (position, entry) in paint.entries.iter().enumerate() {
-                let (flags, id) = if entry.kind == Kind::Header {
-                    (MF_SEPARATOR, 0)
+                let (flags, id, action) = if entry.kind == Kind::Header {
+                    (MF_SEPARATOR, 0, None)
                 } else {
-                    rows.next().map_or((MF_SEPARATOR, 0), |s| (s.0, s.1))
+                    rows.next()
+                        .map_or((MF_SEPARATOR, 0, None), |s| (s.0, s.1, s.3))
                 };
-                let pointer: *const Entry = entry;
-                let info = MENUITEMINFOW {
-                    cbSize: core::mem::size_of::<MENUITEMINFOW>() as u32,
-                    fMask: MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_DATA | MIIM_STRING,
-                    fType: MFT_OWNERDRAW
-                        | if flags & MF_SEPARATOR == 0 {
-                            0
-                        } else {
-                            MFT_SEPARATOR
-                        },
-                    fState: if flags & MF_GRAYED == 0 {
-                        0
-                    } else {
-                        MFS_GRAYED
-                    },
-                    wID: id as u32,
-                    dwItemData: pointer as usize,
-                    dwTypeData: entry.label.as_ptr().cast_mut(),
-                    ..core::mem::zeroed()
+                let (target, position) = if position < paint.split_start {
+                    (menu, position)
+                } else {
+                    (submenu, position - paint.split_start)
                 };
-                InsertMenuItemW(menu, position as u32, 1, &raw const info);
+                let opens = action == Some(app_menu::SPLIT_MENU) && !submenu.is_null();
+                insert_drawn(
+                    target,
+                    position,
+                    entry,
+                    (flags, id),
+                    opens.then_some(submenu),
+                );
             }
         } else {
-            for (flags, id, text, _) in &shown {
-                AppendMenuW(menu, *flags, *id, wide(text).as_ptr());
+            for (flags, id, text, action) in &shown {
+                if *action == Some(app_menu::SPLIT_MENU) && !submenu.is_null() {
+                    AppendMenuW(menu, MF_POPUP, submenu as usize, wide(text).as_ptr());
+                } else {
+                    AppendMenuW(menu, *flags, *id, wide(text).as_ptr());
+                }
+            }
+            for (flags, id, text, _) in &split {
+                AppendMenuW(submenu, *flags, *id, wide(text).as_ptr());
             }
         }
         let mut brush = ptr::null_mut();
         let drawn = drawn.map(|mut paint| {
             paint.menu = menu;
+            paint.submenu = submenu;
             brush = CreateSolidBrush(paint.colors.surface);
             let info = MENUINFO {
                 cbSize: core::mem::size_of::<MENUINFO>() as u32,
@@ -414,6 +440,9 @@ pub fn menu(
                 ..core::mem::zeroed()
             };
             SetMenuInfo(menu, &raw const info);
+            if !submenu.is_null() {
+                SetMenuInfo(submenu, &raw const info);
+            }
             Box::into_raw(paint)
         });
         MENU.store(drawn.unwrap_or(ptr::null_mut()), Ordering::Relaxed);
@@ -508,6 +537,48 @@ pub fn menu(
         PostMessageW(owner, WM_NULL, 0, 0);
     }
 }
+/// Insert one owner-drawn item; `opens` makes it open a submenu.
+/// # Safety
+/// `menu` is a live popup; `entry` outlives the menu loop.
+unsafe fn insert_drawn(
+    menu: HMENU,
+    position: usize,
+    entry: &Entry,
+    (flags, id): (u32, usize),
+    opens: Option<HMENU>,
+) {
+    let pointer: *const Entry = entry;
+    let info = MENUITEMINFOW {
+        cbSize: core::mem::size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_FTYPE
+            | MIIM_ID
+            | MIIM_STATE
+            | MIIM_DATA
+            | MIIM_STRING
+            | if opens.is_some() { MIIM_SUBMENU } else { 0 },
+        fType: MFT_OWNERDRAW
+            | if flags & MF_SEPARATOR == 0 {
+                0
+            } else {
+                MFT_SEPARATOR
+            },
+        fState: if flags & MF_GRAYED == 0 {
+            0
+        } else {
+            MFS_GRAYED
+        },
+        wID: id as u32,
+        hSubMenu: opens.unwrap_or(ptr::null_mut()),
+        dwItemData: pointer as usize,
+        dwTypeData: entry.label.as_ptr().cast_mut(),
+        // SAFETY: Every other field of the plain C struct is zero.
+        ..unsafe { core::mem::zeroed() }
+    };
+    // SAFETY: The caller guarantees a live menu; the struct is complete.
+    unsafe {
+        InsertMenuItemW(menu, position as u32, 1, &raw const info);
+    }
+}
 fn entry(text: &str, kind: Kind) -> Entry {
     let label = wide(text);
     let (title, keys) = text.split_once('\t').unwrap_or((text, ""));
@@ -574,11 +645,15 @@ pub fn menu_message(message: u32, word: WPARAM, long: LPARAM) -> Option<LRESULT>
                 Some(1)
             }
             _ => {
-                if long as HMENU != paint.menu {
+                let range = if long as HMENU == paint.menu {
+                    0..paint.split_start
+                } else if long as HMENU == paint.submenu && !paint.submenu.is_null() {
+                    paint.split_start..paint.entries.len()
+                } else {
                     return None;
-                }
+                };
                 let key = char::from_u32((word & 0xffff) as u32)?.to_ascii_lowercase();
-                let index = paint.entries.iter().position(|e| {
+                let index = paint.entries.get(range)?.iter().position(|e| {
                     matches!(e.kind, Kind::Item(_))
                         && e.title
                             .split_once('&')

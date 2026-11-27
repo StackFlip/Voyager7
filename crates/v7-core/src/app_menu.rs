@@ -2,6 +2,7 @@
 extern crate alloc;
 use crate::bindings::{Action, Bindings};
 use crate::manual_title::TitleTarget;
+use crate::split_tree::{Direction, Goto};
 use alloc::{string::String, vec::Vec};
 
 /// Menu titles carry their access keys (`&`); each letter is unique in the
@@ -24,7 +25,11 @@ pub const ITEMS: &[Option<(Action, &str)>] = &[
     Some((Action::NewTab, "New &Tab")),
     Some((Action::CloseTab, "Close Ta&b")),
     None,
-    Some((Action::ClearScreen, "C&lear")),
+    // Ghostty's "Split" submenu ([`SPLIT`]); every letter of "Split" is
+    // taken, so Clear moved to E.
+    Some((Action::NewSplit(None), "Sp&lit")),
+    None,
+    Some((Action::ClearScreen, "Cl&ear")),
     Some((Action::Reset, "&Reset")),
     None,
     Some((Action::Palette, "Co&mmand Palette")),
@@ -37,6 +42,29 @@ pub const ITEMS: &[Option<(Action, &str)>] = &[
     Some((Action::About, "&About Voyager7")),
     Some((Action::Quit, "&Quit")),
 ];
+/// The ☰ menu's Split submenu, as Ghostty's GTK main menu has it
+/// (`window.blp`): the surface title prompt, then the four directions.
+pub const SPLIT: &[(Action, &str)] = &[
+    (Action::PromptTitle(TitleTarget::Surface), "Change &Title…"),
+    (Action::NewSplit(Some(Direction::Up)), "Split &Up"),
+    (Action::NewSplit(Some(Direction::Down)), "Split &Down"),
+    (Action::NewSplit(Some(Direction::Left)), "Split &Left"),
+    (Action::NewSplit(Some(Direction::Right)), "Split &Right"),
+];
+/// The ☰ item that opens [`SPLIT`].
+pub const SPLIT_MENU: Action = Action::NewSplit(None);
+/// The Split submenu with live shortcuts.
+#[must_use]
+pub fn split_items(bindings: &Bindings) -> Vec<Item> {
+    SPLIT
+        .iter()
+        .map(|(action, title)| Item {
+            action: Some(*action),
+            label: bindings.menu_label(title, *action),
+            enabled: true,
+        })
+        .collect()
+}
 /// The context menu's extra entry; its access key is unique there too.
 pub const CONTEXT_APP_MENU: &str = "Application M&enu…";
 /// A menu title without its access-key marker.
@@ -75,8 +103,8 @@ mod tests {
     fn exact_menu_and_live_shortcuts() {
         let mut b = Bindings::default();
         let menu = build(&b, false);
-        assert_eq!(menu.len(), 24);
-        // Seven groups: windows and tabs are separate.
+        assert_eq!(menu.len(), 26);
+        // Eight groups: windows, tabs and splits are separate.
         let groups: Vec<Vec<Action>> = menu
             .split(|i| i.action.is_none())
             .map(|g| g.iter().filter_map(|i| i.action).collect())
@@ -95,6 +123,7 @@ mod tests {
                     Action::NewTab,
                     Action::CloseTab
                 ],
+                &[SPLIT_MENU],
                 &[Action::ClearScreen, Action::Reset],
                 &[Action::Palette, Action::Inspector],
                 &[Action::Settings, Action::Open, Action::Reload],
@@ -110,14 +139,14 @@ mod tests {
         assert_eq!(menu[8].label, "Chan&ge Tab Title…");
         b.set("ctrl+shift+e=prompt_tab_title");
         assert_eq!(build(&b, true)[8].label, "Chan&ge Tab Title…\tCtrl+Shift+E");
-        assert_eq!(menu[18].label, "&Settings…\tCtrl+,");
+        assert_eq!(menu[20].label, "&Settings…\tCtrl+,");
         b.set("ctrl+comma=unbind");
-        assert_eq!(build(&b, true)[18].label, "&Settings…");
+        assert_eq!(build(&b, true)[20].label, "&Settings…");
         b.set("alt+s=v7_open_settings");
-        assert_eq!(build(&b, true)[18].label, "&Settings…\tAlt+S");
+        assert_eq!(build(&b, true)[20].label, "&Settings…\tAlt+S");
         assert!(build(&b, true)[0].enabled);
-        assert_eq!(menu[19].label, "&Open Configuration\tCtrl+Alt+,");
-        assert_eq!(menu[20].label, "Reloa&d Configuration\tCtrl+Shift+,");
+        assert_eq!(menu[21].label, "&Open Configuration\tCtrl+Alt+,");
+        assert_eq!(menu[22].label, "Reloa&d Configuration\tCtrl+Shift+,");
         assert_eq!(menu.last().unwrap().action, Some(Action::Quit));
     }
     #[test]
@@ -143,6 +172,44 @@ mod tests {
         let b = Bindings::default();
         assert!(filter(&b, true, "").iter().all(|i| !i.label.contains('&')));
         assert_eq!(filter(&b, true, "about")[0].label, "About Voyager7");
+    }
+    #[test]
+    fn split_submenu_is_ghosttys_with_live_shortcuts() {
+        let b = Bindings::default();
+        let menu = build(&b, true);
+        assert_eq!(menu[12].label, "Sp&lit");
+        assert_eq!(menu[12].action, Some(SPLIT_MENU));
+        let split = split_items(&b);
+        let labels: Vec<_> = split.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Change &Title…",
+                "Split &Up",
+                "Split &Down\tCtrl+Shift+E",
+                "Split &Left",
+                "Split &Right\tCtrl+Shift+O",
+            ]
+        );
+        // Every submenu command also has a palette command id.
+        for (action, _) in SPLIT {
+            assert!(EXTRA.iter().any(|(a, _)| a == action), "{action:?}");
+        }
+        // The palette lists Ghostty's split commands but not the submenu.
+        assert!(
+            filter(&b, false, "")
+                .iter()
+                .all(|i| i.action != Some(SPLIT_MENU))
+        );
+        let focus = filter(&b, false, "focus split");
+        assert_eq!(focus.len(), 6);
+        assert_eq!(focus[0].label, "Focus Split: Previous\tCtrl+Super+[");
+        assert_eq!(
+            filter(&b, false, "close terminal")[0].action,
+            Some(Action::CloseSurface)
+        );
+        // Every command id fits the range the window routes (0x4040..0x4080).
+        assert!(EXTRA.len() <= 0x40);
     }
     #[test]
     fn preferred_and_native_shortcut_labels() {
@@ -286,6 +353,32 @@ pub const EXTRA: &[(Action, &str)] = &[
     (Action::NavigateSearch(true), "Next Search Result"),
     (Action::NavigateSearch(false), "Previous Search Result"),
     (Action::EndSearch, "End Search"),
+    // Ghostty's split commands (`src/input/command.zig`).
+    (Action::NewSplit(Some(Direction::Left)), "Split Left"),
+    (Action::NewSplit(Some(Direction::Right)), "Split Right"),
+    (Action::NewSplit(Some(Direction::Up)), "Split Up"),
+    (Action::NewSplit(Some(Direction::Down)), "Split Down"),
+    (Action::GotoSplit(Goto::Previous), "Focus Split: Previous"),
+    (Action::GotoSplit(Goto::Next), "Focus Split: Next"),
+    (
+        Action::GotoSplit(Goto::Direction(Direction::Left)),
+        "Focus Split: Left",
+    ),
+    (
+        Action::GotoSplit(Goto::Direction(Direction::Right)),
+        "Focus Split: Right",
+    ),
+    (
+        Action::GotoSplit(Goto::Direction(Direction::Up)),
+        "Focus Split: Up",
+    ),
+    (
+        Action::GotoSplit(Goto::Direction(Direction::Down)),
+        "Focus Split: Down",
+    ),
+    (Action::ToggleSplitZoom, "Toggle Split Zoom"),
+    (Action::EqualizeSplits, "Equalize Splits"),
+    (Action::CloseSurface, "Close Terminal"),
 ];
 /// Commands that act on the selection; the palette lists them only while
 /// there is one, as it does Copy.
@@ -362,6 +455,36 @@ pub fn description(action: Action) -> &'static str {
         Action::EndSearch => "End the current search if any and hide any GUI elements.",
         Action::NavigateSearch(true) => "Navigate to the next search result, if any.",
         Action::NavigateSearch(false) => "Navigate to the previous search result, if any.",
+        Action::NewSplit(_)
+        | Action::GotoSplit(_)
+        | Action::ToggleSplitZoom
+        | Action::EqualizeSplits
+        | Action::CloseSurface => split_description(action),
+        _ => "Run this command.",
+    }
+}
+/// Ghostty's split command descriptions (`src/input/command.zig`).
+fn split_description(action: Action) -> &'static str {
+    match action {
+        Action::NewSplit(Some(Direction::Left)) => "Split the terminal to the left.",
+        Action::NewSplit(Some(Direction::Right)) => "Split the terminal to the right.",
+        Action::NewSplit(Some(Direction::Up)) => "Split the terminal up.",
+        Action::NewSplit(Some(Direction::Down)) => "Split the terminal down.",
+        Action::GotoSplit(Goto::Previous) => "Focus the previous split, if any.",
+        Action::GotoSplit(Goto::Next) => "Focus the next split, if any.",
+        Action::GotoSplit(Goto::Direction(Direction::Left)) => {
+            "Focus the split to the left, if it exists."
+        }
+        Action::GotoSplit(Goto::Direction(Direction::Right)) => {
+            "Focus the split to the right, if it exists."
+        }
+        Action::GotoSplit(Goto::Direction(Direction::Up)) => "Focus the split above, if it exists.",
+        Action::GotoSplit(Goto::Direction(Direction::Down)) => {
+            "Focus the split below, if it exists."
+        }
+        Action::ToggleSplitZoom => "Toggle the zoom state of the current split.",
+        Action::EqualizeSplits => "Equalize the size of all splits.",
+        Action::CloseSurface => "Close the current terminal.",
         _ => "Run this command.",
     }
 }
@@ -446,6 +569,7 @@ pub fn filter(bindings: &Bindings, selection: bool, query: &str) -> Vec<Item> {
         .iter()
         .flatten()
         .chain(EXTRA.iter())
+        .filter(|(a, _)| *a != SPLIT_MENU)
         .filter(|(a, _)| !needs_selection(*a) || selection)
         .map(|(a, title)| {
             (
