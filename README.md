@@ -373,11 +373,19 @@ These Ghostty actions work as they do in Ghostty:
   Windows Terminal and Ghostty's GTK tabs. Once the pointer is a little
   above or below the tab bar, or outside the window, the tab opens in a new
   window under the pointer, and that window follows the pointer until you
-  let go. Let go over another Voyager7 window's tabs or title bar and the
-  tab joins that window at the place under the pointer; press Esc while
-  dragging and it goes back where it was. Dragging a window's only tab
-  moves the window, and drops it into another window the same way.
-  Dragging along the tab bar still reorders tabs.
+  let go. Over another Voyager7 window's tabs or title bar, that window's
+  tab bar opens a gap where the tab would go (and appears if it was hidden,
+  as Ghostty's GTK tab bars do); let go there and the tab joins that window.
+  Press Esc while dragging and everything goes back where it was. Dragging
+  a window's only tab moves the window, and drops it into another window
+  the same way. Dragging along the tab bar still reorders tabs.
+- Hold Ctrl while dropping a dragged tab to copy it instead, as File
+  Pilot's tabs do (the pointer shows Windows' copy cursor). A running
+  program can't be copied, so the copy is a new tab, started as `new_tab`
+  starts one, in the dragged tab's working directory when
+  `tab-inherit-working-directory` allows (dropped outside every window: a
+  new window there, under `window-inherit-working-directory`). The dragged
+  tab stays where it was.
 
 Links work as in Ghostty. Hold Ctrl over a URL (found as Ghostty's default
 link pattern finds URLs with a scheme: `https://`, `mailto:`, `file:`,
