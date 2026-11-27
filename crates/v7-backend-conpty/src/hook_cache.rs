@@ -1,4 +1,5 @@
-//! The standalone overlay is extracted only into a newly secured user cache directory.
+//! The standalone overlay (see `hook_overlay`) is extracted only into a newly secured
+//! user cache directory.
 use crate::windows::Handle;
 use alloc::{format, string::String, vec::Vec};
 use core::{fmt::Write, ptr};
@@ -27,26 +28,16 @@ fn wide(text: &str) -> Vec<u16> {
 /// Keep file and directory rename/write locks through injection.
 pub(super) fn image(exe: &str) -> Result<Image, u32> {
     let bytes = v7_platform_windows::read_file(exe)?;
-    let end = bytes.len();
-    if end < 44 || bytes.get(end - 8..) != Some(b"V7HOOK01") {
+    let Some(overlay) = crate::hook_overlay::find(&bytes)? else {
         return sidecar(exe);
-    }
-    let length = u32::from_le_bytes(
-        bytes
-            .get(end - 12..end - 8)
-            .ok_or(87_u32)?
-            .try_into()
-            .map_err(|_| 87_u32)?,
-    ) as usize;
-    let payload_end = end - 44;
-    let payload = bytes
-        .get(payload_end.checked_sub(length).ok_or(87_u32)?..payload_end)
-        .ok_or(87_u32)?;
-    let expected = bytes.get(payload_end..end - 12).ok_or(87_u32)?;
-    let hash = sha256(payload)?;
-    if hash != expected {
+    };
+    // Verify the inflated DLL before its hash names (or reuses) a cache directory.
+    let payload = crate::hook_overlay::inflate(&overlay)?;
+    let hash = sha256(&payload)?;
+    if hash != overlay.hash {
         return Err(23);
     }
+    drop(bytes);
     let mut local = [0_u16; 260];
     // SAFETY: SHGetFolderPathW writes at most MAX_PATH units to this caller-owned buffer.
     if unsafe { SHGetFolderPathW(ptr::null_mut(), 28, ptr::null_mut(), 0, local.as_mut_ptr()) } < 0
@@ -71,7 +62,7 @@ pub(super) fn image(exe: &str) -> Result<Image, u32> {
     let file = format!("{directory}\\v7-hook.dll");
     // Never write in an existing directory: its ACL and contents may belong to someone else.
     if created {
-        v7_platform_windows::write_file(&file, payload)?;
+        v7_platform_windows::write_file(&file, &payload)?;
     }
     let path = wide(&file);
     let file_handle = open(&path, 0)?;

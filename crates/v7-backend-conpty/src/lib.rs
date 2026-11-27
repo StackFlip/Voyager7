@@ -37,6 +37,9 @@ mod scraper_hook;
 #[cfg(windows)]
 mod hook_cache;
 
+#[cfg(any(windows, test))]
+mod hook_overlay;
+
 #[cfg(windows)]
 mod scraper_mirror;
 
