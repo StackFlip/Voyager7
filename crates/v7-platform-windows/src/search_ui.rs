@@ -286,6 +286,10 @@ impl Bar {
         if !self.has_focus() || !matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
             return (false, None);
         }
+        // SAFETY: Ancestry query on this thread's windows.
+        if message.hwnd != self.window && unsafe { IsChild(self.window, message.hwnd) } == 0 {
+            return (false, None);
+        }
         let Some(state) = self.state() else {
             return (false, None);
         };
