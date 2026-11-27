@@ -37,6 +37,11 @@ impl Presentation {
                     .select_all()
                     .map_err(|e| format!("select all failed: {e:?}"))?;
             }
+            Action::AdjustSelection(adjust) => {
+                terminal
+                    .adjust_selection(adjust)
+                    .map_err(|e| format!("adjust selection failed: {e:?}"))?;
+            }
             Action::Text(_) => {
                 if let Some(bytes) = self.settings.bindings.text(action) {
                     send(input, terminal, bytes)?;

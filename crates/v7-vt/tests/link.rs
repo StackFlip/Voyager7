@@ -1,0 +1,107 @@
+#![allow(clippy::unwrap_used)] // The helpers below run only inside tests.
+//! `adjust_selection` against the expectations of pinned Ghostty's
+//! `Selection: adjust *` tests.
+use v7_core::bindings::Adjust;
+use v7_vt::Terminal;
+
+/// A 10x10 terminal holding `text` (LF as CR LF), selecting screen cells
+/// `start` to `end`, each (column, row), and adjusted once.
+fn adjusted(text: &str, start: (u32, u32), end: (u32, u32), adjust: Adjust) -> [(u16, u32); 2] {
+    let mut terminal = Terminal::new(10, 10).unwrap();
+    terminal.write(text.replace('\n', "\r\n").as_bytes());
+    terminal
+        .select(Some((start.1 * 10 + start.0, end.1 * 10 + end.0)), 10)
+        .unwrap();
+    assert!(terminal.adjust_selection(adjust).unwrap());
+    terminal.selection_ends().unwrap().unwrap()
+}
+#[test]
+fn adjust_matches_ghostty_selection_tests() {
+    let text = "A1234\nB5678\nC1234\nD5678";
+    // "adjust right": simple, at the end of a line, at the end of the screen.
+    assert_eq!(
+        adjusted(text, (5, 1), (3, 3), Adjust::Right),
+        [(5, 1), (4, 3)]
+    );
+    assert_eq!(
+        adjusted(text, (4, 1), (4, 2), Adjust::Right),
+        [(4, 1), (0, 3)]
+    );
+    assert_eq!(
+        adjusted(text, (5, 1), (4, 3), Adjust::Right),
+        [(5, 1), (4, 3)]
+    );
+    // "adjust left": simple, and to the end of the previous line.
+    assert_eq!(
+        adjusted(text, (5, 1), (3, 3), Adjust::Left),
+        [(5, 1), (2, 3)]
+    );
+    assert_eq!(
+        adjusted(text, (5, 1), (0, 3), Adjust::Left),
+        [(5, 1), (4, 2)]
+    );
+    let lines = "A\nB\nC\nD\nE";
+    // "adjust up" and "adjust down".
+    assert_eq!(
+        adjusted(lines, (5, 1), (3, 3), Adjust::Up),
+        [(5, 1), (3, 2)]
+    );
+    assert_eq!(
+        adjusted(lines, (5, 1), (3, 3), Adjust::Down),
+        [(5, 1), (3, 4)]
+    );
+    assert_eq!(
+        adjusted(lines, (4, 1), (3, 4), Adjust::Down),
+        [(4, 1), (9, 4)]
+    );
+    let short = "A\nB\nC";
+    // "adjust down with not full screen", "adjust home", "adjust end ...".
+    assert_eq!(
+        adjusted(short, (4, 1), (3, 2), Adjust::Down),
+        [(4, 1), (9, 2)]
+    );
+    assert_eq!(
+        adjusted(short, (4, 1), (1, 2), Adjust::Home),
+        [(4, 1), (0, 0)]
+    );
+    assert_eq!(
+        adjusted(short, (4, 0), (1, 1), Adjust::End),
+        [(4, 0), (9, 2)]
+    );
+    assert_eq!(
+        adjusted(text, (4, 0), (3, 1), Adjust::BeginningOfLine),
+        [(4, 0), (0, 1)]
+    );
+    assert_eq!(
+        adjusted(text, (4, 0), (3, 1), Adjust::EndOfLine),
+        [(4, 0), (9, 1)]
+    );
+}
+#[test]
+fn adjust_needs_a_selection_and_scrolls_the_end_into_view() {
+    let mut terminal = Terminal::new(10, 4).unwrap();
+    assert!(!terminal.adjust_selection(Adjust::Left).unwrap());
+    for i in 0..20 {
+        terminal.write(format!("line {i}\r\n").as_bytes());
+    }
+    // Select the last row's text and page the end up out of view.
+    terminal.select(Some((0, 5)), 10).unwrap();
+    let [start, _] = terminal.selection_ends().unwrap().unwrap();
+    assert!(terminal.adjust_selection(Adjust::PageUp).unwrap());
+    let [anchor, end] = terminal.selection_ends().unwrap().unwrap();
+    assert_eq!(anchor, start);
+    assert_eq!(end.1 + 4, start.1);
+    // The viewport now starts at the end's row: the selection shows from
+    // its first visible cell.
+    assert_eq!(
+        terminal.selected_visible(10, 4).unwrap().map(|r| r.0),
+        Some(end.0.into())
+    );
+    // Home goes to the top-left of the scrollback and scrolls there.
+    assert!(terminal.adjust_selection(Adjust::Home).unwrap());
+    assert_eq!(terminal.selection_ends().unwrap().unwrap()[1], (0, 0));
+    assert_eq!(
+        terminal.selected_visible(10, 4).unwrap().map(|r| r.0),
+        Some(0)
+    );
+}

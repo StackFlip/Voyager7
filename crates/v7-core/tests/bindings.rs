@@ -493,3 +493,151 @@ fn title_actions_parse_like_ghostty() {
             .all(|(_, a)| !matches!(a, Action::PromptTitle(_) | Action::SetTitle(..)))
     );
 }
+
+#[test]
+fn adjust_selection_parses_every_ghostty_direction() {
+    use v7_core::bindings::Adjust;
+    let names = [
+        "left",
+        "right",
+        "up",
+        "down",
+        "page_up",
+        "page_down",
+        "home",
+        "end",
+        "beginning_of_line",
+        "end_of_line",
+    ];
+    for (name, adjust) in names.iter().zip(Adjust::ALL) {
+        let written = format!("adjust_selection:{name}");
+        assert_eq!(
+            Action::parse(&written),
+            Some(Action::AdjustSelection(adjust))
+        );
+        assert_eq!(Action::AdjustSelection(adjust).label(), written);
+    }
+    for invalid in [
+        "adjust_selection",
+        "adjust_selection:",
+        "adjust_selection:Left",
+    ] {
+        assert_eq!(Action::parse(invalid), None, "{invalid}");
+    }
+    // Void actions take no parameter.
+    assert_eq!(
+        Action::parse("copy_url_to_clipboard"),
+        Some(Action::CopyUrl)
+    );
+    assert_eq!(
+        Action::parse("move_tab_to_new_window"),
+        Some(Action::MoveTabToNewWindow)
+    );
+    assert_eq!(Action::parse("copy_url_to_clipboard:x"), None);
+    assert_eq!(Action::parse("move_tab_to_new_window:1"), None);
+}
+
+#[test]
+fn shift_arrows_adjust_a_selection_only_when_there_is_one() {
+    use v7_core::bindings::{Adjust, Presses};
+    let b = Bindings::default();
+    // Ghostty's defaults: performable Shift+arrows; Shift+Home/End/PgUp/PgDn
+    // keep scrolling the viewport.
+    let pairs = [
+        (Key::ARROW_LEFT, Adjust::Left),
+        (Key::ARROW_RIGHT, Adjust::Right),
+        (Key::ARROW_UP, Adjust::Up),
+        (Key::ARROW_DOWN, Adjust::Down),
+    ];
+    for (key, adjust) in pairs {
+        assert_eq!(
+            b.lookup(event(key, 1)),
+            Some((Action::AdjustSelection(adjust), true))
+        );
+    }
+    assert_eq!(b.action(event(Key::HOME, 1)), Some(Action::ScrollToTop));
+    assert_eq!(
+        b.lookup(event(Key::END, 1)),
+        Some((Action::ScrollToBottom, false))
+    );
+    assert_eq!(b.action(event(Key::PAGE_UP, 1)), Some(Action::ScrollPageUp));
+    let mut presses = Presses::default();
+    // No selection: the press and its release belong to the terminal.
+    assert_eq!(
+        presses.dispatch_performable(&b, event(Key::ARROW_LEFT, 1), |_| false),
+        (false, None)
+    );
+    let mut release = event(Key::ARROW_LEFT, 1);
+    release.action = KeyAction::Release;
+    assert_eq!(
+        presses.dispatch_performable(&b, release, |_| false),
+        (false, None)
+    );
+    // With one, Shift+Left is consumed through its release.
+    assert_eq!(
+        presses.dispatch_performable(&b, event(Key::ARROW_LEFT, 1), |a| {
+            a == Action::AdjustSelection(Adjust::Left)
+        }),
+        (true, Some(Action::AdjustSelection(Adjust::Left)))
+    );
+    assert_eq!(
+        presses.dispatch_performable(&b, release, |_| false),
+        (true, None)
+    );
+    // A binding without the flag runs whatever the predicate says.
+    assert_eq!(
+        presses.dispatch_performable(&b, event(Key::HOME, 1), |_| false),
+        (true, Some(Action::ScrollToTop))
+    );
+}
+
+#[test]
+fn performable_flag_grammar_listing_and_menus() {
+    let mut b = Bindings::default();
+    assert!(b.set("performable:ctrl+shift+u=copy_url_to_clipboard"));
+    assert_eq!(b.lookup(event(Key::U, 3)), Some((Action::CopyUrl, true)));
+    // The listing keeps the flag, so it reads back as the same binding.
+    assert!(
+        b.entries()
+            .any(|e| e == ("performable:ctrl+shift+u", Action::CopyUrl))
+    );
+    assert!(b.entries().any(|e| e
+        == (
+            "performable:shift+arrow_left",
+            Action::AdjustSelection(v7_core::bindings::Adjust::Left)
+        )));
+    // Menus show the keys without the flag.
+    assert_eq!(
+        b.menu_label("Copy URL", Action::CopyUrl),
+        "Copy URL\tCtrl+Shift+U"
+    );
+    // Rebinding the trigger replaces the flag too.
+    assert!(b.set("ctrl+shift+u=copy_url_to_clipboard"));
+    assert_eq!(b.lookup(event(Key::U, 3)), Some((Action::CopyUrl, false)));
+    assert!(b.set("performable:ctrl+shift+u=unbind"));
+    assert_eq!(b.action(event(Key::U, 3)), None);
+    // A repeated flag is invalid, as in Ghostty; other Ghostty flags are not
+    // supported yet and leave the table unchanged.
+    for unsupported in [
+        "performable:performable:ctrl+u=ignore",
+        "unconsumed:ctrl+u=ignore",
+        "global:ctrl+u=ignore",
+        "all:ctrl+u=ignore",
+        "performable:unconsumed:ctrl+u=ignore",
+    ] {
+        assert!(!b.set(unsupported), "{unsupported}");
+    }
+    assert_eq!(b.action(event(Key::U, 2)), None);
+    // `physical:` stays part of the trigger after a flag.
+    assert!(b.set("performable:ctrl+physical:u=move_tab_to_new_window"));
+    assert_eq!(
+        b.lookup(event(Key::U, 2)),
+        Some((Action::MoveTabToNewWindow, true))
+    );
+    // Neither new action has a default binding (Ghostty binds none).
+    assert!(
+        Bindings::default()
+            .entries()
+            .all(|(_, a)| !matches!(a, Action::CopyUrl | Action::MoveTabToNewWindow))
+    );
+}

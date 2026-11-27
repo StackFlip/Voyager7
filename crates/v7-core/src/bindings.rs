@@ -74,6 +74,60 @@ pub enum Action {
     /// `set_surface_title:`, `set_tab_title:`, `set_window_title:`; the title
     /// lives in [`Bindings::title`].
     SetTitle(TitleTarget, u16),
+    /// `adjust_selection:DIRECTION`: move the selection's end, as with
+    /// Shift+arrows in an editor. Does nothing without a selection.
+    AdjustSelection(Adjust),
+    /// `copy_url_to_clipboard`: the URL or OSC 8 hyperlink under the mouse.
+    CopyUrl,
+    /// `move_tab_to_new_window`: the active tab, its terminal and program
+    /// kept running, into a new window. Does nothing with one tab.
+    MoveTabToNewWindow,
+}
+/// Ghostty's `adjust_selection` directions (`Binding.zig` `AdjustSelection`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Adjust {
+    Left,
+    Right,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    BeginningOfLine,
+    EndOfLine,
+}
+impl Adjust {
+    pub const ALL: [Self; 10] = [
+        Self::Left,
+        Self::Right,
+        Self::Up,
+        Self::Down,
+        Self::PageUp,
+        Self::PageDown,
+        Self::Home,
+        Self::End,
+        Self::BeginningOfLine,
+        Self::EndOfLine,
+    ];
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Up => "up",
+            Self::Down => "down",
+            Self::PageUp => "page_up",
+            Self::PageDown => "page_down",
+            Self::Home => "home",
+            Self::End => "end",
+            Self::BeginningOfLine => "beginning_of_line",
+            Self::EndOfLine => "end_of_line",
+        }
+    }
+    fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.name() == value)
+    }
 }
 /// What a `write_*_file` action writes, what it does with the path, and the format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,10 +350,19 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+shift+j", "write_screen_file:paste"),
     ("ctrl+shift+alt+j", "write_screen_file:open"),
     ("ctrl+shift+super+j", "write_screen_file:copy"),
+    // Ghostty extends a selection with Shift+arrows only while there is one;
+    // otherwise the keys reach the terminal. Its Shift+Home/End/PgUp/PgDn
+    // adjust bindings are replaced by the scrolling ones above.
+    ("performable:shift+arrow_left", "adjust_selection:left"),
+    ("performable:shift+arrow_right", "adjust_selection:right"),
+    ("performable:shift+arrow_up", "adjust_selection:up"),
+    ("performable:shift+arrow_down", "adjust_selection:down"),
 ];
 #[derive(Debug, Clone)]
 pub struct Bindings {
-    table: Vec<(Trigger, u16, Action, String)>,
+    /// Trigger, modifiers, action, the trigger as written (flags included)
+    /// and whether it has Ghostty's `performable:` flag.
+    table: Vec<(Trigger, u16, Action, String, bool)>,
     /// `text:`/`csi:`/`esc:` bytes and `set_*_title:` titles, each with the
     /// action as written.
     texts: Vec<(Vec<u8>, String)>,
@@ -356,7 +419,10 @@ impl Bindings {
             self.texts.clear();
             return true;
         }
-        let Some((trigger, name)) = split_binding(value) else {
+        let Some((written, name)) = split_binding(value) else {
+            return false;
+        };
+        let Some((performable, trigger)) = flags(written) else {
             return false;
         };
         let Some(mut action) = Action::parse(name) else {
@@ -389,17 +455,23 @@ impl Bindings {
                 _ => Action::Text(index),
             };
         }
-        self.table.retain(|(k, m, _, _)| *k != key || *m != mods);
+        self.table.retain(|(k, m, ..)| *k != key || *m != mods);
         if name != "unbind" {
             if self.table.len() >= 256 {
                 return false;
             }
-            self.table.push((key, mods, action, trigger.into()));
+            self.table
+                .push((key, mods, action, written.into(), performable));
         }
         true
     }
     #[must_use]
     pub fn action(&self, event: Event<'_>) -> Option<Action> {
+        self.lookup(event).map(|(action, _)| action)
+    }
+    /// The bound action and whether its binding is `performable:`.
+    #[must_use]
+    pub fn lookup(&self, event: Event<'_>) -> Option<(Action, bool)> {
         // Typed text wins: a dead key or IME composition, or a character the
         // layout makes from Ctrl+Alt (AltGr on either Alt side), goes to the
         // terminal. A Ctrl+Alt chord that types nothing (German AltGr+comma)
@@ -410,8 +482,8 @@ impl Bindings {
         let lookup = |trigger, mods| {
             self.table
                 .iter()
-                .find(|(k, m, _, _)| *k == trigger && *m == mods)
-                .map(|(_, _, a, _)| *a)
+                .find(|(k, m, ..)| *k == trigger && *m == mods)
+                .map(|(_, _, a, _, performable)| (*a, *performable))
         };
         let mods = event.mods & 15;
         if let Some(action) = lookup(Trigger::Physical(event.key), mods) {
@@ -431,8 +503,10 @@ impl Bindings {
             .or_else(|| lookup(Trigger::CatchAll, 0))
     }
 
+    /// Each binding's trigger as written, flags such as `performable:`
+    /// included, so a listing reads back as the same configuration.
     pub fn entries(&self) -> impl Iterator<Item = (&str, Action)> {
-        self.table.iter().map(|(_, _, a, t)| (t.as_str(), *a))
+        self.table.iter().map(|(_, _, a, t, _)| (t.as_str(), *a))
     }
     /// The bytes a `text:`, `csi:` or `esc:` action sends.
     #[must_use]
@@ -476,13 +550,14 @@ impl Bindings {
             |t: &str| matches!(t, "ctrl+insert" | "shift+insert" | "copy" | "paste" | "cut");
         let mut best = None;
         for (trigger, a) in self.entries() {
+            let trigger = trigger.strip_prefix("performable:").unwrap_or(trigger);
             if a == action && (best.is_none_or(legacy) || !legacy(trigger)) {
                 best = Some(trigger);
             }
         }
         if best.is_none() && action == Action::CloseWindow {
             let taken = trigger_key("alt+f4")
-                .is_some_and(|(k, m)| self.table.iter().any(|(t, n, _, _)| *t == k && *n == m));
+                .is_some_and(|(k, m)| self.table.iter().any(|(t, n, ..)| *t == k && *n == m));
             return (!taken).then_some("alt+f4");
         }
         best
@@ -590,6 +665,7 @@ impl Action {
             "set_surface_title" => Self::SetTitle(TitleTarget::Surface, 0),
             "set_tab_title" => Self::SetTitle(TitleTarget::Tab, 0),
             "set_window_title" => Self::SetTitle(TitleTarget::Window, 0),
+            "adjust_selection" => Self::AdjustSelection(Adjust::parse(value)?),
             _ => return None,
         })
     }
@@ -611,6 +687,7 @@ impl Action {
                 | Self::GotoWindow(_)
                 | Self::WriteFile(_)
                 | Self::SetTitle(..)
+                | Self::AdjustSelection(_)
         )
     }
     /// The action as a configuration writes it. `Text` needs
@@ -634,6 +711,7 @@ impl Action {
             Self::GotoWindow(true) => "goto_window:next".into(),
             Self::GotoWindow(false) => "goto_window:previous".into(),
             Self::WriteFile(w) => w.label(),
+            Self::AdjustSelection(a) => format!("adjust_selection:{}", a.name()),
             _ => self.name().into(),
         }
     }
@@ -667,6 +745,7 @@ impl Action {
         Self::LastTab,
         Self::GotoTab(1),
         Self::MoveTab(1),
+        Self::MoveTabToNewWindow,
         Self::GotoWindow(true),
         Self::ClearScreen,
         Self::Reset,
@@ -675,6 +754,8 @@ impl Action {
         Self::ResetFontSize,
         Self::SetFontSize(1200),
         Self::SelectAll,
+        Self::AdjustSelection(Adjust::Left),
+        Self::CopyUrl,
         Self::ScrollToTop,
         Self::ScrollToBottom,
         Self::ScrollToSelection,
@@ -768,8 +849,28 @@ impl Action {
             Self::SetTitle(TitleTarget::Surface, _) => "set_surface_title",
             Self::SetTitle(TitleTarget::Tab, _) => "set_tab_title",
             Self::SetTitle(TitleTarget::Window, _) => "set_window_title",
+            Self::AdjustSelection(_) => "adjust_selection",
+            Self::CopyUrl => "copy_url_to_clipboard",
+            Self::MoveTabToNewWindow => "move_tab_to_new_window",
         }
     }
+}
+/// Ghostty's binding flags before the trigger. Voyager7 implements
+/// `performable:`; `all:`, `global:` and `unconsumed:` are not supported yet
+/// and reject the binding. Returns the flag and the trigger after it.
+fn flags(trigger: &str) -> Option<(bool, &str)> {
+    let mut performable = false;
+    let mut rest = trigger;
+    while let Some((prefix, after)) = rest.split_once(':') {
+        match prefix {
+            "performable" if !performable => performable = true,
+            "performable" | "all" | "global" | "unconsumed" => return None,
+            // Not a flag: `physical:` and keys are the trigger's own.
+            _ => break,
+        }
+        rest = after;
+    }
+    Some((performable, rest))
 }
 fn trigger_key(value: &str) -> Option<(Trigger, u16)> {
     if value.is_empty() {
@@ -1221,6 +1322,17 @@ impl Default for Presses {
 }
 impl Presses {
     pub fn dispatch(&mut self, bindings: &Bindings, event: Event<'_>) -> (bool, Option<Action>) {
+        self.dispatch_performable(bindings, event, |_| true)
+    }
+    /// As [`Self::dispatch`], with Ghostty's `performable:` flag: when
+    /// `performable` says the bound action cannot run now, the binding acts
+    /// as if it did not exist and the key reaches the terminal.
+    pub fn dispatch_performable(
+        &mut self,
+        bindings: &Bindings,
+        event: Event<'_>,
+        performable: impl Fn(Action) -> bool,
+    ) -> (bool, Option<Action>) {
         let Some(pressed) = usize::try_from(event.key.code())
             .ok()
             .and_then(|k| self.0.get_mut(k))
@@ -1237,7 +1349,10 @@ impl Presses {
         if event.action == crate::input::Action::Press {
             *pressed = false;
         }
-        let action = bindings.action(event);
+        let action = match bindings.lookup(event) {
+            Some((action, true)) if !performable(action) => None,
+            found => found.map(|(action, _)| action),
+        };
         if action.is_some() {
             *pressed = true;
         }

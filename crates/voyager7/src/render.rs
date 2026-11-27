@@ -2594,16 +2594,23 @@ fn rgba([r, g, b]: [u8; 3]) -> [f32; 4] {
     ]
 }
 
+/// The action a menu command or key asks for. `performable` decides
+/// `performable:` key bindings; a menu command always runs.
 fn bound_action(
     window: &platform::Window,
     bindings: &v7_core::bindings::Bindings,
     consumed: &mut v7_core::bindings::Presses,
+    performable: impl Fn(v7_core::bindings::Action) -> bool,
 ) -> (bool, Option<v7_core::bindings::Action>) {
     if let Some(action) = window.command() {
         return (true, Some(action));
     }
     if let Some(key) = window.input() {
-        return consumed.dispatch(bindings, v7_core::input::translate(key));
+        return consumed.dispatch_performable(
+            bindings,
+            v7_core::input::translate(key),
+            performable,
+        );
     }
     (false, window.command())
 }

@@ -463,6 +463,17 @@ impl Tabs {
         }
         self.active = self.active.min(self.items.len().saturating_sub(1));
     }
+    /// Whether `action` can run now, for a `performable:` key binding.
+    fn performable(&self, action: v7_core::bindings::Action) -> bool {
+        let tab = self.items.get(self.active);
+        let state = v7_core::surface_actions::State {
+            tabs: self.items.len(),
+            active: self.active,
+            selection: tab.is_some_and(|t| t.terminal.has_selection()),
+            link: false,
+        };
+        v7_core::surface_actions::performable(action, state)
+    }
     fn layout(
         &mut self,
         window: &mut platform::Window,
@@ -797,8 +808,13 @@ pub(super) fn run(
                 if let Some(event) = w.window.dispatch_message(&message).map_err(|_| ())? {
                     w.events.merge(event);
                     w.dispatches += 1;
-                    let binding @ (_, action) =
-                        bound_action(&w.window, &w.scene.settings.bindings, &mut w.consumed);
+                    let tabs = &w.tabs;
+                    let binding @ (_, action) = bound_action(
+                        &w.window,
+                        &w.scene.settings.bindings,
+                        &mut w.consumed,
+                        |action| tabs.performable(action),
+                    );
                     flush_tab_selection = w.window.tab_menu_pending() && action.is_some();
                     reload = action == Some(Action::Reload);
                     match action {

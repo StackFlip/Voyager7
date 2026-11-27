@@ -31,6 +31,47 @@ pub fn window_target(next: bool, index: usize, count: usize) -> Option<usize> {
         (index + count - 1) % count
     })
 }
+/// The tab `goto_tab:N` selects: the Nth, or the last when there are fewer
+/// (Ghostty's `selectTab`). None for an empty window.
+#[must_use]
+pub fn goto_target(n: u16, count: usize) -> Option<usize> {
+    usize::from(n).min(count).checked_sub(1)
+}
+/// The position `move_tab:N` moves the active tab to, wrapping around.
+#[must_use]
+pub fn move_target(offset: i16, active: usize, count: usize) -> Option<usize> {
+    let count = i64::try_from(count).ok().filter(|c| *c > 0)?;
+    let active = i64::try_from(active).ok().filter(|a| *a < count)?;
+    usize::try_from((active + i64::from(offset)).rem_euclid(count)).ok()
+}
+/// What a `performable:` binding's action depends on.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct State {
+    pub tabs: usize,
+    pub active: usize,
+    pub selection: bool,
+    /// A URL or hyperlink under the mouse; only asked for `CopyUrl`.
+    pub link: bool,
+}
+/// Whether `action` would do something now, Ghostty's test for a
+/// `performable:` binding: copying needs a selection, tab actions another
+/// tab to go to. Actions with nothing to check can always run.
+#[must_use]
+pub fn performable(action: Action, state: State) -> bool {
+    let other = |target: Option<usize>| target.is_some_and(|t| t != state.active);
+    match action {
+        Action::Copy | Action::AdjustSelection(_) | Action::ScrollToSelection => state.selection,
+        Action::WriteFile(w) if w.source == crate::bindings::WriteSource::Selection => {
+            state.selection
+        }
+        Action::CopyUrl => state.link,
+        Action::NextTab | Action::PreviousTab | Action::MoveTabToNewWindow => state.tabs > 1,
+        Action::LastTab => other(state.tabs.checked_sub(1)),
+        Action::GotoTab(n) => other(goto_target(n, state.tabs)),
+        Action::MoveTab(offset) => other(move_target(offset, state.active, state.tabs)),
+        _ => true,
+    }
+}
 /// Where a scroll action moves the viewport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Viewport {
@@ -93,6 +134,67 @@ mod tests {
         assert!(tabs_to_close(Action::CloseTabsRight, 4, 5).is_empty());
         assert!(tabs_to_close(Action::CloseOtherTabs, 0, 1).is_empty());
         assert!(tabs_to_close(Action::CloseTab, 0, 3).is_empty());
+    }
+    #[test]
+    fn tab_targets_follow_ghostty() {
+        // goto_tab past the last tab goes to the last one.
+        assert_eq!(goto_target(1, 3), Some(0));
+        assert_eq!(goto_target(3, 3), Some(2));
+        assert_eq!(goto_target(8, 3), Some(2));
+        assert_eq!(goto_target(1, 0), None);
+        assert_eq!(move_target(1, 2, 3), Some(0));
+        assert_eq!(move_target(-1, 0, 3), Some(2));
+        assert_eq!(move_target(-7, 1, 3), Some(0));
+        assert_eq!(move_target(1, 0, 0), None);
+        assert_eq!(move_target(1, 3, 3), None);
+    }
+    #[test]
+    fn performable_actions() {
+        use crate::bindings::Adjust;
+        let one = State {
+            tabs: 1,
+            ..State::default()
+        };
+        let three = State {
+            tabs: 3,
+            active: 2,
+            ..State::default()
+        };
+        let selected = State {
+            selection: true,
+            ..one
+        };
+        for action in [
+            Action::Copy,
+            Action::AdjustSelection(Adjust::Left),
+            Action::CopyUrl,
+            Action::NextTab,
+            Action::PreviousTab,
+            Action::LastTab,
+            Action::GotoTab(1),
+            Action::MoveTab(1),
+            Action::MoveTabToNewWindow,
+        ] {
+            assert!(!performable(action, one), "{action:?}");
+        }
+        assert!(performable(Action::Copy, selected));
+        assert!(performable(
+            Action::AdjustSelection(Adjust::EndOfLine),
+            selected
+        ));
+        assert!(performable(Action::CopyUrl, State { link: true, ..one }));
+        assert!(performable(Action::NextTab, three));
+        assert!(performable(Action::MoveTabToNewWindow, three));
+        // Already on the target tab: nothing to do.
+        assert!(!performable(Action::LastTab, three));
+        assert!(!performable(Action::GotoTab(3), three));
+        assert!(!performable(Action::GotoTab(9), three));
+        assert!(performable(Action::GotoTab(1), three));
+        assert!(!performable(Action::MoveTab(3), three));
+        assert!(performable(Action::MoveTab(-1), three));
+        // Nothing to check: always.
+        assert!(performable(Action::Paste, one));
+        assert!(performable(Action::NewTab, one));
     }
     #[test]
     fn window_focus_wraps() {

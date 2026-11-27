@@ -61,6 +61,107 @@ impl Terminal {
         self.install(2, start, end)?;
         Ok(true)
     }
+    /// Move the selection's end as Ghostty's `adjust_selection` does
+    /// (`Selection.adjust` through the public API), then scroll the viewport
+    /// just enough to show the end. Returns false without a selection.
+    /// # Errors
+    /// Returns a terminal query error or allocation failure.
+    pub fn adjust_selection(&mut self, adjust: v7_core::bindings::Adjust) -> Result<bool, Error> {
+        use v7_core::bindings::Adjust;
+        if !self.selection_pins_valid() {
+            return Ok(false);
+        }
+        let mut selected = selection();
+        // SAFETY: Data key 31 fills the sized selection snapshot.
+        if unsafe { self.get(31, &mut selected) }.is_err() {
+            return Ok(false);
+        }
+        // `GhosttySelectionAdjust`.
+        let code: u32 = match adjust {
+            Adjust::Left => 0,
+            Adjust::Right => 1,
+            Adjust::Up => 2,
+            Adjust::Down => 3,
+            Adjust::Home => 4,
+            Adjust::End => 5,
+            Adjust::PageUp => 6,
+            Adjust::PageDown => 7,
+            Adjust::BeginningOfLine => 8,
+            Adjust::EndOfLine => 9,
+        };
+        // SAFETY: The snapshot was just read from this terminal's active
+        // screen and nothing has mutated it since.
+        unsafe {
+            check(ghostty_terminal_selection_adjust(
+                self.raw,
+                &raw mut selected,
+                code,
+            ))?;
+        }
+        let mut points = [ffi::Position { x: 0, y: 0 }; 2];
+        for (reference, output) in [&selected.start, &selected.end]
+            .into_iter()
+            .zip(points.iter_mut())
+        {
+            // SAFETY: Fresh refs from the adjustment; screen coordinates.
+            unsafe {
+                check(ghostty_terminal_point_from_grid_ref(
+                    self.raw, reference, 2, output,
+                ))?;
+            }
+        }
+        let [start, end] = points;
+        // Tracked again in screen coordinates: start stays the anchor.
+        self.install(2, start, end)?;
+        let (_, rows) = self.size()?;
+        let top = self.viewport_top()?;
+        let last = top + u32::from(rows.max(1)) - 1;
+        if end.y < top {
+            self.scroll_to(crate::viewport::Scroll::Row(u64::from(end.y)));
+        } else if end.y > last {
+            let row = end.y - (u32::from(rows.max(1)) - 1);
+            self.scroll_to(crate::viewport::Scroll::Row(u64::from(row)));
+        }
+        Ok(true)
+    }
+    /// The selection's start (where it began) and end (what moves), each as
+    /// (column, row) in screen coordinates, or None without a selection.
+    /// # Errors
+    /// Returns a terminal query error.
+    pub fn selection_ends(&self) -> Result<Option<[(u16, u32); 2]>, Error> {
+        Ok(self
+            .selection_points()?
+            .map(|(start, end)| [(start.x, start.y), (end.x, end.y)]))
+    }
+    /// The viewport's first row in screen coordinates.
+    pub(crate) fn viewport_top(&self) -> Result<u32, Error> {
+        let mut first = ffi::GridRef {
+            size: size_of::<ffi::GridRef>(),
+            ..ffi::GridRef::default()
+        };
+        let origin = ffi::Point {
+            tag: 1,
+            value: ffi::Coordinate {
+                coordinate: ffi::Position { x: 0, y: 0 },
+            },
+        };
+        let mut point = ffi::Position { x: 0, y: 0 };
+        // SAFETY: The ref is used before any mutation; screen coordinates out.
+        unsafe {
+            check(ffi::ghostty_terminal_grid_ref(
+                self.raw,
+                origin,
+                &raw mut first,
+            ))?;
+            check(ghostty_terminal_point_from_grid_ref(
+                self.raw,
+                &raw const first,
+                2,
+                &raw mut point,
+            ))?;
+        }
+        Ok(point.y)
+    }
     /// The selection's endpoints in screen coordinates (scrollback row 0 at
     /// the top), or None without a selection.
     /// # Errors
@@ -188,7 +289,12 @@ impl Terminal {
 }
 unsafe extern "C" {
     fn ghostty_terminal_select_all(terminal: *mut c_void, selection: *mut Snapshot) -> i32;
-    fn ghostty_terminal_point_from_grid_ref(
+    fn ghostty_terminal_selection_adjust(
+        terminal: *mut c_void,
+        selection: *mut Snapshot,
+        adjustment: u32,
+    ) -> i32;
+    pub(crate) fn ghostty_terminal_point_from_grid_ref(
         terminal: *mut c_void,
         reference: *const ffi::GridRef,
         tag: u32,

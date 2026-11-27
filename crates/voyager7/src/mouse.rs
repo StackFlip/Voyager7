@@ -36,10 +36,12 @@ impl Input {
         let visible = terminal
             .selected_visible(screen.cols, screen.rows)
             .map_err(|_| ())?;
-        let reversed = self
-            .selection
-            .anchor
-            .is_some_and(|a| a > self.selection.end);
+        // The terminal's own order: `adjust_selection` can move the end
+        // past the start.
+        let reversed = terminal
+            .selection_ends()
+            .map_err(|_| ())?
+            .is_some_and(|[start, end]| (end.1, end.0) < (start.1, start.0));
         self.selection.anchor = visible.map(|(a, b)| if reversed { b } else { a });
         self.selection.end = visible.map_or(0, |(a, b)| if reversed { a } else { b });
         Ok(())
