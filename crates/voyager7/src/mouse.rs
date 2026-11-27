@@ -13,6 +13,11 @@ pub struct Input {
     copied_key: Option<u32>,
     /// A right-click paste that failed, for the window's notice.
     pub paste_failure: Option<alloc::string::String>,
+    /// The link under the pointer while its modifiers are held (Ghostty's
+    /// `over_link`): Ctrl+click opens it, `copy_url_to_clipboard` copies it.
+    pub link: Option<v7_vt::link::Link>,
+    link_at: Option<(u16, u16)>,
+    mods: u16,
 }
 impl Input {
     pub fn new(
@@ -30,6 +35,9 @@ impl Input {
             wheel: 0.0,
             copied_key: None,
             paste_failure: None,
+            link: None,
+            link_at: None,
+            mods: 0,
         })
     }
     pub fn refresh(&mut self, terminal: &v7_vt::Terminal, screen: &Screen) -> Result<(), ()> {
@@ -54,6 +62,51 @@ impl Input {
         {
             window.toast(message);
         }
+    }
+    /// Ghostty's link hover (`mouseRefreshLinks`) after a mouse or key
+    /// event: the link under the pointer `cell` while the link modifiers
+    /// are held, with the hand pointer. A left drag off the pressed cell
+    /// shows none until release.
+    pub fn hover(
+        &mut self,
+        window: &platform::Window,
+        terminal: &v7_vt::Terminal,
+        cell: Option<v7_core::Cell>,
+        cols: u16,
+    ) {
+        let event = window.mouse;
+        if let Some(mods) = event
+            .map(|e| e.mods)
+            .or_else(|| window.input().map(|k| v7_core::input::translate(k).mods))
+        {
+            self.mods = mods;
+        }
+        let reporting = self.settings.reporting && terminal.mouse_tracking();
+        let index = cell.map(|c| u32::from(c.row.0) * u32::from(cols) + u32::from(c.column.0));
+        let dragged = event.is_some_and(|e| e.pressed && e.button == 1)
+            && self.last_click.map(|(_, i)| i) != index;
+        let at = cell
+            .filter(|_| {
+                !dragged
+                    && v7_core::link::hover(
+                        self.mods,
+                        reporting,
+                        self.settings.capture_shift(false),
+                    )
+            })
+            .map(|c| (c.column.0, c.row.0));
+        // Over a link every event looks again, as the text may have changed.
+        if at == self.link_at && (self.link.is_none() || event.is_none()) {
+            return;
+        }
+        self.link_at = at;
+        self.link = at.and_then(|(x, y)| {
+            terminal
+                .link_at(x, y, self.settings.link_osc8, self.settings.link_url)
+                .ok()
+                .flatten()
+        });
+        window.link_pointer(self.link.is_some());
     }
     pub fn copy(&mut self, window: &platform::Window, terminal: &v7_vt::Terminal, automatic: bool) {
         let result = terminal
@@ -170,6 +223,15 @@ impl Input {
                     &self.settings.boundaries,
                 );
             }
+            // Ghostty: a double click on a URL selects the URL, with or
+            // without the link modifiers.
+            if self.clicks == 2
+                && self.settings.link_url
+                && let Ok(Some(link)) = terminal.link_at(cell.column.0, cell.row.0, false, true)
+                && let (Some(&start), Some(&end)) = (link.cells.first(), link.cells.last())
+            {
+                self.selection.span(start, end);
+            }
         } else if event.action == 2 && event.pressed && self.selection.dragging {
             self.selection
                 .extend(index, screen, &self.settings.boundaries);
@@ -183,6 +245,13 @@ impl Input {
                     )
                     .map_err(|_| ())?;
                 self.copy(window, terminal, true);
+            }
+            // Ghostty opens the hovered link on a release where it was
+            // pressed, and the click goes no further.
+            if self.last_click.is_some_and(|(_, i)| i == index)
+                && let Some(link) = &self.link
+            {
+                self.open(window, &link.url);
             }
         } else if event.button == 2 && event.action == 0 {
             let action = self.settings.right_click.as_str();
@@ -283,5 +352,50 @@ impl Input {
                 .map_err(|_| ())?;
         }
         Ok(())
+    }
+}
+impl Input {
+    /// `copy_url_to_clipboard`: the hovered link only (Ghostty's `over_link`).
+    pub fn copy_link(&self, window: &platform::Window) -> Result<(), alloc::string::String> {
+        let Some(link) = &self.link else {
+            return Ok(());
+        };
+        platform::set_clipboard(window, &link.url)
+            .map_err(|e| alloc::format!("clipboard failed: {e}"))?;
+        self.copied_toast(window);
+        Ok(())
+    }
+    /// Open a clicked link by Ghostty's policy for terminal output
+    /// (`v7_core::link::open`): web and mail links open, other targets ask
+    /// first, blocked ones offer to copy the link instead.
+    fn open(&self, window: &platform::Window, url: &str) {
+        use v7_core::link::Open;
+        let (title, mut text, allowed) = match v7_core::link::open(url) {
+            Open::Allow => return platform::shell_open(window, url),
+            Open::Confirm => (
+                "Open Link from Terminal Output?",
+                alloc::string::String::from(
+                    "This link will open in its registered application. Only continue if you recognize and trust the destination.\n\n",
+                ),
+                true,
+            ),
+            Open::Deny(reason) => (
+                "Voyager7 Blocked This Link",
+                alloc::string::String::from(reason) + "\n\n",
+                false,
+            ),
+        };
+        let shown = v7_core::link::display(url);
+        text.push_str(&shown);
+        if !allowed {
+            text.push_str("\n\nCopy the link?");
+        }
+        if platform::confirm_paste(window, title, &text) {
+            if allowed {
+                platform::shell_open(window, url);
+            } else if platform::set_clipboard(window, &shown).is_ok() {
+                self.copied_toast(window);
+            }
+        }
     }
 }

@@ -233,26 +233,45 @@ impl Window {
     /// The pointer over a split divider: `Some(true)` resizes left-right,
     /// `Some(false)` up-down, None is the terminal's own pointer.
     pub fn split_pointer(&self, divider: Option<bool>) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetPropW, IDC_ARROW, IDC_SIZENS, IDC_SIZEWE, SetCursor, SetPropW,
-        };
-        let kind: usize = match divider {
+        self.pointer_shape(match divider {
             None => 0,
             Some(true) => 1,
             Some(false) => 2,
+        });
+    }
+    /// The hand pointer over a link (Ghostty's `pointer` mouse shape), or
+    /// back to the terminal's own pointer when it showed the hand.
+    pub fn link_pointer(&self, over: bool) {
+        if over || self.pointer_kind() == 3 {
+            self.pointer_shape(if over { 3 } else { 0 });
+        }
+    }
+    /// The pointer kind `pointer_shape` last set.
+    #[must_use]
+    pub fn pointer_kind(&self) -> usize {
+        // SAFETY: Reads a plain integer property of the live child.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(
+                self.surface,
+                windows_sys::w!("V7SplitPointer"),
+            ) as usize
+        }
+    }
+    fn pointer_shape(&self, kind: usize) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            IDC_ARROW, IDC_HAND, IDC_SIZENS, IDC_SIZEWE, SetCursor, SetPropW,
         };
+        if self.pointer_kind() == kind {
+            return;
+        }
         // SAFETY: The surface is this window's live child; the property is a
         // plain integer read by its window procedure on this thread.
         unsafe {
-            let key = windows_sys::w!("V7SplitPointer");
-            let previous = GetPropW(self.surface, key) as usize;
-            if previous == kind {
-                return;
-            }
-            SetPropW(self.surface, key, kind as _);
+            SetPropW(self.surface, windows_sys::w!("V7SplitPointer"), kind as _);
             let cursor = match kind {
                 1 => IDC_SIZEWE,
                 2 => IDC_SIZENS,
+                3 => IDC_HAND,
                 _ => IDC_ARROW,
             };
             SetCursor(LoadCursorW(ptr::null_mut(), cursor));

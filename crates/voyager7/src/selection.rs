@@ -27,6 +27,12 @@ impl Selection {
         self.end = index;
         self.dragging = true;
     }
+    /// Select `start..=end` as the unit a drag extends (a double-clicked URL).
+    pub fn span(&mut self, start: u32, end: u32) {
+        self.anchor = Some(start);
+        self.end = end;
+        self.drag_origin = Some((start, end));
+    }
     pub fn release(&mut self) {
         if self.dragging && self.granularity == 0 && !self.moved {
             self.clear();

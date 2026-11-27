@@ -58,8 +58,9 @@ pub fn resolve(message: &MSG) -> Option<Mouse> {
         if action == 1 && message.wParam & 0x13 == 0 {
             ReleaseCapture();
         }
-        u16::from(GetKeyState(0x10) < 0)
-            | (u16::from(GetKeyState(0x11) < 0) << 1)
+        // Shift and Ctrl as the message carries them (MK_SHIFT, MK_CONTROL).
+        u16::from(message.wParam & 4 != 0)
+            | (u16::from(message.wParam & 8 != 0) << 1)
             | (u16::from(GetKeyState(0x12) < 0) << 2)
     };
     let word = message.wParam.to_le_bytes();

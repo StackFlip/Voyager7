@@ -731,12 +731,7 @@ impl Tabs {
     }
     /// Whether `action` can run now, for a `performable:` key binding: on
     /// the active tab and its focused split.
-    fn performable(
-        &self,
-        action: v7_core::bindings::Action,
-        scene: &Presentation,
-        window: &platform::Window,
-    ) -> bool {
+    fn performable(&self, action: v7_core::bindings::Action) -> bool {
         use v7_core::bindings::Action;
         let tab = self.items.get(self.active);
         if let Action::GotoSplit(goto) = action {
@@ -750,8 +745,7 @@ impl Tabs {
             selection: surface.is_some_and(|s| s.terminal.has_selection()),
             search: surface.is_some_and(|s| s.search.active()),
             find_bar: surface.is_some_and(|s| s.search.open),
-            link: action == Action::CopyUrl
-                && surface.is_some_and(|s| scene.pointer_link(window, &s.terminal).is_some()),
+            link: surface.is_some_and(|s| s.mouse.link.is_some()),
         };
         v7_core::surface_actions::performable(action, state)
     }
@@ -1104,7 +1098,7 @@ pub(super) fn run(
                         window,
                         &scene.settings.bindings,
                         &mut w.consumed,
-                        |action| tabs.performable(action, scene, window),
+                        |action| tabs.performable(action),
                     );
                     flush_tab_selection = w.window.tab_menu_pending() && action.is_some();
                     reload = action == Some(Action::Reload);

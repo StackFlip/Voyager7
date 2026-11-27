@@ -368,6 +368,27 @@ pub fn confirm_paste(window: &crate::Window, title: &str, message: &str) -> bool
     }
 }
 
+/// Open a link target with its registered handler (`ShellExecuteW` "open",
+/// as Ghostty's Windows opener `url.dll,FileProtocolHandler`). The result
+/// is kept in the window's `V7LinkOpenResult` property for tests.
+pub fn shell_open(window: &crate::Window, target: &str) {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SetPropW};
+    let target: alloc::vec::Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: The target is NUL terminated and lives for the call; the
+    // owner is this thread's live top-level window.
+    unsafe {
+        let result = ShellExecuteW(
+            window.handle(),
+            windows_sys::w!("open"),
+            target.as_ptr(),
+            core::ptr::null(),
+            core::ptr::null(),
+            1,
+        );
+        SetPropW(window.handle(), windows_sys::w!("V7LinkOpenResult"), result);
+    }
+}
+
 /// Read clipboard with an explicit allocation bounded by its Win32 allocation size.
 /// # Errors
 /// Returns clipboard, Unicode or allocation errors.

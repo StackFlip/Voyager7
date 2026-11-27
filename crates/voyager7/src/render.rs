@@ -646,6 +646,8 @@ impl Presentation {
                 input.settings.reporting = mouse.settings.reporting;
                 Ok(())
             }
+            // Ghostty copies the hovered link only (`over_link`).
+            Action::CopyUrl => mouse.copy_link(window),
             _ => self.surface_action(action, window, terminal, input),
         };
         if let Err(error) = result {
@@ -848,11 +850,31 @@ impl Presentation {
                 .map_err(|_| ())?;
         }
         mouse.refresh(terminal, &self.screen)?;
+        self.link_hover(mouse, window, terminal);
         if previous != mouse.selection {
             self.frame.selection = mouse.selection;
             self.frame.selection_dirty = true;
         }
         Ok(scrolled || previous != mouse.selection)
+    }
+    /// Follow the hovered link (`mouse::Input::hover`) and underline it.
+    fn link_hover(
+        &mut self,
+        mouse: &mut crate::mouse::Input,
+        window: &platform::Window,
+        terminal: &v7_vt::Terminal,
+    ) {
+        mouse.hover(
+            window,
+            terminal,
+            self.pointer_cell(window),
+            self.screen.cols,
+        );
+        let cells = mouse.link.as_ref().map_or(&[][..], |l| &l.cells);
+        if self.frame.links != cells {
+            self.frame.links = cells.to_vec();
+            self.frame.selection_dirty = true;
+        }
     }
     fn input(
         &mut self,
@@ -880,6 +902,7 @@ impl Presentation {
             terminal.select(None, self.screen.cols).map_err(|_| ())?;
         }
         mouse.refresh(terminal, &self.screen)?;
+        self.link_hover(mouse, window, terminal);
         if previous != mouse.selection {
             self.frame.selection = mouse.selection;
             self.frame.selection_dirty = true;
@@ -1243,6 +1266,9 @@ struct Frame {
     /// `SELECTED`), sized with the grid; `searching` while any is set.
     highlights: Vec<u8>,
     searching: bool,
+    /// The hovered link's viewport cells, underlined (Ghostty: single, or
+    /// double over a single underline).
+    links: Vec<u32>,
     shape_allocations: u64,
     shape_calls: u64,
     row_cost: [[u64; 3]; 2],
@@ -1296,6 +1322,7 @@ impl Frame {
             selection_dirty: false,
             highlights: vec![0; usize::from(screen.cols) * usize::from(screen.rows)],
             searching: false,
+            links: Vec::new(),
             shape_allocations: 0,
             shape_calls: 0,
             row_cost: [[0; 3]; 2],
@@ -1713,8 +1740,36 @@ impl Frame {
                 }
             }
         }
+        self.link_underlines(screen, geometry)?;
         self.cursor(screen, geometry);
         self.dim_quad()
+    }
+    fn link_underlines(&mut self, screen: &Screen, geometry: Geometry) -> Result<(), ()> {
+        let cols = u32::from(screen.cols);
+        for index in core::mem::take(&mut self.links) {
+            let mut cell = index;
+            // A wide character's spacer tail is underlined with its head.
+            while let Some(source) = screen.cells.get(usize::try_from(cell).map_err(|_| ())?) {
+                if cell != index && (cell % cols == 0 || source.wide != 2) {
+                    break;
+                }
+                let kind = if source.style.underline == 1 { 2 } else { 1 };
+                let uv = self.decoration(geometry, kind)?;
+                let row = u16::try_from(cell / cols).map_err(|_| ())?;
+                let rect = geometry.cell_rect(Cell {
+                    column: Column(
+                        self.visual_column(row, u16::try_from(cell % cols).map_err(|_| ())?),
+                    ),
+                    row: Row(row),
+                });
+                if self.instances.len() < self.instances.capacity() {
+                    self.solid_rect(rect, uv, source.style.underline_color);
+                }
+                cell += 1;
+            }
+            self.links.push(index);
+        }
+        Ok(())
     }
     /// An unfocused split's dimming rectangle over everything, last.
     fn dim_quad(&mut self) -> Result<(), ()> {

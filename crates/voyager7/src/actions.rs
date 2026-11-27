@@ -42,13 +42,6 @@ impl Presentation {
                     .adjust_selection(adjust)
                     .map_err(|e| format!("adjust selection failed: {e:?}"))?;
             }
-            Action::CopyUrl => {
-                if let Some(url) = self.pointer_link(window, terminal) {
-                    platform::set_clipboard(window, &url)
-                        .map_err(|e| format!("clipboard failed: {e}"))?;
-                    copied_toast(window, &self.settings);
-                }
-            }
             Action::Text(_) => {
                 if let Some(bytes) = self.settings.bindings.text(action) {
                     send(input, terminal, bytes)?;
@@ -79,8 +72,10 @@ impl Presentation {
     }
 }
 impl Presentation {
-    /// The terminal cell under the mouse pointer, in logical order.
-    fn pointer_cell(&self, window: &platform::Window) -> Option<v7_core::Cell> {
+    /// The terminal cell under the mouse pointer, in logical order. With
+    /// `Terminal::link_at` it gives the link under the pointer whatever
+    /// modifiers are held (Ghostty's double/right click `linkAtPin`).
+    pub(super) fn pointer_cell(&self, window: &platform::Window) -> Option<v7_core::Cell> {
         let (x, y) = window.pointer()?;
         // Splits: the pointer over another pane is not over this terminal.
         let point = v7_core::PhysicalPoint {
@@ -100,25 +95,6 @@ impl Presentation {
             point,
             self.frame.inverse_maps.get(usize::from(row.0))?,
         )
-    }
-    /// Ghostty's link under the mouse pointer for `copy_url_to_clipboard`:
-    /// the cell's OSC 8 hyperlink, else a URL in its line
-    /// (`v7_core::url`). Unlike Ghostty, which finds links only while Ctrl
-    /// is held over them, this needs no modifier: Voyager7 does not open
-    /// links on Ctrl+click yet, so there is no hover state to follow.
-    pub(super) fn pointer_link(
-        &self,
-        window: &platform::Window,
-        terminal: &v7_vt::Terminal,
-    ) -> Option<String> {
-        let cell = self.pointer_cell(window)?;
-        let (column, row) = (cell.column.0, cell.row.0);
-        if let Ok(Some(uri)) = terminal.hyperlink_at(column, row) {
-            return Some(uri);
-        }
-        let line = terminal.line_at(column, row).ok()??;
-        let range = v7_core::url::url_at(&line.text, line.pointer)?;
-        Some(line.text.get(range)?.iter().collect())
     }
 }
 /// Ghostty toasts every copy to the system clipboard (`app-notifications`).

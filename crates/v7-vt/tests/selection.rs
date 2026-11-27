@@ -221,3 +221,28 @@ fn click_release_and_drag_granularity() {
     sel.release();
     assert_eq!(sel.anchor, Some(0));
 }
+#[test]
+fn a_double_clicked_url_span_drags_by_words() {
+    let screen = screen::Screen {
+        cols: 30,
+        rows: 1,
+        row_flags: vec![0],
+        cells: "see https://a.example/x more"
+            .chars()
+            .map(|c| screen::Cell {
+                text: c.to_string(),
+                wide: 0,
+            })
+            .collect(),
+    };
+    let mut selection = Selection::default();
+    selection.start(10);
+    selection.expand(&screen, false);
+    selection.span(4, 22);
+    let mut text = String::with_capacity(256);
+    selection.text(&screen, &mut text).unwrap();
+    assert_eq!(text, "https://a.example/x");
+    selection.extend(25, &screen, " ");
+    selection.text(&screen, &mut text).unwrap();
+    assert_eq!(text, "https://a.example/x more");
+}
