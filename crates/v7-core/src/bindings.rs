@@ -395,6 +395,12 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "performable:super+ctrl+shift+arrow_right",
         "resize_split:right,10",
     ),
+    // Windows addition: Windows 10 and later take Win+Ctrl+arrows for
+    // virtual desktops, so Windows Terminal's Alt+Shift+arrows resize too.
+    ("performable:alt+shift+arrow_up", "resize_split:up,10"),
+    ("performable:alt+shift+arrow_down", "resize_split:down,10"),
+    ("performable:alt+shift+arrow_left", "resize_split:left,10"),
+    ("performable:alt+shift+arrow_right", "resize_split:right,10"),
     ("ctrl+shift+enter", "toggle_split_zoom"),
     ("ctrl+shift+j", "write_screen_file:paste"),
     ("ctrl+shift+alt+j", "write_screen_file:open"),

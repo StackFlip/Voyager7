@@ -855,3 +855,45 @@ fn ghostty_linux_split_defaults() {
     assert_eq!(performable(Key::O, 3), Some(false));
     assert_eq!(performable(Key::ENTER, 3), Some(false));
 }
+
+#[test]
+fn windows_terminal_resize_split_defaults() {
+    use v7_core::split_tree::Direction;
+    let b = Bindings::default();
+    // Alt+Shift (4 + 1) + arrows: Windows Terminal's resize keys, added to
+    // Ghostty's Super+Ctrl+Shift ones, which stay.
+    for (key, direction) in [
+        (Key::ARROW_UP, Direction::Up),
+        (Key::ARROW_DOWN, Direction::Down),
+        (Key::ARROW_LEFT, Direction::Left),
+        (Key::ARROW_RIGHT, Direction::Right),
+    ] {
+        assert_eq!(
+            b.lookup(event(key, 5)),
+            Some((Action::ResizeSplit(direction, 10), true))
+        );
+        assert_eq!(
+            b.action(event(key, 11)),
+            Some(Action::ResizeSplit(direction, 10))
+        );
+        // Shift alone still adjusts a selection.
+        assert_eq!(
+            b.lookup(event(key, 1)).map(|(a, _)| a.label()),
+            Some(alloc_label(direction))
+        );
+    }
+    // `+list-keybinds` lists them.
+    assert!(b.entries().any(|(t, a)| t.contains("alt+shift+arrow_left")
+        && a == Action::ResizeSplit(Direction::Left, 10)));
+}
+
+fn alloc_label(direction: v7_core::split_tree::Direction) -> String {
+    use v7_core::split_tree::Direction;
+    let name = match direction {
+        Direction::Up => "up",
+        Direction::Down => "down",
+        Direction::Left => "left",
+        Direction::Right => "right",
+    };
+    format!("adjust_selection:{name}")
+}
