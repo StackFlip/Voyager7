@@ -2,6 +2,7 @@
 extern crate alloc;
 use crate::input::{Event, Key};
 use crate::manual_title::TitleTarget;
+use crate::split_tree::{Direction, Goto};
 use alloc::{format, string::String, vec::Vec};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -92,6 +93,14 @@ pub enum Action {
     NavigateSearch(bool),
     /// `search:TEXT`; the text lives in [`Bindings::search_text`].
     Search(u16),
+    /// `new_split:right|down|left|up`; None is `auto`, Ghostty's default.
+    NewSplit(Option<Direction>),
+    /// `goto_split:previous|next|up|down|left|right`.
+    GotoSplit(Goto),
+    ToggleSplitZoom,
+    /// `resize_split:direction,pixels`.
+    ResizeSplit(Direction, u16),
+    EqualizeSplits,
 }
 /// Ghostty's `adjust_selection` directions (`Binding.zig` `AdjustSelection`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -359,6 +368,34 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+shift+arrow_up", "jump_to_prompt:-1"),
     ("ctrl+shift+arrow_down", "jump_to_prompt:1"),
     ("ctrl+enter", "toggle_fullscreen"),
+    // Ghostty's Linux split defaults (Config.zig), `performable:` where
+    // Ghostty's are; Super combinations the Windows shell takes for itself
+    // never arrive.
+    ("ctrl+shift+o", "new_split:right"),
+    ("ctrl+shift+e", "new_split:down"),
+    ("performable:ctrl+super+[", "goto_split:previous"),
+    ("performable:ctrl+super+]", "goto_split:next"),
+    ("performable:ctrl+alt+arrow_up", "goto_split:up"),
+    ("performable:ctrl+alt+arrow_down", "goto_split:down"),
+    ("performable:ctrl+alt+arrow_left", "goto_split:left"),
+    ("performable:ctrl+alt+arrow_right", "goto_split:right"),
+    (
+        "performable:super+ctrl+shift+arrow_up",
+        "resize_split:up,10",
+    ),
+    (
+        "performable:super+ctrl+shift+arrow_down",
+        "resize_split:down,10",
+    ),
+    (
+        "performable:super+ctrl+shift+arrow_left",
+        "resize_split:left,10",
+    ),
+    (
+        "performable:super+ctrl+shift+arrow_right",
+        "resize_split:right,10",
+    ),
+    ("ctrl+shift+enter", "toggle_split_zoom"),
     ("ctrl+shift+j", "write_screen_file:paste"),
     ("ctrl+shift+alt+j", "write_screen_file:open"),
     ("ctrl+shift+super+j", "write_screen_file:copy"),
@@ -700,6 +737,7 @@ impl Action {
                 "previous" => Self::NavigateSearch(false),
                 _ => return None,
             },
+            "new_split" | "goto_split" | "resize_split" => Self::parse_split(name, value)?,
             _ => return None,
         })
     }
@@ -724,7 +762,9 @@ impl Action {
                 | Self::AdjustSelection(_)
                 | Self::NavigateSearch(_)
                 | Self::Search(_)
-        )
+                | Self::GotoSplit(_)
+                | Self::ResizeSplit(..)
+        ) || matches!(self, Self::NewSplit(Some(_)))
     }
     /// The action as a configuration writes it. `Text` needs
     /// [`Bindings::action_label`] for its payload.
@@ -750,6 +790,13 @@ impl Action {
             Self::AdjustSelection(a) => format!("adjust_selection:{}", a.name()),
             Self::NavigateSearch(true) => "navigate_search:next".into(),
             Self::NavigateSearch(false) => "navigate_search:previous".into(),
+            Self::NewSplit(direction) => {
+                format!("new_split:{}", direction.map_or("auto", direction_name))
+            }
+            Self::GotoSplit(Goto::Previous) => "goto_split:previous".into(),
+            Self::GotoSplit(Goto::Next) => "goto_split:next".into(),
+            Self::GotoSplit(Goto::Direction(d)) => format!("goto_split:{}", direction_name(d)),
+            Self::ResizeSplit(d, amount) => format!("resize_split:{},{amount}", direction_name(d)),
             _ => self.name().into(),
         }
     }
@@ -811,6 +858,11 @@ impl Action {
         Self::ToggleFullscreen,
         Self::ToggleFloatOnTop,
         Self::ToggleMouseReporting,
+        Self::NewSplit(None),
+        Self::GotoSplit(Goto::Next),
+        Self::ToggleSplitZoom,
+        Self::ResizeSplit(Direction::Right, 10),
+        Self::EqualizeSplits,
         Self::WriteFile(WriteFile {
             source: WriteSource::Screen,
             then: WriteThen::Paste,
@@ -886,12 +938,8 @@ impl Action {
             Self::ToggleFloatOnTop => "toggle_window_float_on_top",
             Self::ToggleMouseReporting => "toggle_mouse_reporting",
             Self::WriteFile(w) => w.name(),
-            Self::PromptTitle(TitleTarget::Surface) => "prompt_surface_title",
-            Self::PromptTitle(TitleTarget::Tab) => "prompt_tab_title",
-            Self::PromptTitle(TitleTarget::Window) => "prompt_window_title",
-            Self::SetTitle(TitleTarget::Surface, _) => "set_surface_title",
-            Self::SetTitle(TitleTarget::Tab, _) => "set_tab_title",
-            Self::SetTitle(TitleTarget::Window, _) => "set_window_title",
+            Self::PromptTitle(target) => title_name("prompt", target),
+            Self::SetTitle(target, _) => title_name("set", target),
             Self::AdjustSelection(_) => "adjust_selection",
             Self::CopyUrl => "copy_url_to_clipboard",
             Self::MoveTabToNewWindow => "move_tab_to_new_window",
@@ -900,7 +948,40 @@ impl Action {
             Self::SearchSelection => "search_selection",
             Self::NavigateSearch(_) => "navigate_search",
             Self::Search(_) => "search",
+            Self::NewSplit(_)
+            | Self::GotoSplit(_)
+            | Self::ToggleSplitZoom
+            | Self::ResizeSplit(..)
+            | Self::EqualizeSplits => self.split_name(),
         }
+    }
+    fn split_name(self) -> &'static str {
+        match self {
+            Self::NewSplit(_) => "new_split",
+            Self::GotoSplit(_) => "goto_split",
+            Self::ToggleSplitZoom => "toggle_split_zoom",
+            Self::ResizeSplit(..) => "resize_split",
+            _ => "equalize_splits",
+        }
+    }
+    /// `new_split:`, `goto_split:` and `resize_split:` with their parameter.
+    fn parse_split(name: &str, value: &str) -> Option<Self> {
+        Some(match name {
+            "new_split" if value == "auto" => Self::NewSplit(None),
+            "new_split" => Self::NewSplit(Some(split_direction(value)?)),
+            "goto_split" => Self::GotoSplit(match value {
+                "previous" => Goto::Previous,
+                "next" => Goto::Next,
+                // Ghostty's backwards-compatible names.
+                "top" => Goto::Direction(Direction::Up),
+                "bottom" => Goto::Direction(Direction::Down),
+                _ => Goto::Direction(split_direction(value)?),
+            }),
+            _ => {
+                let (direction, amount) = value.split_once(',')?;
+                Self::ResizeSplit(split_direction(direction)?, amount.parse().ok()?)
+            }
+        })
     }
 }
 /// Ghostty's binding flags before the trigger. Voyager7 implements
@@ -919,6 +1000,35 @@ fn flags(trigger: &str) -> Option<(bool, &str)> {
         rest = after;
     }
     Some((performable, rest))
+}
+/// `prompt_*_title` or `set_*_title` for `target`.
+fn title_name(kind: &str, target: TitleTarget) -> &'static str {
+    match (kind, target) {
+        ("prompt", TitleTarget::Surface) => "prompt_surface_title",
+        ("prompt", TitleTarget::Tab) => "prompt_tab_title",
+        ("prompt", TitleTarget::Window) => "prompt_window_title",
+        (_, TitleTarget::Surface) => "set_surface_title",
+        (_, TitleTarget::Tab) => "set_tab_title",
+        (_, TitleTarget::Window) => "set_window_title",
+    }
+}
+/// A split direction parameter (`right`, `down`, `left`, `up`).
+fn split_direction(value: &str) -> Option<Direction> {
+    Some(match value {
+        "right" => Direction::Right,
+        "down" => Direction::Down,
+        "left" => Direction::Left,
+        "up" => Direction::Up,
+        _ => return None,
+    })
+}
+fn direction_name(direction: Direction) -> &'static str {
+    match direction {
+        Direction::Right => "right",
+        Direction::Down => "down",
+        Direction::Left => "left",
+        Direction::Up => "up",
+    }
 }
 fn trigger_key(value: &str) -> Option<(Trigger, u16)> {
     if value.is_empty() {

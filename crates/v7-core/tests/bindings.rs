@@ -733,3 +733,125 @@ fn escape_reaches_the_terminal_unless_a_search_can_end() {
     );
     assert_eq!(presses.dispatch(&b, release), (true, None));
 }
+
+#[test]
+fn split_actions_parse_like_ghostty() {
+    use v7_core::split_tree::{Direction, Goto};
+    // `new_split` defaults to `auto` (SplitDirection.default).
+    assert_eq!(Action::parse("new_split"), Some(Action::NewSplit(None)));
+    assert_eq!(
+        Action::parse("new_split:auto"),
+        Some(Action::NewSplit(None))
+    );
+    assert_eq!(Action::NewSplit(None).label(), "new_split:auto");
+    for (name, direction) in [
+        ("right", Direction::Right),
+        ("down", Direction::Down),
+        ("left", Direction::Left),
+        ("up", Direction::Up),
+    ] {
+        let action = Action::NewSplit(Some(direction));
+        assert_eq!(Action::parse(&format!("new_split:{name}")), Some(action));
+        assert_eq!(action.label(), format!("new_split:{name}"));
+        let goto = Action::GotoSplit(Goto::Direction(direction));
+        assert_eq!(Action::parse(&format!("goto_split:{name}")), Some(goto));
+        assert_eq!(goto.label(), format!("goto_split:{name}"));
+        let resize = Action::ResizeSplit(direction, 10);
+        assert_eq!(
+            Action::parse(&format!("resize_split:{name},10")),
+            Some(resize)
+        );
+        assert_eq!(resize.label(), format!("resize_split:{name},10"));
+    }
+    assert!(Action::parse("new_split:sideways").is_none());
+    assert_eq!(
+        Action::parse("goto_split:previous"),
+        Some(Action::GotoSplit(Goto::Previous))
+    );
+    assert_eq!(
+        Action::parse("goto_split:next"),
+        Some(Action::GotoSplit(Goto::Next))
+    );
+    // Ghostty keeps `top` and `bottom` for compatibility.
+    assert_eq!(
+        Action::parse("goto_split:top"),
+        Some(Action::GotoSplit(Goto::Direction(Direction::Up)))
+    );
+    assert_eq!(
+        Action::parse("goto_split:bottom"),
+        Some(Action::GotoSplit(Goto::Direction(Direction::Down)))
+    );
+    assert!(Action::parse("goto_split").is_none());
+    assert!(Action::parse("goto_split:green").is_none());
+    // `resize_split` needs exactly a direction and a u16 amount.
+    for bad in [
+        "resize_split",
+        "resize_split:up",
+        "resize_split:up,10,12",
+        "resize_split:up,four",
+        "resize_split:up,70000",
+        "resize_split:auto,10",
+    ] {
+        assert!(Action::parse(bad).is_none(), "{bad}");
+    }
+    for (name, action) in [
+        ("toggle_split_zoom", Action::ToggleSplitZoom),
+        ("equalize_splits", Action::EqualizeSplits),
+        ("close_surface", Action::CloseSurface),
+    ] {
+        assert_eq!(Action::parse(name), Some(action));
+        assert_eq!(action.label(), name);
+        assert!(Action::parse(&format!("{name}:x")).is_none());
+    }
+}
+
+#[test]
+fn ghostty_linux_split_defaults() {
+    use v7_core::split_tree::{Direction, Goto};
+    let b = Bindings::default();
+    // Ctrl = 2, Shift = 1, Alt = 4, Super = 8.
+    assert_eq!(
+        b.action(event(Key::O, 3)),
+        Some(Action::NewSplit(Some(Direction::Right)))
+    );
+    assert_eq!(
+        b.action(event(Key::E, 3)),
+        Some(Action::NewSplit(Some(Direction::Down)))
+    );
+    for (key, direction) in [
+        (Key::ARROW_UP, Direction::Up),
+        (Key::ARROW_DOWN, Direction::Down),
+        (Key::ARROW_LEFT, Direction::Left),
+        (Key::ARROW_RIGHT, Direction::Right),
+    ] {
+        assert_eq!(
+            b.action(event(key, 6)),
+            Some(Action::GotoSplit(Goto::Direction(direction)))
+        );
+        assert_eq!(
+            b.action(event(key, 11)),
+            Some(Action::ResizeSplit(direction, 10))
+        );
+    }
+    for (key, ch, goto) in [
+        (Key::BRACKET_LEFT, '[', Goto::Previous),
+        (Key::BRACKET_RIGHT, ']', Goto::Next),
+    ] {
+        let mut press = event(key, 10);
+        press.unshifted = Some(ch);
+        assert_eq!(b.action(press), Some(Action::GotoSplit(goto)));
+    }
+    assert_eq!(
+        b.action(event(Key::ENTER, 3)),
+        Some(Action::ToggleSplitZoom)
+    );
+    // Ghostty overwrites its own Ctrl+Shift+W close_surface with close_tab.
+    assert_eq!(b.action(event(Key::W, 3)), Some(Action::CloseTab));
+    // goto_split and resize_split are `performable:` in Ghostty; new_split
+    // and toggle_split_zoom are not.
+    let performable = |key, mods| b.lookup(event(key, mods)).map(|(_, p)| p);
+    assert_eq!(performable(Key::ARROW_UP, 6), Some(true));
+    assert_eq!(performable(Key::ARROW_UP, 11), Some(true));
+    assert_eq!(performable(Key::O, 3), Some(false));
+    assert_eq!(performable(Key::ENTER, 3), Some(false));
+}
