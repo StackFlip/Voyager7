@@ -16,6 +16,8 @@ pub const KEYS: &[&str] = &[
     "clipboard-read",
     "clipboard-write",
     "clipboard-write-limit-bytes",
+    "link-url",
+    "link-osc8",
 ];
 // Independent user preferences, not mutually exclusive states.
 #[allow(clippy::struct_excessive_bools)]
@@ -41,6 +43,9 @@ pub struct Interaction {
     pub paste_protection: bool,
     pub bracketed_safe: bool,
     pub right_click: String,
+    /// `link-url`, `link-osc8`: Ctrl+hover finds URLs, OSC 8 hyperlinks.
+    pub link_url: bool,
+    pub link_osc8: bool,
 }
 impl Default for Interaction {
     fn default() -> Self {
@@ -61,6 +66,8 @@ impl Default for Interaction {
             paste_protection: true,
             bracketed_safe: true,
             right_click: "context-menu".into(),
+            link_url: true,
+            link_osc8: true,
         }
     }
 }
@@ -119,6 +126,8 @@ impl Interaction {
             "clipboard-trim-trailing-spaces" => boolean!(trim),
             "clipboard-paste-protection" => boolean!(paste_protection),
             "clipboard-paste-bracketed-safe" => boolean!(bracketed_safe),
+            "link-url" => boolean!(link_url),
+            "link-osc8" => boolean!(link_osc8),
             "mouse-shift-capture" => {
                 if !["", "false", "true", "always", "never"].contains(&value) {
                     return false;

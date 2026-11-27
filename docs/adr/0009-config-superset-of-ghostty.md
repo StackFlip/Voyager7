@@ -220,6 +220,8 @@ as copy-or-paste. Other supported actions are copy, paste and ignore.
 | `clipboard-read` | `ask` |
 | `clipboard-write-limit-bytes` | `67108864` (OSC 5522 only; `unlimited` accepted) |
 | `right-click-action` | `copy-or-paste` (deliberate deviation) |
+| `link-url` | `true` (Ctrl+hover finds URLs) |
+| `link-osc8` | `true` (Ctrl+hover finds OSC 8 hyperlinks) |
 
 The existing packaged font choice remains Cascadia Mono, then Consolas (README
 and ADR 0001). Font configuration keys remain accepted but unsupported in this
