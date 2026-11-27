@@ -767,7 +767,7 @@ impl Presentation {
         bound: bool,
     ) -> Result<(bool, bool), ()> {
         let previous = mouse.selection;
-        let skip_key = mouse.key(window, terminal) || bound;
+        let skip_key = mouse.key(window, terminal, bound) || bound;
         // A key that types scrolls to the bottom in `tick`.
         let mut scrolled = window.input().is_some() && !skip_key;
         if let Some(event) = window.mouse {

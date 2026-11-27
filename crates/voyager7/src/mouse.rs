@@ -69,7 +69,15 @@ impl Input {
             self.selection.clear();
         }
     }
-    pub fn key(&mut self, window: &platform::Window, terminal: &v7_vt::Terminal) -> bool {
+    /// Trace a key and clear the selection on Escape. `bound`: a key binding
+    /// took the key (as `end_search` takes Escape while searching); like
+    /// Ghostty, only an Escape that reaches the terminal clears the selection.
+    pub fn key(
+        &mut self,
+        window: &platform::Window,
+        terminal: &v7_vt::Terminal,
+        bound: bool,
+    ) -> bool {
         let Some(key) = window.input() else {
             return false;
         };
@@ -103,7 +111,8 @@ impl Input {
             self.copied_key = None;
             return true;
         }
-        if key.key.code() == v7_vt::key::Key::ESCAPE.code()
+        if !bound
+            && key.key.code() == v7_vt::key::Key::ESCAPE.code()
             && key.action != v7_core::input::Action::Release
         {
             self.selection.clear();
