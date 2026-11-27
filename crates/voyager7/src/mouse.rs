@@ -365,37 +365,24 @@ impl Input {
         self.copied_toast(window);
         Ok(())
     }
-    /// Open a clicked link by Ghostty's policy for terminal output
-    /// (`v7_core::link::open`): web and mail links open, other targets ask
-    /// first, blocked ones offer to copy the link instead.
+    /// Open a clicked link as Ghostty on Linux does, at once
+    /// (`v7_core::link::open`); a target Windows would run as a program, or
+    /// a file on another computer, is offered for copying instead.
     fn open(&self, window: &platform::Window, url: &str) {
         use v7_core::link::Open;
-        let (title, mut text, allowed) = match v7_core::link::open(url) {
-            Open::Allow => return platform::shell_open(window, url),
-            Open::Confirm => (
-                "Open Link from Terminal Output?",
-                alloc::string::String::from(
-                    "This link will open in its registered application. Only continue if you recognize and trust the destination.\n\n",
-                ),
-                true,
-            ),
-            Open::Deny(reason) => (
-                "Voyager7 Blocked This Link",
-                alloc::string::String::from(reason) + "\n\n",
-                false,
-            ),
-        };
-        let shown = v7_core::link::display(url);
-        text.push_str(&shown);
-        if !allowed {
-            text.push_str("\n\nCopy the link?");
-        }
-        if platform::confirm_paste(window, title, &text) {
-            if allowed {
-                platform::shell_open(window, url);
-            } else if platform::set_clipboard(window, &shown).is_ok() {
-                self.copied_toast(window);
+        let reason = match v7_core::link::open(url) {
+            Open::Folder(path) if platform::is_folder(path) => {
+                return platform::shell_open(window, url);
             }
+            Open::Allow => return platform::shell_open(window, url),
+            Open::Folder(_) => v7_core::link::RUNS_PROGRAM,
+            Open::Deny(reason) => reason,
+        };
+        let text = alloc::string::String::from(reason) + "\n\n" + url + "\n\nCopy the link?";
+        if platform::confirm_paste(window, "Voyager7 Did Not Open This Link", &text)
+            && platform::set_clipboard(window, url).is_ok()
+        {
+            self.copied_toast(window);
         }
     }
 }
