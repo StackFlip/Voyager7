@@ -333,6 +333,44 @@ The text after the colon is taken as written, and empty clears the title.
 set it, so the program's next title replaces it. `copy_title_to_clipboard`
 copies the terminal title you set, else the program's.
 
+## Keyboard selection, URLs and moving tabs
+
+These Ghostty actions work as they do in Ghostty:
+
+- `adjust_selection:DIRECTION` moves the end of the current selection:
+  `left`, `right` (to the next cell with text, skipping empty cells and
+  wrapping lines; a space a program wrote counts as text), `up`, `down`,
+  `page_up`, `page_down`, `home`, `end` (the start of the scrollback, the
+  end of the last line with text), `beginning_of_line` and `end_of_line`. The view scrolls to keep the end in sight. Without a
+  selection it does nothing. Shift+Left/Right/Up/Down are bound to it with
+  Ghostty's `performable:` flag: they extend a selection when there is one,
+  and otherwise reach the program as usual. Shift+Home/End/PgUp/PgDn keep
+  scrolling the view, as in Ghostty on Linux and Windows.
+- `copy_url_to_clipboard` (**Copy URL to Clipboard** in the palette) copies
+  the link under the mouse pointer (where the last mouse movement over the
+  terminal left it): an OSC 8 hyperlink, else a URL in the text under it,
+  found as Ghostty's default link pattern finds URLs with a scheme (`https://`, `mailto:`, `file:`, `ssh://` and the others), without
+  a trailing `.` or `,`. Ghostty looks for links only while Ctrl is held
+  over them, because it underlines and opens them on Ctrl+click; Voyager7
+  does not open links yet, so it needs no modifier. Ghostty's file-path
+  matches (`/tmp/x`, `src/main.rs`) are not detected.
+- `move_tab_to_new_window` (**Move Tab to New Window** in the palette) moves
+  the active tab into a new window. Its program keeps running and its screen,
+  scrollback, title and font size come along. With one tab it does nothing,
+  as in Ghostty.
+
+None of the three is bound by default except the Shift+arrows. The
+`performable:` prefix works on any binding: the key reaches the program
+whenever the action has nothing to do, for example
+`keybind = performable:ctrl+shift+u=copy_url_to_clipboard`. As in Ghostty, the
+tab keys Ctrl+Shift+Left/Right, Ctrl+PgUp/PgDn, Ctrl+Shift+PgUp/PgDn and
+Alt+1 to Alt+9 are performable by default, so they reach the program when
+there is no other tab to go to. Ghostty also makes Ctrl+Shift+C and
+Ctrl+Shift+V performable; Voyager7 does not, because without a selection
+Ctrl+Shift+C would reach a Windows console program as Ctrl+C and stop it. The
+other Ghostty prefixes (`all:`, `global:`, `unconsumed:`) are not supported
+yet. `goto_tab:N` past the last tab goes to the last tab, as in Ghostty.
+
 ## Toasts and progress
 
 As in Ghostty on Linux, copying shows a "Copied to clipboard" toast near the
