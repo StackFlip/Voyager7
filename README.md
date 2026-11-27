@@ -349,23 +349,40 @@ These Ghostty actions work as they do in Ghostty:
   and otherwise reach the program as usual. Shift+Home/End/PgUp/PgDn keep
   scrolling the view, as in Ghostty on Linux and Windows.
 - `copy_url_to_clipboard` (**Copy URL to Clipboard** in the palette) copies
-  the link under the mouse pointer (where the last mouse movement over the
-  terminal left it): an OSC 8 hyperlink, else a URL in the text under it,
-  found as Ghostty's default link pattern finds URLs with a scheme (`https://`, `mailto:`, `file:`, `ssh://` and the others), without
-  a trailing `.` or `,`. Ghostty looks for links only while Ctrl is held
-  over them, because it underlines and opens them on Ctrl+click; Voyager7
-  does not open links yet, so it needs no modifier. Ghostty's file-path
-  matches (`/tmp/x`, `src/main.rs`) are not detected.
+  the link the mouse is hovering with Ctrl held (see Links below), so as in
+  Ghostty it works from a Ctrl binding, for example
+  `keybind = performable:ctrl+u=copy_url_to_clipboard`.
 - `move_tab_to_new_window` (**Move Tab to New Window** in the palette) moves
   the active tab into a new window. Its program keeps running and its screen,
   scrollback, title and font size come along; a tab with splits moves with
   all of them, its focus and its zoom. With one tab it does nothing,
   as in Ghostty.
 
+Links work as in Ghostty. Hold Ctrl over a URL (found as Ghostty's default
+link pattern finds URLs with a scheme: `https://`, `mailto:`, `file:`,
+`ssh://` and the others, without a trailing `.` or `,`) or an OSC 8 hyperlink:
+it is underlined (doubly over text that is already underlined; an OSC 8 link
+everywhere on the screen it appears) and the pointer becomes a hand.
+Ctrl+click opens it with the program Windows has registered for it; the
+click selects nothing. Without Ctrl, clicks select as usual, and a double
+click on a URL selects the whole URL. While a program reads the mouse,
+Ctrl+Shift does what Ctrl does (unless `mouse-shift-capture` gives Shift to
+the program) and a plain Ctrl+click goes to the program. What opens follows
+Ghostty's rules for links from terminal output: `http`/`https` links with a
+host and `mailto:` with an address open at once; any other scheme, and a
+`file:` link, asks first ("Open Link from Terminal Output?", Cancel by
+default); a target without a scheme, with invisible or line-breaking
+characters, a `file:` link to another computer or to a file that runs code
+(`.exe`, `.bat`, `.cmd`, `.ps1`, `.lnk`, `.msi` and the like) is blocked, with
+an offer to copy it instead. `link-url = false` turns URL detection off and
+`link-osc8 = false` OSC 8 hyperlinks. Not yet: Ghostty's file-path matches
+(`/tmp/x`, `src/main.rs`), `link` rules of your own (Ghostty cannot set them
+either) and `link-previews` (the URL shown in a corner while hovering).
+
 None of the three is bound by default except the Shift+arrows. The
 `performable:` prefix works on any binding: the key reaches the program
-whenever the action has nothing to do, for example
-`keybind = performable:ctrl+shift+u=copy_url_to_clipboard`. As in Ghostty, the
+whenever the action has nothing to do, as in the `copy_url_to_clipboard`
+example above. As in Ghostty, the
 tab keys Ctrl+Shift+Left/Right, Ctrl+PgUp/PgDn, Ctrl+Shift+PgUp/PgDn and
 Alt+1 to Alt+9 are performable by default, so they reach the program when
 there is no other tab to go to. Ghostty also makes Ctrl+Shift+C and
