@@ -130,6 +130,14 @@ and changes nothing on the Windows 7 Basic and Classic themes. A Ghostty
 Voyager7 copies to the system clipboard there without the copy toast, which
 `clipboard` and `both` show as in Ghostty.
 
+Splits use Ghostty's keys with Ghostty's semantics and defaults:
+`unfocused-split-opacity` (0.7, clamped to 0.15..1), `unfocused-split-fill`
+(unset: the background), `split-divider-color` (unset: Ghostty's macOS
+default, the background darkened in HSB brightness by 8 % when light and 40 %
+when dark, since Windows has no GTK theme colour), `focus-follows-mouse`
+(false), `split-inherit-working-directory` (true) and `split-preserve-zoom`
+(`no-navigation`), implemented in `v7_core::splits`.
+
 ## Search
 
 Ghostty's search actions are implemented with its semantics: `start_search`
@@ -145,7 +153,9 @@ find bar is open. The find bar follows Ghostty's GTK overlay (top right, "n/m",
 Enter/Shift+Enter, Esc). Deliberate differences: `end_search` also acts while
 the bar is open without a needle (Ghostty passes that Escape on as well); F3
 navigates like Enter (Windows convention); the bar cannot be dragged to another
-corner; `search:TEXT` shows its text in an open bar.
+corner; `search:TEXT` shows its text in an open bar. Each split has its own
+search, as each Ghostty surface does; Voyager7 has one find bar per window,
+which shows and edits the focused split's search.
 
 ## Selection and clipboard policy
 

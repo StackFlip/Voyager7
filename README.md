@@ -315,8 +315,9 @@ applies the title, and Esc or Cancel leaves it unchanged. Leave it blank to
 restore the default title. As in Ghostty, a title you set this way stays when
 the program sets new titles, until you clear it. Underneath, the program's own
 title keeps updating, so `v7-title-progress` still reads `[N%]` from it. A tab
-title wins over a terminal title. A Voyager7 tab holds one terminal, so the two
-differ only in which one wins.
+title wins over a terminal title. **Change Terminal Title…** renames the focused
+split (see [Splits](#splits)); the ☰ menu's Split submenu has it as **Change
+Title…**.
 
 Key bindings use Ghostty's syntax. None is bound by default:
 
@@ -356,7 +357,8 @@ These Ghostty actions work as they do in Ghostty:
   matches (`/tmp/x`, `src/main.rs`) are not detected.
 - `move_tab_to_new_window` (**Move Tab to New Window** in the palette) moves
   the active tab into a new window. Its program keeps running and its screen,
-  scrollback, title and font size come along. With one tab it does nothing,
+  scrollback, title and font size come along; a tab with splits moves with
+  all of them, its focus and its zoom. With one tab it does nothing,
   as in Ghostty.
 
 None of the three is bound by default except the Shift+arrows. The
@@ -370,6 +372,50 @@ Ctrl+Shift+V performable; Voyager7 does not, because without a selection
 Ctrl+Shift+C would reach a Windows console program as Ctrl+C and stop it. The
 other Ghostty prefixes (`all:`, `global:`, `unconsumed:`) are not supported
 yet. `goto_tab:N` past the last tab goes to the last tab, as in Ghostty.
+## Splits
+
+A tab can hold several terminals side by side or stacked, as in Ghostty. Each
+split is its own terminal with its own shell: on Windows 10 its own ConPTY, on
+Windows 7 its own Hook and Scraper agent. The actions, keys, settings and their
+defaults are Ghostty's:
+
+| Action | Default key (Ghostty on Linux) |
+|---|---|
+| `new_split:right`, `new_split:down` | Ctrl+Shift+O, Ctrl+Shift+E |
+| `new_split:left`, `new_split:up`, `new_split` (`auto`) | none |
+| `goto_split:previous`, `goto_split:next` | Ctrl+Super+[, Ctrl+Super+] |
+| `goto_split:left`, `:right`, `:up`, `:down` | Ctrl+Alt+arrows |
+| `resize_split:left,10` and the other directions | Ctrl+Super+Shift+arrows |
+| `toggle_split_zoom` | Ctrl+Shift+Enter |
+| `equalize_splits`, `close_surface` | none |
+
+The ☰ menu has Ghostty's **Split** submenu (Change Title…, Split Up, Split
+Down, Split Left, Split Right) and the Command Palette lists Ghostty's split
+commands. A new split is half of the focused one, starts in its working
+directory (`split-inherit-working-directory`) at its font size, and takes the
+focus. `new_split:auto` splits along the longer side.
+
+- **Focus.** Keys go to the focused split. Clicking a split focuses it;
+  `focus-follows-mouse = true` focuses the split under the pointer. The mouse
+  wheel scrolls the split under the pointer. `goto_split` wraps around at the
+  edges; its default keys are `performable:` as in Ghostty, so with nowhere
+  to go they reach the program instead. `adjust_selection`,
+  `copy_url_to_clipboard` and search act on the focused split: each split
+  keeps its own search, and the window's find bar shows the focused one's.
+- **Look.** Unfocused splits are dimmed with `unfocused-split-fill` (default:
+  the background) at `unfocused-split-opacity` (default 0.7) and draw a hollow
+  cursor. Dividers are one pixel of `split-divider-color` (default: the
+  background, darker); drag one to resize, a few pixels either side of the
+  line work.
+- **Zoom.** `toggle_split_zoom` shows the focused split alone and marks the
+  tab "🔍". Moving to another split ends the zoom, unless
+  `split-preserve-zoom = navigation`.
+- **Closing.** `close_surface` or the program exiting closes a split, and
+  focus moves to the previous one. Closing the last split closes the tab;
+  `close_tab` (Ctrl+Shift+W) closes the tab with all its splits.
+- **Titles, progress, thumbnails.** The tab shows the focused split's title. A
+  tab's progress mark and taskbar progress combine its splits. The tab's
+  taskbar thumbnail shows all its splits.
 
 ## Toasts and progress
 
