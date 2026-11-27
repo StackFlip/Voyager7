@@ -15,7 +15,10 @@
 //!
 //! Nothing here costs anything while nobody looks: Windows asks for a bitmap
 //! only while it shows a thumbnail, so a stale bitmap is invalidated once and
-//! then forgotten until Windows asks again.
+//! then forgotten until Windows asks again. The answer is a bitmap of exactly
+//! the box Windows asked for ([`letterbox`]): Windows 10 lays a thumbnail's
+//! slot out before the bitmap arrives, at the whole box when it holds none,
+//! and would stretch a smaller one into it.
 extern crate alloc;
 use alloc::{string::String, vec::Vec};
 
@@ -286,13 +289,68 @@ pub fn fit(source: (u32, u32), limit: (u32, u32)) -> (u32, u32) {
     )
 }
 
+/// Where a `source`-sized image goes in a thumbnail of exactly `size`, as
+/// (x, y, width, height): [`fit`] and centred, an odd leftover pixel going
+/// right or below. The rest are bars ([`letterbox`]). Windows 10 sizes a
+/// thumbnail's slot to the whole box it asked for when it holds no bitmap
+/// yet and stretches whatever it gets into it, so a bitmap of the box itself
+/// is the only one that is never distorted.
+#[must_use]
+pub fn placement(source: (u32, u32), size: (u32, u32)) -> (u32, u32, u32, u32) {
+    let (w, h) = fit(source, size);
+    if w == 0 || h == 0 {
+        return (0, 0, 0, 0);
+    }
+    ((size.0 - w) / 2, (size.1 - h) / 2, w, h)
+}
+
+/// Draw top-down 32-bit BGRA pixels (`from`, `stride` bytes per source row)
+/// into `out`, a tightly packed thumbnail of exactly `size`: scaled into
+/// [`placement`], the bars around it in the terminal's `background` (RGB),
+/// everything opaque. Writes only inside `out`; allocates nothing.
+pub fn letterbox(
+    source: &[u8],
+    from: (u32, u32),
+    stride: usize,
+    out: &mut [u8],
+    size: (u32, u32),
+    background: [u8; 3],
+) {
+    let [red, green, blue] = background;
+    for pixel in out.chunks_exact_mut(4) {
+        pixel.copy_from_slice(&[blue, green, red, u8::MAX]);
+    }
+    let place = placement(from, size);
+    scale_into(source, from, stride, out, size.0 as usize, place);
+}
+
 /// Downscale top-down 32-bit BGRA pixels (`stride` bytes per source row)
 /// into `out` (tightly packed, `size`), averaging each output pixel's source
 /// area. Alpha becomes opaque: the terminal has no transparent pixels, and
 /// Windows composes thumbnail bitmaps with their alpha.
 pub fn scale(source: &[u8], from: (u32, u32), stride: usize, out: &mut [u8], size: (u32, u32)) {
+    scale_into(
+        source,
+        from,
+        stride,
+        out,
+        size.0 as usize,
+        (0, 0, size.0, size.1),
+    );
+}
+
+/// [`scale`] into the rectangle (x, y, width, height) of `out`, whose rows
+/// are `width` pixels.
+fn scale_into(
+    source: &[u8],
+    from: (u32, u32),
+    stride: usize,
+    out: &mut [u8],
+    width: usize,
+    (left, top, w, h): (u32, u32, u32, u32),
+) {
     let (fw, fh) = (from.0 as usize, from.1 as usize);
-    let (w, h) = (size.0 as usize, size.1 as usize);
+    let (left, top, w, h) = (left as usize, top as usize, w as usize, h as usize);
     if fw == 0 || fh == 0 || w == 0 || h == 0 {
         return;
     }
@@ -313,7 +371,7 @@ pub fn scale(source: &[u8], from: (u32, u32), stride: usize, out: &mut [u8], siz
                     }
                 }
             }
-            let at = (y * w + x) * 4;
+            let at = ((top + y) * width + left + x) * 4;
             if let Some(pixel) = out.get_mut(at..at + 4) {
                 for (value, total) in pixel.iter_mut().zip(sum) {
                     *value = u8::try_from((total + count / 2) / count.max(1)).unwrap_or(u8::MAX);

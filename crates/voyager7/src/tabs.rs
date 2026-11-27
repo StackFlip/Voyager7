@@ -353,14 +353,14 @@ impl Tabs {
         window.taskbar_tabs(option, &list, self.items.get(self.active).map(|t| t.id));
     }
     /// A tab's terminal as its thumbnail shows it: packed top-down BGRA of
-    /// `scene.terminal_size()`.
+    /// `scene.terminal_size()`, and the tab's default background.
     fn bitmap(
         &mut self,
         index: usize,
         scene: &mut Presentation,
         offscreen: &mut super::thumbnails::Offscreen,
         session: Session<'_>,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<(Vec<u8>, [u8; 3])> {
         if index == self.active {
             return scene.active_bitmap(offscreen);
         }
@@ -392,11 +392,12 @@ impl Tabs {
         };
         let size = scene.terminal_size();
         for index in 0..self.items.len() {
-            let Some(pixels) = self.bitmap(index, scene, offscreen, session) else {
+            let Some((pixels, background)) = self.bitmap(index, scene, offscreen, session) else {
                 continue;
             };
-            let (thumbnail, fitted) = super::thumbnails::thumbnail(&pixels, size, (200, 120));
-            for (name, data, size) in [("tab", &pixels, size), ("thumb", &thumbnail, fitted)] {
+            let thumb = (200, 120);
+            let thumbnail = super::thumbnails::thumbnail(&pixels, size, background, thumb);
+            for (name, data, size) in [("tab", &pixels, size), ("thumb", &thumbnail, thumb)] {
                 let path = alloc::format!("{directory}\\{name}-{}.bmp", index + 1);
                 let _ = platform::write_file(&path, &super::thumbnails::bmp(data, size));
             }
@@ -415,15 +416,16 @@ impl Tabs {
             let Some(index) = self.items.iter().position(|t| t.id == id) else {
                 continue;
             };
-            let Some(pixels) = self.bitmap(index, scene, offscreen, session) else {
+            let Some((pixels, background)) = self.bitmap(index, scene, offscreen, session) else {
                 platform::debug("Voyager7: a tab thumbnail could not be drawn\n");
                 continue;
             };
             match request {
                 platform::Iconic::Thumbnail(width, height) => {
-                    let (thumbnail, fitted) =
-                        super::thumbnails::thumbnail(&pixels, size, (width, height));
-                    window.iconic_thumbnail(id, &thumbnail, fitted);
+                    let requested = (width, height);
+                    let thumbnail =
+                        super::thumbnails::thumbnail(&pixels, size, background, requested);
+                    window.iconic_thumbnail(id, &thumbnail, requested);
                 }
                 platform::Iconic::Preview => window.iconic_preview(id, &pixels, size),
             }

@@ -1,6 +1,6 @@
 use v7_core::taskbar_tabs::{
     HOLLOW_CURSOR, KEY, MIN_TABS, Op, REFRESH_MS, Registry, Tab, cursor, enabled, fit, grouped,
-    parse, scale,
+    letterbox, parse, placement, scale,
 };
 
 fn tab(id: u64, title: &str) -> Tab<'_> {
@@ -294,6 +294,54 @@ fn scaling_averages_pixels_and_makes_them_opaque() {
     let mut same = vec![0; 4];
     scale(&padded, (1, 2), 8, &mut same, (1, 1));
     assert_eq!(same, [10, 20, 30, 255]);
+}
+
+/// Windows 10 sizes a thumbnail's slot to the whole requested box when it
+/// holds no bitmap yet, and stretches what it gets into it. So the answer is
+/// always exactly the box: the terminal fitted and centred, bars around it.
+#[test]
+fn thumbnails_fill_the_box_with_the_terminal_centred() {
+    // A 1600x1024 terminal in Windows 10's 200x108 box: 15 px bars.
+    assert_eq!(placement((1600, 1024), (200, 108)), (15, 0, 169, 108));
+    // Wider than the box: bars above and below, the odd pixel at the bottom.
+    assert_eq!(placement((800, 300), (200, 120)), (0, 22, 200, 75));
+    // Smaller than the box: not enlarged, centred both ways.
+    assert_eq!(placement((100, 50), (200, 120)), (50, 35, 100, 50));
+    // The same aspect: no bars.
+    assert_eq!(placement((400, 216), (200, 108)), (0, 0, 200, 108));
+    // Nothing to show: all bars.
+    assert_eq!(placement((0, 0), (200, 108)), (0, 0, 0, 0));
+    assert_eq!(placement((800, 600), (0, 0)), (0, 0, 0, 0));
+}
+
+#[test]
+fn the_bars_are_the_terminal_background_and_everything_is_opaque() {
+    const BAR: [u8; 4] = [3, 2, 1, 255]; // BGRA of the RGB background [1, 2, 3].
+    const WHITE: [u8; 4] = [255; 4];
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    // 2x2 white, alpha 0, in a 4x2 box: one bar column each side.
+    let source = [255, 255, 255, 0].repeat(4);
+    let mut out = vec![9; 4 * 2 * 4];
+    letterbox(&source, (2, 2), 8, &mut out, (4, 2), [1, 2, 3]);
+    let row = [BAR, WHITE, WHITE, BAR].concat();
+    assert_eq!(out, [row.clone(), row].concat());
+    // 4x2, left white and right black, in a 2x2 box: scaled to 2x1 at the
+    // top, a bar row below.
+    let mut halves = Vec::new();
+    for _ in 0..2 {
+        halves.extend_from_slice(&[[255; 4], [255; 4], [0; 4], [0; 4]].concat());
+    }
+    let mut out = vec![9; 2 * 2 * 4];
+    letterbox(&halves, (4, 2), 16, &mut out, (2, 2), [1, 2, 3]);
+    assert_eq!(out, [WHITE, BLACK, BAR, BAR].concat());
+    // Nothing to draw: the whole box is background.
+    let mut out = vec![9; 2 * 4];
+    letterbox(&[], (0, 0), 0, &mut out, (2, 1), [1, 2, 3]);
+    assert_eq!(out, [BAR, BAR].concat());
+    // A short buffer is left alone past its end, never overrun.
+    let mut short = vec![9; 4];
+    letterbox(&source, (2, 2), 8, &mut short, (4, 2), [1, 2, 3]);
+    assert_eq!(short, BAR);
 }
 
 #[test]

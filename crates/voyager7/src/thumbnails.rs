@@ -1,6 +1,12 @@
 //! Tab bitmaps for the taskbar's per-tab thumbnails (`v7-taskbar-tabs`),
 //! drawn only when Windows asks for one.
 //!
+//! A thumbnail is exactly the box Windows asked for: the terminal fitted and
+//! centred, with bars in the tab's own default background (the colour every
+//! frame of it is cleared with, OSC 11 included), since Windows 10 stretches
+//! a smaller bitmap across the box on the first look
+//! (`v7_core::taskbar_tabs::letterbox`).
+//!
 //! The active tab's last frame is replayed into an offscreen target: its
 //! atlas and instances are already built, so this is one upload and one
 //! draw. A background tab is drawn the way a tab switch would draw it (a
@@ -56,12 +62,13 @@ impl Presentation {
     pub(super) fn terminal_size(&self) -> (u32, u32) {
         (self.frame.width, self.frame.height)
     }
-    /// The active tab as shown now.
-    pub(super) fn active_bitmap(&self, offscreen: &mut Offscreen) -> Option<Vec<u8>> {
+    /// The active tab as shown now, and its default background.
+    pub(super) fn active_bitmap(&self, offscreen: &mut Offscreen) -> Option<(Vec<u8>, [u8; 3])> {
         let renderer = offscreen.target(self.terminal_size())?;
-        draw(renderer, &self.frame)
+        Some((draw(renderer, &self.frame)?, self.screen.background))
     }
-    /// A background tab as a switch to it would show it, its cursor hollow.
+    /// A background tab as a switch to it would show it, its cursor hollow,
+    /// and its default background.
     pub(super) fn tab_bitmap(
         &mut self,
         offscreen: &mut Offscreen,
@@ -69,7 +76,7 @@ impl Presentation {
         font_size: v7_core::font_size::FontSize,
         selection: crate::selection::Selection,
         sprites: bool,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<(Vec<u8>, [u8; 3])> {
         let size = self.terminal_size();
         let mut state = v7_vt::render::RenderState::new().ok()?;
         state.update(terminal).ok()?;
@@ -85,20 +92,29 @@ impl Presentation {
             .build(&screen, geometry, &mut self.engine, &self.attrs, sprites)
             .ok()?;
         let renderer = offscreen.target(size)?;
-        draw(renderer, &frame)
+        Some((draw(renderer, &frame)?, screen.background))
     }
 }
 
-/// A thumbnail of `pixels` (`size`) that fits the `limit` Windows gave.
+/// A thumbnail of exactly the size Windows `requested`: `pixels` (`size`)
+/// fitted and centred, bars in `background`. Its buffer is the only
+/// allocation, as before.
 pub(super) fn thumbnail(
     pixels: &[u8],
     size: (u32, u32),
-    limit: (u32, u32),
-) -> (Vec<u8>, (u32, u32)) {
-    let fitted = v7_core::taskbar_tabs::fit(size, limit);
-    let mut out = alloc::vec![0; fitted.0 as usize * fitted.1 as usize * 4];
-    v7_core::taskbar_tabs::scale(pixels, size, size.0 as usize * 4, &mut out, fitted);
-    (out, fitted)
+    background: [u8; 3],
+    requested: (u32, u32),
+) -> Vec<u8> {
+    let mut out = alloc::vec![0; requested.0 as usize * requested.1 as usize * 4];
+    v7_core::taskbar_tabs::letterbox(
+        pixels,
+        size,
+        size.0 as usize * 4,
+        &mut out,
+        requested,
+        background,
+    );
+    out
 }
 
 /// A top-down 32-bit BMP file of packed BGRA (`--diag-taskbar-thumbs`).

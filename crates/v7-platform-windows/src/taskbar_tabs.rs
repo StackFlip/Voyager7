@@ -8,9 +8,12 @@
 //! (`WM_DWMSENDICONICTHUMBNAIL`) or for the window as it would look with that
 //! tab shown (`WM_DWMSENDICONICLIVEPREVIEWBITMAP`) only while it shows one;
 //! the proxy records the request and wakes the main window, whose loop draws
-//! the tab and hands the bitmap back. Clicking a thumbnail activates its
-//! proxy, which switches the main window to the tab; its close button closes
-//! the tab. `v7_core::taskbar_tabs` decides every taskbar call.
+//! the tab and hands the bitmap back, a thumbnail at exactly the requested
+//! size (Windows 10 has already laid its slot out at that size). Nothing
+//! else asks: a proxy's pending request is always Windows' own. Clicking a
+//! thumbnail activates its proxy, which switches the main window to the tab;
+//! its close button closes the tab. `v7_core::taskbar_tabs` decides every
+//! taskbar call.
 //!
 //! A window with a single tab has no proxy: its button is Windows' own, with
 //! the whole-window thumbnail and peek. The proxies are registered with the
@@ -74,7 +77,10 @@ pub enum Iconic {
 struct Proxy {
     main: HWND,
     id: u64,
+    /// The box of Windows' last `WM_DWMSENDICONICTHUMBNAIL`, until answered.
+    /// Only that message sets it.
     thumbnail: Cell<Option<(u32, u32)>>,
+    /// Windows asked for the live preview, until answered.
     preview: Cell<bool>,
 }
 
