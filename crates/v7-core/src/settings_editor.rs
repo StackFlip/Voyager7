@@ -91,6 +91,16 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "clipboard-read" | "clipboard-write" => &["allow", "deny", "ask"],
         "right-click-action" => &["copy-or-paste", "copy", "paste", "ignore", "context-menu"],
         "split-preserve-zoom" => &["no-navigation", "navigation"],
+        "resize-overlay" => &["after-first", "always", "never"],
+        "resize-overlay-position" => &[
+            "center",
+            "top-left",
+            "top-center",
+            "top-right",
+            "bottom-left",
+            "bottom-center",
+            "bottom-right",
+        ],
         "tab-inherit-working-directory"
         | "window-inherit-working-directory"
         | "window-inherit-font-size"

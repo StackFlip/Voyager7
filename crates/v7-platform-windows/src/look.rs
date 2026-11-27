@@ -101,8 +101,12 @@ impl Look {
         (units * self.unit.1 + 4) / 8
     }
     /// Pixel width of one line of text in `font`.
-    #[inline(never)]
     pub(crate) fn width(font: HFONT, text: &str) -> i32 {
+        Self::extent(font, text).0
+    }
+    /// Pixel width and height of one line of text in `font`.
+    #[inline(never)]
+    pub(crate) fn extent(font: HFONT, text: &str) -> (i32, i32) {
         let text = wide(text);
         // SAFETY: The screen DC is borrowed, restored and released on this thread.
         unsafe {
@@ -117,7 +121,7 @@ impl Look {
             );
             SelectObject(dc, previous);
             ReleaseDC(ptr::null_mut(), dc);
-            size.cx
+            (size.cx, size.cy)
         }
     }
     /// Main-instruction color; plain window text under high contrast.

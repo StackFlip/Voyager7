@@ -1,18 +1,24 @@
 //! Split settings, with pinned Ghostty's names, values and defaults
 //! (`Config.zig`): unfocused-split dimming, the divider colour, focus
-//! following the mouse, working-directory inheritance and zoom preservation.
+//! following the mouse, working-directory inheritance and zoom preservation,
+//! and the resize overlay a surface shows when its size changes
+//! ([`crate::resize_overlay`]).
 extern crate alloc;
 use crate::colors::{Rgb, rgb};
+use crate::resize_overlay::ResizeOverlay;
 use alloc::{format, string::String, vec::Vec};
 
 /// Every key this module implements.
-pub const KEYS: [&str; 6] = [
+pub const KEYS: [&str; 9] = [
     "unfocused-split-opacity",
     "unfocused-split-fill",
     "split-divider-color",
     "focus-follows-mouse",
     "split-inherit-working-directory",
     "split-preserve-zoom",
+    "resize-overlay",
+    "resize-overlay-position",
+    "resize-overlay-duration",
 ];
 /// Ghostty's default and its finalize clamp for `unfocused-split-opacity`.
 const OPACITY_DEFAULT: f32 = 0.7;
@@ -33,6 +39,8 @@ pub struct Splits {
     pub inherit_directory: bool,
     /// `split-preserve-zoom = navigation`.
     pub preserve_zoom_navigation: bool,
+    /// `resize-overlay`, `resize-overlay-position`, `resize-overlay-duration`.
+    pub overlay: ResizeOverlay,
 }
 impl Default for Splits {
     fn default() -> Self {
@@ -43,6 +51,7 @@ impl Default for Splits {
             follow_mouse: false,
             inherit_directory: true,
             preserve_zoom_navigation: false,
+            overlay: ResizeOverlay::default(),
         }
     }
 }
@@ -95,7 +104,7 @@ impl Splits {
                 None => return false,
             },
             "split-preserve-zoom" => return self.preserve_zoom(value),
-            _ => return false,
+            _ => return self.overlay.set(key, value),
         }
         true
     }
@@ -143,6 +152,7 @@ impl Splits {
             ("split-preserve-zoom", preserve.into()),
         ]
         .into_iter()
+        .chain(self.overlay.entries())
         .map(|(k, v)| (k.into(), v))
         .collect()
     }

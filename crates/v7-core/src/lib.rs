@@ -494,6 +494,7 @@ pub mod progress;
 
 pub mod toast;
 
+pub mod resize_overlay;
 pub mod split_tree;
 pub mod splits;
 pub mod taskbar_tabs;

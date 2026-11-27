@@ -9,10 +9,10 @@ fn ghostty_defaults() {
     assert!(!s.follow_mouse);
     assert!(s.inherit_directory);
     assert!(!s.preserve_zoom_navigation);
-    assert_eq!(KEYS.len(), 6);
+    assert_eq!(KEYS.len(), 9);
     let entries = s.entries();
     assert_eq!(
-        entries,
+        entries[..6],
         [
             ("unfocused-split-opacity".into(), "0.7".into()),
             ("unfocused-split-fill".into(), String::new()),

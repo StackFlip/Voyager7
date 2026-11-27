@@ -147,6 +147,8 @@ pub struct Window {
     taskbar_tabs: crate::taskbar_tabs::Tabs,
     /// Ghostty's find bar for the active surface.
     find: crate::search_ui::Bar,
+    /// Ghostty's resize overlay, one label per resized surface.
+    resize: crate::resize_ui::Labels,
 }
 /// The window style and placement a fullscreen window returns to.
 #[derive(Clone, Copy)]
@@ -623,6 +625,7 @@ impl Window {
                 bar: crate::progress_bar::Bar::default(),
                 taskbar_tabs: crate::taskbar_tabs::Tabs::default(),
                 find: crate::search_ui::Bar::default(),
+                resize: crate::resize_ui::Labels::default(),
             })
         }
     }
@@ -1048,6 +1051,19 @@ impl Window {
     pub fn progress_bar(&mut self, bar: Option<crate::ProgressBar>) {
         let width = self.client_size().map_or(0, |s| s.0);
         self.bar.update(self.handle, bar, self.top(), width);
+    }
+    /// Show surface `id`'s resize overlay; its pane is in terminal-area
+    /// pixels (below the tab strip).
+    pub fn resize_label(&mut self, id: u64, mut label: crate::ResizeLabel<'_>) {
+        let top = i32::try_from(self.top()).unwrap_or(0);
+        label.pane[1] += top;
+        label.pane[3] += top;
+        self.resize.show(self.handle, id, &label, self.strip.ink);
+    }
+    /// The resize overlays belong to tab `id`'s surfaces; another tab's
+    /// are hidden.
+    pub fn resize_labels_tab(&mut self, id: u64) {
+        self.resize.tab(id);
     }
     /// Show the find bar for the active surface's search, or hide it (None).
     pub fn search_bar(&mut self, view: Option<crate::SearchView<'_>>) {

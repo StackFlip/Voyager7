@@ -31,6 +31,9 @@ struct Surface {
     font_size: FontSize,
     /// The pane size and grid this surface was last laid out for.
     viewport: Option<((u32, u32), (u16, u16))>,
+    /// Its last pane size, kept across reloads: a change shows Ghostty's
+    /// resize overlay.
+    sized: Option<(u32, u32)>,
     progress: crate::progress::TabProgress,
     /// What this surface's progress shows this frame.
     shown: Option<v7_core::progress::Shown>,
@@ -84,12 +87,54 @@ impl Surface {
             titles: TabTitles::default(),
             font_size,
             viewport: None,
+            sized: None,
             progress: crate::progress::TabProgress::default(),
             shown: None,
             view: None,
             dirty: false,
             search: crate::search::SurfaceSearch::default(),
         }
+    }
+    /// Fill `pane` with this surface's own cell size: resize its Backend
+    /// when its grid changed, true when that resized the terminal. On a
+    /// shown tab a new pane size shows Ghostty's resize overlay.
+    fn fit(
+        &mut self,
+        pane: Rect,
+        scene: &mut Presentation,
+        shown: Option<&mut platform::Window>,
+    ) -> Result<bool, ()> {
+        let pane_size = (
+            u32::try_from(pane.width()).map_err(|_| ())?,
+            u32::try_from(pane.height()).map_err(|_| ())?,
+        );
+        let grid = resized_grid(
+            pane_size.0,
+            pane_size.1,
+            scene.geometry_for(self.font_size)?,
+        )?;
+        let overlay = scene.settings.splits.overlay;
+        if let Some(window) = shown
+            && overlay.shows(self.sized, pane_size)
+        {
+            window.resize_label(
+                self.id,
+                platform::ResizeLabel {
+                    pane: [pane.left, pane.top, pane.right, pane.bottom],
+                    text: &v7_core::resize_overlay::label(grid),
+                    align: overlay.position.align(),
+                    duration_ms: overlay.timer_ms(),
+                },
+            );
+        }
+        self.sized = Some(pane_size);
+        if self.viewport == Some((pane_size, grid)) {
+            return Ok(false);
+        }
+        self.viewport = Some((pane_size, grid));
+        let resized = self.input.resize(grid.0, grid.1, &mut self.terminal)?;
+        self.dirty |= resized;
+        Ok(resized)
     }
     /// The program's title this frame (`v7_core::manual_title::Program`).
     fn program_title(&mut self, configured: Option<&str>, integrated_title: bool) {
@@ -754,6 +799,9 @@ impl Tabs {
             bottom: i32::try_from(size.1).map_err(|_| ())?,
         };
         let metrics = tab_splits::metrics(scene)?;
+        if let Some(tab) = self.items.get(self.active) {
+            window.resize_labels_tab(tab.id);
+        }
         for (index, tab) in self.items.iter_mut().enumerate() {
             tab.lay_out(area, metrics);
             let Tab {
@@ -764,24 +812,8 @@ impl Tabs {
                 let Some(surface) = surfaces.iter_mut().find(|s| s.id == pane.id) else {
                     continue;
                 };
-                let pane_size = (
-                    u32::try_from(pane.rect.width()).map_err(|_| ())?,
-                    u32::try_from(pane.rect.height()).map_err(|_| ())?,
-                );
-                let grid = resized_grid(
-                    pane_size.0,
-                    pane_size.1,
-                    scene.geometry_for(surface.font_size)?,
-                )?;
-                if surface.viewport == Some((pane_size, grid)) {
-                    continue;
-                }
-                surface.viewport = Some((pane_size, grid));
-                let resized = surface
-                    .input
-                    .resize(grid.0, grid.1, &mut surface.terminal)?;
-                surface.dirty |= resized;
-                changed |= resized && index == self.active;
+                let shown = (index == self.active).then_some(&mut *window);
+                changed |= surface.fit(pane.rect, scene, shown)? && index == self.active;
             }
         }
         changed |= self.place(scene)?;

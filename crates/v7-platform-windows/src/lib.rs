@@ -179,6 +179,11 @@ mod search_ui;
 pub use search_ui::SearchView;
 
 #[cfg(windows)]
+mod resize_ui;
+#[cfg(windows)]
+pub use resize_ui::ResizeLabel;
+
+#[cfg(windows)]
 mod progress_bar;
 #[cfg(windows)]
 pub use progress_bar::ProgressBar;
