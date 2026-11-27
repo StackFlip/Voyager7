@@ -42,6 +42,18 @@ windows-sys = { version = "=0.61.2", default-features = false }
 [profile.release.package."*"]
 opt-level = "s"
 
+# Window chrome, menus, settings UI and config parsing: event-driven code where
+# size matters more than speed. Keep "s", not "z": "z" here measured 8-14% slower
+# to the first frame on Win7 (font enumeration and config load run here).
+[profile.release.package.v7-platform-windows]
+opt-level = "s"
+
+[profile.release.package.v7-core]
+opt-level = "s"
+
+[profile.release.package.v7-tab-strip]
+opt-level = "s"
+
 # Launch/setup are cold paths; optimize these new native tools for disk size.
 [profile.release.package.voyager7-console]
 opt-level = "z"
