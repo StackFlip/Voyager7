@@ -16,8 +16,8 @@ and records approval in the adding commit. Approved images continue to run.
 - `latin-arabic.png`: Latin and Arabic, with contextual shaping and bidi.
 - `nerd-icons.png`: Nerd Font icons from the Symbols Nerd Font subset under
   Ghostty's constraints: two cells before a space, one when crowded, after
-  another icon or in the last column. Regenerate with
-  `cargo test -p v7-text --test nerd_font_raster -- --ignored`.
+  another icon or in the last column. Approved by the owner on 2026-11-27; it
+  lives in `tests/golden/` and `nerd_icons_candidate` checks it on every run.
 - `color-lightning.png`: bare lightning and FE0E/FE0F requests in a pinned color
   font. This proves artwork preservation, not text-versus-emoji fallback choice.
 
@@ -82,11 +82,12 @@ Generate review candidates: `cargo test -p v7-text --test arabic_cells -- --igno
 
 ## Nostalgia candidates (2026-11-22)
 
-`nostalgia-mixed-x1.png`, `-x2.png` and `-x3.png` are pending `v7-nostalgia`
-candidates: ANAKRON 8x12 at 1x, 2x and 3x for a mixed line (prompt, box
+`nostalgia-mixed-x1.png`, `-x2.png` and `-x3.png` were approved by the owner on
+2026-11-27 and live in `tests/golden/`; `mixed_line_candidates` checks them on
+every run and writes new candidates to `target/golden-candidates/` on a
+mismatch. They are ANAKRON 8x12 at 1x, 2x and 3x for a mixed line (prompt, box
 drawing, shades, Powerline, Arabic with a mirrored bracket, CJK, colour emoji,
-a check mark ANAKRON lacks, é), each with its `.txt` record. Regenerate with
-`cargo test -p v7-text --test nostalgia_goldens -- --ignored`. The non-ignored
+a check mark ANAKRON lacks, é), each with its `.txt` record. The other
 tests in that file check the properties instead: two colours outside the emoji,
 whole logical pixels everywhere except Arabic from 2x, and bitmap cells at 2x
 and 3x equal to the 1x image enlarged.

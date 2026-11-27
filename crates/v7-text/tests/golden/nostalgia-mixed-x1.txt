@@ -5,4 +5,4 @@ Fallback: Cascadia Mono subset (Latin+Arabic), Noto Sans CJK SC subset (CJK, che
 FG: e6e6e6ff; BG: 14181eff
 Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting enabled
 OS: linux
-Approval: PENDING; never auto-copy into tests/golden
+Approval: APPROVED by the owner on 2026-11-27 (viewed zoomed); pixels must match exactly.

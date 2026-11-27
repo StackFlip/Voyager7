@@ -5,4 +5,4 @@ OS: linux
 Scale: 1.0; straight RGBA8, encoded sRGB source-over
 Fonts: tests/fonts/CascadiaMono-Latin.ttf, SHA256 9bf590fd65a3ddc9415187a0815d1273f9ccf7b8d58e39cbeb535aa33ce83f37
  tests/fonts/SymbolsNerdFont-Subset.ttf, SHA256 6534ca2b9078a1a85d59ec1b8f95d56a93574e99a87fc52cb1c0e64250899339
-Approval: PENDING; never auto-copy into tests/golden
+Approval: APPROVED by the owner on 2026-11-27 (viewed zoomed); pixels must match exactly.

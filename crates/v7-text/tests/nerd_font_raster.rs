@@ -257,8 +257,9 @@ fn candidate_scene(engine: &mut Engine, m: &GridMetrics) -> v7_text::compose::Co
     page
 }
 
+/// Approved by the owner on 2026-11-27; on a mismatch the new image is in
+/// target/golden-candidates/ for review.
 #[test]
-#[ignore = "CPU candidate PNG requires owner approval before becoming a golden"]
 fn nerd_icons_candidate() {
     use std::{fs, path::PathBuf};
     let (mut engine, m) = setup();
@@ -301,10 +302,10 @@ fn nerd_icons_candidate() {
              9bf590fd65a3ddc9415187a0815d1273f9ccf7b8d58e39cbeb535aa33ce83f37\n \
              tests/fonts/SymbolsNerdFont-Subset.ttf, SHA256 \
              6534ca2b9078a1a85d59ec1b8f95d56a93574e99a87fc52cb1c0e64250899339\n\
-             Approval: PENDING; never auto-copy into tests/golden\n",
+             Approval: APPROVED by the owner on 2026-11-27 (viewed zoomed); pixels must match exactly.\n",
             std::env::consts::OS
         ),
     )
     .unwrap();
-    panic!("Review target/golden-candidates/nerd-icons.png");
+    panic!("nerd-icons differs from tests/golden; review target/golden-candidates/nerd-icons.png");
 }

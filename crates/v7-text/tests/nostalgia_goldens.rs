@@ -224,7 +224,7 @@ fn record(scale: u16) -> String {
          FG: e6e6e6ff; BG: 14181eff\n\
          Backend: CPU reference, v7-text + cosmic-text 0.19.0/swash; layout hinting disabled; raster hinting enabled\n\
          OS: {}\n\
-         Approval: PENDING; never auto-copy into tests/golden\n",
+         Approval: APPROVED by the owner on 2026-11-27 (viewed zoomed); pixels must match exactly.\n",
         std::env::consts::OS,
         w = 8 * scale,
         h = 12 * scale,
@@ -232,8 +232,9 @@ fn record(scale: u16) -> String {
     )
 }
 
+/// Approved by the owner on 2026-11-27; on a mismatch the new images are in
+/// target/golden-candidates/ for review.
 #[test]
-#[ignore = "pending owner approval: writes candidates to target/golden-candidates"]
 fn mixed_line_candidates() {
     let mut matches = true;
     for scale in 1..=3 {
@@ -247,7 +248,7 @@ fn mixed_line_candidates() {
     }
     assert!(
         matches,
-        "Unapproved nostalgia candidates in target/golden-candidates/"
+        "Nostalgia lines differ from tests/golden; review target/golden-candidates/"
     );
 }
 

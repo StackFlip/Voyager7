@@ -105,7 +105,10 @@ comparison sheet in the nostalgia goldens test. A strike that lacks part of the
 range (the Terminal font has only the CP437 subset) leaves the whole range to
 Voyager7's sprites, drawn on the 8x12 base grid and enlarged, so lines from two
 designs never meet. Window chrome (tab strip, caption) is unchanged. A colour
-preset and a CRT shader are not part of it (owner decision).
+preset and a CRT shader are not part of it (owner decision). On 2026-11-27 the owner
+approved the 1x/2x/3x reference images (`tests/golden/nostalgia-mixed-x*.png`),
+kept Arabic at 1x on the bitmap grid, chose no 8514oem 10x20 strike for
+125-150% scale, and kept the sprites for the whole range with the Terminal font.
 
 Ghostty's `app-notifications` (`clipboard-copy`, `config-reload`, its
 packed-struct syntax) and `progress-style` are implemented with Ghostty's
