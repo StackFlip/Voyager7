@@ -27,5 +27,7 @@ pub struct Instance {
 }
 /// Maximum background plus glyph quads for the bounded grid, including decorations and cursor overlays.
 pub const INSTANCE_CAP: usize = 69632;
+/// Most layers one target draws: one per visible split (`v7_core::split_tree::SPLITS_MAX`).
+pub const LAYERS_MAX: usize = 16;
 /// R8 mask atlas; texel (0,0) is solid white for backgrounds.
 pub const ATLAS_SIZE: u32 = 2048;

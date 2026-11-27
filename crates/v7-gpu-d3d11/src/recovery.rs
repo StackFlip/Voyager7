@@ -10,13 +10,22 @@ use windows_sys::Win32::{
     Foundation::HWND,
     System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
 };
+/// A layer's last uploads, replayed onto a recreated device.
+#[derive(Debug, Default)]
+struct Saved {
+    atlas: Vec<u8>,
+    color: Vec<u8>,
+    instances: Vec<Instance>,
+}
 #[derive(Debug)]
 struct State {
     metrics: Rc<Cell<[u64; 6]>>,
     device: Option<GpuObjects>,
-    atlas: Vec<u8>,
-    color: Vec<u8>,
-    instances: Vec<Instance>,
+    layers: Vec<Saved>,
+    /// Placed layer rectangles and the backdrop; empty when unplaced.
+    rects: Vec<[u32; 4]>,
+    backdrop: [f32; 4],
+    selected: usize,
     size: (u32, u32),
     policy: LossPolicy,
     retry: u64,
@@ -68,9 +77,13 @@ impl Renderer {
             state: Box::new(RefCell::new(State {
                 metrics,
                 device: Some(device),
-                atlas: Vec::new(),
-                color: Vec::new(),
-                instances: Vec::with_capacity(crate::INSTANCE_CAP),
+                layers: alloc::vec![Saved {
+                    instances: Vec::with_capacity(crate::INSTANCE_CAP),
+                    ..Saved::default()
+                }],
+                rects: Vec::new(),
+                backdrop: [0.0, 0.0, 0.0, 1.0],
+                selected: 0,
                 size: (width, height),
                 policy: LossPolicy::default(),
                 retry: 0,
@@ -108,15 +121,23 @@ impl Renderer {
             self.reset.set(true);
         }
         d.sync_interval = self.sync_interval;
-        if !s.atlas.is_empty()
-            && let Err(code) = d.configure(&s.atlas, &s.color, &s.instances)
-        {
-            self.report(&format!(
-                "D3D restore upload {code:08x} GetDeviceRemovedReason={:08x}\n",
-                d.removed_reason()
-            ));
-            return Err(code);
+        if !s.rects.is_empty() {
+            d.set_layers(&s.rects, s.backdrop)?;
         }
+        for (index, saved) in s.layers.iter().enumerate() {
+            if saved.atlas.is_empty() {
+                continue;
+            }
+            d.select(index)?;
+            if let Err(code) = d.configure(&saved.atlas, &saved.color, &saved.instances) {
+                self.report(&format!(
+                    "D3D restore upload {code:08x} GetDeviceRemovedReason={:08x}\n",
+                    d.removed_reason()
+                ));
+                return Err(code);
+            }
+        }
+        d.select(s.selected)?;
         s.device = Some(d);
         Ok(())
     }
@@ -176,12 +197,17 @@ impl Renderer {
     ) -> Result<(), i32> {
         {
             let s = self.state.get_mut();
-            s.atlas.clear();
-            s.atlas.extend_from_slice(atlas);
-            s.color.clear();
-            s.color.extend_from_slice(color);
-            s.instances.clear();
-            s.instances.extend_from_slice(instances);
+            let saved = s.layers.get_mut(s.selected).ok_or(-1)?;
+            saved.atlas.clear();
+            saved.atlas.extend_from_slice(atlas);
+            saved.color.clear();
+            saved.color.extend_from_slice(color);
+            saved.instances.clear();
+            // Reconfiguration reserves what later frames may upload.
+            saved
+                .instances
+                .reserve(crate::INSTANCE_CAP.max(instances.len()));
+            saved.instances.extend_from_slice(instances);
         }
         self.run(|d, _| d.configure(atlas, color, instances))
     }
@@ -189,9 +215,45 @@ impl Renderer {
     /// Returns non-device-loss buffer failures.
     pub fn update_instances(&mut self, instances: &[Instance]) -> Result<(), i32> {
         let s = self.state.get_mut();
-        s.instances.clear();
-        s.instances.extend_from_slice(instances);
+        let saved = s.layers.get_mut(s.selected).ok_or(-1)?;
+        saved.instances.clear();
+        saved.instances.extend_from_slice(instances);
         self.run(|d, _| d.update_instances(instances))
+    }
+    /// Place one layer per rectangle (x, y, width, height) over `backdrop`
+    /// (see `GpuObjects::set_layers`).
+    /// # Errors
+    /// Returns -1 for an invalid placement.
+    pub fn set_layers(&mut self, rects: &[[u32; 4]], backdrop: [f32; 4]) -> Result<(), i32> {
+        if rects.is_empty() || rects.len() > crate::LAYERS_MAX {
+            return Err(-1);
+        }
+        {
+            let s = self.state.get_mut();
+            s.rects.clear();
+            s.rects.extend_from_slice(rects);
+            s.backdrop = backdrop;
+            s.layers.truncate(rects.len());
+            s.layers.resize_with(rects.len(), Saved::default);
+            s.selected = s.selected.min(rects.len() - 1);
+        }
+        self.run(|d, _| d.set_layers(rects, backdrop))
+    }
+    /// Route later uploads to layer `index`.
+    /// # Errors
+    /// Returns -1 for a layer that is not placed.
+    pub fn select(&mut self, index: usize) -> Result<(), i32> {
+        let s = self.state.get_mut();
+        if index >= s.layers.len() {
+            return Err(-1);
+        }
+        s.selected = index;
+        self.run(|d, _| d.select(index))
+    }
+    /// The number of placed layers.
+    #[must_use]
+    pub fn layers(&self) -> usize {
+        self.state.borrow().layers.len()
     }
     /// # Errors
     /// Returns invalid dimensions or non-device-loss resize failures.

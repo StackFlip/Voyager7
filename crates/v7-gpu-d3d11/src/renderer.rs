@@ -20,6 +20,23 @@ const PS: &[u8] = include_bytes!("../shaders/ps.dxbc");
 // batches use less CPU with this worker limit. Hardware keeps standard flags.
 const WARP_FLAGS: u32 = 0x8;
 
+/// One placed drawing: its atlases, instances and damage, and where it goes.
+#[derive(Debug, Default)]
+struct Layer {
+    atlas: Com,
+    resource: Com,
+    color_atlas: Com,
+    color_resource: Com,
+    instances: Com,
+    vertices: Vec<crate::vertices::Vertex>,
+    count: u32,
+    instance_capacity: usize,
+    solid_texel: bool,
+    clear_color: Option<[f32; 4]>,
+    damage: RefCell<crate::damage::Damage>,
+    /// x, y, width, height on the target; None fills it (one layer).
+    rect: Option<[u32; 4]>,
+}
 /// All resources remain alive until after submission and readback.
 #[derive(Debug)]
 pub struct GpuObjects {
@@ -29,25 +46,22 @@ pub struct GpuObjects {
     target: Com,
     view: Com,
     staging: Com,
-    atlas: Com,
-    resource: Com,
-    color_atlas: Com,
-    color_resource: Com,
-    instances: Com,
-    vertices: Vec<crate::vertices::Vertex>,
+    /// Layer 0 fills the target unless layers are placed (`set_layers`).
+    layers: Vec<Layer>,
+    /// The layer `configure` and `update_instances` change.
+    selected: usize,
+    /// Placed layers: the colour between them (split dividers).
+    backdrop: [f32; 4],
+    /// Placed layers moved: clear and draw every layer in full once.
+    placement_dirty: Cell<bool>,
     layout: Com,
     vertex: Com,
     pixel: Com,
     blend: Com,
     sampler: Com,
     scissor: Com,
-    damage: RefCell<crate::damage::Damage>,
     width: u32,
     height: u32,
-    count: u32,
-    instance_capacity: usize,
-    solid_texel: bool,
-    clear_color: Option<[f32; 4]>,
     pub feature_level: u32,
     pub warp: bool,
     pub sync_interval: u32,
@@ -71,25 +85,18 @@ impl GpuObjects {
             target: Com::default(),
             view: Com::default(),
             staging: Com::default(),
-            atlas: Com::default(),
-            resource: Com::default(),
-            color_atlas: Com::default(),
-            color_resource: Com::default(),
-            instances: Com::default(),
-            vertices: Vec::new(),
+            layers: alloc::vec![Layer::default()],
+            selected: 0,
+            backdrop: [0.0, 0.0, 0.0, 1.0],
+            placement_dirty: Cell::new(false),
             layout: Com::default(),
             vertex: Com::default(),
             pixel: Com::default(),
             blend: Com::default(),
             sampler: Com::default(),
             scissor: Com::default(),
-            damage: RefCell::default(),
             width,
             height,
-            count: 0,
-            instance_capacity: 1,
-            solid_texel: false,
-            clear_color: None,
             sync_interval: 1,
             metrics: Cell::new([0; 6]),
             feature_level: 0,
@@ -131,7 +138,10 @@ impl GpuObjects {
         self.metrics.set(metrics);
         self.width = width;
         self.height = height;
-        self.damage.get_mut().invalidate();
+        for layer in &mut self.layers {
+            layer.damage.get_mut().invalidate();
+        }
+        self.placement_dirty.set(true);
         self.create_target()
     }
     fn create_device(&mut self, window: Option<HWND>, force_warp: bool) -> Result<(), i32> {
@@ -277,9 +287,11 @@ impl GpuObjects {
                 bind: 1,
                 ..Buffer::default()
             };
+            let layer = self.layers.first_mut().ok_or(-1)?;
             check(
-                com!(self.device.0,3,fn(*const Buffer,*const Data,*mut Raw)->i32;&raw const desc,ptr::null(),&raw mut self.instances.0),
+                com!(self.device.0,3,fn(*const Buffer,*const Data,*mut Raw)->i32;&raw const desc,ptr::null(),&raw mut layer.instances.0),
             )?;
+            layer.instance_capacity = 1;
             let sampler = Sampler {
                 filter: 0,
                 u: 3,
@@ -365,6 +377,59 @@ impl GpuObjects {
             )
         }
     }
+    /// Place the layers: one per pixel rectangle (x, y, width, height) on the
+    /// target, drawn in order over `backdrop`. Existing layers keep their
+    /// uploads; new ones start empty; extra ones are released. One layer
+    /// covering the whole target draws exactly as an unplaced one.
+    /// # Errors
+    /// Returns -1 for no layers, too many, or a rectangle outside the target.
+    pub fn set_layers(&mut self, rects: &[[u32; 4]], backdrop: [f32; 4]) -> Result<(), i32> {
+        if rects.is_empty() || rects.len() > crate::LAYERS_MAX {
+            return Err(-1);
+        }
+        for rect in rects {
+            let [x, y, width, height] = *rect;
+            if width == 0 || height == 0 {
+                return Err(-1);
+            }
+            if x.checked_add(width).is_none_or(|r| r > self.width)
+                || y.checked_add(height).is_none_or(|b| b > self.height)
+            {
+                return Err(-1);
+            }
+        }
+        self.layers.truncate(rects.len());
+        self.layers.resize_with(rects.len(), Layer::default);
+        let full = [0, 0, self.width, self.height];
+        let single = rects.len() == 1 && rects.first() == Some(&full);
+        for (layer, rect) in self.layers.iter_mut().zip(rects) {
+            let wanted = (!single).then_some(*rect);
+            if layer.rect != wanted {
+                layer.rect = wanted;
+                layer.damage.get_mut().invalidate();
+            }
+        }
+        self.backdrop = backdrop;
+        self.selected = self.selected.min(self.layers.len() - 1);
+        self.placement_dirty.set(true);
+        Ok(())
+    }
+    /// Route `configure` and `update_instances` to layer `index`.
+    /// # Errors
+    /// Returns -1 for a layer that is not placed.
+    pub fn select(&mut self, index: usize) -> Result<(), i32> {
+        if index >= self.layers.len() {
+            return Err(-1);
+        }
+        self.selected = index;
+        Ok(())
+    }
+    /// The selected layer's size: its rectangle, else the target.
+    fn layer_size(&self, layer: &Layer) -> (u32, u32) {
+        layer
+            .rect
+            .map_or((self.width, self.height), |r| (r[2], r[3]))
+    }
     /// Upload the complete immutable frame during initialization/reconfiguration.
     /// # Errors
     /// Returns a D3D resource creation HRESULT.
@@ -390,7 +455,7 @@ impl GpuObjects {
             bind: 8,
             ..Texture::default()
         };
-        self.atlas = self.texture(
+        let atlas_texture = self.texture(
             &desc,
             Some(&Data {
                 pixels: atlas.as_ptr().cast(),
@@ -399,7 +464,7 @@ impl GpuObjects {
             }),
         )?;
         assert_eq!(color.len(), 256 * 256 * 4);
-        self.color_atlas = self.texture(
+        let color_texture = self.texture(
             &Texture {
                 width: 256,
                 height: 256,
@@ -413,23 +478,23 @@ impl GpuObjects {
             }),
         )?;
         let mut color_resource = Com::default();
-        // SAFETY: Default SRV matches the owned RGBA texture.
-        unsafe {
-            check(
-                com!(self.device.0,7,fn(Raw,*const c_void,*mut Raw)->i32;self.color_atlas.0,ptr::null(),&raw mut color_resource.0),
-            )?;
-        }
-        self.color_resource = color_resource;
         let mut resource = Com::default();
-        // SAFETY: SRV defaults match the R8 texture; source instance bytes cover the initialized prefix.
+        // SAFETY: Default SRVs match the owned R8 and RGBA textures.
         unsafe {
             check(
-                com!(self.device.0,7,fn(Raw,*const c_void,*mut Raw)->i32;self.atlas.0,ptr::null(),&raw mut resource.0),
+                com!(self.device.0,7,fn(Raw,*const c_void,*mut Raw)->i32;color_texture.0,ptr::null(),&raw mut color_resource.0),
+            )?;
+            check(
+                com!(self.device.0,7,fn(Raw,*const c_void,*mut Raw)->i32;atlas_texture.0,ptr::null(),&raw mut resource.0),
             )?;
         }
-        self.resource = resource;
-        self.solid_texel = atlas.first() == Some(&255);
-        self.damage.get_mut().invalidate();
+        let layer = self.layers.get_mut(self.selected).ok_or(-1)?;
+        layer.atlas = atlas_texture;
+        layer.color_atlas = color_texture;
+        layer.color_resource = color_resource;
+        layer.resource = resource;
+        layer.solid_texel = atlas.first() == Some(&255);
+        layer.damage.get_mut().invalidate();
         let mut metrics = self.metrics.get();
         metrics[4] += 1;
         self.metrics.set(metrics);
@@ -439,12 +504,28 @@ impl GpuObjects {
     /// # Errors
     /// Returns an invalid-capacity error.
     pub fn update_instances(&mut self, instances: &[Instance]) -> Result<(), i32> {
-        let clear_color = opaque_backdrop(instances, self.solid_texel);
-        let (source, bytes) = if self.warp {
-            crate::vertices::expand(&mut self.vertices, instances)?;
+        let warp = self.warp;
+        let stride_bytes = self.buffer_bytes(1)?;
+        let mut layer = core::mem::take(self.layers.get_mut(self.selected).ok_or(-1)?);
+        let result = self.upload(&mut layer, instances, warp, stride_bytes);
+        if let Some(slot) = self.layers.get_mut(self.selected) {
+            *slot = layer;
+        }
+        result
+    }
+    fn upload(
+        &self,
+        layer: &mut Layer,
+        instances: &[Instance],
+        warp: bool,
+        stride_bytes: u32,
+    ) -> Result<(), i32> {
+        let clear_color = opaque_backdrop(instances, layer.solid_texel);
+        let (source, bytes) = if warp {
+            crate::vertices::expand(&mut layer.vertices, instances)?;
             (
-                self.vertices.as_ptr().cast::<c_void>(),
-                core::mem::size_of_val(self.vertices.as_slice()),
+                layer.vertices.as_ptr().cast::<c_void>(),
+                core::mem::size_of_val(layer.vertices.as_slice()),
             )
         } else {
             (
@@ -452,9 +533,12 @@ impl GpuObjects {
                 core::mem::size_of_val(instances),
             )
         };
-        if instances.len() > self.instance_capacity {
+        if instances.len() > layer.instance_capacity {
             let desc = Buffer {
-                bytes: self.buffer_bytes(instances.len())?,
+                bytes: u32::try_from(instances.len())
+                    .ok()
+                    .and_then(|n| n.checked_mul(stride_bytes))
+                    .ok_or(-1)?,
                 usage: 0,
                 bind: 1,
                 ..Buffer::default()
@@ -466,83 +550,157 @@ impl GpuObjects {
                     com!(self.device.0,3,fn(*const Buffer,*const Data,*mut Raw)->i32;&raw const desc,ptr::null(),&raw mut buffer.0),
                 )?;
             }
-            self.instances = buffer;
-            self.instance_capacity = instances.len();
+            layer.instances = buffer;
+            layer.instance_capacity = instances.len();
         }
         if !instances.is_empty() {
             let size = u32::try_from(bytes).map_err(|_| -1)?;
             let region = [0_u32, 0, 0, size, 1, 1];
             // SAFETY: The byte box and input slice describe the same initialized buffer prefix.
             unsafe {
-                com!(self.context.0,48,fn(Raw,u32,*const c_void,*const c_void,u32,u32)->();self.instances.0,0,region.as_ptr().cast(),source,0,0);
+                com!(self.context.0,48,fn(Raw,u32,*const c_void,*const c_void,u32,u32)->();layer.instances.0,0,region.as_ptr().cast(),source,0,0);
             }
         }
         let mut metrics = self.metrics.get();
         metrics[5] += 1;
         self.metrics.set(metrics);
-        self.count = u32::try_from(instances.len()).map_err(|_| -1)?;
-        self.clear_color = clear_color;
-        self.damage.get_mut().prepare(
-            instances,
-            self.width,
-            self.height,
-            self.warp && clear_color.is_some(),
-        );
+        layer.count = u32::try_from(instances.len()).map_err(|_| -1)?;
+        layer.clear_color = clear_color;
+        let (width, height) = self.layer_size(layer);
+        layer
+            .damage
+            .get_mut()
+            .prepare(instances, width, height, warp && clear_color.is_some());
         Ok(())
     }
     /// Draw with an explicit clear alpha for an offscreen glass surface.
     /// # Errors
     /// Returns the failing presentation HRESULT.
     pub fn paint_alpha(&self, alpha: f32) -> Result<(), i32> {
-        let clear = self.clear_color.unwrap_or([0.0, 0.0, 0.0, alpha]);
         let stride = if self.warp { 56_u32 } else { 48_u32 };
         let topology = if self.warp { 4 } else { 5 };
-        let offset = 0_u32;
-        let viewport = [
-            0.0,
-            0.0,
-            f32::from(u16::try_from(self.width).map_err(|_| -1)?),
-            f32::from(u16::try_from(self.height).map_err(|_| -1)?),
-            0.0,
-            1.0,
-        ];
         // SAFETY: All bound objects belong to this device and outlive GPU submission.
         unsafe {
             com!(self.context.0,33,fn(u32,*const Raw,Raw)->();1,&raw const self.view.0,ptr::null_mut());
-            com!(self.context.0,44,fn(u32,*const f32)->();1,viewport.as_ptr());
             com!(self.context.0,17,fn(Raw)->();self.layout.0);
-            com!(self.context.0,18,fn(u32,u32,*const Raw,*const u32,*const u32)->();0,1,&raw const self.instances.0,&raw const stride,&raw const offset);
             com!(self.context.0,24,fn(u32)->();topology);
             com!(self.context.0,11,fn(Raw,*const Raw,u32)->();self.vertex.0,ptr::null(),0);
             com!(self.context.0,9,fn(Raw,*const Raw,u32)->();self.pixel.0,ptr::null(),0);
-            com!(self.context.0,8,fn(u32,u32,*const Raw)->();0,2,[self.resource.0,self.color_resource.0].as_ptr());
             com!(self.context.0,10,fn(u32,u32,*const Raw)->();0,1,&raw const self.sampler.0);
             com!(self.context.0,35,fn(Raw,*const f32,u32)->();self.blend.0,ptr::null(),u32::MAX);
-            self.draw_damage(&clear);
-            if !self.swap.0.is_null() {
-                let mut start = 0;
-                let mut end = 0;
-                let mut frequency = 0;
-                QueryPerformanceCounter(&raw mut start);
-                let result = com!(self.swap.0,8,fn(u32,u32)->i32;self.sync_interval,0);
-                QueryPerformanceCounter(&raw mut end);
-                QueryPerformanceFrequency(&raw mut frequency);
-                check(result)?;
-                let mut metrics = self.metrics.get();
-                metrics[0] += 1;
-                metrics[1] = u64::try_from((end - start) * 1_000_000 / frequency).unwrap_or(0);
-                metrics[2] = metrics[2].max(metrics[1]);
-                self.metrics.set(metrics);
+            if self.layers.iter().any(|l| l.rect.is_some()) {
+                self.draw_layers(stride)?;
+            } else if let Some(layer) = self.layers.first() {
+                self.bind(layer, stride, [0, 0, self.width, self.height])?;
+                let clear = layer.clear_color.unwrap_or([0.0, 0.0, 0.0, alpha]);
+                self.draw_damage(layer, &clear);
             }
-            self.damage.borrow_mut().commit();
+            self.present()?;
+            for layer in &self.layers {
+                layer.damage.borrow_mut().commit();
+            }
+        }
+        self.placement_dirty.set(false);
+        Ok(())
+    }
+    /// Present and record its timing.
+    unsafe fn present(&self) -> Result<(), i32> {
+        if self.swap.0.is_null() {
+            return Ok(());
+        }
+        let mut start = 0;
+        let mut end = 0;
+        let mut frequency = 0;
+        // SAFETY: The swap chain belongs to this device; counters are writable.
+        unsafe {
+            QueryPerformanceCounter(&raw mut start);
+            let result = com!(self.swap.0,8,fn(u32,u32)->i32;self.sync_interval,0);
+            QueryPerformanceCounter(&raw mut end);
+            QueryPerformanceFrequency(&raw mut frequency);
+            check(result)?;
+        }
+        let mut metrics = self.metrics.get();
+        metrics[0] += 1;
+        metrics[1] = u64::try_from((end - start) * 1_000_000 / frequency.max(1)).unwrap_or(0);
+        metrics[2] = metrics[2].max(metrics[1]);
+        self.metrics.set(metrics);
+        Ok(())
+    }
+    /// Bind one layer's instances and atlases and map its NDC to `rect`.
+    unsafe fn bind(&self, layer: &Layer, stride: u32, rect: [u32; 4]) -> Result<(), i32> {
+        let offset = 0_u32;
+        let [x, y, width, height] = rect;
+        let viewport = [
+            f32::from(u16::try_from(x).map_err(|_| -1)?),
+            f32::from(u16::try_from(y).map_err(|_| -1)?),
+            f32::from(u16::try_from(width).map_err(|_| -1)?),
+            f32::from(u16::try_from(height).map_err(|_| -1)?),
+            0.0,
+            1.0,
+        ];
+        // SAFETY: The layer's buffer and views belong to this device.
+        unsafe {
+            com!(self.context.0,44,fn(u32,*const f32)->();1,viewport.as_ptr());
+            com!(self.context.0,18,fn(u32,u32,*const Raw,*const u32,*const u32)->();0,1,&raw const layer.instances.0,&raw const stride,&raw const offset);
+            com!(self.context.0,8,fn(u32,u32,*const Raw)->();0,2,[layer.resource.0,layer.color_resource.0].as_ptr());
         }
         Ok(())
     }
-    unsafe fn draw_damage(&self, clear: &[f32; 4]) {
-        let damage = self.damage.borrow();
+    /// Placed layers, one draw each (one per damaged band on WARP). After a
+    /// placement change every layer draws in full over the cleared backdrop;
+    /// otherwise an unchanged layer is skipped, which the Windows 7 bitblt
+    /// sequential swap effect allows because it keeps buffer zero.
+    unsafe fn draw_layers(&self, stride: u32) -> Result<(), i32> {
+        let full = self.placement_dirty.get() || !self.warp;
+        // SAFETY: All state, instance ranges and scissors belong to this target.
+        unsafe {
+            if full {
+                com!(self.context.0,43,fn(Raw)->();ptr::null_mut());
+                com!(self.context.0,50,fn(Raw,*const f32)->();self.view.0,self.backdrop.as_ptr());
+            } else {
+                com!(self.context.0,43,fn(Raw)->();self.scissor.0);
+            }
+            for layer in &self.layers {
+                let Some(rect) = layer.rect else {
+                    continue;
+                };
+                self.bind(layer, stride, rect)?;
+                let damage = layer.damage.borrow();
+                if full || !damage.initialized() || layer.clear_color.is_none() {
+                    if !full {
+                        let scissor = [
+                            i32::try_from(rect[0]).map_err(|_| -1)?,
+                            i32::try_from(rect[1]).map_err(|_| -1)?,
+                            i32::try_from(rect[0] + rect[2]).map_err(|_| -1)?,
+                            i32::try_from(rect[1] + rect[3]).map_err(|_| -1)?,
+                        ];
+                        com!(self.context.0,45,fn(u32,*const i32)->();1,scissor.as_ptr());
+                    }
+                    self.draw_range(0, layer.count);
+                    continue;
+                }
+                let origin = [rect[0].cast_signed(), rect[1].cast_signed()];
+                for (band, draws) in damage.batches() {
+                    let scissor = [
+                        band[0] + origin[0],
+                        band[1] + origin[1],
+                        band[2] + origin[0],
+                        band[3] + origin[1],
+                    ];
+                    com!(self.context.0,45,fn(u32,*const i32)->();1,scissor.as_ptr());
+                    for [first, count] in draws {
+                        self.draw_range(*first, *count);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    unsafe fn draw_damage(&self, layer: &Layer, clear: &[f32; 4]) {
+        let damage = layer.damage.borrow();
         let full = [0, 0, self.width.cast_signed(), self.height.cast_signed()];
         let partial = self.warp
-            && self.clear_color.is_some()
+            && layer.clear_color.is_some()
             && damage.initialized()
             && damage.rectangles() != [full];
         // SAFETY: All state, instance ranges and scissors belong to this target.
@@ -559,8 +717,8 @@ impl GpuObjects {
             } else {
                 com!(self.context.0,43,fn(Raw)->();ptr::null_mut());
                 com!(self.context.0,50,fn(Raw,*const f32)->();self.view.0,clear.as_ptr());
-                let first = u32::from(self.clear_color.is_some());
-                self.draw_range(first, self.count.saturating_sub(first));
+                let first = u32::from(layer.clear_color.is_some());
+                self.draw_range(first, layer.count.saturating_sub(first));
             }
         }
     }
