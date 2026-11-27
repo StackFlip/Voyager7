@@ -90,9 +90,12 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "copy-on-select" => &["none", "clipboard", "primary", "both", "true", "false"],
         "clipboard-read" | "clipboard-write" => &["allow", "deny", "ask"],
         "right-click-action" => &["copy-or-paste", "copy", "paste", "ignore", "context-menu"],
+        "split-preserve-zoom" => &["no-navigation", "navigation"],
         "tab-inherit-working-directory"
         | "window-inherit-working-directory"
         | "window-inherit-font-size"
+        | "split-inherit-working-directory"
+        | "focus-follows-mouse"
         | "quit-after-last-window-closed"
         | "v7-tab-animations"
         | "v7-legacy-default-colors"
@@ -195,6 +198,8 @@ pub fn valid(key: &str, text: &str) -> bool {
             interaction.set(key, value)
         } else if crate::notifications::KEYS.contains(&key) {
             crate::notifications::Notifications::default().set(key, value)
+        } else if crate::splits::KEYS.contains(&key) {
+            crate::splits::Splits::default().set(key, value)
         } else if key == "class" {
             value.len() <= 96 && !value.contains('\0')
         } else if key == "keybind" {
@@ -374,6 +379,7 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         .map(|(k, v)| (k.into(), v.into()))
         .collect();
     entries.extend(crate::colors::Colors::default().entries());
+    entries.extend(crate::splits::Splits::default().entries());
     for (k, v) in [
         ("shell-integration", "detect"),
         ("shell-integration-features", "title"),

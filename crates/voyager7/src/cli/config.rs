@@ -142,6 +142,7 @@ fn validate(config: &mut Config) {
     let mut keys = Vec::from(v7_core::interaction::KEYS);
     keys.extend_from_slice(v7_core::config::EXTENSION_KEYS);
     keys.extend_from_slice(v7_core::colors::KEYS);
+    keys.extend_from_slice(&v7_core::splits::KEYS);
     keys.extend_from_slice(&[
         "shell-integration",
         "shell-integration-features",
@@ -163,6 +164,7 @@ fn validate(config: &mut Config) {
     let mut colors = v7_core::colors::Colors::default();
     let mut integration = v7_core::shell_integration::Integration::default();
     let mut notifications = v7_core::notifications::Notifications::default();
+    let mut splits = v7_core::splits::Splits::default();
     for (key, val) in config.entries.clone() {
         let valid = match key.as_str() {
             "shell-integration" | "shell-integration-features" => integration.set(&key, &val),
@@ -188,6 +190,7 @@ fn validate(config: &mut Config) {
             k if v7_core::colors::KEYS.contains(&k) => colors.set(k, &val),
             k if v7_core::interaction::KEYS.contains(&k) => interaction.set(k, &val),
             k if v7_core::notifications::KEYS.contains(&k) => notifications.set(k, &val),
+            k if v7_core::splits::KEYS.contains(&k) => splits.set(k, &val),
             _ => true,
         };
         if !valid {

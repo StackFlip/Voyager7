@@ -22,6 +22,8 @@ pub struct Settings {
     pub colors: v7_core::colors::Colors,
     pub interaction: v7_core::interaction::Interaction,
     pub notifications: v7_core::notifications::Notifications,
+    /// Split dimming, divider, focus-follows-mouse and inheritance.
+    pub splits: v7_core::splits::Splits,
     pub implicit: bool,
     pub legacy_default_colors: bool,
     pub win7_vt: bool,
@@ -38,6 +40,7 @@ impl Settings {
         let mut implemented = alloc::vec::Vec::from(v7_core::config::EXTENSION_KEYS);
         implemented.extend_from_slice(v7_core::interaction::KEYS);
         implemented.extend_from_slice(&v7_core::notifications::KEYS);
+        implemented.extend_from_slice(&v7_core::splits::KEYS);
         implemented.extend_from_slice(v7_core::colors::KEYS);
         implemented.extend_from_slice(v7_core::font_config::KEYS);
         implemented.extend_from_slice(INHERIT_KEYS);
@@ -104,6 +107,7 @@ impl Settings {
             colors: v7_core::colors::Colors::default(),
             interaction: v7_core::interaction::Interaction::default(),
             notifications: v7_core::notifications::Notifications::default(),
+            splits: v7_core::splits::Splits::default(),
             implicit: true,
             base: BaseSetting::Auto,
             conpty: "auto",
@@ -138,6 +142,8 @@ impl Settings {
             Some(self.interaction.set(key, value))
         } else if v7_core::notifications::KEYS.contains(&key) {
             Some(self.notifications.set(key, value))
+        } else if v7_core::splits::KEYS.contains(&key) {
+            Some(self.splits.set(key, value))
         } else {
             None
         }
