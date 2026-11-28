@@ -446,7 +446,8 @@ Ghostty's, they are `performable:`: without splits the keys reach the program.
 
 The ☰ menu has Ghostty's **Split** submenu (Change Title…, Split Up, Split
 Down, Split Left, Split Right) and the Command Palette lists Ghostty's split
-commands. The terminal's right-click menu is Ghostty's: Copy, Paste; Clear,
+commands. The terminal's right-click menu is Ghostty's: Copy, Paste, Notify on Next Command
+Finish; Clear,
 Reset; **Split** (as above, plus Close Split), **Tab** (Change Tab Title…, New
 Tab, Close Tab), **Window** (Change Window Title…, New Window, Close Window);
 **Config** (Open Configuration, Settings…, Reload Configuration); then
@@ -512,6 +513,52 @@ stops updating disappears after 15 seconds, as in Ghostty; a hard reset (RIS)
 removes it. Background tabs show their progress as a line along the bottom of
 the tab, and the taskbar button mirrors it (`v7-taskbar-progress`).
 `progress-style = false` ignores all of it.
+
+### Command-finish notifications and the bell
+
+As in Ghostty, Voyager7 can tell you when a long command finishes. Shells mark
+each command with OSC 133 (`C` when it starts, `D` with its exit code when it
+ends), and Voyager7 times them per split. The keys are Ghostty's, with its
+defaults:
+
+- `notify-on-command-finish = never|unfocused|always` (default `never`):
+  `unfocused` only when that split doesn't have the keyboard focus.
+- `notify-on-command-finish-action = bell,no-notify` (default): ring the bell,
+  show a desktop notification, or both (`notify` alone keeps the bell, as in
+  Ghostty; `no-bell,notify` for the notification only).
+- `notify-on-command-finish-after = 5s` (default): only commands that ran
+  longer, in Ghostty's duration syntax (`1m30s`, `250ms`).
+- **Notify on Next Command Finish** in the terminal's right-click menu turns
+  it on for the next command in that split only, whatever the settings say;
+  it shows a check mark while on. Ghostty has no key binding or palette entry
+  for it, so neither has Voyager7.
+
+The notification reads like Ghostty's: "Command Succeeded" or "Command Failed"
+and "Command took 1m 5s 230ms and exited with code 2." It is a notification
+area balloon on Windows 7 and a toast on Windows 10 and 11. The icon is there
+only while a notification is: it goes when you focus that split (on Windows
+10 the toast leaves the Action Center too), when you click the notification
+(which shows that tab and split), when the split or window closes, and three
+seconds after a notification sent to a focused split.
+
+The bell rings for BEL (at most every 100 ms) and for finished commands.
+`bell-features` has Ghostty's defaults: `attention` flashes the taskbar button
+until the window is activated, and `title` puts "🔔 " before the tab title
+until that split has the focus. `system` plays Windows' default beep.
+`audio` and `border` are accepted but do nothing yet.
+
+What sends the marks:
+
+| Shell | Windows 10 and 11 (ConPTY) | Windows 7 (hook) |
+|---|---|---|
+| cmd | Voyager7's shell integration: `D` in `PROMPT`, `C` when Enter submits the line. cmd can't report an exit code, so it says "Command Finished" and "Command took 3s." | Nothing (no shell integration on Windows 7) |
+| Windows PowerShell, pwsh | Voyager7's shell integration, with the exit code (the native program's, else 1 for a failure). `C` needs PSReadLine. | Nothing |
+| Nushell | Its own OSC 133 (`shell_integration.osc133`, on by default) | The same, through the hook |
+| bash, zsh, fish (also over ssh) | Only if their prompt sends OSC 133 (Ghostty's shell integration isn't installed by Voyager7) | The same |
+
+The bundled ConPTY forwards `C` and `D` but drops the prompt marks `A` and
+`B`. Inbox ConPTY (`v7-conpty = system`) places all of them out of order, so
+Voyager7 keeps only `C` and `D` there.
 
 ## 80- and 132-column mode
 

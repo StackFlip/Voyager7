@@ -130,6 +130,19 @@ and changes nothing on the Windows 7 Basic and Classic themes. A Ghostty
 Voyager7 copies to the system clipboard there without the copy toast, which
 `clipboard` and `both` show as in Ghostty.
 
+`notify-on-command-finish`, `notify-on-command-finish-action`,
+`notify-on-command-finish-after` and `bell-features` follow Ghostty's GTK
+surface (`commandFinished`, `setBellRinging`) with its values, defaults and
+text. Windows has no notification daemon, so a notification is a
+notification-area balloon (Windows 7) that Windows 10 and 11 show as a toast.
+Like GTK's withdrawals, Voyager7 removes it, including its Action Center toast,
+when its split gets the focus or closes. `attention` is `FlashWindowEx`.
+`system` is `MessageBeep`. `audio` and `border` are accepted but not acted on
+yet. Two differences from Ghostty: a command whose shell sent no exit code
+(cmd) gets Ghostty's "Command Finished" text instead of "exited with code 0".
+And a window shows one balloon at a time, where GTK keeps up to 64
+notifications per surface.
+
 Splits use Ghostty's keys with Ghostty's semantics and defaults:
 `unfocused-split-opacity` (0.7, clamped to 0.15..1), `unfocused-split-fill`
 (unset: the background), `split-divider-color`, `focus-follows-mouse`
