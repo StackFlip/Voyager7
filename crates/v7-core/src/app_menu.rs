@@ -58,11 +58,16 @@ type Rows = &'static [(Action, &'static str)];
 /// The terminal context menu: Ghostty's GTK `context_menu_model`
 /// (`surface.blp`), then Voyager7's Command Palette and ☰ menu. A row with
 /// rows of its own opens them as a submenu; its action only picks its icon.
-/// Ghostty's "Notify on Next Command Finish" is left out: Voyager7 has no
-/// command-finish notifications.
+/// "Notify on Next Command Finish" is a check item: Ghostty's stateful
+/// `surface.notify-on-next-command-finish`.
 pub const CONTEXT: &[Option<(Action, &str, Rows)>] = &[
     Some((Action::Copy, "&Copy", &[])),
     Some((Action::Paste, "&Paste", &[])),
+    Some((
+        Action::NotifyOnNextCommandFinish,
+        "Notify on Next Command &Finish",
+        &[],
+    )),
     None,
     Some((Action::ClearScreen, "C&lear", &[])),
     Some((Action::Reset, "&Reset", &[])),
@@ -128,6 +133,7 @@ fn rows(bindings: &Bindings, rows: Rows) -> Vec<Item> {
             action: Some(*action),
             label: bindings.menu_label(title, *action),
             enabled: true,
+            checked: false,
         })
         .collect()
 }
@@ -149,9 +155,10 @@ pub fn app(bindings: &Bindings, selection: bool) -> Menu {
         items,
     }
 }
-/// The terminal context menu ([`CONTEXT`]); Copy needs a selection.
+/// The terminal context menu ([`CONTEXT`]); Copy needs a selection, and
+/// `notify_next` checks "Notify on Next Command Finish".
 #[must_use]
-pub fn context(bindings: &Bindings, selection: bool) -> Menu {
+pub fn context(bindings: &Bindings, selection: bool, notify_next: bool) -> Menu {
     let mut menu = Menu {
         items: Vec::with_capacity(CONTEXT.len()),
         submenus: Vec::with_capacity(4),
@@ -170,12 +177,14 @@ pub fn context(bindings: &Bindings, selection: bool) -> Menu {
                         String::from(*title)
                     },
                     enabled: *action != Action::Copy || selection,
+                    checked: *action == Action::NotifyOnNextCommandFinish && notify_next,
                 }
             }
             None => Item {
                 action: None,
                 label: String::new(),
                 enabled: false,
+                checked: false,
             },
         });
     }
@@ -191,6 +200,8 @@ pub struct Item {
     pub action: Option<Action>,
     pub label: String,
     pub enabled: bool,
+    /// A check item that is on.
+    pub checked: bool,
 }
 #[must_use]
 pub fn build(bindings: &Bindings, selection: bool) -> Vec<Item> {
@@ -201,11 +212,13 @@ pub fn build(bindings: &Bindings, selection: bool) -> Vec<Item> {
                 action: Some(*action),
                 label: bindings.menu_label(title, *action),
                 enabled: *action != Action::Copy || selection,
+                checked: false,
             },
             None => Item {
                 action: None,
                 label: String::new(),
                 enabled: false,
+                checked: false,
             },
         })
         .collect()
@@ -330,13 +343,14 @@ mod tests {
     #[test]
     fn context_menu_is_ghosttys_with_palette_and_app_menu() {
         let b = Bindings::default();
-        let menu = context(&b, false);
+        let menu = context(&b, false, false);
         let labels: Vec<&str> = menu.items.iter().map(|i| i.label.as_str()).collect();
         assert_eq!(
             labels,
             [
                 "&Copy\tCtrl+Shift+C",
                 "&Paste\tCtrl+Shift+V",
+                "Notify on Next Command &Finish",
                 "",
                 "C&lear",
                 "&Reset",
@@ -353,7 +367,13 @@ mod tests {
         );
         // Copy needs a selection; everything else is always enabled.
         assert!(!menu.items[0].enabled);
-        assert!(context(&b, true).items[0].enabled);
+        assert!(context(&b, true, false).items[0].enabled);
+        // The one-shot toggle is the only check item.
+        assert!(menu.items.iter().all(|i| !i.checked));
+        let on = context(&b, false, true);
+        let checked: Vec<_> = on.items.iter().filter(|i| i.checked).collect();
+        assert_eq!(checked.len(), 1);
+        assert_eq!(checked[0].action, Some(Action::NotifyOnNextCommandFinish));
         assert!(
             menu.items
                 .iter()
@@ -370,14 +390,14 @@ mod tests {
     #[test]
     fn context_submenus_are_ghosttys() {
         let b = Bindings::default();
-        let menu = context(&b, false);
+        let menu = context(&b, false, false);
         let sub = |at: usize| -> Vec<&str> {
             let (_, rows) = menu.submenus.iter().find(|(row, _)| *row == at).unwrap();
             rows.iter().map(|i| i.label.as_str()).collect()
         };
         assert_eq!(menu.submenus.len(), 4);
         assert_eq!(
-            sub(6),
+            sub(7),
             [
                 "Change &Title…",
                 "Split &Up",
@@ -388,7 +408,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            sub(7),
+            sub(8),
             [
                 "Chan&ge Tab Title…",
                 "New &Tab\tCtrl+Shift+T",
@@ -396,7 +416,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            sub(8),
+            sub(9),
             [
                 "C&hange Window Title…",
                 "&New Window\tCtrl+Shift+N",
@@ -404,7 +424,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            sub(10),
+            sub(11),
             [
                 "&Open Configuration\tCtrl+Alt+,",
                 "&Settings…\tCtrl+,",
@@ -796,6 +816,7 @@ pub fn filter(bindings: &Bindings, selection: bool, query: &str) -> Vec<Item> {
             action: Some(action),
             label: bindings.menu_label(&plain(title), action),
             enabled: true,
+            checked: false,
         })
         .collect()
 }

@@ -46,6 +46,8 @@ pub enum Glyph {
     SplitDown,
     SplitLeft,
     SplitRight,
+    /// A check item that is on ("Notify on Next Command Finish").
+    Check,
 }
 impl Glyph {
     #[must_use]
@@ -81,7 +83,7 @@ impl Glyph {
             _ => return None,
         })
     }
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Copy,
         Self::Paste,
         Self::Find,
@@ -107,6 +109,7 @@ impl Glyph {
         Self::SplitDown,
         Self::SplitLeft,
         Self::SplitRight,
+        Self::Check,
     ];
 }
 
@@ -301,6 +304,11 @@ const MENU: &[(Shape, Paint)] = &[
 /// the new half, the outline and the divider.
 const PANE: Rgb = [240, 244, 250];
 const NEW: Rgb = [190, 214, 244];
+/// A check mark in the system's text colour family, as native menus show it.
+const CHECK: &[(Shape, Paint)] = &[
+    (Line((2.5, 8.0), (6.5, 12.0), 2.6), Ink(NAVY)),
+    (Line((6.5, 12.0), (13.5, 3.5), 2.6), Ink(NAVY)),
+];
 const SPLIT: &[(Shape, Paint)] = &[
     (Rect([1.0, 2.0, 15.0, 14.0], 1.0), Paper(PANE)),
     (Frame([1.0, 2.0, 15.0, 14.0], 1.0), Ink(NAVY)),
@@ -361,6 +369,7 @@ fn layers(glyph: Glyph) -> (Layers, Layers) {
         Glyph::SplitDown => (SPLIT_DOWN, NONE),
         Glyph::SplitLeft => (SPLIT_LEFT, NONE),
         Glyph::SplitRight => (SPLIT_RIGHT, NONE),
+        Glyph::Check => (CHECK, NONE),
     }
 }
 

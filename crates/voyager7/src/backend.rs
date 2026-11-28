@@ -150,6 +150,8 @@ pub struct SurfaceInput {
     encoder: v7_vt::key::Encoder,
     focused: bool,
     pub inspector: Option<alloc::boxed::Box<crate::inspector::Inspector>>,
+    /// The context menu's one-shot "Notify on Next Command Finish".
+    pub notify_next: bool,
 }
 impl SurfaceInput {
     pub fn new(
@@ -220,6 +222,7 @@ impl SurfaceInput {
             encoder: v7_vt::key::Encoder::new().map_err(|_| ())?,
             focused: window.focused(),
             inspector: None,
+            notify_next: false,
         })
     }
     /// After the program exited: its console host crashed instead
@@ -287,6 +290,10 @@ impl SurfaceInput {
             // such as the Shift up after Shift+PgUp scrolled the view.
             if self.typed {
                 terminal.scroll(None);
+            }
+            // Enter at cmd's marked prompt starts the command (OSC 133;C).
+            if input.virtual_key == 0x0D && input.action == v7_core::input::Action::Press {
+                terminal.submit_line();
             }
         }
         let changed = drain_inspected(

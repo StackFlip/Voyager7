@@ -39,6 +39,8 @@ struct Surface {
     progress: crate::progress::TabProgress,
     /// What this surface's progress shows this frame.
     shown: Option<v7_core::progress::Shown>,
+    /// Its command-finish clock and bell (`crate::alerts`).
+    alert: crate::alerts::SurfaceAlert,
     /// Its drawing while it is visible and not focused.
     view: Option<super::splits::View>,
     /// Output arrived since it was last drawn (unfocused surfaces).
@@ -92,6 +94,7 @@ impl Surface {
             sized: None,
             progress: crate::progress::TabProgress::default(),
             shown: None,
+            alert: crate::alerts::SurfaceAlert::default(),
             view: None,
             dirty: false,
             search: crate::search::SurfaceSearch::default(),
@@ -246,8 +249,10 @@ impl Tab {
         }
     }
     /// Each surface's program title, then the tab's: its override, else the
-    /// focused surface's override or program title; "🔍 " when zoomed (GTK).
-    fn title(&mut self, configured: Option<&str>, integrated_title: bool) {
+    /// focused surface's override or program title; "🔔 " while that
+    /// surface's bell rings (`bell-features = title`) and "🔍 " when zoomed
+    /// (GTK).
+    fn title(&mut self, configured: Option<&str>, integrated_title: bool, bell_title: bool) {
         for surface in &mut self.surfaces {
             surface.program_title(configured, integrated_title);
         }
@@ -265,15 +270,19 @@ impl Tab {
         let plain = title_override
             .as_deref()
             .unwrap_or_else(|| surface.titles.shown(&surface.program));
-        let current = if zoomed {
-            title.strip_prefix(ZOOMED)
-        } else {
-            Some(title.as_str())
-        };
-        if current != Some(plain) {
+        let ringing = bell_title && surface.alert.ringing;
+        let marks = [(crate::alerts::RINGING, ringing), (ZOOMED, zoomed)];
+        // Unchanged: the same marks, then the same plain title.
+        let mut at = 0;
+        let mut same = true;
+        for (mark, _) in marks.iter().filter(|(_, on)| *on) {
+            same &= title.get(at..).is_some_and(|t| t.starts_with(mark));
+            at += mark.len();
+        }
+        if !same || title.get(at..) != Some(plain) {
             title.clear();
-            if zoomed {
-                title.push_str(ZOOMED);
+            for (mark, _) in marks.iter().filter(|(_, on)| *on) {
+                title.push_str(mark);
             }
             title.push_str(plain);
         }
@@ -589,6 +598,68 @@ impl Tabs {
             platform::system_dpi(),
         ));
     }
+    /// Command-finish notifications and the bell for every surface (GTK's
+    /// `commandFinished` and `ringBell`). A surface that gets the focus or
+    /// closes takes its notification with it; a clicked one shows its
+    /// surface.
+    fn alerts(&mut self, window: &platform::Window, scene: &Presentation) {
+        if let Some(id) = window.notification_clicked() {
+            self.present_surface(window, id);
+        }
+        let now = platform::fonts::milliseconds();
+        let settings = &scene.settings.command_finish;
+        let active = window.focused();
+        let mut ring = false;
+        for (index, tab) in self.items.iter_mut().enumerate() {
+            for surface in &mut tab.surfaces {
+                let focused = active && index == self.active && surface.id == tab.focused;
+                let alert = surface.alert.update(
+                    &mut surface.terminal,
+                    &mut surface.input.notify_next,
+                    settings,
+                    focused,
+                    now,
+                );
+                if alert.focus_gained {
+                    window.withdraw_notification(surface.id);
+                }
+                ring |= alert.ring;
+                if let Some(finished) = alert.notify {
+                    window.notify(surface.id, finished.title(), &finished.body(), focused);
+                }
+            }
+        }
+        let items = &self.items;
+        window
+            .retain_notifications(|id| items.iter().any(|t| t.surfaces.iter().any(|s| s.id == id)));
+        if ring {
+            if settings.bell.system {
+                platform::beep();
+            }
+            if settings.bell.attention {
+                window.attention();
+            }
+        }
+    }
+    /// A clicked notification: show its tab and split, and the window
+    /// (Ghostty's `present-surface`).
+    fn present_surface(&mut self, window: &platform::Window, id: u64) {
+        let Some(index) = self
+            .items
+            .iter()
+            .position(|t| t.surfaces.iter().any(|s| s.id == id))
+        else {
+            return;
+        };
+        self.active = index;
+        if let Some(tab) = self.items.get_mut(index)
+            && tab.tree.contains(id)
+        {
+            tab.focused = id;
+        }
+        self.capture = true;
+        window.activate();
+    }
     /// One taskbar thumbnail per tab (`v7-taskbar-tabs`), in tab order.
     fn taskbar(&self, window: &platform::Window, scene: &Presentation) {
         let option = scene.settings.taskbar_tabs;
@@ -704,6 +775,7 @@ impl Tabs {
             tab.title(
                 scene.settings.title.as_deref(),
                 scene.settings.integration.title,
+                scene.settings.command_finish.bell.title,
             );
         }
         if let Some(tab) = self.items.get(self.active) {
@@ -1035,6 +1107,7 @@ impl LiveWindow {
             capture_diagnostic(&mut surface.input, &arguments);
             *changed = true;
         }
+        tabs.alerts(window, scene);
         tabs.titles(scene, window);
         let layout = tabs.layout(window, scene)?;
         if tabs.capture {

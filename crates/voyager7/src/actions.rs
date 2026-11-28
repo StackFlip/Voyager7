@@ -27,6 +27,8 @@ impl Presentation {
             return Ok(());
         }
         match action {
+            // GTK's stateful `surface.notify-on-next-command-finish`.
+            Action::NotifyOnNextCommandFinish => input.notify_next = !input.notify_next,
             Action::ScrollToSelection => {
                 terminal
                     .scroll_to_selection()

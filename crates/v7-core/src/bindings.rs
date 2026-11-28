@@ -101,6 +101,10 @@ pub enum Action {
     /// `resize_split:direction,pixels`.
     ResizeSplit(Direction, u16),
     EqualizeSplits,
+    /// The context menu's "Notify on Next Command Finish" toggle (GTK's
+    /// `surface.notify-on-next-command-finish`). Ghostty has no keybind
+    /// action for it, so it is not in [`Self::ALL`] and does not parse.
+    NotifyOnNextCommandFinish,
 }
 /// Ghostty's `adjust_selection` directions (`Binding.zig` `AdjustSelection`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -894,6 +898,7 @@ impl Action {
     pub fn name(self) -> &'static str {
         match self {
             Self::AppMenu => "v7_app_menu",
+            Self::NotifyOnNextCommandFinish => "notify-on-next-command-finish",
             Self::AppMenuFocus => "v7_focus_app_menu",
             Self::Palette => "toggle_command_palette",
             Self::About => "v7_about",

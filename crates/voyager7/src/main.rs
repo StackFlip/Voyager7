@@ -2,6 +2,7 @@
 #![no_main]
 #![forbid(unsafe_code)]
 extern crate alloc;
+mod alerts;
 mod backend;
 mod cli;
 mod clipboard;

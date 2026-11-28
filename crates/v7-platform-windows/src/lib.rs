@@ -190,6 +190,16 @@ mod resize_ui;
 pub use resize_ui::ResizeLabel;
 
 #[cfg(windows)]
+mod notify;
+#[cfg(windows)]
+mod toast_history;
+/// The bell's `system` feature: Windows' default beep.
+#[cfg(windows)]
+pub fn beep() {
+    notify::beep();
+}
+
+#[cfg(windows)]
 mod progress_bar;
 #[cfg(windows)]
 pub use progress_bar::ProgressBar;

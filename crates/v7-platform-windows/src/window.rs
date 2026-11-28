@@ -39,6 +39,8 @@ struct WindowState {
     capture_lost: AtomicBool,
     /// The window as it minimized, for tab previews until it is shown again.
     restored: core::cell::RefCell<Option<crate::taskbar_tabs::Restored>>,
+    /// Command-finish notifications (`notify::Tray`).
+    tray: crate::notify::Tray,
 }
 /// The window a dropped tab looks through (`Window::window_below`); it and
 /// its children answer hit tests with HTTRANSPARENT meanwhile.
@@ -1073,7 +1075,7 @@ impl Window {
             self.handle,
             bindings,
             selection,
-            context,
+            context.then_some(false),
             self.top(),
             self.strip.ink,
         );
@@ -1083,13 +1085,15 @@ impl Window {
             crate::title7::refresh(self.handle);
         }
     }
-    pub fn context_menu(&self, selection: bool) {
+    /// The terminal context menu; `notify_next` checks its "Notify on Next
+    /// Command Finish".
+    pub fn context_menu(&self, selection: bool, notify_next: bool) {
         let bindings = self.menu_bindings.borrow().clone();
         crate::menu_ui::menu(
             self.handle,
             &bindings,
             selection,
-            true,
+            Some(notify_next),
             self.top(),
             self.strip.ink,
         );
@@ -1831,7 +1835,20 @@ unsafe fn window_message(
                 0
             }
             WM_DESTROY => {
+                state.tray.withdraw(window, None);
                 state.closed.store(true, Ordering::Relaxed);
+                0
+            }
+            crate::notify::WM_TRAY => {
+                state.tray.message(window, long);
+                0
+            }
+            WM_TIMER if word == crate::notify::EXPIRE_TIMER => {
+                state.tray.expire(window);
+                0
+            }
+            _ if message == crate::notify::taskbar_created_message() => {
+                state.tray.taskbar_created(window);
                 0
             }
             _ if message == crate::taskbar_tabs::taskbar_created_message() => {
@@ -2142,6 +2159,33 @@ impl Window {
     }
     /// Bring the window to the front with keyboard focus, restoring it if
     /// minimized.
+    /// Show a command-finish notification for `surface` (Ghostty's
+    /// `notify` action); `focused`: it has the focus, so it expires soon.
+    pub fn notify(&self, surface: u64, title: &str, body: &str, focused: bool) {
+        self.state
+            .tray
+            .show(self.handle, surface, title, body, focused);
+    }
+    /// `surface` got the focus or closed: withdraw its notification.
+    pub fn withdraw_notification(&self, surface: u64) {
+        self.state.tray.withdraw(self.handle, Some(surface));
+    }
+    /// Withdraw the notifications of surfaces that left this window (closed
+    /// or moved to another); `live` says which are still here.
+    pub fn retain_notifications(&self, live: impl Fn(u64) -> bool) {
+        if self.state.tray.any() {
+            self.state.tray.withdraw_if(self.handle, live);
+        }
+    }
+    /// The surface whose notification the user clicked since the last call.
+    #[must_use]
+    pub fn notification_clicked(&self) -> Option<u64> {
+        self.state.tray.take_clicked()
+    }
+    /// The bell's `attention`: flash the taskbar button while inactive.
+    pub fn attention(&self) {
+        crate::notify::attention(self.handle);
+    }
     pub fn activate(&self) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,

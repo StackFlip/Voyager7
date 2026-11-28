@@ -256,7 +256,7 @@ impl Input {
         } else if event.button == 2 && event.action == 0 {
             let action = self.settings.right_click.as_str();
             if action == "context-menu" {
-                window.context_menu(terminal.has_selection());
+                window.context_menu(terminal.has_selection(), input.notify_next);
                 return Ok(false);
             }
             let copy = action == "copy"

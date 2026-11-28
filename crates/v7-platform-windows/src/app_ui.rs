@@ -10,7 +10,7 @@
     clippy::cast_precision_loss
 )]
 use crate::look::{self, Look, wide};
-use crate::menu_ui::{BASE, CONTEXT_APP_MENU, EXTRA_BASE};
+use crate::menu_ui::{BASE, CONTEXT_APP_MENU, CONTEXT_NOTIFY_NEXT, EXTRA_BASE};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{
     ptr,
@@ -60,6 +60,9 @@ pub type Ink = Option<([u8; 3], [u8; 3])>;
 pub fn action(id: u32) -> Option<Action> {
     if id as usize == CONTEXT_APP_MENU {
         return Some(Action::AppMenu);
+    }
+    if id as usize == CONTEXT_NOTIFY_NEXT {
+        return Some(Action::NotifyOnNextCommandFinish);
     }
     let id = id as usize;
     if (EXTRA_BASE..CONTEXT_APP_MENU).contains(&id) {

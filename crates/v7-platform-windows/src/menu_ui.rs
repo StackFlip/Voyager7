@@ -56,10 +56,10 @@ use windows_sys::Win32::{
         },
         WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, DI_NORMAL, DestroyIcon, DestroyMenu, DrawIconEx,
-            GetCursorPos, HICON, HMENU, InsertMenuItemW, MENUINFO, MENUITEMINFOW, MF_GRAYED,
-            MF_POPUP, MF_SEPARATOR, MF_STRING, MFS_GRAYED, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA,
-            MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MIM_BACKGROUND,
-            MNC_EXECUTE, NONCLIENTMETRICSW, PostMessageW, SPI_GETGRADIENTCAPTIONS,
+            GetCursorPos, HICON, HMENU, InsertMenuItemW, MENUINFO, MENUITEMINFOW, MF_CHECKED,
+            MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MFS_CHECKED, MFS_GRAYED, MFT_OWNERDRAW,
+            MFT_SEPARATOR, MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU,
+            MIM_BACKGROUND, MNC_EXECUTE, NONCLIENTMETRICSW, PostMessageW, SPI_GETGRADIENTCAPTIONS,
             SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SetPropW,
             SystemParametersInfoW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_COMMAND,
             WM_DRAWITEM, WM_MEASUREITEM, WM_MENUCHAR, WM_NULL,
@@ -73,6 +73,8 @@ pub const BASE: usize = 0x4000;
 pub const EXTRA_BASE: usize = BASE + 0x40;
 /// The context menu's "Application Menu…" command, after the palette's.
 pub const CONTEXT_APP_MENU: usize = EXTRA_BASE + app_menu::EXTRA_MAX;
+/// The context menu's "Notify on Next Command Finish" toggle.
+pub const CONTEXT_NOTIFY_NEXT: usize = CONTEXT_APP_MENU + 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Style {
@@ -289,12 +291,14 @@ pub fn menu(
     owner: HWND,
     bindings: &Bindings,
     selection: bool,
-    context: bool,
+    context: Option<bool>,
     height: u32,
     ink: Ink,
 ) {
+    // The context menu carries its surface's "Notify on Next Command Finish".
+    let (context, notify_next) = (context.is_some(), context.unwrap_or(false));
     let model = if context {
-        app_menu::context(bindings, selection)
+        app_menu::context(bindings, selection, notify_next)
     } else {
         app_menu::app(bindings, selection)
     };
@@ -307,7 +311,7 @@ pub fn menu(
             MF_STRING
         } else {
             MF_STRING | MF_GRAYED
-        };
+        } | if item.checked { MF_CHECKED } else { 0 };
         (
             flags,
             item.action.and_then(command).unwrap_or(0),
@@ -334,6 +338,8 @@ pub fn menu(
                     text,
                     if *flags == MF_SEPARATOR {
                         Kind::Separator
+                    } else if *flags & MF_CHECKED != 0 {
+                        Kind::Item(Some(Glyph::Check))
                     } else {
                         Kind::Item(action.and_then(Glyph::for_action))
                     },
@@ -524,6 +530,9 @@ pub fn menu(
 type Row = (u32, usize, String, Option<Action>);
 /// The ☰ or palette command id that runs `action` ([`crate::app_ui::action`]).
 fn command(action: Action) -> Option<usize> {
+    if action == Action::NotifyOnNextCommandFinish {
+        return Some(CONTEXT_NOTIFY_NEXT);
+    }
     let row = |i: &Option<(Action, &str)>| i.is_some_and(|(a, _)| a == action);
     app_menu::ITEMS
         .iter()
@@ -565,6 +574,10 @@ unsafe fn insert_drawn(
             0
         } else {
             MFS_GRAYED
+        } | if flags & MF_CHECKED == 0 {
+            0
+        } else {
+            MFS_CHECKED
         },
         wID: id as u32,
         hSubMenu: opens.unwrap_or(ptr::null_mut()),
@@ -878,12 +891,19 @@ impl MenuPaint {
             right: r.left + px(ICON_LEFT) + size,
             bottom: top + size,
         };
-        let disabled = self.colors.disabled;
-        let mono = off.then_some([
-            disabled as u8,
-            (disabled >> 8) as u8,
-            (disabled >> 16) as u8,
-        ]);
+        // A check mark takes the label's ink, like a native menu's.
+        let ink = if off {
+            Some(self.colors.disabled)
+        } else if glyph == Glyph::Check {
+            Some(if selected {
+                self.colors.hover_text
+            } else {
+                self.colors.text
+            })
+        } else {
+            None
+        };
+        let mono = ink.map(|ink| [ink as u8, (ink >> 8) as u8, (ink >> 16) as u8]);
         let (dx, dy) = ((icon.left - r.left) as f32, (icon.top - r.top) as f32);
         look::raster(dc, &icon, self.colors.surface, &|x, y| {
             let under = self.backdrop(selected, item, x + dx, y + dy);
