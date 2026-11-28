@@ -45,8 +45,14 @@ impl Offscreen {
     }
 }
 
-/// Draw the configured instances and read back packed top-down BGRA.
-fn draw(renderer: &mut Renderer, frame: &Frame) -> Option<Vec<u8>> {
+/// Draw one frame over the whole `size` target and read back packed
+/// top-down BGRA. A split tab's drawing (`draw_tab`) leaves the shared
+/// target's layers placed; one full layer draws as an unplaced one.
+fn draw(renderer: &mut Renderer, frame: &Frame, size: (u32, u32)) -> Option<Vec<u8>> {
+    renderer
+        .set_layers(&[[0, 0, size.0, size.1]], [0.0, 0.0, 0.0, 1.0])
+        .ok()?;
+    renderer.select(0).ok()?;
     renderer
         .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
         .ok()?;
@@ -64,8 +70,9 @@ impl Presentation {
     }
     /// The active tab as shown now, and its default background.
     pub(super) fn active_bitmap(&self, offscreen: &mut Offscreen) -> Option<(Vec<u8>, [u8; 3])> {
-        let renderer = offscreen.target(self.terminal_size())?;
-        Some((draw(renderer, &self.frame)?, self.screen.background))
+        let size = self.terminal_size();
+        let renderer = offscreen.target(size)?;
+        Some((draw(renderer, &self.frame, size)?, self.screen.background))
     }
     /// A background tab as a switch to it would show it, its cursor hollow,
     /// and its default background.
@@ -92,7 +99,7 @@ impl Presentation {
             .build(&screen, geometry, &mut self.engine, &self.attrs, sprites)
             .ok()?;
         let renderer = offscreen.target(size)?;
-        Some((draw(renderer, &frame)?, screen.background))
+        Some((draw(renderer, &frame, size)?, screen.background))
     }
 }
 
