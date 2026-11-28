@@ -688,9 +688,13 @@ impl Presentation {
         font_size.reload(next.font.size);
         let geometry = geometry_size(&self.screen, &mut engine, &attrs, pixels(font_size))
             .map_err(|()| String::from("invalid font geometry"))?;
-        let size = window
+        let mut size = window
             .client_size()
             .map_err(|_| String::from("client size failed"))?;
+        if size.0 == 0 || size.1 == 0 {
+            // Minimized: the area a restore brings back, not a 1x1 grid.
+            size = self.target;
+        }
         let grid =
             resized_grid(size.0, size.1, geometry).map_err(|()| String::from("invalid grid"))?;
         let restart = next.conpty != session.conpty || next.class != self.settings.class;

@@ -479,7 +479,7 @@ impl Tabs {
                         scene.settings.font_inherit,
                         scene.settings.font.size,
                     );
-                    let size = window.client_size().map_err(|_| ())?;
+                    let size = tab_splits::layout_size(window, scene)?;
                     let surface = Surface::new(
                         window,
                         scene,
@@ -1505,7 +1505,7 @@ fn rehome(tab: &mut Tab, window: &platform::Window, scene: &Presentation, sessio
 /// Move tab `index` of `w` into a new window; the tab stays when no window
 /// could be made.
 fn move_out(w: &mut LiveWindow, index: usize, session: Session<'_>) -> Option<LiveWindow> {
-    let size = w.window.client_size().ok();
+    let size = tab_splits::layout_size(&w.window, &w.scene).ok();
     let tab = w.tabs.take(index)?;
     match adopt_window(tab, session, w.scene.settings.clone(), size) {
         Ok(window) => Some(window),

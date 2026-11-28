@@ -4,7 +4,7 @@
 use super::super::{PADDING, Presentation, Session, Vec, platform};
 use super::{Surface, Tab, Tabs};
 use v7_core::bindings::Action;
-use v7_core::split_tree::{Direction, Metrics, Panes, Rect, SPLITS_MAX, auto_direction};
+use v7_core::split_tree::{Direction, Metrics, Rect, SPLITS_MAX, auto_direction};
 
 /// Divider and drag margin (1 and 3 logical pixels, Ghostty's GTK separator
 /// and macOS hit box), and the smallest pane: one cell and its padding.
@@ -26,16 +26,32 @@ fn size(rect: Rect) -> Result<(u32, u32), ()> {
         u32::try_from(rect.height()).map_err(|_| ())?,
     ))
 }
+/// The size splits and new surfaces are sized in: the terminal area, else,
+/// while minimized (a 0x0 client), the area last laid out, which a restore
+/// brings back.
+pub(super) fn layout_size(
+    window: &platform::Window,
+    scene: &Presentation,
+) -> Result<(u32, u32), ()> {
+    let size = window.client_size().map_err(|_| ())?;
+    Ok(if size.0 == 0 || size.1 == 0 {
+        scene.terminal_size()
+    } else {
+        size
+    })
+}
+fn rect(size: (u32, u32)) -> Result<Rect, ()> {
+    Ok(Rect {
+        left: 0,
+        top: 0,
+        right: i32::try_from(size.0).map_err(|_| ())?,
+        bottom: i32::try_from(size.1).map_err(|_| ())?,
+    })
+}
 impl Tabs {
-    /// The terminal area as a rectangle.
+    /// The terminal area as a rectangle; empty while minimized.
     fn area(window: &platform::Window) -> Result<Rect, ()> {
-        let (width, height) = window.client_size().map_err(|_| ())?;
-        Ok(Rect {
-            left: 0,
-            top: 0,
-            right: i32::try_from(width).map_err(|_| ())?,
-            bottom: i32::try_from(height).map_err(|_| ())?,
-        })
+        rect(window.client_size().map_err(|_| ())?)
     }
     /// Split actions and `close_surface`; false when nothing changed.
     pub(super) fn split_action(
@@ -45,7 +61,7 @@ impl Tabs {
         scene: &mut Presentation,
         session: Session<'_>,
     ) -> Result<bool, ()> {
-        let area = Self::area(window)?;
+        let area = rect(layout_size(window, scene)?)?;
         let metrics = metrics(scene)?;
         let preserve = scene.settings.splits.preserve_zoom_navigation;
         let active = self.active;
@@ -101,7 +117,8 @@ impl Tabs {
     }
     /// `new_split`: a new surface beside the focused one, focused, in its
     /// working directory (`split-inherit-working-directory`) and at its
-    /// font size (GTK's `setParent`).
+    /// font size (GTK's `setParent`). While minimized it is sized in the
+    /// area the restore brings back.
     fn new_split(
         &mut self,
         direction: Option<Direction>,
@@ -109,7 +126,7 @@ impl Tabs {
         scene: &mut Presentation,
         session: Session<'_>,
     ) -> Result<bool, ()> {
-        let area = Self::area(window)?;
+        let area = rect(layout_size(window, scene)?)?;
         let metrics = metrics(scene)?;
         let inherit = scene.settings.splits.inherit_directory;
         let Some(tab) = self.items.get_mut(self.active) else {
@@ -129,13 +146,10 @@ impl Tabs {
         let cwd = inherit.then(|| focused.cwd()).flatten();
         let font_size = focused.font_size;
         // Where the new pane will be: its size gives the Backend's first grid.
-        let mut probe = tab.tree.clone();
-        let mut panes = Panes::default();
-        if !probe.split(tab.focused, direction, u64::MAX) {
+        let Some(new_pane) = tab.tree.new_pane(tab.focused, direction, area, metrics) else {
             return Ok(false);
-        }
-        probe.layout(area, metrics, &mut panes);
-        let new_size = size(panes.rect(u64::MAX).unwrap_or(pane))?;
+        };
+        let new_size = size(new_pane)?;
         let surface = Surface::new(
             window,
             scene,
