@@ -858,11 +858,20 @@ impl Tabs {
             pixels(scene.font_size),
         )?;
         scene.geometry = geometry;
-        let size = window.client_size().map_err(|_| ())?;
-        if size.0 == 0 || size.1 == 0 || window.sizing() {
+        if window.sizing() {
             return Ok(changed);
         }
-        changed |= scene.target(size)?;
+        // Minimized, the surfaces still fill the area the restore brings
+        // back (a split made meanwhile resizes its neighbour at once, as
+        // GTK's allocation does); nothing is drawn or placed until then.
+        let shown = window.client_size().is_ok_and(|s| s.0 > 0 && s.1 > 0);
+        let size = tab_splits::layout_size(window, scene)?;
+        if size.0 == 0 || size.1 == 0 {
+            return Ok(changed);
+        }
+        if shown {
+            changed |= scene.target(size)?;
+        }
         let area = Rect {
             left: 0,
             top: 0,
@@ -883,11 +892,13 @@ impl Tabs {
                 let Some(surface) = surfaces.iter_mut().find(|s| s.id == pane.id) else {
                     continue;
                 };
-                let shown = (index == self.active).then_some(&mut *window);
-                changed |= surface.fit(pane.rect, scene, shown)? && index == self.active;
+                let overlay = (shown && index == self.active).then_some(&mut *window);
+                changed |= surface.fit(pane.rect, scene, overlay)? && index == self.active;
             }
         }
-        changed |= self.place(scene)?;
+        if shown {
+            changed |= self.place(scene)?;
+        }
         Ok(changed)
     }
     fn finish_output(
