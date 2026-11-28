@@ -22,6 +22,8 @@ pub struct Settings {
     pub colors: v7_core::colors::Colors,
     pub interaction: v7_core::interaction::Interaction,
     pub notifications: v7_core::notifications::Notifications,
+    /// Command-finish notifications and the bell.
+    pub command_finish: v7_core::command_finish::CommandFinish,
     /// Split dimming, divider, focus-follows-mouse and inheritance.
     pub splits: v7_core::splits::Splits,
     pub implicit: bool,
@@ -40,6 +42,7 @@ impl Settings {
         let mut implemented = alloc::vec::Vec::from(v7_core::config::EXTENSION_KEYS);
         implemented.extend_from_slice(v7_core::interaction::KEYS);
         implemented.extend_from_slice(&v7_core::notifications::KEYS);
+        implemented.extend_from_slice(&v7_core::command_finish::KEYS);
         implemented.extend_from_slice(&v7_core::splits::KEYS);
         implemented.extend_from_slice(v7_core::colors::KEYS);
         implemented.extend_from_slice(v7_core::font_config::KEYS);
@@ -107,6 +110,7 @@ impl Settings {
             colors: v7_core::colors::Colors::default(),
             interaction: v7_core::interaction::Interaction::default(),
             notifications: v7_core::notifications::Notifications::default(),
+            command_finish: v7_core::command_finish::CommandFinish::default(),
             splits: v7_core::splits::Splits::default(),
             implicit: true,
             base: BaseSetting::Auto,
@@ -144,6 +148,8 @@ impl Settings {
             Some(self.notifications.set(key, value))
         } else if v7_core::splits::KEYS.contains(&key) {
             Some(self.splits.set(key, value))
+        } else if v7_core::command_finish::KEYS.contains(&key) {
+            Some(self.command_finish.set(key, value))
         } else {
             None
         }

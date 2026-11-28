@@ -143,6 +143,7 @@ fn validate(config: &mut Config) {
     keys.extend_from_slice(v7_core::config::EXTENSION_KEYS);
     keys.extend_from_slice(v7_core::colors::KEYS);
     keys.extend_from_slice(&v7_core::splits::KEYS);
+    keys.extend_from_slice(&v7_core::command_finish::KEYS);
     keys.extend_from_slice(&[
         "shell-integration",
         "shell-integration-features",
@@ -165,6 +166,7 @@ fn validate(config: &mut Config) {
     let mut integration = v7_core::shell_integration::Integration::default();
     let mut notifications = v7_core::notifications::Notifications::default();
     let mut splits = v7_core::splits::Splits::default();
+    let mut command_finish = v7_core::command_finish::CommandFinish::default();
     for (key, val) in config.entries.clone() {
         let valid = match key.as_str() {
             "shell-integration" | "shell-integration-features" => integration.set(&key, &val),
@@ -191,6 +193,7 @@ fn validate(config: &mut Config) {
             k if v7_core::interaction::KEYS.contains(&k) => interaction.set(k, &val),
             k if v7_core::notifications::KEYS.contains(&k) => notifications.set(k, &val),
             k if v7_core::splits::KEYS.contains(&k) => splits.set(k, &val),
+            k if v7_core::command_finish::KEYS.contains(&k) => command_finish.set(k, &val),
             _ => true,
         };
         if !valid {

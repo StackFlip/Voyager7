@@ -495,6 +495,7 @@ pub mod progress;
 
 pub mod toast;
 
+pub mod command_finish;
 pub mod resize_overlay;
 pub mod split_tree;
 pub mod splits;

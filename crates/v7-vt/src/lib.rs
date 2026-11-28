@@ -148,6 +148,9 @@ impl Terminal {
                 column_resize: None,
                 withheld: Withheld::default(),
                 progress: alloc::vec::Vec::with_capacity(PROGRESS_QUEUE),
+                marks: alloc::vec::Vec::with_capacity(MARK_QUEUE),
+                awaiting_input: false,
+                bells: 0,
             }),
         };
         let userdata = ptr::from_mut(terminal.replies.as_mut()).cast();
@@ -162,22 +165,7 @@ impl Terminal {
                 title_changed as *const c_void,
             ))?;
         }
-        // SAFETY: Option 30 is the public OSC 9;4 callback, using boxed Replies.
-        unsafe {
-            check(ffi::ghostty_terminal_set(
-                raw,
-                30,
-                progress_report as *const c_void,
-            ))?;
-        }
-        // SAFETY: Option 41 is the public render-hold callback, using boxed Replies.
-        unsafe {
-            check(ffi::ghostty_terminal_set(
-                raw,
-                41,
-                render_hold as *const c_void,
-            ))?;
-        }
+        events(raw)?;
         terminal.set_colors(&v7_core::colors::Colors::default())?;
         terminal.init_selection_pins()?;
         Ok(terminal)
@@ -431,6 +419,12 @@ struct Replies {
     withheld: Withheld,
     /// OSC 9;4 reports since the host last drained them, oldest first.
     progress: alloc::vec::Vec<v7_core::progress::Report>,
+    /// OSC 133 steps since the host last drained them, oldest first.
+    marks: alloc::vec::Vec<v7_core::command_finish::Mark>,
+    /// The last step was `B` or `D`: the shell waits for a command line.
+    awaiting_input: bool,
+    /// BEL characters since the host last asked.
+    bells: u32,
     clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
 }
 unsafe extern "C" fn column_resize(
@@ -600,6 +594,37 @@ impl Terminal {
 pub mod inspector;
 pub use inspector::{CellReport, ColorSource, ScreenReport};
 
+/// Install the event callbacks that report into the terminal's boxed `Replies`.
+fn events(raw: *mut c_void) -> Result<(), Error> {
+    // SAFETY: Option 30 is the public OSC 9;4 callback, using boxed Replies.
+    unsafe {
+        check(ffi::ghostty_terminal_set(
+            raw,
+            30,
+            progress_report as *const c_void,
+        ))?;
+    }
+    // SAFETY: Options 2 and 42 are the public bell and semantic-prompt
+    // callbacks, using boxed Replies.
+    unsafe {
+        check(ffi::ghostty_terminal_set(raw, 2, bell as *const c_void))?;
+        check(ffi::ghostty_terminal_set(
+            raw,
+            42,
+            semantic_prompt as *const c_void,
+        ))?;
+    }
+    // SAFETY: Option 41 is the public render-hold callback, using boxed Replies.
+    unsafe {
+        check(ffi::ghostty_terminal_set(
+            raw,
+            41,
+            render_hold as *const c_void,
+        ))?;
+    }
+    Ok(())
+}
+
 /// OSC 9;4 reports kept between drains. Only the latest few matter: a state
 /// replaces the previous one, and pause reads at most the one before it.
 pub const PROGRESS_QUEUE: usize = 16;
@@ -661,4 +686,85 @@ pub fn codepoint_width(point: char) -> u8 {
     }
     // SAFETY: Pure total C API, taking a Unicode scalar and returning 0, 1, or 2.
     unsafe { ghostty_unicode_codepoint_width(u32::from(point)) }
+}
+
+/// OSC 133 steps kept between drains; older ones are dropped first.
+pub const MARK_QUEUE: usize = 16;
+
+/// `GhosttyTerminalSemanticPrompt`.
+#[repr(C)]
+struct SemanticPrompt {
+    size: usize,
+    kind: i32,
+    prompt_kind: i32,
+    has_exit_code: bool,
+    exit_code: i32,
+    command: ffi::StringView,
+    error: ffi::StringView,
+}
+
+fn push_mark(replies: &mut Replies, mark: v7_core::command_finish::Mark) {
+    use v7_core::command_finish::Mark;
+    // `B` says the shell waits for a command line. So does `D` where `B`
+    // never arrives: the bundled `ConPTY` forwards `C` and `D` but drops the
+    // prompt marks `A` and `B`, and cmd's prompt starts with `D`.
+    replies.awaiting_input = matches!(mark, Mark::Input | Mark::End(_));
+    if replies.marks.len() == MARK_QUEUE {
+        replies.marks.remove(0);
+    }
+    assert!(replies.marks.len() < MARK_QUEUE);
+    replies.marks.push(mark);
+}
+
+unsafe extern "C" fn semantic_prompt(
+    _terminal: *mut c_void,
+    userdata: *mut c_void,
+    event: *const SemanticPrompt,
+) {
+    use v7_core::command_finish::Mark;
+    // SAFETY: The terminal owns boxed Replies; Ghostty passes a borrowed
+    // sized event for this synchronous callback.
+    let (replies, event) = unsafe { (&mut *userdata.cast::<Replies>(), &*event) };
+    if event.size < core::mem::size_of::<SemanticPrompt>() {
+        return;
+    }
+    let mark = match event.kind {
+        1 => Mark::Prompt,
+        2 => Mark::Input,
+        3 => Mark::Output,
+        4 => Mark::End(event.has_exit_code.then_some(event.exit_code)),
+        // A kind added later.
+        _ => return,
+    };
+    push_mark(replies, mark);
+}
+
+unsafe extern "C" fn bell(_terminal: *mut c_void, userdata: *mut c_void) {
+    // SAFETY: The terminal owns boxed Replies; this callback is synchronous.
+    let replies = unsafe { &mut *userdata.cast::<Replies>() };
+    replies.bells = replies.bells.saturating_add(1);
+}
+
+impl Terminal {
+    /// Hand every OSC 133 step since the last call to `apply`, oldest first.
+    /// # Panics
+    /// Never: the callback bounds the queue.
+    pub fn command_marks(&mut self, mut apply: impl FnMut(v7_core::command_finish::Mark)) {
+        assert!(self.replies.marks.len() <= MARK_QUEUE);
+        for mark in self.replies.marks.drain(..) {
+            apply(mark);
+        }
+    }
+    /// Enter submitted a command line. A shell that marks its prompt but
+    /// cannot send `OSC 133;C` (cmd with Voyager7's shell integration)
+    /// gets the `C` here, while it waits for input (after `B` or `D`).
+    pub fn submit_line(&mut self) {
+        if self.cmd_directory.enabled && self.replies.awaiting_input {
+            push_mark(&mut self.replies, v7_core::command_finish::Mark::Output);
+        }
+    }
+    /// Whether the program rang the bell (BEL) since the last call.
+    pub fn take_bell(&mut self) -> bool {
+        core::mem::take(&mut self.replies.bells) != 0
+    }
 }

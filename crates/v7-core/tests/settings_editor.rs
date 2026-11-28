@@ -120,6 +120,7 @@ fn defaults_cover_exactly_the_implemented_inventory() {
     keys.extend_from_slice(v7_core::colors::KEYS);
     keys.extend_from_slice(v7_core::font_config::KEYS);
     keys.extend_from_slice(&v7_core::splits::KEYS);
+    keys.extend_from_slice(&v7_core::command_finish::KEYS);
     keys.extend_from_slice(&[
         "keybind",
         "class",

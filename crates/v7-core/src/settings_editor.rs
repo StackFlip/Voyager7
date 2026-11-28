@@ -92,6 +92,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "right-click-action" => &["copy-or-paste", "copy", "paste", "ignore", "context-menu"],
         "split-preserve-zoom" => &["no-navigation", "navigation"],
         "resize-overlay" => &["after-first", "always", "never"],
+        "notify-on-command-finish" => &["never", "unfocused", "always"],
         "resize-overlay-position" => &[
             "center",
             "top-left",
@@ -149,6 +150,13 @@ pub fn expected(key: &str) -> String {
         "app-notifications" => {
             "true, false, or a comma list of clipboard-copy and config-reload, each optionally prefixed with no-"
         }
+        "notify-on-command-finish-action" => {
+            "true, false, or a comma list of bell and notify, each optionally prefixed with no-"
+        }
+        "bell-features" => {
+            "true, false, or a comma list of system, audio, attention, title and border, each optionally prefixed with no-"
+        }
+        "notify-on-command-finish-after" => "a duration such as 5s or 1m30s",
         key if crate::colors::KEYS.contains(&key) => "a color such as #RRGGBB or an X11 color name",
         _ => "a supported value",
     })
@@ -212,6 +220,8 @@ pub fn valid(key: &str, text: &str) -> bool {
             crate::notifications::Notifications::default().set(key, value)
         } else if crate::splits::KEYS.contains(&key) {
             crate::splits::Splits::default().set(key, value)
+        } else if crate::command_finish::KEYS.contains(&key) {
+            crate::command_finish::CommandFinish::default().set(key, value)
         } else if key == "class" {
             value.len() <= 96 && !value.contains('\0')
         } else if key == "keybind" {
@@ -392,6 +402,7 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         .collect();
     entries.extend(crate::colors::Colors::default().entries());
     entries.extend(crate::splits::Splits::default().entries());
+    entries.extend(crate::command_finish::CommandFinish::default().entries());
     for (k, v) in [
         ("shell-integration", "detect"),
         ("shell-integration-features", "title"),
