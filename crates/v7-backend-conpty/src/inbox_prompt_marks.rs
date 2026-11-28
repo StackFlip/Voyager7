@@ -6,10 +6,15 @@
 //! `OSC 133;A` performs a fresh-line there, and conhost's next frame continues with
 //! relative moves (`CR`, `CR LF`), so every Nushell repaint moved one row down.
 //! Marks that cannot be placed are dropped; at most six bytes of state.
+//!
+//! `C` (the command starts) and `D` (it ended, with its exit code) pass: they
+//! move nothing, and command-finish notifications time them.
 const PREFIX: &[u8] = b"\x1b]133;";
 #[derive(Debug, Default)]
 pub struct InboxPromptMarks {
     matched: usize,
+    /// The prefix matched; the next byte says which mark it is.
+    kind: bool,
     dropping: bool,
     escape: bool,
     pub dropped: u64,
@@ -19,6 +24,17 @@ impl InboxPromptMarks {
     /// # Panics
     /// Panics if internal prefix state is corrupt.
     pub fn push(&mut self, byte: u8, output: &mut [u8; 10]) -> usize {
+        if self.kind {
+            self.kind = false;
+            if matches!(byte, b'C' | b'D') {
+                let (prefix, rest) = output.split_at_mut(PREFIX.len());
+                prefix.copy_from_slice(PREFIX);
+                *rest.first_mut().unwrap_or_else(|| unreachable!()) = byte;
+                return PREFIX.len() + 1;
+            }
+            self.dropped = self.dropped.saturating_add(1);
+            self.dropping = true;
+        }
         if self.dropping {
             if self.escape {
                 self.escape = false;
@@ -58,8 +74,7 @@ impl InboxPromptMarks {
         let length = self.matched + 1;
         let bytes = candidate.get(..length).unwrap_or_default();
         if bytes == PREFIX {
-            self.dropped = self.dropped.saturating_add(1);
-            self.dropping = true;
+            self.kind = true;
             self.matched = 0;
             return 0;
         }
@@ -77,6 +92,13 @@ impl InboxPromptMarks {
     }
     /// Flush an incomplete prefix at end of stream without changing its bytes.
     pub fn finish(&mut self, output: &mut [u8; 10]) -> usize {
+        if core::mem::take(&mut self.kind) {
+            output
+                .get_mut(..PREFIX.len())
+                .unwrap_or_else(|| unreachable!())
+                .copy_from_slice(PREFIX);
+            return PREFIX.len();
+        }
         let count = self.matched;
         output
             .get_mut(..count)

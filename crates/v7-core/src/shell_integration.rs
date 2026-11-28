@@ -105,10 +105,15 @@ impl Integration {
             return unchanged();
         }
         match name {
+            // OSC 133 marks the end of the previous command (`D`; cmd cannot
+            // report its exit code), the prompt (`A;redraw=0`: cmd never
+            // redraws it after a resize) and the start of the command line
+            // (`B`). cmd cannot send `C`; the terminal marks it when Enter
+            // submits the line (`v7_vt::Terminal::submit_line`).
             "cmd" => (
                 command.into(),
                 Some(format!(
-                    "$E]9;9;$P$E\\{}",
+                    "$E]133;D$E\\$E]133;A;redraw=0$E\\$E]9;9;$P$E\\{}$E]133;B$E\\",
                     if prompt.is_empty() { "$P$G" } else { prompt }
                 )),
             ),
@@ -236,7 +241,14 @@ mod tests {
         }
         assert_eq!(
             config.plan("cmd.exe /d", "hello$G").1.as_deref(),
-            Some("$E]9;9;$P$E\\hello$G")
+            Some("$E]133;D$E\\$E]133;A;redraw=0$E\\$E]9;9;$P$E\\hello$G$E]133;B$E\\")
+        );
+        // An empty PROMPT keeps cmd's default.
+        assert!(
+            config
+                .plan("cmd", "")
+                .1
+                .is_some_and(|p| p.contains("$E\\$P$G$E]133;B"))
         );
         assert!(
             config

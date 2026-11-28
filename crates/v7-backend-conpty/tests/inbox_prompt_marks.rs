@@ -31,8 +31,20 @@ fn every_split(input: &[u8], expected: &[u8]) {
 #[test]
 fn semantic_prompt_marks_are_dropped_at_every_split() {
     every_split(
-        b"a\x1b]133;A;k=i;click_events=1\x1b\\b\x1b]133;B\x07c\x1b]133;D;0\x1b\\d",
+        b"a\x1b]133;A;k=i;click_events=1\x1b\\b\x1b]133;B\x07c\x1b]133;P;k=i\x1b\\d",
         b"abcd",
+    );
+    // An empty mark ends at once.
+    every_split(b"x\x1b]133;\x07y", b"xy");
+}
+
+#[test]
+fn command_start_and_end_pass_for_command_finish() {
+    let marks = b"\x1b]133;C\x1b\\out\x1b]133;D;2\x07\x1b]133;D\x1b\\";
+    every_split(marks, marks);
+    every_split(
+        b"\x1b]133;A\x07$ \x1b]133;C;cmdline_url=ls\x07",
+        b"$ \x1b]133;C;cmdline_url=ls\x07",
     );
 }
 
@@ -67,6 +79,7 @@ fn escape_inside_a_mark_ends_it_and_starts_the_next_sequence() {
 #[test]
 fn unterminated_prefix_is_flushed_at_end() {
     assert_eq!(filter(&[b"x\x1b]13"]), b"x\x1b]13");
+    assert_eq!(filter(&[b"x\x1b]133;"]), b"x\x1b]133;");
 }
 
 /// Expand the dump's `\u{XXXX}` escapes.
