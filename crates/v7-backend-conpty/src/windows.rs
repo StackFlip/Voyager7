@@ -710,6 +710,28 @@ impl ConPty {
             Some(code)
         }
     }
+    /// Windows 10's inbox conhost fail-fast (`STATUS_STACK_BUFFER_OVERRUN`)
+    /// took the console down: ADR 0012, microsoft/terminal#1856. Asked once
+    /// the child has exited. On every normal exit inbox conhost is still
+    /// running then (it waits for `ClosePseudoConsole`), so only a host that
+    /// died first, with this status, answers true.
+    #[must_use]
+    pub fn host_crashed(&self) -> bool {
+        if !self.is_inbox() || self.console == 0 {
+            return false;
+        }
+        // The kernel32 HPCON points at { signal, reference, host process }
+        // handles (winconpty's PseudoConsole, the same code as kernelbase).
+        // Undocumented, so only a handle that reports this exit code counts;
+        // a different layout reads a non-process handle and answers false.
+        let mut code = 0;
+        // SAFETY: The console is live until Drop and its record holds at
+        // least these three handles; GetExitCodeProcess only queries.
+        unsafe {
+            let host = *(self.console as *const HANDLE).add(2);
+            GetExitCodeProcess(host, &raw mut code) != 0 && code == 0xC000_0409
+        }
+    }
     #[must_use]
     pub fn finished(&self) -> bool {
         self.shared.done.load(Ordering::Acquire)

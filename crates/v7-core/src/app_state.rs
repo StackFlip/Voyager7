@@ -15,7 +15,10 @@ pub const FILE: &str = "state";
 pub const BYTES_MAX: usize = 4096;
 /// Set to `hidden` by the "Don't show again" action on the notice that a
 /// machine without Direct3D 11 hardware renders in software.
-const SOFTWARE_NOTICE: &str = "software-rendering-notice";
+pub const SOFTWARE_NOTICE: &str = "software-rendering-notice";
+/// Set to `hidden` by "Don't show again" on the notice that Windows 10's
+/// built-in console host crashed (ADR 0012).
+pub const CONSOLE_HOST_NOTICE: &str = "console-host-crash-notice";
 const HIDDEN: &str = "hidden";
 const HEADER: &str = "# Voyager7 per-user state. Not configuration; safe to delete.\n";
 
@@ -43,24 +46,37 @@ pub fn shows(notice: GpuNotice, state: Option<&[u8]>) -> bool {
     if !notice.hideable() {
         return true;
     }
-    !state.and_then(text).is_some_and(software_notice_hidden)
+    !hidden(SOFTWARE_NOTICE, state)
 }
 
-/// The state file's bytes after "Don't show again" on the no-hardware notice,
-/// keeping every other line of `previous` (`None` when it is missing or
-/// unreadable, which starts a fresh file). A file that would outgrow
-/// [`BYTES_MAX`] starts fresh too, so the choice always reads back.
-///
-/// # Panics
-/// Never: the result is asserted to read back as hidden.
+/// Whether "Don't show again" hid the notice stored under `key`.
+#[must_use]
+pub fn hidden(key: &str, state: Option<&[u8]>) -> bool {
+    state
+        .and_then(text)
+        .is_some_and(|text| key_hidden(text, key))
+}
+
+/// The state file's bytes after "Don't show again" on the no-hardware notice.
 #[must_use]
 pub fn hide_software_notice(previous: Option<&[u8]>) -> Vec<u8> {
-    let line = "software-rendering-notice = hidden\n";
+    hide(SOFTWARE_NOTICE, previous)
+}
+
+/// The state file's bytes after "Don't show again" on the notice stored
+/// under `key`, keeping every other line of `previous` (`None` when it is
+/// missing or unreadable, which starts a fresh file). A file that would
+/// outgrow [`BYTES_MAX`] starts fresh too, so the choice always reads back.
+///
+/// # Panics
+/// Never for a key of a few words: the result is asserted to read back as hidden.
+#[must_use]
+pub fn hide(key: &str, previous: Option<&[u8]>) -> Vec<u8> {
     let mut out = String::new();
     match previous.and_then(text) {
         Some(previous) => {
             for kept in previous.lines() {
-                if key(kept) != Some(SOFTWARE_NOTICE) {
+                if self::key(kept) != Some(key) {
                     out.push_str(kept);
                     out.push('\n');
                 }
@@ -68,13 +84,15 @@ pub fn hide_software_notice(previous: Option<&[u8]>) -> Vec<u8> {
         }
         None => out.push_str(HEADER),
     }
-    if out.len() + line.len() > BYTES_MAX {
+    let line_len = key.len() + " = hidden\n".len();
+    if out.len() + line_len > BYTES_MAX {
         out.clear();
         out.push_str(HEADER);
     }
-    out.push_str(line);
+    out.push_str(key);
+    out.push_str(" = hidden\n");
     assert!(out.len() <= BYTES_MAX);
-    assert!(software_notice_hidden(&out));
+    assert!(key_hidden(&out, key));
     out.into_bytes()
 }
 
@@ -93,11 +111,11 @@ fn key(line: &str) -> Option<&str> {
     line.split_once('=').map(|(key, _)| key.trim())
 }
 
-/// The last `software-rendering-notice` line wins, as in the config.
-fn software_notice_hidden(text: &str) -> bool {
+/// The last line for `notice` wins, as in the config.
+fn key_hidden(text: &str, notice: &str) -> bool {
     let mut hidden = false;
     for line in text.lines() {
-        if key(line) == Some(SOFTWARE_NOTICE)
+        if key(line) == Some(notice)
             && let Some((_, value)) = line.split_once('=')
         {
             hidden = value.trim() == HIDDEN;

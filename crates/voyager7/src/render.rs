@@ -162,7 +162,9 @@ fn prepare(
     }
     Ok(None)
 }
-fn gpu_notice(window: &mut platform::Window, renderer: &Renderer) {
+/// Show the graphics notice the renderer raised; whether it replaced the
+/// window's notice.
+fn gpu_notice(window: &mut platform::Window, renderer: &Renderer) -> bool {
     use v7_core::app_state::{self, GpuNotice};
     let strip_notice = window.graphics_software_notice();
     if renderer.software_notice.replace(false) || strip_notice {
@@ -181,7 +183,7 @@ fn gpu_notice(window: &mut platform::Window, renderer: &Renderer) {
         if notice.hideable() {
             let state = state_path().and_then(|(_, path)| platform::read_file(&path).ok());
             if !app_state::shows(notice, state.as_deref()) {
-                return;
+                return false;
             }
         }
         window.config_notice(Some(&platform::Notice {
@@ -201,7 +203,9 @@ fn gpu_notice(window: &mut platform::Window, renderer: &Renderer) {
             hideable: notice.hideable(),
             severity: platform::Severity::Warning,
         }));
+        return true;
     }
+    false
 }
 /// `(directory, file)` of the per-user state file under `%LOCALAPPDATA%`,
 /// beside the font cache; None without a local profile directory.
@@ -214,14 +218,14 @@ fn state_path() -> Option<(String, String)> {
     let file = format!("{directory}\\{}", v7_core::app_state::FILE);
     Some((directory, file))
 }
-/// "Don't show again" on the software rendering notice. A failure only means
-/// the notice shows again next launch.
-fn hide_software_notice() {
+/// "Don't show again" on the notice stored under `key` (`app_state`). A
+/// failure only means the notice shows again next time.
+fn hide_notice(key: &str) {
     let Some((directory, path)) = state_path() else {
         return;
     };
     let previous = platform::read_file(&path).ok();
-    let bytes = v7_core::app_state::hide_software_notice(previous.as_deref());
+    let bytes = v7_core::app_state::hide(key, previous.as_deref());
     platform::fonts::create_directory(&directory);
     if let Err(code) = platform::write_file(&path, &bytes) {
         platform::debug(&format!("state: cannot write {path}: {code}\n"));
@@ -370,6 +374,8 @@ struct Presentation {
 }
 #[path = "actions.rs"]
 mod actions;
+#[path = "host_crash.rs"]
+mod host_crash;
 #[path = "splits.rs"]
 mod splits;
 #[path = "tabs.rs"]

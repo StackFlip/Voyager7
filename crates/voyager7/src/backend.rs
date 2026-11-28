@@ -222,6 +222,16 @@ impl SurfaceInput {
             inspector: None,
         })
     }
+    /// After the program exited: its console host crashed instead
+    /// (`ConPty::host_crashed`). The backend goes, so the pane keeps its
+    /// screen and reads no more input or output.
+    pub fn host_crashed(&mut self) -> bool {
+        let crashed = self.backend.as_ref().is_some_and(ConPty::host_crashed);
+        if crashed {
+            self.backend = None;
+        }
+        crashed
+    }
     pub fn inspector_visibility(&mut self, open: bool) {
         sync_inspector(&mut self.inspector, open);
     }

@@ -70,3 +70,26 @@ fn a_full_file_starts_fresh_so_the_choice_reads_back() {
     assert!(state.len() <= BYTES_MAX);
     assert!(!shows(GpuNotice::NoHardware, Some(&state)));
 }
+
+#[test]
+fn the_console_host_notice_hides_on_its_own_line() {
+    use v7_core::app_state::{CONSOLE_HOST_NOTICE, hidden, hide};
+    assert!(!hidden(CONSOLE_HOST_NOTICE, None));
+    let state = hide(CONSOLE_HOST_NOTICE, None);
+    assert!(hidden(CONSOLE_HOST_NOTICE, Some(&state)));
+    // Hiding one notice never hides the other.
+    assert!(shows(GpuNotice::NoHardware, Some(&state)));
+    let both = hide_software_notice(Some(&state));
+    assert!(hidden(CONSOLE_HOST_NOTICE, Some(&both)));
+    assert!(!shows(GpuNotice::NoHardware, Some(&both)));
+    // Hiding again keeps one line for it, and the other notice hidden.
+    let again = hide(CONSOLE_HOST_NOTICE, Some(&both));
+    let lines = core::str::from_utf8(&again).unwrap_or_default();
+    assert_eq!(lines.matches(CONSOLE_HOST_NOTICE).count(), 1);
+    assert!(hidden(CONSOLE_HOST_NOTICE, Some(&again)));
+    assert!(!shows(GpuNotice::NoHardware, Some(&again)));
+    let text = core::str::from_utf8(&both).unwrap_or_default();
+    assert!(
+        text.ends_with("console-host-crash-notice = hidden\nsoftware-rendering-notice = hidden\n")
+    );
+}

@@ -310,6 +310,9 @@ struct Tabs {
     pointer: Option<u64>,
     /// The divider being dragged.
     drag: Option<v7_core::split_tree::Divider>,
+    /// The window's hideable notice is the console host one (`host_crash`),
+    /// not the software rendering one.
+    host_notice: bool,
 }
 impl Tabs {
     fn tab(&self) -> Option<&Tab> {
@@ -817,22 +820,20 @@ impl Tabs {
     }
     fn finish_output(
         &mut self,
-        window: &platform::Window,
+        window: &mut platform::Window,
         scene: &mut Presentation,
         active_exited: bool,
     ) -> Result<bool, ()> {
         let geometry = scene.geometry;
         let mut ended: Vec<(usize, u64)> = Vec::new();
         let mut deccolm = false;
+        let mut crashed = false;
         for (index, tab) in self.items.iter_mut().enumerate() {
             let alone = tab.panes.panes.len() <= 1;
             for surface in &mut tab.surfaces {
                 let driving = index == self.active && surface.id == tab.focused;
-                if driving {
-                    if active_exited {
-                        ended.push((index, surface.id));
-                        continue;
-                    }
+                let exited = if driving {
+                    active_exited
                 } else {
                     let (exited, output) =
                         surface.input.background(window, &mut surface.terminal)?;
@@ -840,10 +841,19 @@ impl Tabs {
                         window.taskbar_tab_dirty(tab.id);
                         surface.dirty = true;
                     }
-                    if exited {
+                    exited
+                };
+                if exited {
+                    // A crashed console host keeps its pane (`host_crash`).
+                    if surface.input.host_crashed() {
+                        surface.terminal.write(super::host_crash::PANE_LINE);
+                        surface.dirty = true;
+                        window.taskbar_tab_dirty(tab.id);
+                        crashed = true;
+                    } else {
                         ended.push((index, surface.id));
-                        continue;
                     }
+                    continue;
                 }
                 // DECCOLM resizes the window only for a tab's only pane.
                 if let Some(request) = surface.input.column_resize(&mut surface.terminal)?
@@ -871,7 +881,10 @@ impl Tabs {
         for (index, id) in ended.into_iter().rev() {
             self.close_surface(index, id);
         }
-        Ok(closed)
+        if crashed && super::host_crash::notice(window) {
+            self.host_notice = true;
+        }
+        Ok(closed || crashed)
     }
     fn reload(
         &mut self,
@@ -948,6 +961,7 @@ impl LiveWindow {
             prompt: None,
             pointer: None,
             drag: None,
+            host_notice: false,
         };
         Ok(Self {
             window,
@@ -1009,7 +1023,11 @@ impl LiveWindow {
         let diagnostic = diagnostic_path(&arguments);
         events.merge(window.events());
         if events.notice_hidden() {
-            super::hide_software_notice();
+            super::hide_notice(if tabs.host_notice {
+                v7_core::app_state::CONSOLE_HOST_NOTICE
+            } else {
+                v7_core::app_state::SOFTWARE_NOTICE
+            });
         }
         if diagnostic.is_some() && events.surface() {
             let surface = tabs.surface_mut().ok_or(())?;
@@ -1030,7 +1048,9 @@ impl LiveWindow {
         if size.0 > 0 && size.1 > 0 && !window.sizing() {
             *builds +=
                 tabs.present(window, scene, session, *changed || layout, events.exposed())?;
-            super::gpu_notice(window, &scene.renderer);
+            if super::gpu_notice(window, &scene.renderer) {
+                tabs.host_notice = false;
+            }
             window.gpu_retry_timer(scene.renderer.recovering() || window.graphics_recovering());
             *changed = false;
         }
@@ -1044,7 +1064,9 @@ impl LiveWindow {
         if events.diagnostic() && arguments.iter().any(|a| a == "--gpu-loss-on-diagnostic") {
             scene.renderer.inject_after.set(Some(0));
             scene.paint()?;
-            super::gpu_notice(window, &scene.renderer);
+            if super::gpu_notice(window, &scene.renderer) {
+                tabs.host_notice = false;
+            }
         }
         if events.diagnostic()
             && let Some(path) = &diagnostic
@@ -1370,6 +1392,7 @@ fn adopt_window(
             prompt: None,
             pointer: None,
             drag: None,
+            host_notice: false,
         },
         consumed: v7_core::bindings::Presses::default(),
         dispatches: 0,
