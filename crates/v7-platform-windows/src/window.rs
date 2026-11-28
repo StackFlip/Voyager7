@@ -599,6 +599,32 @@ impl Window {
         // SAFETY: GetFocus reads this thread's window state.
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == self.handle }
     }
+    /// Give a minimized window's restored placement this outer size,
+    /// keeping its position, without showing or activating it.
+    fn set_restored_size(&self, width: i32, height: i32) -> Result<(), u32> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowPlacement, SW_SHOWMINNOACTIVE, SetWindowPlacement, WINDOWPLACEMENT,
+        };
+        let mut placement = WINDOWPLACEMENT {
+            length: u32::try_from(core::mem::size_of::<WINDOWPLACEMENT>()).map_err(|_| 7_u32)?,
+            ..WINDOWPLACEMENT::default()
+        };
+        // SAFETY: The placement is correctly sized and writable; the HWND is live.
+        unsafe {
+            if GetWindowPlacement(self.handle, &raw mut placement) == 0 {
+                return Err(7);
+            }
+            let normal = &mut placement.rcNormalPosition;
+            normal.right = normal.left + width;
+            normal.bottom = normal.top + height;
+            placement.showCmd = u32::try_from(SW_SHOWMINNOACTIVE).map_err(|_| 7_u32)?;
+            placement.flags = 0;
+            if SetWindowPlacement(self.handle, &raw const placement) == 0 {
+                return Err(7);
+            }
+        }
+        Ok(())
+    }
     /// Set the initial client area to the physical grid dimensions.
     /// # Errors
     /// Returns the Win32 failure stage or an invalid size.
@@ -627,25 +653,31 @@ impl Window {
             if AdjustWindowRect(&raw mut rect, WS_OVERLAPPEDWINDOW, 0) == 0 {
                 return Err(6);
             }
-            if SetWindowPos(
+            let width = rect.right - rect.left;
+            let height = rect.bottom
+                - rect.top
+                - if crate::caption::enabled(self.handle) {
+                    windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                        windows_sys::Win32::UI::WindowsAndMessaging::SM_CYCAPTION,
+                    ) + windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                        windows_sys::Win32::UI::WindowsAndMessaging::SM_CYSIZEFRAME,
+                    ) + windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                        windows_sys::Win32::UI::WindowsAndMessaging::SM_CXPADDEDBORDER,
+                    ) - crate::caption::height()
+                } else {
+                    0
+                };
+            // Started minimized ("Run: Minimized"), SetWindowPos would move
+            // the icon: the size goes to the placement the restore uses.
+            if windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(self.handle) != 0 {
+                self.set_restored_size(width, height)?;
+            } else if SetWindowPos(
                 self.handle,
                 ptr::null_mut(),
                 0,
                 0,
-                rect.right - rect.left,
-                rect.bottom
-                    - rect.top
-                    - if crate::caption::enabled(self.handle) {
-                        windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                            windows_sys::Win32::UI::WindowsAndMessaging::SM_CYCAPTION,
-                        ) + windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                            windows_sys::Win32::UI::WindowsAndMessaging::SM_CYSIZEFRAME,
-                        ) + windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                            windows_sys::Win32::UI::WindowsAndMessaging::SM_CXPADDEDBORDER,
-                        ) - crate::caption::height()
-                    } else {
-                        0
-                    },
+                width,
+                height,
                 SWP_NOMOVE | SWP_NOZORDER,
             ) == 0
             {
