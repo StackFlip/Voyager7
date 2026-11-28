@@ -325,6 +325,93 @@ fn layout_keeps_every_pane_at_least_its_minimum() {
     );
 }
 
+/// Every pane and divider lies inside `area` with no negative size.
+fn assert_inside(tree: &SplitTree, area: Rect) {
+    let out = panes(tree, area);
+    let rects = out
+        .panes
+        .iter()
+        .map(|p| p.rect)
+        .chain(out.dividers.iter().map(|d| d.rect));
+    for r in rects {
+        assert!(r.width() >= 0 && r.height() >= 0, "{r:?} in {area:?}");
+        assert!(
+            r.left >= area.left && r.right <= area.right,
+            "{r:?} in {area:?}"
+        );
+        assert!(
+            r.top >= area.top && r.bottom <= area.bottom,
+            "{r:?} in {area:?}"
+        );
+    }
+}
+
+#[test]
+fn a_minimized_or_tiny_area_lays_out_without_inverted_panes() {
+    // A minimized window's client area is 0x0: Split Right there used to
+    // give the new pane `left: 1, right: 0` and end the app.
+    let directions = [
+        Direction::Right,
+        Direction::Down,
+        Direction::Left,
+        Direction::Up,
+    ];
+    for direction in directions {
+        let mut tree = SplitTree::new(1);
+        assert!(tree.split(1, direction, 2));
+        assert!(tree.split(2, direction, 3));
+        assert!(tree.split(1, Direction::Down, 4));
+        for (width, height) in [(0, 0), (1, 1), (0, 300), (300, 0), (2, 2), (3, 3)] {
+            assert_inside(&tree, rect(0, 0, width, height));
+            assert_inside(&tree, rect(10, 20, 10 + width, 20 + height));
+        }
+    }
+    let mut tree = SplitTree::new(1);
+    assert!(tree.split(1, Direction::Right, 2));
+    assert_eq!(
+        rects(&tree, rect(0, 0, 0, 0)),
+        [(1, rect(0, 0, 0, 0)), (2, rect(0, 0, 0, 0))]
+    );
+}
+
+#[test]
+fn a_new_pane_is_where_the_split_would_put_it() {
+    let tree = SplitTree::new(1);
+    let area = rect(0, 0, 201, 100);
+    assert_eq!(
+        tree.new_pane(1, Direction::Right, area, METRICS),
+        Some(rect(101, 0, 201, 100))
+    );
+    assert_eq!(
+        tree.new_pane(1, Direction::Left, area, METRICS),
+        Some(rect(0, 0, 100, 100))
+    );
+    assert_eq!(
+        tree.new_pane(1, Direction::Down, rect(0, 0, 200, 101), METRICS),
+        Some(rect(0, 51, 200, 101))
+    );
+    // Nothing changes in the tree itself.
+    assert_eq!(tree.leaves(), [1]);
+    // Of a split pane: half of its pane.
+    let tree = nested();
+    assert_eq!(
+        tree.new_pane(3, Direction::Right, rect(0, 0, 403, 200), METRICS),
+        Some(rect(303, 101, 403, 200))
+    );
+    // A zero area gives an empty pane, not an inverted one.
+    assert_eq!(
+        SplitTree::new(1).new_pane(1, Direction::Right, rect(0, 0, 0, 0), METRICS),
+        Some(rect(0, 0, 0, 0))
+    );
+    // A missing surface or a full tab gives none.
+    assert_eq!(tree.new_pane(9, Direction::Right, area, METRICS), None);
+    let mut full = SplitTree::new(0);
+    for id in 1..u64::try_from(SPLITS_MAX).unwrap() {
+        assert!(full.split(id - 1, Direction::Right, id));
+    }
+    assert_eq!(full.new_pane(0, Direction::Right, area, METRICS), None);
+}
+
 #[test]
 fn dividers_are_hit_within_the_margin_and_dragged_to_a_ratio() {
     let tree = nested();

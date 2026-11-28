@@ -691,13 +691,16 @@ fn ratio_range(available: i32, min: u32) -> (f32, f32) {
 }
 /// Split `rect` at `ratio`: first pane, divider, second pane. Both panes keep
 /// `min` along the split when there is room for both, else it is halved.
+/// Too small for the divider (a minimized window's 0x0 area), the divider
+/// and the second pane shrink to fit: no rectangle is ever inverted.
 fn divide(rect: Rect, layout: Layout, ratio: f32, metrics: Metrics) -> (Rect, Rect, Rect) {
-    let thickness = i32::try_from(metrics.divider).unwrap_or(1);
     let (start, size, min) = match layout {
         Layout::Horizontal => (rect.left, rect.width(), metrics.min_width),
         Layout::Vertical => (rect.top, rect.height(), metrics.min_height),
     };
-    let available = (size - thickness).max(0);
+    let size = size.max(0);
+    let thickness = i32::try_from(metrics.divider).unwrap_or(1).clamp(0, size);
+    let available = size - thickness;
     let min = i32::try_from(min).unwrap_or(i32::MAX);
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // Pixel sizes.
     let mut first = libm::roundf(available as f32 * ratio) as i32;
@@ -767,6 +770,25 @@ impl SplitTree {
             }
         }
         rects
+    }
+    /// The pane a split of `at` toward `direction` would give its new
+    /// surface in `area`, without splitting: its size sizes the new
+    /// surface's first grid. None when `at` is missing or the tab is full.
+    #[must_use]
+    pub fn new_pane(
+        &self,
+        at: u64,
+        direction: Direction,
+        area: Rect,
+        metrics: Metrics,
+    ) -> Option<Rect> {
+        let mut probe = self.clone();
+        if !probe.split(at, direction, u64::MAX) {
+            return None;
+        }
+        let mut panes = Panes::default();
+        probe.layout(area, metrics, &mut panes);
+        panes.rect(u64::MAX)
     }
     /// Lay the tree out in `area` into `out`, reusing its storage. A zoomed
     /// surface fills the area alone.
