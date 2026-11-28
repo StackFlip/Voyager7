@@ -331,7 +331,16 @@ impl Tabs {
     }
     /// Hand Windows the live preview: the main window's client area with the
     /// tab's terminal (`pixels`, `size`) below the rows above it (`top`).
-    pub(crate) fn preview(&self, main: HWND, top: u32, id: u64, pixels: &[u8], size: (u32, u32)) {
+    /// A minimized window shows nothing to copy or measure: `restored`, its
+    /// look as it minimized, stands in for it.
+    pub(crate) fn preview(
+        &self,
+        main: HWND,
+        (top, restored): (u32, Option<&Restored>),
+        id: u64,
+        pixels: &[u8],
+        size: (u32, u32),
+    ) {
         let Some(window) = self.proxy(id) else {
             return;
         };
@@ -341,9 +350,18 @@ impl Tabs {
         let Some(bitmap) = Dib::new((size.0, height)) else {
             return;
         };
-        bitmap.strip(main, top);
+        // SAFETY: Read-only state query on the live main window.
+        let iconic = unsafe { IsIconic(main) } != 0;
+        let restored = restored.filter(|_| iconic);
+        match restored.and_then(|r| r.strip.as_ref()) {
+            Some(strip) => bitmap.rows_from(strip, top),
+            None => bitmap.strip(main, top),
+        }
         bitmap.copy(top, pixels);
-        let (origin, framed) = client_origin(main);
+        let (mut origin, framed) = client_origin(main);
+        if let Some(restored) = restored {
+            origin = restored.origin;
+        }
         let Some(set) = dwm(c"DwmSetIconicLivePreviewBitmap") else {
             return;
         };
@@ -504,6 +522,40 @@ unsafe extern "system" fn proxy_proc(
     }
 }
 
+/// The window as it minimized, for previews while it stays minimized: the
+/// client origin from its visible frame, and the rows above the terminal.
+pub(crate) struct Restored {
+    origin: POINT,
+    strip: Option<Dib>,
+}
+impl core::fmt::Debug for Restored {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Restored")
+            .field("origin", &(self.origin.x, self.origin.y))
+            .finish_non_exhaustive()
+    }
+}
+/// Record `main` (still shown) as it minimizes, with `top` client rows
+/// above its terminal.
+pub(crate) fn restored(main: HWND, top: u32) -> Restored {
+    let mut client = RECT::default();
+    // SAFETY: Read-only geometry query on the live main window.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(main, &raw mut client);
+    }
+    let width = u32::try_from(client.right).unwrap_or(0);
+    let strip = (top > 0 && width > 0)
+        .then(|| Dib::new((width, top)))
+        .flatten();
+    if let Some(strip) = &strip {
+        strip.strip(main, top);
+    }
+    Restored {
+        origin: shown_origin(main),
+        strip,
+    }
+}
+
 /// A top-down 32-bit DIB section, deleted on drop.
 struct Dib {
     handle: *mut c_void,
@@ -564,6 +616,20 @@ impl Dib {
             }
         }
     }
+    /// Copy the first `rows` rows of `from`, as wide as both are.
+    fn rows_from(&self, from: &Self, rows: u32) {
+        let width = self.size.0.min(from.size.0) as usize * 4;
+        for row in 0..rows.min(self.size.1).min(from.size.1) as usize {
+            // SAFETY: Each row starts inside both DIBs and `width` fits both.
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    from.bits.add(row * from.size.0 as usize * 4),
+                    self.bits.add(row * self.size.0 as usize * 4),
+                    width,
+                );
+            }
+        }
+    }
     /// The main window's rows above the terminal (the tab strip), as shown.
     fn strip(&self, main: HWND, top: u32) {
         use windows_sys::Win32::Graphics::Gdi::{
@@ -614,24 +680,15 @@ impl Drop for Dib {
 /// the client area).
 fn client_origin(main: HWND) -> (POINT, bool) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AdjustWindowRectEx, GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, GetWindowRect,
+        AdjustWindowRectEx, GWL_EXSTYLE, GWL_STYLE, GetWindowLongW,
     };
     let framed = crate::caption::legacy() && !crate::aero7::on(main);
-    let mut origin = POINT::default();
     // SAFETY: Read-only geometry queries on the live main window.
     unsafe {
         if IsIconic(main) == 0 {
-            let mut outer = RECT::default();
-            GetWindowRect(main, &raw mut outer);
-            windows_sys::Win32::Graphics::Gdi::ClientToScreen(main, &raw mut origin);
-            let (x, y) = v7_core::taskbar_tabs::preview_origin(
-                (origin.x, origin.y),
-                (outer.left, outer.top),
-                visible_frame(main),
-            );
-            return (POINT { x, y }, framed);
+            return (shown_origin(main), framed);
         }
-        // Minimized: the frame a restored window has.
+        // Minimized without a record (`restored`): a standard frame.
         let mut frame = RECT::default();
         AdjustWindowRectEx(
             &raw mut frame,
@@ -647,6 +704,24 @@ fn client_origin(main: HWND) -> (POINT, bool) {
             framed,
         )
     }
+}
+
+/// A shown window's client origin from its visible frame.
+fn shown_origin(main: HWND) -> POINT {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut origin = POINT::default();
+    let mut outer = RECT::default();
+    // SAFETY: Read-only geometry queries on the live main window.
+    unsafe {
+        GetWindowRect(main, &raw mut outer);
+        windows_sys::Win32::Graphics::Gdi::ClientToScreen(main, &raw mut origin);
+    }
+    let (x, y) = v7_core::taskbar_tabs::preview_origin(
+        (origin.x, origin.y),
+        (outer.left, outer.top),
+        visible_frame(main),
+    );
+    POINT { x, y }
 }
 
 /// The top-left of the window's visible frame (`DWMWA_EXTENDED_FRAME_BOUNDS`),

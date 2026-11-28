@@ -37,6 +37,8 @@ struct WindowState {
     proxy: core::cell::Cell<Option<(usize, isize)>>,
     /// `WM_CAPTURECHANGED` arrived (a carried tab's capture may be gone).
     capture_lost: AtomicBool,
+    /// The window as it minimized, for tab previews until it is shown again.
+    restored: core::cell::RefCell<Option<crate::taskbar_tabs::Restored>>,
 }
 /// The window a dropped tab looks through (`Window::window_below`); it and
 /// its children answer hit tests with HTTRANSPARENT meanwhile.
@@ -1180,8 +1182,10 @@ impl Window {
     /// Answer a preview request with the tab's terminal: packed top-down
     /// BGRA of `size`, drawn below the tab strip.
     pub fn iconic_preview(&self, id: u64, pixels: &[u8], size: (u32, u32)) {
+        let restored = self.state.restored.try_borrow().ok();
+        let restored = restored.as_ref().and_then(|r| r.as_ref());
         self.taskbar_tabs
-            .preview(self.handle, self.top(), id, pixels, size);
+            .preview(self.handle, (self.top(), restored), id, pixels, size);
         crate::taskbar_tabs::idle_timer(self.handle);
     }
     /// Show or hide the progress bar along the top of the terminal.
@@ -1649,6 +1653,22 @@ unsafe fn window_message(
             crate::config_ui::follow(window); // Keep the notice pinned (WM_MOVE, WM_SIZE).
             crate::toast::follow(window);
         }
+        // Minimizing (SC_MINIMIZE, or the first position change of a window
+        // already marked iconic): it is still shown, so record it for tab
+        // previews. A minimized window has nothing to copy or measure.
+        if ((message == 0x0112 && word & 0xfff0 == 0xf020)
+            || (message == 0x0046
+                && windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(window) != 0
+                && !state.minimized.load(Ordering::Relaxed)))
+            && let Ok(mut restored) = state.restored.try_borrow_mut()
+            && restored.is_none()
+        {
+            let strip =
+                windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(window, w!("V7TabHeight"))
+                    as usize;
+            let top = u32::try_from(strip).unwrap_or(0) + crate::aero7::band(window);
+            *restored = Some(crate::taskbar_tabs::restored(window, top));
+        }
         if message == 0x001a && state.custom_frame.load(Ordering::Relaxed) {
             let enabled = !crate::caption::high_contrast();
             if enabled != crate::caption::enabled(window) {
@@ -1699,6 +1719,9 @@ unsafe fn window_message(
             WM_PAINT => paint_damage(state, window),
             WM_SIZE => {
                 let minimized = word == SIZE_MINIMIZED as usize;
+                if !minimized && let Ok(mut record) = state.restored.try_borrow_mut() {
+                    *record = None;
+                }
                 let restored = state.minimized.swap(minimized, Ordering::Relaxed) && !minimized;
                 state.damage.fetch_or(
                     CLIENT_RESIZE | if restored { EXPOSED } else { 0 },
