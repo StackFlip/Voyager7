@@ -83,8 +83,9 @@ fn probe(script: &mut String, args: &str, success: bool) -> TaskResult {
     Ok(())
 }
 fn script() -> Result<String, Box<dyn std::error::Error>> {
-    let mut script =
-        String::from("@echo off\r\nset APPDATA=C:\\v7\\cli\r\nset EDITOR=cmd.exe /c rem\r\n");
+    let mut script = String::from(
+        "@echo off\r\nset APPDATA=C:\\v7\\cli\r\nset LOCALAPPDATA=C:\\v7\\cli\\local\r\nset EDITOR=cmd.exe /c rem\r\n",
+    );
     for (action, _) in inventory::ACTIONS {
         probe(&mut script, &format!("+{action} --help"), true)?;
         probe(&mut script, &format!("+{action} -h >nul"), true)?;
@@ -92,7 +93,7 @@ fn script() -> Result<String, Box<dyn std::error::Error>> {
     for args in SUCCESS_ARGS {
         probe(&mut script, args, true)?;
     }
-    for action in ["toggle-quick-terminal", "crash-report", "ssh", "unknown"] {
+    for action in ["toggle-quick-terminal", "ssh", "unknown"] {
         probe(&mut script, &format!("+{action}"), false)?;
     }
     for args in [
@@ -100,6 +101,7 @@ fn script() -> Result<String, Box<dyn std::error::Error>> {
         "+list-fonts --family",
         "+show-face --cp=0x110000",
         "+list-actions --docs=invalid",
+        "+crash-report --unknown",
         "+boo --unknown",
         "+version --unknown",
         "+version extra",
@@ -222,6 +224,7 @@ const SUCCESS_ARGS: &[&str] = &[
     "+list-themes --plain --path >C:\\v7\\cli\\themes.txt",
     "+list-keybinds --plain",
     "+list-actions --docs",
+    "+crash-report",
     "+boo >C:\\v7\\cli\\boo.txt",
     "--list-fonts C:\\v7\\cli\\fonts.txt",
 ];
@@ -229,7 +232,7 @@ const SUCCESS_ARGS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::{docs, help, inventory};
-    const PENDING: &[&str] = &["crash-report", "toggle-quick-terminal"];
+    const PENDING: &[&str] = &["toggle-quick-terminal"];
     #[test]
     fn compressed_help_matches_its_source() -> Result<(), Box<dyn std::error::Error>> {
         let source = std::fs::read_to_string(concat!(

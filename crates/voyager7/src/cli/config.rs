@@ -72,14 +72,18 @@ fn edit_path_with(path: &str, wait: bool) -> Result<(), String> {
         }
         Err(e) => return Err(format!("read config: {e}")),
     }
-    let editor = platform::fonts::environment("EDITOR");
+    // Ghostty prefers VISUAL over EDITOR.
+    let mut editor = platform::fonts::environment("VISUAL");
+    if editor.trim().is_empty() {
+        editor = platform::fonts::environment("EDITOR");
+    }
     let launch = if wait {
         platform::cli::editor
     } else {
         platform::cli::editor_detached
     };
     launch(
-        if editor.is_empty() {
+        if editor.trim().is_empty() {
             "notepad.exe"
         } else {
             &editor
@@ -412,6 +416,9 @@ fn explain(args: &[String]) -> Result<(), String> {
     }
     if value(args, "option").is_some() {
         return Err(unsupported(name));
+    }
+    if let Some(text) = v7_core::action_list::documentation(name) {
+        return output(&format!("{text}\n"));
     }
     let docs = unpack(include_bytes!("data/keybind-docs.z"))?;
     if let Some(text) = lookup(&docs, name) {

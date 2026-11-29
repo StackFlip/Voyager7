@@ -437,6 +437,7 @@ pub fn logical_hit(
     Some(cell)
 }
 
+pub mod action_list;
 pub mod bindings;
 pub mod config;
 pub mod config_edit;

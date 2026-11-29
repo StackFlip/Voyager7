@@ -4,12 +4,13 @@ pub mod config;
 mod help;
 mod inventory;
 mod list_themes;
+mod lists;
 mod presentation;
 mod ssh;
 mod terminfo;
 pub mod version;
 use crate::platform;
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 
 pub fn dispatch(arguments: &[String]) -> Option<u32> {
     let args = arguments.get(1..).unwrap_or_default();
@@ -89,32 +90,9 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
         "show-face" => faces(args),
         "list-colors" => output(v7_core::colors::X11),
         "list-themes" => list_themes::run(args),
-        "list-keybinds" => {
-            let config = config::load(args, flag(args, "default", false)?)?;
-            let mut bindings = v7_core::bindings::Bindings::default();
-            for (key, value) in config.entries {
-                if key == "keybind" {
-                    bindings.set(&value);
-                }
-            }
-            let mut text = String::new();
-            for (trigger, action) in bindings.entries() {
-                text.push_str("keybind = ");
-                text.push_str(trigger);
-                text.push('=');
-                text.push_str(&bindings.action_label(action));
-                text.push('\n');
-            }
-            output(&text)
-        }
-        "list-actions" => {
-            let mut text = String::new();
-            for action in v7_core::bindings::Action::ALL {
-                text.push_str(&action.label());
-                text.push('\n');
-            }
-            output(&text)
-        }
+        "list-keybinds" => lists::keybinds(args),
+        "list-actions" => lists::actions(args),
+        "crash-report" => lists::crash_reports(),
         "boo" => boo::run(),
         _ => Err(unsupported(&format!("+{action}"))),
     }
@@ -185,7 +163,11 @@ fn validate_options(action: &str, options: &[&str], args: &[String]) -> Result<(
 }
 fn help(action: &str) -> Result<(), String> {
     let docs = config::unpack(include_bytes!("data/action-docs.z"))?;
-    output(&help::render(action, &docs).ok_or_else(|| format!("+{action}: missing help"))?)
+    let mut text = help::render(action, &docs).ok_or_else(|| format!("+{action}: missing help"))?;
+    if action == "list-actions" {
+        text.push_str(&lists::missing_actions_help());
+    }
+    output(&text)
 }
 pub(super) fn unsupported(value: &str) -> String {
     format!("{value}: not supported yet in Voyager7")
@@ -214,23 +196,53 @@ pub(super) fn flag(args: &[String], key: &str, default: bool) -> Result<bool, St
     }
     Ok(default)
 }
+/// Ghostty's listing: each family once with its faces' styles below it,
+/// sorted by name unless `--family` asks for discovery (priority) order.
 fn fonts(args: &[String]) -> Result<(), String> {
     let bold = flag(args, "bold", false)?;
     let italic = flag(args, "italic", false)?;
+    let family = value(args, "family");
     let index = crate::fonts::cli_index();
+    let mut families: Vec<(&str, Vec<&str>)> = Vec::new();
     for face in &index.faces {
         let style = style_name(face.style);
-        if value(args, "family")
-            .is_some_and(|f| !face.family.to_lowercase().contains(&f.to_lowercase()))
+        if family.is_some_and(|f| !face.family.to_lowercase().contains(&f.to_lowercase()))
             || value(args, "style").is_some_and(|s| !style.eq_ignore_ascii_case(s))
             || (bold && face.style & 0x7fff < 700)
             || (italic && face.style & 0x8000 == 0)
         {
             continue;
         }
-        output(&format!("{}\n  {style}\n\n", face.family))?;
+        match families.iter_mut().find(|(name, _)| *name == face.family) {
+            Some((_, styles)) if styles.contains(&style) => {}
+            Some((_, styles)) => styles.push(style),
+            None => families.push((&face.family, alloc::vec![style])),
+        }
     }
-    Ok(())
+    if family.is_none() {
+        families.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        // As Ghostty's sorted full names: "X", "X Bold", "X Bold Italic", "X Italic".
+        let rank = |s: &&str| {
+            ["Regular", "Bold", "Bold Italic", "Italic"]
+                .iter()
+                .position(|r| r == s)
+        };
+        for (_, styles) in &mut families {
+            styles.sort_unstable_by_key(rank);
+        }
+    }
+    let mut text = String::new();
+    for (name, styles) in families {
+        text.push_str(name);
+        text.push('\n');
+        for style in styles {
+            text.push_str("  ");
+            text.push_str(style);
+            text.push('\n');
+        }
+        text.push('\n');
+    }
+    output(&text)
 }
 fn style_name(style: u16) -> &'static str {
     match (style & 0x7fff >= 700, style & 0x8000 != 0) {

@@ -13,9 +13,8 @@ always prints the version, even with an action or --help.
 Run the Voyager7 terminal emulator or a specific helper action.
 
 With no +action, Voyager7 opens a terminal window running your default shell
-(%COMSPEC%, normally cmd.exe). Shell sessions use ConPTY, which needs Windows
-10 version 1809 or later; on older Windows the window opens without a shell
-for now.
+(%COMSPEC%, normally cmd.exe). Shell sessions use ConPTY on Windows 10
+version 1809 or later, and Voyager7's own console backend on Windows 7.
 
 Every configuration key is also a command line option. Use --<key>=<value>,
 where key and value are written as in the config file. For example:
@@ -33,8 +32,9 @@ not all of them take effect yet; +validate-config reports those that do not.
   voyager7 +explain-config <key>           documentation for one option
 
 Use +new-window or +new-tab with -e <command>... to run a command. These
-actions also accept --command, --working-directory, --title and --class.
-Bare startup accepts --command=<Windows command line>; bare -e is pending.
+actions also accept --command, --working-directory, --title,
+--shell-integration and --class.
+Bare startup accepts --command=<Windows command line> and -e <command>...
 
 In cmd and PowerShell, voyager7 runs voyager7.com, which waits for an action
 to finish and shows its output in the console. voyager7.exe works too, but an
@@ -48,9 +48,10 @@ to true. Command/script/non-interactive launches are passed through unchanged.
 
 [list-fonts] List the fonts Voyager7 can find
 List the font faces Voyager7 discovers: installed Windows fonts and the fonts
-bundled with Voyager7. Each face prints as its family name, followed by an
-indented style: Regular, Bold, Italic or Bold Italic. Faces appear in
-discovery order.
+bundled with Voyager7. Each family prints once, followed by the styles it
+has, indented: Regular, Bold, Bold Italic or Italic. Families are sorted by
+name; with --family they keep the order Voyager7 would pick them in, as in
+Ghostty. Unlike Ghostty, proportional fonts are listed too.
 
 Options:
 
@@ -124,16 +125,21 @@ Example:
   voyager7 +list-colors | findstr /i blue
 [list-actions] List the keybind actions
 List the keybind actions Voyager7 implements: the names a keybinding can
-trigger. These are different from the +actions of this command line, which
-voyager7 +help lists.
+trigger, as in keybind = ctrl+shift+t=new_tab. These are different from the
++actions of this command line, which voyager7 +help lists.
 
-Voyager7 currently implements copy_to_clipboard and paste_from_clipboard.
+Ghostty's actions come first, in Ghostty's order, then Voyager7's own v7_
+actions. Each is printed without its parameter: goto_tab takes one, as in
+goto_tab:2. The list comes from the table that reads keybindings, so it
+always matches what a keybinding accepts.
 
 Options:
 
-  --docs  Print a short description above each action.
+  --docs  Print each action's documentation under its name. Ghostty's
+          actions have Ghostty's documentation, which can describe
+          parameters Voyager7 does not support yet.
 
-For an action's full documentation, use voyager7 +explain-config <action>.
+For one action's documentation, use voyager7 +explain-config <action>.
 [ssh] Run ssh with terminal setup
 Usage: voyager7 +ssh [options] [--] <ssh arguments>
 
@@ -224,14 +230,13 @@ Usage: voyager7 +edit-config
 Open %APPDATA%\Voyager7\config in an editor and wait for the editor to close.
 The folder and an empty file are created first if they do not exist.
 
-The editor is the command in the EDITOR environment variable, or Notepad if
-EDITOR is not set; the file path is appended to the command. The command
-must start a program: for a script such as VS Code's code.cmd, set EDITOR to
-cmd /c code --wait. Unlike Ghostty, VISUAL is not used. The editor's exit
-status is not checked.
+The editor is the command in the VISUAL environment variable, else EDITOR,
+as in Ghostty, else Notepad; the file path is appended to the command. The
+command must start a program: for a script such as VS Code's code.cmd, set
+EDITOR to cmd /c code --wait. The editor's exit status is not checked.
 
-The running terminal does not reload the config; restart Voyager7 to apply
-your changes.
+A running Voyager7 applies your changes when you reload the configuration
+(Ctrl+Shift+, or Reload configuration in Settings).
 [show-config] Print the configuration
 Print the configuration in config file syntax, as key = value lines.
 
@@ -332,11 +337,28 @@ Examples:
 [crash-report] List crash reports
 Usage: voyager7 +crash-report
 
-Not yet supported in Voyager7: running it prints an error and exits with
-status 1. Voyager7 does not save crash reports yet.
+List the crash reports saved on this computer, newest first: each report's
+id, the local time it was written and how long ago. With no reports it
+prints "No crash reports!" in a console and nothing when redirected, as
+Ghostty does.
 
-When implemented, +crash-report will list saved crash reports, and later
-show and send them.
+When Voyager7 crashes (a panic or an unhandled Windows exception in a
+terminal window, a helper process or voyager7.com), it saves two files in
+%LOCALAPPDATA%\Voyager7\crash and keeps the 10 newest reports:
+
+  <id>.txt  What happened, a backtrace and the +version --full report.
+  <id>.dmp  A minidump for a debugger. It holds part of Voyager7's memory,
+            which can include text from your terminals.
+
+Voyager7 never sends crash reports anywhere and has no setting to: they
+stay on this computer until you delete them. (Ghostty stores its reports in
+Sentry's format, to send them later; Voyager7 has no such feature.) To
+report a crash, attach the files to an issue yourself.
+
+Example:
+
+  voyager7 +crash-report
+  20261129-090307-4242 (2026-11-29 09:03:07, 5m 3s ago)
 [boo] Boo!
 Usage: voyager7 +boo
 
@@ -347,26 +369,37 @@ Usage: voyager7 +new-window [options]
 Open a window in the instance selected by --class (default: configured class,
 otherwise Voyager7). Start a detached instance if none is running.
 
-  --class=<class>            Select an instance (maximum 96 UTF-8 bytes).
-  --working-directory=<dir>  Start in this folder; default: invoking folder.
-                             Relative paths resolve in the invoking process.
-                             home and inherit are accepted.
-  --title=<title>            Keep this terminal title instead of OSC titles.
-  --command=<command>        Run this Windows command line instead of the shell.
-  -e <command>...            Quote all following arguments as a Windows command.
+  --class=<class>             Select an instance (maximum 96 UTF-8 bytes).
+  --working-directory=<dir>   Start in this folder; default: invoking folder.
+                              Relative paths resolve in the invoking process.
+                              home and inherit are accepted.
+  --title=<title>             Keep this terminal title instead of OSC titles.
+  --command=<command>         Run this Windows command line instead of the
+                              shell.
+  --shell-integration=<mode>  Shell integration for this terminal only:
+                              detect, none, cmd, powershell or pwsh, as the
+                              shell-integration config option.
+  -e <command>...             Quote all following arguments as a Windows
+                              command.
 
-Commands and working directories require a shell backend (Windows 10+).
-Shell integration overrides are not supported yet and return an error.
+The options apply to the new window's first terminal only.
 [new-tab] New tab in a running Voyager7
 Usage: voyager7 +new-tab [options]
 
-Open a tab in the focused window of the selected instance (otherwise the
-most recently created window). With no instance, start a detached instance
-with one window and one tab, matching Ghostty's activation behavior.
+Open a tab in a window of the selected instance: the window of
+--surface-id, otherwise the focused window, otherwise the most recently
+created one. With no instance, start a detached instance with one window
+and one tab, matching Ghostty's activation behavior.
 
-Options: --class, --working-directory, --title, --command and -e have the
-same meaning as +new-window. --surface-id=0 selects the default window;
-nonzero surface IDs and shell integration overrides are not supported yet.
+Options: --class, --working-directory, --title, --command,
+--shell-integration and -e have the same meaning as for +new-window.
+
+  --surface-id=<id>  The terminal whose window gets the tab. Each program
+                     Voyager7 starts sees its terminal's id in the
+                     VOYAGER7_SURFACE_ID variable (Ghostty's
+                     GHOSTTY_SURFACE_ID), so +new-tab run from a terminal
+                     uses that terminal's window by default. 0 means the
+                     focused window, as does an id that no terminal has.
 
 IPC requests are limited to 16 KiB and 64 arguments.
 [toggle-quick-terminal] Show or hide the quick terminal

@@ -24,6 +24,7 @@ pub fn implemented(action: &str) -> bool {
             | "explain-config"
             | "validate-config"
             | "show-face"
+            | "crash-report"
             | "boo"
             | "new-window"
             | "new-tab"

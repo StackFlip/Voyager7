@@ -27,22 +27,22 @@ and the MIT notice next to the data.
 | --- | --- |
 | `+version` | Implemented; Ghostty's layout; `--full` adds Windows bug-report facts (below) |
 | `+help` | Implemented; our own Windows help for the program and every action |
-| `+list-fonts` | Implemented; discovery family/style/bold/italic filters |
+| `+list-fonts` | Implemented; grouped by family, sorted unless `--family`; family/style/bold/italic filters |
 | `+list-keybinds` | Implemented; today's four copy/paste keyboard bindings |
 | `+list-themes` | Implemented; Ghostty's preview and flags in any Windows console (ADR 0016) |
 | `+list-colors` | Implemented; generated pinned X11 names, plain output |
-| `+list-actions` | Implemented; copy_to_clipboard and paste_from_clipboard |
+| `+list-actions` | Implemented; generated from the keybind action table, Ghostty order, `--docs` |
 | `+ssh` | Implemented; Ghostty's flags and flow, xterm-ghostty terminfo (below) |
 | `+ssh-cache` | Implemented; Ghostty's file format, queries, messages and exit codes |
-| `+edit-config` | Implemented; create APPDATA/Voyager7/config, EDITOR or Notepad |
+| `+edit-config` | Implemented; create APPDATA/Voyager7/config, VISUAL, EDITOR or Notepad |
 | `+show-config` | Implemented; default, changes-only, docs, no-pager |
 | `+explain-config` | Implemented; positional, option, keybind, no-pager; own v7-bidi docs |
 | `+validate-config` | Implemented; config-file or default paths, includes, local value checks |
 | `+show-face` | Implemented; cp/string, style, presentation, real discovery candidates and cmap |
-| `+crash-report` | Pending |
+| `+crash-report` | Implemented; lists local reports (below); nothing is ever sent |
 | `+boo` | Implemented temporarily at the owner's explicit request; remove later |
-| `+new-window` | Implemented; class-selected local IPC, detached startup fallback |
-| `+new-tab` | Implemented; focused-window IPC, detached startup fallback |
+| `+new-window` | Implemented; class-selected local IPC, detached startup fallback, `--shell-integration` |
+| `+new-tab` | Implemented; `--surface-id`/`VOYAGER7_SURFACE_ID` or focused window, detached startup fallback |
 | `+toggle-quick-terminal` | Pending |
 
 `show-config` describes Voyager7's implemented effective defaults, not imagined
@@ -99,10 +99,62 @@ errors, redirection, pipes, and PowerShell redirection. See the status document
 for measured executable size and acceptance results.
 
 
-Step 6 Part A replaces the fixed copy/paste inventories: `+list-keybinds` reports
-the application's effective table (`--default` skips files), and `+list-actions`
-reports all seven implemented/reserved dispatch actions. See the
+Step 6 Part A replaced the fixed copy/paste inventories: `+list-keybinds` reports
+the application's effective table (`--default` skips files). See the
 [Part A inventory](../step6a-2026-11-07.md).
+
+`+list-actions` (2026-11-29) prints the names a keybinding accepts, without
+parameters, as Ghostty does: `v7_core::action_list` derives them from
+`Action::ALL` and the free-text actions, puts Ghostty's in `Binding.zig` order
+(names generated into `ghostty_actions.rs` by `scripts/gen-ghostty-cli.py`),
+then Voyager7's `v7_` actions. Ghostty actions Voyager7 does not implement are
+left out of the list and named at the end of `+list-actions --help`, computed
+from the same table. `--docs` writes Ghostty's plain-text layout with Ghostty's
+documentation (our own for `v7_` actions). A test fails when an action parses
+but is not listed, or the reverse.
+
+`+new-window` and `+new-tab` (2026-11-29) take Ghostty's per-surface
+`--shell-integration=<mode>`; it also travels with a bare startup that joins a
+running instance. Every program a surface starts sees `VOYAGER7_SURFACE_ID`
+(Ghostty's `GHOSTTY_SURFACE_ID`, `0x%016x`; Voyager7 does not set the Ghostty
+name, as it hides other terminals' brands). `+new-tab --surface-id=<id>`, or
+that variable, opens the tab in the window holding that surface; 0 or an
+unknown id is the focused window, as upstream. `+new-window --surface-id` is an
+error: upstream's `+new-window` has no such option.
+
+## Crash reports
+
+Ghostty writes Sentry envelopes, to send later, and its `+crash-report` lists
+them. Voyager7 keeps the listing but never sends anything anywhere: no network
+code, no upload option, now or later. A report is two local files in
+`%LOCALAPPDATA%\Voyager7\crash`: `<id>.txt` (build, process and role, the
+panic message or exception code and address, a backtrace unwound from the
+crashed context, then `+version --full` from a child process) and `<id>.dmp`
+(a minidump: normal plus indirectly referenced memory, thread info and
+unloaded modules). The id is `YYYYMMDD-HHMMSS-PID`, local time. The 10 newest
+reports are kept. `+crash-report` prints `<id> (<local date>, <age> ago)`,
+newest first, and Ghostty's `No crash reports! 👻` only to a console.
+
+`v7_platform_windows::crash::install` runs first in every voyager7.exe role
+(window, CLI action, Win7 console agent, default-terminal watcher) and in
+voyager7.com. Injected DLLs never install it. The panic handler and an
+unhandled-exception filter hand the crash to a new thread with a 1 MiB stack
+(the crashing thread may have overflowed its own) and wait for it; if that
+thread cannot start within 3 s the crashing thread writes the report itself.
+The crash path does not allocate. dbghelp.dll is loaded by its full System32
+path only when a dump is written, so startup pays nothing and no DLL can be
+planted. A crash in the report writer ends that thread; earlier stages stay
+written. Windows' own handling (WER) still runs after the filter. On 64-bit
+Windows 7, exceptions in window procedures called back from the kernel were
+ignored; install turns that filter off (`SetProcessUserModeExceptionPolicy`)
+so they crash and are reported. Fail-fast exits (heap corruption,
+`__fastfail`) bypass unhandled-exception filters and leave no report.
+
+Crashes are tested only with the `crash-test` Cargo feature, which packages
+never enable: `V7_CRASH_TEST=panic|access-violation|stack-overflow[@paint]`
+and `V7_CRASH_TEST_MATCH=<command line text>`. Ghostty's `crash` keybind
+action is not implemented, so a normal user cannot crash Voyager7 on purpose
+or by accident.
 
 ## `+ssh` and `+ssh-cache`
 
