@@ -55,14 +55,20 @@ that winternl.h documents (`ProcessParameters`, `ImagePathName`,
    `CreateProcessA` in every loaded module (matched by value, kernel32 or
    kernelbase; Windows 7's `shell32.dll` imports `CreateProcessW` through
    `API-MS-Win-Core-ProcessThreads-L1-1-0`, Windows 10's
-   `windows.storage.dll` the same way), and of `LoadLibrary*` and
-   `GetProcAddress` so modules loaded later and looked-up addresses are
-   covered too. Nothing else is hooked; DllMain does nothing.
+   `windows.storage.dll` the same way), and of the four `LoadLibrary*` calls,
+   after which it patches the modules that were loaded. `GetProcAddress` is
+   not hooked (Windows 7's kernel32 version depends on its caller); on
+   Windows 10 kernel32's own `CreateProcessW` stub jumps through a patched
+   entry anyway. Nothing else is hooked; DllMain does nothing.
 3. **Decision**, per call. A start is left alone (the original call, unchanged)
    unless it would open a new console window:
-   - no `DETACHED_PROCESS`, `CREATE_NO_WINDOW`, `CREATE_SUSPENDED`,
-     `DEBUG_*`, `EXTENDED_STARTUPINFO_PRESENT` (attribute lists: parent
-     process, pseudoconsole, handle lists) or protected-process flag;
+   - no `DETACHED_PROCESS`, `CREATE_NO_WINDOW`, `DEBUG_*` or
+     protected-process flag. `CREATE_SUSPENDED` and
+     `EXTENDED_STARTUPINFO_PRESENT` are allowed: Windows 7's `ShellExecuteEx`
+     (Explorer, the Run box) starts every program with
+     `0x04080414` = both of them plus `CREATE_NEW_CONSOLE`,
+     `CREATE_UNICODE_ENVIRONMENT` and `CREATE_DEFAULT_ERROR_MODE`, with an
+     empty attribute list, and resumes the thread itself (traced on the VM);
    - the caller has no console, or asks for `CREATE_NEW_CONSOLE`;
    - `STARTUPINFO` does not redirect standard handles
      (`STARTF_USESTDHANDLES`) and does not ask for a hidden or minimized
@@ -79,8 +85,9 @@ that winternl.h documents (`ProcessParameters`, `ImagePathName`,
    as `cmd.exe /c`), and starts the **agent** instead:
    `voyager7.exe --v7-defterm-agent <image> <command line> [--class/--config]`
    with the caller's working directory, environment block (and its
-   `CREATE_UNICODE_ENVIRONMENT`), handle inheritance, security attributes and
-   desktop, a hidden console and no busy cursor. Only when the agent started
+   `CREATE_UNICODE_ENVIRONMENT`), handle inheritance, security attributes,
+   desktop, attribute list and suspension (the caller resumes the agent as it
+   would have resumed the program), a hidden console and no busy cursor. Only when the agent started
    is the suspended program terminated (it has run no code); otherwise it is
    resumed and opens in its console window as before.
 5. **Agent.** The agent is the Win7 Backend's console agent (the hidden
@@ -181,4 +188,22 @@ that inspects the process image sees `voyager7.exe`.
   a snapshot every 3 s). Setup stops it for upgrades.
 - Explorer keeps the DLL loaded while the choice is on. A crash inside it
   would take Explorer down (Windows restarts Explorer); see Robustness.
+- The agent never closes its pipe ends: its input wake thread can still be
+  blocked in a synchronous `ReadFile` when the program exits, and closing a
+  synchronous handle waits for that read (which waits for Voyager7, which
+  waits for the agent). Process exit closes them.
+- Measured with a stand-in host (not Explorer, see Testing): Windows 7 SP1
+  `ShellExecuteExW` of `cmd /k` → Voyager7 window in 322–423 ms; Windows 10
+  22H2 514 ms. Fallback (Voyager7 failing at once) → console window, program
+  run, in 2 s.
 - Evidence: `build/fixes/win7-defterm/NOTES.md`.
+
+## Testing
+
+Nothing is loaded into the owner's Explorer in tests: the watcher takes
+`--v7-defterm-hosts=v7dt_host.exe`, a windowless test program (the
+`v7dt_host` example) that starts one program as Explorer would
+(`ShellExecuteExW`, `CreateProcessW`/`A`, hidden). The registration is
+tested with `--diag-default-terminal=voyager7|conhost` and
+`--diag-defterm-run-key=` pointing at a key of the test's own. The DLL's
+`trace` feature (test builds) notes each decision step in a file.

@@ -208,6 +208,50 @@ pub fn disable() {
         .unwrap_or_else(|| String::from("Voyager7"));
     stop(&class);
     let _ = unhook_all();
+    remove_caches();
+}
+
+/// Delete every `%LOCALAPPDATA%\Voyager7DefTerm-*` copy of the DLL and its
+/// directory; one still loaded somewhere stays (its file is in use).
+fn remove_caches() {
+    use windows_sys::Win32::Storage::FileSystem::{
+        DeleteFileW, FILE_ATTRIBUTE_DIRECTORY, FindClose, FindFirstFileW, FindNextFileW,
+        RemoveDirectoryW, WIN32_FIND_DATAW,
+    };
+    let local = crate::fonts::environment("LOCALAPPDATA");
+    if local.is_empty() {
+        return;
+    }
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() };
+    let mut directories = Vec::new();
+    // SAFETY: Terminated pattern; plain output structure; handle closed here.
+    unsafe {
+        let mut data: WIN32_FIND_DATAW = zeroed();
+        let find = FindFirstFileW(
+            wide(&format!("{local}\\{CACHE_PREFIX}-*")).as_ptr(),
+            &raw mut data,
+        );
+        if find == INVALID_HANDLE_VALUE {
+            return;
+        }
+        loop {
+            if data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                directories.push(String::from_utf16_lossy(terminated(&data.cFileName)));
+            }
+            if FindNextFileW(find, &raw mut data) == 0 {
+                break;
+            }
+        }
+        FindClose(find);
+    }
+    for name in directories {
+        let directory = format!("{local}\\{name}");
+        // SAFETY: Terminated paths; failures leave the files.
+        unsafe {
+            DeleteFileW(wide(&format!("{directory}\\{DLL}")).as_ptr());
+            RemoveDirectoryW(wide(&directory).as_ptr());
+        }
+    }
 }
 
 /// Ask the watcher of `class` to stop, and wait (up to 10 s) until it has

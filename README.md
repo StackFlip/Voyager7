@@ -714,6 +714,22 @@ always shows the real current default and says when another app changed it;
 pick Voyager7 again to get it back. See
 [ADR 0014](docs/adr/0014-default-terminal.md).
 
+Windows 7, 8.1 and older Windows 10 builds have no such setting. There,
+Settings > **Default terminal** offers Windows Console Host and **Voyager7
+(hook)**: Voyager7 then loads a small hook (`v7-defterm.dll`) into Explorer
+at logon (a per-user Run entry, no administrator), and console programs that
+Explorer starts (Run box, Start menu, double-click) open in a Voyager7 tab
+instead of a console window. The program's exit code still reaches whoever
+started it, and if Voyager7 cannot open, the program runs in a normal
+console window. Some antivirus programs report or block loading a DLL into
+Explorer; then consoles keep opening in console windows. Programs run as
+administrator, and those started by other programs than Explorer, keep
+their console window. `v7-default-terminal-exclude = far.exe, game.exe`
+names programs that always keep theirs. Choosing Windows Console Host (or
+uninstalling) removes the Run entry and unloads the hook. The DLL comes with
+the Setup and the ZIP; standalone-min needs it beside `voyager7.exe`. See
+[ADR 0015](docs/adr/0015-default-terminal-hook.md).
+
 ## Windows alpha packages
 
 Build release packages with `cargo xtask package` (Rust, Zig, LLVM resource tools,
