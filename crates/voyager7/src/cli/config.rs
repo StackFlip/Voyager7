@@ -429,6 +429,9 @@ fn extension(key: &str) -> Option<&'static str> {
         "v7-bidi-base" => Some(
             "Set the base reading direction for bidirectional text. Values: auto, ltr, rtl. Default: auto. auto detects direction per line; used when v7-bidi is implicit.\n",
         ),
+        "v7-default-terminal-exclude" => Some(
+            "Programs that keep their own console window when Voyager7 is the default terminal through its hook (Windows 7, 8.1 and older Windows 10). Value: program file names, separated by commas, such as far.exe, game.exe. Default: empty. Read when the hook starts: at logon, or when you choose Voyager7 (hook) in Settings.\n",
+        ),
         _ => None,
     }
 }
