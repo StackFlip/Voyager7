@@ -1265,7 +1265,9 @@ impl Window {
             return Err(alloc::string::String::from("No profiles"));
         };
         let bindings = self.menu_bindings.borrow().clone();
-        let (x, y) = anchor.unwrap_or((0, i32::try_from(self.top()).unwrap_or(0)));
+        let (x, y) = anchor
+            .or_else(|| self.strip.dropdown_anchor())
+            .unwrap_or((0, i32::try_from(self.top()).unwrap_or(0)));
         let mut point = windows_sys::Win32::Foundation::POINT { x, y };
         // SAFETY: This live window converts its own client point.
         unsafe {
@@ -1292,6 +1294,24 @@ impl Window {
                 0x1030,
                 if self.inspector_open() { 8 } else { 0 },
             );
+        }
+    }
+    /// The ▾ profile dropdown, and each tab's profile icon and tab colour
+    /// by tab index (ADR 0013).
+    pub fn tab_profiles(
+        &mut self,
+        dropdown: bool,
+        tabs: &[(Option<&v7_core::profiles::Icon>, Option<[u8; 3]>)],
+    ) {
+        let size = crate::app_ui::px(16);
+        let looks = &mut self.strip.profiles.1;
+        self.strip.profiles.0 = dropdown;
+        looks.clear();
+        for (icon, color) in tabs {
+            looks.push(v7_tab_strip::TabProfile {
+                icon: icon.and_then(|icon| crate::profiles::icon_pixels(icon, size)),
+                color: *color,
+            });
         }
     }
     /// Progress marks for the background tabs, by tab index.

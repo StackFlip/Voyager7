@@ -61,6 +61,9 @@ pub(crate) struct Strip {
     pub ink: crate::app_ui::Ink,
     /// Background tabs' progress marks, applied at the next update.
     pub marks: Vec<Option<v7_tab_strip::Mark>>,
+    /// The ▾ profile dropdown and each tab's profile icon and colour (ADR
+    /// 0013), applied at the next update.
+    pub profiles: (bool, Vec<v7_tab_strip::TabProfile>),
     /// A tab dragged out of the strip: its index, the client point the
     /// pointer holds (`Widget::leaving`) and whether Ctrl makes it a copy
     /// (nothing moves; `ghost` reports the drag).
@@ -191,6 +194,11 @@ impl Strip {
     /// The client rows above the terminal: the caption band and the strip.
     pub fn top(&self) -> u32 {
         self.band + self.height
+    }
+    /// Where the ▾ dropdown opens, in client pixels: below ▾.
+    pub fn dropdown_anchor(&self) -> Option<(i32, i32)> {
+        let (x, y) = self.widget.as_ref()?.dropdown_anchor()?;
+        Some((x as i32, y as i32 + self.band as i32))
     }
     pub fn menu_pending(&self) -> bool {
         self.menu.is_some()
@@ -381,7 +389,23 @@ impl Strip {
             fonts.prepare(engine, tabs);
         }
         widget.set_incoming(self.incoming.map(|x| x as f32));
+        widget.set_profiles(self.profiles.0, &self.profiles.1);
         let mut atlas_changed = widget.update(tabs, row, unit, engine);
+        // The ▾ centre in client pixels, read by acceptance probes.
+        let slot = widget.dropdown_bounds();
+        let centre = (slot.width > 0.0).then(|| {
+            let x = (slot.x + slot.width * 0.5) as usize;
+            let y = (slot.y + slot.height * 0.5) as usize + self.band as usize;
+            x | (y << 16)
+        });
+        // SAFETY: A scalar property on this live owner.
+        unsafe {
+            SetPropW(
+                owner,
+                windows_sys::w!("V7DropdownCentre"),
+                centre.unwrap_or(0) as _,
+            );
+        }
         widget.set_marks(&self.marks);
         if caption && !self.caption_font_tried {
             self.caption_font_tried = true;
@@ -690,7 +714,7 @@ impl Strip {
             widget.down = false;
         }
         // The new-tab "+" shows its pressed plate while the button is held.
-        widget.dirty |= widget.down != down && widget.hover == Hit::New;
+        widget.dirty |= widget.down != down && matches!(widget.hover, Hit::New | Hit::Profiles);
         if (crate::caption::legacy() || crate::caption::enabled(owner)) && !widget.pressed() {
             // Application slot input is shared by the caption and legacy hosts.
             let (left, right) = crate::caption::app_span();
@@ -749,6 +773,7 @@ impl Strip {
                     Some(Action::GotoTab(i as u16 + 1))
                 }
                 Hit::New => Some(Action::NewTab),
+                Hit::Profiles => Some(Action::ProfileMenu),
                 Hit::Left => {
                     widget.wheel(1.0);
                     None

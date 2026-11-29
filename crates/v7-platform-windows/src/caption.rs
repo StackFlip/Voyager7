@@ -168,7 +168,8 @@ pub fn regions(window: HWND, widget: &v7_tab_strip::Widget) {
         if let Some(slot) = intervals.get_mut(count) {
             *slot = (
                 plus.max(row.viewport.x) as i32,
-                (plus + row.button).min(row.row.right()) as i32,
+                // "+" and the ▾ profile dropdown beside it.
+                (plus + row.button + widget.dropdown_width()).min(row.row.right()) as i32,
             );
             count += 1;
         }
@@ -538,8 +539,11 @@ fn status(
     let dpi = crate::system_dpi();
     let layout = widget.layout;
     let plus = (layout.maximum_scroll <= 0.0).then(|| {
-        let heading = layout.viewport.x + f32::from(layout.count) * layout.pitch() + layout.button;
-        let slot = heading.max(widget.new_tab_bounds().right());
+        let heading = layout.viewport.x
+            + f32::from(layout.count) * layout.pitch()
+            + layout.button
+            + widget.dropdown_width();
+        let slot = heading.max(widget.dropdown_bounds().right());
         // The "+" hover plate is the slot less a third of a unit, centred.
         libm::ceilf(slot - v7_core::tab_strip::pixels(layout.unit / 3.0) * 0.5) as i32
     });

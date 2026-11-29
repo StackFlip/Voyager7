@@ -23,6 +23,9 @@ pub struct Session<'a> {
     /// A profile's own starting directory, which wins over `cwd` (ADR 0013).
     pub directory: Option<&'a str>,
     pub title: Option<&'a str>,
+    /// The profile's tab icon and colour (ADR 0013).
+    pub tab_icon: Option<&'a v7_core::profiles::Icon>,
+    pub tab_color: Option<[u8; 3]>,
     /// A profile's shell integration, over the configuration's.
     pub integration: Option<&'a v7_core::shell_integration::Integration>,
     pub conpty: &'a str,

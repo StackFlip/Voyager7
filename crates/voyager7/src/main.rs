@@ -161,6 +161,8 @@ fn interactive(
         directory: None,
         title: None,
         integration: None,
+        tab_icon: None,
+        tab_color: None,
         conpty: settings.conpty,
         interaction: &settings.interaction,
         sprites: !arguments.iter().any(|a| a == "--no-sprites"),
@@ -266,6 +268,8 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
                 title: None,
                 handoff: None,
                 integration: None,
+                tab_icon: None,
+                tab_color: None,
             },
         );
     };

@@ -20,6 +20,9 @@ pub struct Launch {
     /// The main configuration's shell integration with the profile file's
     /// `shell-integration*` entries applied; None when it has none.
     pub integration: Option<v7_core::shell_integration::Integration>,
+    /// The tab's icon and colour; none when profiles are off.
+    pub icon: Option<v7_core::profiles::Icon>,
+    pub tab_color: Option<[u8; 3]>,
 }
 impl Launch {
     #[must_use]
@@ -38,6 +41,13 @@ impl Launch {
             profile: Some(profile.key.clone()),
             elevate: profile.elevate,
             integration,
+            icon: profile
+                .icon
+                .clone()
+                .filter(|_| settings.profile_config.enabled),
+            tab_color: profile
+                .tab_color
+                .filter(|_| settings.profile_config.enabled),
         }
     }
     /// The default profile: what +, `new_tab`, `new_window` and `new_split`
@@ -64,6 +74,8 @@ impl Launch {
             directory: self.directory.as_deref(),
             title: self.title.as_deref(),
             integration: self.integration.as_ref(),
+            tab_icon: self.icon.as_ref(),
+            tab_color: self.tab_color,
             ..base
         }
     }

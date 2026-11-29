@@ -15,7 +15,9 @@ use v7_gpu_d3d11::{ATLAS_SIZE, Instance};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, GlyphRun, UnicodeSegmentation};
 
 mod legacy;
+mod profiles;
 pub use legacy::{App, Chrome, Palette, Shield};
+pub use profiles::{IconPixels, TabProfile};
 pub type Model = (u64, String, bool);
 /// Side of the Renderer's premultiplied RGBA colour atlas, in texels.
 pub const COLOR_ATLAS_SIZE: u32 = 256;
@@ -79,6 +81,8 @@ pub enum Hit {
     Tab(usize),
     Close(usize),
     New,
+    /// The ▾ profile dropdown beside "+" (ADR 0013).
+    Profiles,
     Left,
     Right,
     Empty,
@@ -102,6 +106,7 @@ struct Drag {
     copy: bool,
 }
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)] // Independent host and widget states.
 pub struct Widget {
     pub layout: Layout,
     pub host: Host,
@@ -138,6 +143,11 @@ pub struct Widget {
     /// The new-tab button's x: after the resting slots, sliding when their
     /// count changes, never chasing a dragged tab.
     plus: Motion,
+    /// The ▾ profile dropdown beside "+" and each tab's profile
+    /// (`profiles.rs`); `retext` lays the titles out again for new icons.
+    dropdown: bool,
+    profiles: Vec<TabProfile>,
+    retext: bool,
 }
 impl Widget {
     #[must_use]
@@ -170,6 +180,9 @@ impl Widget {
             drag: None,
             incoming: None,
             plus: Motion::new(0.0),
+            dropdown: false,
+            profiles: Vec::new(),
+            retext: false,
         }
     }
     /// Returns whether text atlas contents changed. Stable IDs retain motion.
@@ -188,14 +201,20 @@ impl Widget {
                 self.cancel();
             }
         }
-        let changed =
-            self.model != model || self.layout.unit != unit || self.layout.row.width != row.width;
+        let changed = self.model != model
+            || self.layout.unit != unit
+            || self.layout.row.width != row.width
+            || core::mem::take(&mut self.retext);
         self.dirty |= changed || self.layout.row != row;
         // An incoming tab lays out one more slot, so the gap fits.
         let count = model.len()
             + usize::from(self.incoming.is_some())
             + usize::from(self.copy_slot().is_some());
-        self.layout = Layout::new(row, unit, count.min(64) as u16);
+        // The tabs and "+" leave room for the ▾ beside "+".
+        let reserve = profiles::dropdown_width(self.dropdown, unit);
+        let narrow = Rect::new(row.x, row.y, (row.width - reserve).max(0.0), row.height);
+        self.layout = Layout::new(narrow, unit, count.min(64) as u16);
+        self.layout.row = row;
         let first = self.tabs.is_empty();
         if changed {
             let mut previous = core::mem::take(&mut self.tabs);
@@ -322,6 +341,8 @@ impl Widget {
         }
         if self.new_tab_bounds().contains(x, y) {
             Hit::New
+        } else if self.dropdown_bounds().contains(x, y) {
+            Hit::Profiles
         } else {
             Hit::Empty
         }
@@ -693,9 +714,10 @@ impl Widget {
         let attrs = Attrs::new().family(Family::SansSerif);
         let size = self.layout.unit;
         let mut cursor = (1_u32, 1_u32, 0_u32);
-        for (tab, (_, title, _)) in self.tabs.iter_mut().zip(&self.model) {
+        let spaces: Vec<f32> = (0..self.tabs.len()).map(|i| self.icon_space(i)).collect();
+        for ((tab, (_, title, _)), space) in self.tabs.iter_mut().zip(&self.model).zip(spaces) {
             tab.glyphs.clear();
-            let width = (self.layout.width - self.layout.button - size).max(0.0);
+            let width = (self.layout.width - self.layout.button - size - space).max(0.0);
             let mut text: String = title.chars().take(256).collect();
             engine.shape(&text, &attrs, size, &mut run);
             if run
@@ -812,6 +834,7 @@ impl Widget {
         }
         let right = self.new_tab_bounds().x;
         self.new_tab(right);
+        self.draw_dropdown(self.theme.foreground, self.theme.hover, self.theme.active);
         if self.layout.maximum_scroll > 0.0 {
             for (n, enabled) in [
                 (0, self.scroll_target > 0.0),
@@ -960,13 +983,15 @@ impl Widget {
                 None,
             );
         }
+        let space = self.icon_space(i);
+        self.draw_profile(i, rect, rect.y + rect.height * 0.5, clip);
         let Some(tab) = self.tabs.get(i) else {
             return;
         };
         let text_clip = Rect::new(
-            rect.x + 6.0,
+            rect.x + 6.0 + space,
             rect.y,
-            (rect.width - self.layout.button - 8.0).max(0.0),
+            (rect.width - self.layout.button - 8.0 - space).max(0.0),
             rect.height,
         );
         for glyph in &tab.glyphs {
@@ -980,7 +1005,7 @@ impl Widget {
                 &mut self.instances,
                 intersect(clip, text_clip),
                 Rect::new(
-                    rect.x + self.layout.unit * 0.5 + r[0],
+                    rect.x + self.layout.unit * 0.5 + space + r[0],
                     rect.y + r[1],
                     r[2],
                     r[3],

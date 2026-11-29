@@ -47,6 +47,8 @@ struct Surface {
     dirty: bool,
     /// Ghostty's per-surface search and its find bar state.
     search: crate::search::SurfaceSearch,
+    /// Its profile's tab icon and colour (ADR 0013).
+    tab_look: (Option<v7_core::profiles::Icon>, Option<[u8; 3]>),
 }
 impl Surface {
     /// A surface laid out at `size` (its pane), or the Presentation's grid
@@ -98,6 +100,7 @@ impl Surface {
             view: None,
             dirty: false,
             search: crate::search::SurfaceSearch::default(),
+            tab_look: (session.tab_icon.cloned(), session.tab_color),
         }
     }
     /// Fill `pane` with this surface's own cell size: resize its Backend
@@ -847,6 +850,19 @@ impl Tabs {
     }
     /// Lay every tab out in the terminal area and resize each surface's
     /// Backend to its pane; true when the active tab's drawing changed.
+    /// Each tab shows its focused split's profile icon and colour (ADR 0013,
+    /// as Windows Terminal shows the active pane's).
+    fn profile_looks(&self, window: &mut platform::Window, scene: &Presentation) {
+        let looks: Vec<_> = self
+            .items
+            .iter()
+            .map(|t| {
+                t.surface()
+                    .map_or((None, None), |s| (s.tab_look.0.as_ref(), s.tab_look.1))
+            })
+            .collect();
+        window.tab_profiles(scene.settings.profile_config.enabled, &looks);
+    }
     fn layout(
         &mut self,
         window: &mut platform::Window,
@@ -860,6 +876,7 @@ impl Tabs {
             .enumerate()
             .map(|(i, t)| (t.id, t.title.clone(), i == self.active))
             .collect();
+        self.profile_looks(window, scene);
         let top = window
             .tabs(
                 &model,

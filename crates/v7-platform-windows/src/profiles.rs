@@ -327,6 +327,134 @@ pub fn icon(icon: &Icon, size: i32) -> HICON {
     }
     handle
 }
+/// Icon pixels for the tab strip, read once per icon and size.
+struct Pixels {
+    thread: u32,
+    entries: Vec<(
+        String,
+        i32,
+        i32,
+        Option<alloc::rc::Rc<v7_tab_strip::IconPixels>>,
+    )>,
+}
+static PIXELS: AtomicPtr<Pixels> = AtomicPtr::new(ptr::null_mut());
+/// A profile icon as straight-alpha RGBA at `size` pixels, for the tab
+/// strip; None when it cannot be read.
+/// # Panics
+/// When called from a thread other than the first caller's (the UI thread).
+#[must_use]
+pub fn icon_pixels(icon: &Icon, size: i32) -> Option<alloc::rc::Rc<v7_tab_strip::IconPixels>> {
+    // SAFETY: GetCurrentThreadId has no preconditions.
+    let thread = unsafe { GetCurrentThreadId() };
+    let mut cache = PIXELS.load(Ordering::Relaxed);
+    if cache.is_null() {
+        cache = alloc::boxed::Box::into_raw(alloc::boxed::Box::new(Pixels {
+            thread,
+            entries: Vec::with_capacity(16),
+        }));
+        PIXELS.store(cache, Ordering::Relaxed);
+    }
+    // SAFETY: Created once, never freed, used only by this thread (asserted)
+    // and never re-entrantly.
+    let cache = unsafe { &mut *cache };
+    assert!(cache.thread == thread);
+    if let Some((.., pixels)) = cache
+        .entries
+        .iter()
+        .find(|(path, index, at, _)| *at == size && *index == icon.index && *path == icon.path)
+    {
+        return pixels.clone();
+    }
+    let handle = self::icon(icon, size);
+    let pixels = rgba(handle, size).map(|rgba| {
+        alloc::rc::Rc::new(v7_tab_strip::IconPixels {
+            size: size as u32,
+            rgba,
+        })
+    });
+    if cache.entries.len() < ICONS_MAX {
+        cache
+            .entries
+            .push((icon.path.clone(), icon.index, size, pixels.clone()));
+    }
+    pixels
+}
+/// An icon's colour image as straight-alpha RGBA, `size` x `size`. Icons
+/// without an alpha channel take it from their mask.
+fn rgba(icon: HICON, size: i32) -> Option<Vec<u8>> {
+    use windows_sys::Win32::{
+        Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
+            ReleaseDC,
+        },
+        UI::WindowsAndMessaging::{GetIconInfo, ICONINFO},
+    };
+    if icon.is_null() || size <= 0 {
+        return None;
+    }
+    let count = (size * size) as usize;
+    let mut color = alloc::vec![0_u8; count * 4];
+    let mut mask = alloc::vec![0_u8; count * 4];
+    // SAFETY: A live icon; GetIconInfo's bitmaps are ours to delete; each
+    // GetDIBits writes at most `size` rows of 32-bit pixels into its buffer.
+    unsafe {
+        let mut info: ICONINFO = core::mem::zeroed();
+        if GetIconInfo(icon, &raw mut info) == 0 {
+            return None;
+        }
+        let mut header: BITMAPINFO = core::mem::zeroed();
+        header.bmiHeader = BITMAPINFOHEADER {
+            biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: size,
+            biHeight: -size,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..core::mem::zeroed()
+        };
+        let dc = GetDC(ptr::null_mut());
+        let rows = size as u32;
+        let read_color = !info.hbmColor.is_null()
+            && GetDIBits(
+                dc,
+                info.hbmColor,
+                0,
+                rows,
+                color.as_mut_ptr().cast(),
+                &raw mut header,
+                DIB_RGB_COLORS,
+            ) != 0;
+        let read_mask = !info.hbmMask.is_null()
+            && GetDIBits(
+                dc,
+                info.hbmMask,
+                0,
+                rows,
+                mask.as_mut_ptr().cast(),
+                &raw mut header,
+                DIB_RGB_COLORS,
+            ) != 0;
+        ReleaseDC(ptr::null_mut(), dc);
+        DeleteObject(info.hbmColor);
+        DeleteObject(info.hbmMask);
+        if !read_color {
+            return None;
+        }
+        let alpha = color
+            .chunks_exact(4)
+            .any(|p| p.get(3).is_some_and(|a| *a != 0));
+        for (pixel, mask) in color.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+            pixel.swap(0, 2);
+            if !alpha {
+                let transparent = read_mask && mask.first().is_some_and(|m| *m != 0);
+                if let Some(a) = pixel.get_mut(3) {
+                    *a = if transparent { 0 } else { 255 };
+                }
+            }
+        }
+    }
+    Some(color)
+}
 /// Read one icon; a name without a folder is looked up on `PATH`.
 fn extract(path: &str, index: i32, size: i32) -> HICON {
     let path = expand(path);

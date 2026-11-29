@@ -889,11 +889,32 @@ pub(crate) fn draw(w: &mut Widget) {
         };
     let slot = w.new_tab_bounds();
     let hot = w.hover == Hit::New;
+    let drop = w.dropdown_bounds();
+    let drop_hot = w.hover == Hit::Profiles;
+    let unit = w.layout.unit;
     let out = &mut w.instances;
     // Same top and baseline as the inactive plates, so it reads as part of the row.
     let top = tab_top + pixels(2.0 * s);
     let button = Rect::new(slot.x, top, slot.width - pixels(2.0 * s), floor - one - top);
     new_tab_button(look, out, clip, button, hot, hot && w.down);
+    if drop.width > 0.0 {
+        // The ▾ profile dropdown (ADR 0013), a second plate in the same style.
+        let plate = Rect::new(drop.x, top, drop.width - pixels(2.0 * s), floor - one - top);
+        if look.classic() {
+            look.bevel(
+                out,
+                row,
+                plate,
+                false,
+                drop_hot && w.down,
+                look.palette.face,
+            );
+        } else {
+            look.plate(out, row, plate, drop_hot, drop_hot && w.down);
+        }
+        let centre = (plate.x + plate.width * 0.5, plate.y + plate.height * 0.5);
+        crate::profiles::chevron(out, row, centre, unit, look.text);
+    }
     if w.layout.maximum_scroll > 0.0 {
         for (n, enabled) in [
             (0, w.scroll_target > 0.0),
@@ -1139,6 +1160,9 @@ fn tab(w: &mut Widget, look: Look, i: usize) {
         let filled = Rect::new(fill_x, line.y, fill_width, line.height);
         fill(out, clip, filled, pm(mark.color, 1.0));
     }
+    let space = w.icon_space(i);
+    let middle = libm::floorf((plate.y + floor - one) * 0.5);
+    w.draw_profile(i, plate, middle, clip);
     let Some(entry) = w.tabs.get(i) else {
         return;
     };
@@ -1151,9 +1175,9 @@ fn tab(w: &mut Widget, look: Look, i: usize) {
     let text_clip = intersect(
         clip,
         Rect::new(
-            rect.x + 6.0,
+            rect.x + 6.0 + space,
             rect.y,
-            (rect.width - w.layout.button - 8.0).max(0.0),
+            (rect.width - w.layout.button - 8.0 - space).max(0.0),
             rect.height,
         ),
     );
@@ -1163,7 +1187,7 @@ fn tab(w: &mut Widget, look: Look, i: usize) {
         // Colour artwork (emoji) is drawn as it is: no glass halo, no tint.
         let artwork = glyph.color[3] < 0.0;
         let at = Rect::new(
-            rect.x + w.layout.unit * 0.5 + mask[0],
+            rect.x + w.layout.unit * 0.5 + space + mask[0],
             rect.y + mask[1],
             mask[2],
             mask[3],
