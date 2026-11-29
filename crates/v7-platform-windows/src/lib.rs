@@ -121,6 +121,9 @@ pub mod console_tui;
 mod scroll;
 
 #[cfg(windows)]
+mod native;
+
+#[cfg(windows)]
 mod grid;
 
 /// Read-only system facts for `voyager7 +version`.

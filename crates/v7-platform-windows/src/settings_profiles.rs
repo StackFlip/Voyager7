@@ -127,17 +127,15 @@ fn ids() -> impl Iterator<Item = i32> {
 /// Create the pane's controls, hidden, after the Settings controls.
 pub(crate) fn create(w: HWND, look: &Look) {
     let list = WS_TABSTOP | (LBS_NOTIFY | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT) as u32;
-    let list = look::control(
+    let list = crate::native::field(
         w,
         look.body,
         "LISTBOX",
-        "",
         list | LBS_OWNERDRAWFIXED as u32,
-        0,
         LIST,
+        true,
     );
-    crate::theme::field(list);
-    crate::scroll::attach(list);
+    crate::native::track(list);
     for (id, label) in BUTTONS {
         look::control(w, look.body, "BUTTON", label, WS_TABSTOP, 0, id);
     }
@@ -162,8 +160,7 @@ pub(crate) fn create(w: HWND, look: &Look) {
         } else {
             look.body
         };
-        let control = look::control(w, font, "EDIT", "", edit, 0, field);
-        crate::theme::field(control);
+        crate::native::field(w, font, "EDIT", edit, field, false);
         if field == DIRECTORY_FIELD {
             look::control(
                 w,
@@ -769,6 +766,7 @@ fn draw_icon(
         }
     }
 }
+#[allow(clippy::too_many_lines)] // Dot, icon, name and tag of one row.
 fn draw_row(pane: &Pane, model: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
     let Some(entry) = pane.editor.entries.get(item.itemID as usize) else {
         return;
@@ -777,12 +775,15 @@ fn draw_row(pane: &Pane, model: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
     let selected = item.itemState & ODS_SELECTED != 0;
     let focused = item.itemState & ODS_FOCUS != 0;
     let p = crate::theme::palette();
-    let (back, ink) = if selected {
-        look.selection(focused)
-    } else {
-        (p.well, p.text)
-    };
-    look::fill(item.hDC, &item.rcItem, back);
+    let hot = crate::native::hot(item.hwndItem) == Some(item.itemID);
+    let ink = crate::native::row(
+        item.hwndItem,
+        item.hDC,
+        &item.rcItem,
+        selected,
+        focused,
+        hot,
+    );
     let r = item.rcItem;
     let hidden = pane.editor.value(index, Field::Hidden) == "true";
     let mut x = r.left + look.x(3);

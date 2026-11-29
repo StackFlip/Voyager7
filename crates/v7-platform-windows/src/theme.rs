@@ -574,7 +574,22 @@ fn button(draw: &NMCUSTOMDRAW) -> LRESULT {
             } else {
                 p.button_border
             };
-            outline(draw.hdc, &rect, edge, face);
+            if crate::native::aero_shapes() {
+                // Windows 7's button: rounded and softly lit from above.
+                let top = look::blend(0x00ff_ffff, face, 9);
+                let radius = 3.0 * crate::app_ui::scale();
+                look::rounded(
+                    draw.hdc,
+                    &rect,
+                    radius,
+                    under(window),
+                    [top, face],
+                    edge,
+                    1.0,
+                );
+            } else {
+                outline(draw.hdc, &rect, edge, face);
+            }
             let format = DT_CENTER | DT_VCENTER | DT_SINGLELINE | prefix;
             look::text(draw.hdc, font, ink, &rect, &label, format);
             if state & CDIS_FOCUS != 0 && cues {
@@ -595,6 +610,29 @@ fn button(draw: &NMCUSTOMDRAW) -> LRESULT {
         _ => return CDRF_DODEFAULT as LRESULT,
     }
     CDRF_SKIPDEFAULT as LRESULT
+}
+/// The colour around a control's rounded corners: the window's command bar
+/// below the line its window marks (`V7Footer`), else the window colour.
+fn under(control: HWND) -> COLORREF {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetParent, GetWindowRect};
+    let p = palette();
+    // SAFETY: Queries of a live control and its parent on this thread.
+    unsafe {
+        let parent = GetParent(control);
+        let footer = GetPropW(parent, windows_sys::core::w!("V7Footer")) as isize as i32;
+        let mut rect = RECT::default();
+        GetWindowRect(control, &raw mut rect);
+        let mut corner = windows_sys::Win32::Foundation::POINT {
+            x: rect.left,
+            y: rect.top,
+        };
+        windows_sys::Win32::Graphics::Gdi::ScreenToClient(parent, &raw mut corner);
+        if footer > 0 && corner.y >= footer {
+            p.bar
+        } else {
+            p.window
+        }
+    }
 }
 fn font_of(window: HWND) -> windows_sys::Win32::Graphics::Gdi::HFONT {
     // SAFETY: WM_GETFONT on a live control returns its font handle or null.
@@ -801,6 +839,7 @@ fn face(window: HWND, dc: HDC) {
         spin_face(window, dc, &rect, hot, &p);
     }
 }
+#[allow(clippy::too_many_lines)] // Frame, entry and chevron of one face.
 fn combo_face(window: HWND, dc: HDC, rect: &RECT, focused: bool, hot: bool, p: &Palette) {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -832,7 +871,14 @@ fn combo_face(window: HWND, dc: HDC, rect: &RECT, focused: bool, hot: bool, p: &
     } else {
         p.border
     };
-    outline(dc, rect, edge, if hot { p.button_hot } else { p.input });
+    let fill = if hot { p.button_hot } else { p.input };
+    if crate::native::aero_shapes() {
+        // Windows 7 rounds a drop-down list's corners like a button's.
+        let radius = 3.0 * crate::app_ui::scale();
+        look::rounded(dc, rect, radius, under(window), [fill, fill], edge, 1.0);
+    } else {
+        outline(dc, rect, edge, fill);
+    }
     let arrow = crate::app_ui::px(16);
     let mut text = RECT {
         left: rect.left + crate::app_ui::px(5),
@@ -849,15 +895,22 @@ fn combo_face(window: HWND, dc: HDC, rect: &RECT, focused: bool, hot: bool, p: &
         look::fill(dc, &band, p.selection);
         text.left = band.left + crate::app_ui::px(3);
     }
-    let font = font_of(window);
-    look::text(
-        dc,
-        font,
-        if enabled { p.text } else { p.muted },
-        &text,
-        &label,
-        look::LINE,
-    );
+    // SAFETY: Style query of the live combo box.
+    let owner_drawn = unsafe { GetWindowLongPtrW(window, GWL_STYLE) } & 0x0010 != 0;
+    if owner_drawn {
+        // The window draws the entry (icons): ask it, as Windows would.
+        owner_face(window, dc, &text, focused);
+    } else {
+        let font = font_of(window);
+        look::text(
+            dc,
+            font,
+            if enabled { p.text } else { p.muted },
+            &text,
+            &label,
+            look::LINE,
+        );
+    }
     let chevron = RECT {
         left: rect.right - arrow,
         top: rect.top + 1,
@@ -866,6 +919,43 @@ fn combo_face(window: HWND, dc: HDC, rect: &RECT, focused: bool, hot: bool, p: &
     };
     let under = if hot { p.button_hot } else { p.input };
     self::chevron(dc, &chevron, under, p.muted, true);
+}
+/// The selected entry of an owner-drawn drop-down, drawn by its parent
+/// (`WM_DRAWITEM` with `ODS_COMBOBOXEDIT`).
+fn owner_face(window: HWND, dc: HDC, rect: &RECT, focused: bool) {
+    use windows_sys::Win32::UI::Controls::{
+        DRAWITEMSTRUCT, ODS_COMBOBOXEDIT, ODS_FOCUS, ODS_SELECTED,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CB_GETCURSEL, GetDlgCtrlID, GetParent, SendMessageW, WM_DRAWITEM,
+    };
+    // SAFETY: Queries of the live combo box; the structure and DC outlive
+    // the synchronous request to its parent.
+    unsafe {
+        let index = SendMessageW(window, CB_GETCURSEL, 0, 0);
+        if index < 0 {
+            return;
+        }
+        let id = GetDlgCtrlID(window);
+        let state = ODS_COMBOBOXEDIT | if focused { ODS_SELECTED | ODS_FOCUS } else { 0 };
+        let item = DRAWITEMSTRUCT {
+            CtlType: 3, // ODT_COMBOBOX
+            CtlID: id as u32,
+            itemID: index as u32,
+            itemAction: 1, // ODA_DRAWENTIRE
+            itemState: state,
+            hwndItem: window,
+            hDC: dc,
+            rcItem: *rect,
+            itemData: 0,
+        };
+        SendMessageW(
+            GetParent(window),
+            WM_DRAWITEM,
+            id as usize,
+            (&raw const item) as isize,
+        );
+    }
 }
 /// A small anti-aliased chevron, pointing down (or up), centred in `rect`.
 fn chevron(dc: HDC, rect: &RECT, under: COLORREF, color: COLORREF, down: bool) {
