@@ -405,7 +405,7 @@ pub fn unix_time() -> i64 {
     let mut time = unsafe { core::mem::zeroed() };
     // SAFETY: time is writable.
     unsafe {
-        windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&raw mut time)
+        windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&raw mut time);
     };
     let ticks = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
     // FILETIME counts 100 ns from 1601; 11644473600 s separate the epochs.

@@ -535,11 +535,7 @@ fn execute(
     if let Some(key) = &request.add {
         return match add(store, key, version, now) {
             Ok(()) => 0,
-            Err(Error::InvalidCacheKey) => fail(
-                out,
-                &format!("Error: invalid destination '{key}{INVALID}"),
-                2,
-            ),
+            Err(Error::InvalidCacheKey) => invalid(out, key),
             Err(e) => fail(
                 out,
                 &format!("Error: unable to add '{key}' to cache '{path}': {e}\n"),
@@ -551,11 +547,7 @@ fn execute(
         return match remove(store, key) {
             Ok(true) => 0,
             Ok(false) => fail(out, &format!("Error: '{key}' is not in the cache.\n"), 1),
-            Err(Error::InvalidCacheKey) => fail(
-                out,
-                &format!("Error: invalid destination '{key}{INVALID}"),
-                2,
-            ),
+            Err(Error::InvalidCacheKey) => invalid(out, key),
             Err(e) => fail(
                 out,
                 &format!("Error: unable to remove '{key}' from cache '{path}': {e}\n"),
@@ -618,6 +610,14 @@ fn show(query: Option<&str>, store: &mut dyn Store, now: i64, out: &mut Output) 
     }
     out.stdout.push_str(&listing(matches, now));
     0
+}
+
+fn invalid(out: &mut Output, key: &str) -> u32 {
+    fail(
+        out,
+        &format!("Error: invalid destination '{key}{INVALID}"),
+        2,
+    )
 }
 
 fn fail(out: &mut Output, message: &str, code: u32) -> u32 {
