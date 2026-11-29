@@ -314,17 +314,20 @@ impl Console {
             let cells: Vec<CHAR_INFO> = grid
                 .cells
                 .iter()
-                .map(|cell| CHAR_INFO {
-                    Char: CHAR_INFO_0 {
-                        UnicodeChar: legacy_glyph(self.glyph(cell.ch), self.voyager7),
-                    },
-                    Attributes: nearest(&table, cell.fg)
-                        | nearest(&table, cell.bg) << 4
-                        | if cell.attrs & (UNDERLINE | DOUBLE_UNDERLINE) != 0 {
-                            0x8000
-                        } else {
-                            0
+                .map(|cell| {
+                    let background = nearest(&table, cell.bg, None);
+                    // Text never takes its own background's slot: dim text
+                    // would vanish where 16 colours cannot tell them apart.
+                    let avoid = (cell.fg != cell.bg).then_some(background);
+                    let underline = cell.attrs & (UNDERLINE | DOUBLE_UNDERLINE) != 0;
+                    CHAR_INFO {
+                        Char: CHAR_INFO_0 {
+                            UnicodeChar: legacy_glyph(self.glyph(cell.ch), self.voyager7),
                         },
+                        Attributes: nearest(&table, cell.fg, avoid)
+                            | background << 4
+                            | if underline { 0x8000 } else { 0 },
+                    }
                 })
                 .collect();
             let mut rect = SMALL_RECT {
@@ -571,9 +574,10 @@ fn distance(a: Rgb, b: Rgb) -> u32 {
         .map(|(x, y)| u32::from(x.abs_diff(y)).pow(2))
         .sum()
 }
-fn nearest(table: &[Rgb; 16], color: Rgb) -> u16 {
+fn nearest(table: &[Rgb; 16], color: Rgb, avoid: Option<u16>) -> u16 {
     (0_u16..)
         .zip(table)
+        .filter(|(i, c)| Some(*i) != avoid || **c == color)
         .min_by_key(|(_, c)| distance(**c, color))
         .map_or(0, |(i, _)| i)
 }
