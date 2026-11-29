@@ -1234,22 +1234,50 @@ pub(super) fn run(
                     );
                     flush_tab_selection = w.window.tab_menu_pending() && action.is_some();
                     reload = action == Some(Action::Reload);
-                    if let Some((index, grab)) = w.window.take_tear() {
-                        if w.tabs.items.len() > 1 {
+                    if let Some((index, grab, copy)) = w.window.take_tear() {
+                        let handle = w.window.handle();
+                        if copy {
+                            // Ctrl: the tab stays; the strip reports the drag.
+                            drag = Some(tab_drag::Drag::Copy {
+                                window: handle,
+                                index,
+                                grab,
+                            });
+                        } else if w.tabs.items.len() > 1 {
                             // The new window opens with the pointer on its tab.
                             let (x, y) = platform::cursor();
                             platform::place_next_window(x - grab.0, y - grab.1);
                             moved = move_out(w, index, session);
-                            let home = (w.window.handle(), index);
                             if let Some(m) = &mut moved {
                                 m.window.carry(grab);
-                                drag = Some((m.window.handle(), grab, Some(home)));
+                                drag = Some(tab_drag::Drag::Carry {
+                                    window: m.window.handle(),
+                                    grab,
+                                    home: Some((handle, index)),
+                                    caption: false,
+                                });
                             }
                             w.changed = true;
                         } else {
                             w.window.carry(grab);
-                            drag = Some((w.window.handle(), grab, None));
+                            drag = Some(tab_drag::Drag::Carry {
+                                window: handle,
+                                grab,
+                                home: None,
+                                caption: false,
+                            });
                         }
+                    }
+                    // A one-tab window's title-bar move reached another
+                    // window's tabs: it carries on as a tab drag.
+                    if let Some(grab) = w.window.take_caption_drag() {
+                        w.window.carry(grab);
+                        drag = Some(tab_drag::Drag::Carry {
+                            window: w.window.handle(),
+                            grab,
+                            home: None,
+                            caption: true,
+                        });
                     }
                     if let Some((source, at)) = w.window.take_copy() {
                         tab_drag::copy_in_place(w, source, at, session);
@@ -1339,10 +1367,8 @@ pub(super) fn run(
                 windows.push(window);
             }
             windows.retain(|w| !w.window.closed() && !w.tabs.items.is_empty());
-            if let Some(carried) = drag
-                && !tab_drag::follow(&mut windows, carried, session)
-            {
-                drag = None;
+            if let Some(dragged) = drag {
+                drag = tab_drag::follow(&mut windows, dragged, session);
                 windows.retain(|w| !w.tabs.items.is_empty());
             }
             let options = request.as_ref().map(|(_, options)| options);

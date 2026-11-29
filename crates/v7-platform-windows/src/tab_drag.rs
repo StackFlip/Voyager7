@@ -114,6 +114,12 @@ impl State {
         };
         crate::window::place_client(window, x, y);
     }
+    /// Stop carrying without an event (the system move loop takes over).
+    pub fn release(&mut self) {
+        if self.grab.is_some() {
+            self.finish();
+        }
+    }
     fn finish(&mut self) {
         self.grab = None;
         // SAFETY: Releases only this thread's capture.
@@ -175,6 +181,100 @@ impl State {
             return Some(Carry::Cancel);
         }
         self.event.take()
+    }
+}
+
+/// Whether a Voyager7 window of this thread other than `moving` has its tabs
+/// or title bar under screen `(x, y)`: a tab let go there joins it.
+pub(crate) fn zone_below(moving: HWND, x: i32, y: i32) -> bool {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetPropW, GetWindowThreadProcessId,
+    };
+    const CLASS: &[u16] = &[
+        b'V' as u16,
+        b'o' as u16,
+        b'y' as u16,
+        b'a' as u16,
+        b'g' as u16,
+        b'e' as u16,
+        b'r' as u16,
+        b'7' as u16,
+        b'W' as u16,
+        b'i' as u16,
+        b'n' as u16,
+        b'd' as u16,
+        b'o' as u16,
+        b'w' as u16,
+    ];
+    let below = crate::window::window_through(moving, x, y);
+    if below.is_null() || below == moving {
+        return false;
+    }
+    let mut class = [0_u16; 16];
+    // SAFETY: Read-only queries of a window on this thread.
+    unsafe {
+        let length = GetClassNameW(below, class.as_mut_ptr(), 16);
+        if GetWindowThreadProcessId(below, core::ptr::null_mut()) != GetCurrentThreadId()
+            || class.get(..usize::try_from(length).unwrap_or(0)) != Some(CLASS)
+        {
+            return false;
+        }
+        let mut point = POINT { x, y };
+        windows_sys::Win32::Graphics::Gdi::ScreenToClient(below, &raw mut point);
+        let strip = GetPropW(below, windows_sys::w!("V7TabHeight")) as usize;
+        point.y < i32::try_from(crate::aero7::band(below) as usize + strip).unwrap_or(0)
+    }
+}
+
+/// `WM_MOVING` of a title-bar move: a one-tab window whose pointer reaches
+/// another window's tabs or title bar leaves the system move loop; the app
+/// carries it from there (`Window::take_caption_drag`), so that strip can
+/// open the slot while the window is over it.
+pub(crate) fn moving(window: HWND, merge: &core::cell::Cell<Option<(i32, i32)>>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetPropW;
+    // SAFETY: Scalar property of our live window.
+    let tabs = unsafe { GetPropW(window, windows_sys::w!("V7TabCount")) as usize };
+    let (x, y) = crate::window::cursor();
+    if tabs != 1 || merge.get().is_some() || !zone_below(window, x, y) {
+        return;
+    }
+    let mut point = windows_sys::Win32::Foundation::POINT { x, y };
+    // SAFETY: Coordinate conversion; the lost capture ends the move loop.
+    unsafe {
+        windows_sys::Win32::Graphics::Gdi::ScreenToClient(window, &raw mut point);
+        ReleaseCapture();
+    }
+    merge.set(Some((point.x, point.y)));
+}
+
+/// The system move loop for `window` while the button is down (as a
+/// title-bar drag: Aero Snap, drag to maximize), client point `grab` under
+/// the pointer; returns when it ends.
+pub(crate) fn system_move(window: HWND, grab: (i32, i32)) {
+    // SAFETY: Scalar queries and a modal move of our live window.
+    unsafe {
+        let button = if GetSystemMetrics(23) == 0 { 1 } else { 2 };
+        if GetAsyncKeyState(button) >= 0 {
+            return;
+        }
+        // The loop measures from the last message's position, so the grab
+        // point goes there (round 1, build/fixes/tab-tearoff/NOTES.md).
+        let position = windows_sys::Win32::UI::WindowsAndMessaging::GetMessagePos();
+        let from = (
+            (position.cast_signed() << 16) >> 16,
+            position.cast_signed() >> 16,
+        );
+        if IsZoomed(window) == 0 {
+            crate::window::place_client(window, from.0 - grab.0, from.1 - grab.1);
+        }
+        windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+            window,
+            0x00a1, // WM_NCLBUTTONDOWN on the caption.
+            2,
+            ((from.0 & 0xffff) | (from.1 << 16)) as isize,
+        );
     }
 }
 

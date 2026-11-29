@@ -37,6 +37,9 @@ struct WindowState {
     proxy: core::cell::Cell<Option<(usize, isize)>>,
     /// `WM_CAPTURECHANGED` arrived (a carried tab's capture may be gone).
     capture_lost: AtomicBool,
+    /// A one-tab window's title-bar move reached another window's tabs: the
+    /// client point under the pointer (`tab_drag::moving`).
+    merge: core::cell::Cell<Option<(i32, i32)>>,
     /// The window rectangle after its last move (`tab_drag::scrub_under`).
     placed: core::cell::Cell<Option<[i32; 4]>>,
     /// The window as it minimized, for tab previews until it is shown again.
@@ -73,6 +76,21 @@ static NEXT_Y: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::ne
 pub fn place_next_window(x: i32, y: i32) {
     NEXT_Y.store(y, Ordering::Relaxed);
     NEXT_X.store(x, Ordering::Relaxed);
+}
+/// The top-level window under screen `(x, y)`, looking through `through`
+/// (null: none) and its children, which answer hit tests transparently.
+pub fn window_through(through: HWND, x: i32, y: i32) -> HWND {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
+    PROBED.store(through as usize, Ordering::Relaxed);
+    // SAFETY: A hit test on this thread; our own windows answer it.
+    let hit = unsafe {
+        GetAncestor(
+            WindowFromPoint(windows_sys::Win32::Foundation::POINT { x, y }),
+            GA_ROOT,
+        )
+    };
+    PROBED.store(0, Ordering::Relaxed);
+    hit
 }
 /// Put `window`'s client origin at screen `(x, y)`.
 pub(crate) fn place_client(window: HWND, x: i32, y: i32) {
@@ -394,8 +412,29 @@ impl Window {
     }
     /// A tab dragged out of the strip: its index and the client point the
     /// pointer should hold in the tab's new window.
-    pub fn take_tear(&mut self) -> Option<(usize, (i32, i32))> {
+    pub fn take_tear(&mut self) -> Option<(usize, (i32, i32), bool)> {
         self.strip.tear.take()
+    }
+    /// This window's title-bar move reached another window's tabs; the
+    /// client point the pointer holds. The system move loop has ended.
+    pub fn take_caption_drag(&self) -> Option<(i32, i32)> {
+        self.state.merge.take()
+    }
+    /// Stop carrying and hand the move to the system move loop (Aero Snap,
+    /// drag to maximize), as a title-bar drag; returns when it ends.
+    pub fn system_move(&mut self, grab: (i32, i32)) {
+        self.carry.release();
+        crate::tab_drag::system_move(self.handle, grab);
+    }
+    /// Take up a copy drag of tab `index` from this window's strip again;
+    /// false without a strip.
+    pub fn resume_copy(&mut self, index: usize) -> bool {
+        let (x, y) = cursor();
+        self.strip.resume(
+            self.handle,
+            index,
+            windows_sys::Win32::Foundation::POINT { x, y },
+        )
     }
     /// Carry this window with the pointer, client point `grab` under it,
     /// until the button comes up ([`Window::take_carry`]).
@@ -406,11 +445,22 @@ impl Window {
     /// What the carried tab did since the last call.
     pub fn take_carry(&mut self) -> Option<crate::Carry> {
         let lost = self.state.capture_lost.swap(false, Ordering::Relaxed);
-        self.carry.take(self.handle, lost)
+        self.carry
+            .take(self.handle, lost)
+            .or_else(|| self.strip.ghost.take())
     }
     /// Park a carried window off screen while its tab hovers a strip.
     pub fn carry_park(&mut self, parked: bool) {
         self.carry.park(self.handle, parked);
+    }
+    /// Stop carrying without an event.
+    pub fn carry_stop(&mut self) {
+        self.carry.release();
+    }
+    /// Whether this window shows its tab strip.
+    #[must_use]
+    pub fn strip_shown(&self) -> bool {
+        self.strip.height > 0
     }
     /// Put a carried window back where the drag found it.
     pub fn carry_back(&self) {
@@ -423,17 +473,7 @@ impl Window {
     /// The top-level window under screen `(x, y)`, looking through this one.
     #[must_use]
     pub fn window_below(&self, x: i32, y: i32) -> HWND {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
-        PROBED.store(self.handle as usize, Ordering::Relaxed);
-        // SAFETY: A hit test on this thread; our own windows answer it.
-        let hit = unsafe {
-            GetAncestor(
-                WindowFromPoint(windows_sys::Win32::Foundation::POINT { x, y }),
-                GA_ROOT,
-            )
-        };
-        PROBED.store(0, Ordering::Relaxed);
-        hit
+        window_through(self.handle, x, y)
     }
     /// A carried tab over screen `(x, y)`, or gone (None). Over the strip or
     /// the caption the strip opens the tab's slot, showing itself if hidden,
@@ -1883,6 +1923,11 @@ unsafe fn window_message(
                     };
                     crate::tab_drag::scrub_under(window, old);
                 }
+                DefWindowProcW(window, message, word, long)
+            }
+            // WM_MOVING: a one-tab window's title-bar move may become a tab drag.
+            0x0216 => {
+                crate::tab_drag::moving(window, &state.merge);
                 DefWindowProcW(window, message, word, long)
             }
             WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {

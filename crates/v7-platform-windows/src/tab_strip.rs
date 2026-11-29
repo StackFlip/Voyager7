@@ -36,6 +36,7 @@ enum Symbols {
     Tried,
 }
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)] // Independent host states, one flag each.
 pub(crate) struct Strip {
     pub height: u32,
     /// The Aero custom frame's caption band above the strip (`aero7::band`).
@@ -67,15 +68,83 @@ pub(crate) struct Strip {
     pub ink: crate::app_ui::Ink,
     /// Background tabs' progress marks, applied at the next update.
     pub marks: Vec<Option<v7_tab_strip::Mark>>,
-    /// A tab dragged out of the strip: its index and the client point the
-    /// pointer holds (`Widget::leaving`).
-    pub tear: Option<(usize, (i32, i32))>,
+    /// A tab dragged out of the strip: its index, the client point the
+    /// pointer holds (`Widget::leaving`) and whether Ctrl makes it a copy
+    /// (nothing moves; `ghost` reports the drag).
+    pub tear: Option<(usize, (i32, i32), bool)>,
+    /// A copy drag outside the strip, in screen coordinates.
+    pub ghost: Option<crate::Carry>,
+    ghosting: bool,
     /// The client x of a tab carried over this window from another one.
     pub incoming: Option<i32>,
     /// A tab Ctrl-dragged along the strip: its index and its copy's index.
     pub copy: Option<(usize, usize)>,
 }
 impl Strip {
+    /// A started drag's pointer moved, or Ctrl changed, at screen `point`.
+    /// Outside the strip, Ctrl keeps it a copy drag (nothing moves; the app
+    /// follows it through `ghost`), else the tab tears off into its own
+    /// window; true then, as the drag left this strip.
+    fn drag_step(&mut self, copy: bool, point: windows_sys::Win32::Foundation::POINT) -> bool {
+        let width = self.size.0 as f32;
+        let band = self.band as i32;
+        let Some(widget) = self.widget.as_mut() else {
+            return false;
+        };
+        widget.set_copy(copy);
+        let leaving = widget.leaving(width);
+        if leaving.is_some() || widget.gap().is_some() {
+            crate::tab_drag::cursor(copy);
+        }
+        match leaving {
+            Some((index, grab)) if !copy => {
+                widget.cancel();
+                self.ghosting = false;
+                self.tear = Some((index, (grab.0 as i32, grab.1 as i32 + band), false));
+                // SAFETY: The tab drag's own capture; the window move takes over.
+                unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                }
+                return true;
+            }
+            Some((index, grab)) if !self.ghosting => {
+                self.ghosting = true;
+                self.tear = Some((index, (grab.0 as i32, grab.1 as i32 + band), true));
+            }
+            _ => {}
+        }
+        if self.ghosting {
+            self.ghost = Some(crate::Carry::Move {
+                x: point.x,
+                y: point.y,
+                copy,
+            });
+        }
+        false
+    }
+    /// Take up a copy drag of tab `index` again, the pointer at screen `point`
+    /// (a torn-off tab put back by Ctrl). False without a strip.
+    pub fn resume(
+        &mut self,
+        owner: HWND,
+        index: usize,
+        point: windows_sys::Win32::Foundation::POINT,
+    ) -> bool {
+        let band = self.band as f32;
+        let Some(widget) = self.widget.as_mut().filter(|_| self.height > 0) else {
+            return false;
+        };
+        let mut client = point;
+        // SAFETY: Coordinate conversion and a capture of our live owner.
+        unsafe {
+            ScreenToClient(owner, &raw mut client);
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::SetCapture(owner);
+        }
+        widget.resume(index, client.x as f32, client.y as f32 - band);
+        self.ghosting = true;
+        crate::tab_drag::cursor(true);
+        true
+    }
     /// The insertion index for a tab dropped at client `x`; past the end
     /// when no strip shows.
     pub fn slot(&self, x: i32) -> usize {
@@ -526,6 +595,9 @@ impl Strip {
         let y = f32::from((message.lParam >> 16) as i16) - self.band as f32;
         if message.message == 0x0100 && message.wParam == 27 && widget.pressed() {
             widget.cancel();
+            if core::mem::take(&mut self.ghosting) {
+                self.ghost = Some(crate::Carry::Cancel);
+            }
             // SAFETY: Esc cancels capture owned by the tab host.
             unsafe {
                 windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
@@ -534,14 +606,20 @@ impl Strip {
         }
         if matches!(message.message, 0x0100 | 0x0101) && message.wParam == 0x11 && widget.pressed()
         {
-            // Ctrl turns a drag along the strip into a copy.
-            if widget.gap().is_some() {
-                crate::tab_drag::cursor(message.message == 0x0100);
+            // Ctrl turns a drag into a copy and back, live.
+            let mut point = windows_sys::Win32::Foundation::POINT::default();
+            // SAFETY: Writes one POINT owned by this frame.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&raw mut point);
             }
+            self.drag_step(message.message == 0x0100, point);
             return Some(None);
         }
         if message.message == 0x0215 && widget.pressed() {
             widget.cancel();
+            if core::mem::take(&mut self.ghosting) {
+                self.ghost = Some(crate::Carry::Cancel);
+            }
             return None;
         }
         if message.message == 0x804b
@@ -660,18 +738,15 @@ impl Strip {
             return None;
         }
         widget.pointer(x, y);
-        if captured && message.message == 0x0200 && widget.gap().is_some() {
-            crate::tab_drag::cursor(message.wParam & 8 != 0);
-        }
-        if captured && let Some((index, grab)) = widget.leaving(self.size.0 as f32) {
-            widget.cancel();
-            self.tear = Some((index, (grab.0 as i32, grab.1 as i32 + self.band as i32)));
-            // SAFETY: The tab drag's own capture; the window move takes over.
-            unsafe {
-                windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
-            }
+        let copy = message.wParam & 8 != 0;
+        if captured
+            && widget.pressed()
+            && matches!(message.message, 0x0200 | 0x0202)
+            && self.drag_step(copy, message.pt)
+        {
             return Some(None);
         }
+        let widget = self.widget.as_mut()?;
         let hit = widget.hit(x, y);
         // SAFETY: Bounded scalar input diagnostics, read only by acceptance probes.
         unsafe {
@@ -706,7 +781,6 @@ impl Strip {
             },
             0x0202 => {
                 // Ctrl drops a copy (File Pilot's "Copy tab"), else a move.
-                widget.set_copy(message.wParam & 8 != 0);
                 let action = match widget.release() {
                     Some((source, slot, true)) => {
                         self.copy = Some((source, slot));
@@ -717,6 +791,19 @@ impl Strip {
                     )),
                     _ => None,
                 };
+                // A copy dragged outside: dropped where the pointer is (made
+                // by the app), or back in this strip (made above).
+                if core::mem::take(&mut self.ghosting) {
+                    self.ghost = Some(if self.copy.is_some() {
+                        crate::Carry::Cancel
+                    } else {
+                        crate::Carry::Drop {
+                            x: message.pt.x,
+                            y: message.pt.y,
+                            copy,
+                        }
+                    });
+                }
                 // SAFETY: Release only our capture.
                 if captured {
                     unsafe {
