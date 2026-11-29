@@ -933,6 +933,13 @@ fn profile_keys_are_windows_terminals_and_performable() {
     ] {
         assert_eq!(Action::parse(invalid), None, "{invalid}");
     }
+    let mut space = event(Key::SPACE, 3);
+    space.unshifted = Some(' ');
+    assert_eq!(b.lookup(space), Some((Action::ProfileMenu, true)));
+    assert_eq!(
+        b.menu_label("Profiles", Action::ProfileMenu),
+        "Profiles\tCtrl+Shift+Space"
+    );
     assert!(b.set("ctrl+shift+digit_1=unbind"));
     assert_ne!(b.action(key), Some(Action::NewTabProfile(1)));
     assert!(b.set("alt+shift+t=v7_new_split_profile:2"));

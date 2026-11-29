@@ -476,7 +476,7 @@ On Windows, Voyager7 lists the shells you have installed, as Windows Terminal
 and VS Code do ([ADR 0013](docs/adr/0013-shell-profiles.md)). The ▾ beside +
 opens them, with Settings, the Command Palette and About below. Click a profile
 for a new tab, Shift+click for a new window, Alt+click for a split. Ctrl+Shift+1
-to 9 open the first nine. The palette's **New Tab…** and **Split…** list them
+to 9 open the first nine, and Ctrl+Shift+Space opens the ▾ list. The palette's **New Tab…** and **Split…** list them
 too, and so do the Tab and Split submenus of the terminal's right-click menu.
 Each tab shows its profile's icon.
 
@@ -509,7 +509,8 @@ true`. Without `command`, a profile runs the main configuration's. Other keys
 are reported and ignored for now; per-profile colours and fonts come later.
 In the main file, `v7-default-profile`, `v7-profile-order` (repeatable) and
 `v7-profile-detect` shape the list, and `v7-profiles = false` turns profiles
-off, which is the default on Linux and macOS. `voyager7 +validate-config`
+off. Settings (Ctrl+,) has a Profiles category that edits all of this and
+writes the files for you, which is the default on Linux and macOS. `voyager7 +validate-config`
 checks every profile file; `--v7-profile=NAME` starts Voyager7, `+new-tab` or
 `+new-window` with a profile.
 

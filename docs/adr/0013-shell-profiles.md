@@ -173,14 +173,23 @@ on first draw, kept for the process; a missing icon draws Voyager7's.
 - **New-tab dropdown**: ▾ right of + lists the visible profiles (icon, name,
   Ctrl+Shift+N; the default in bold), then Settings, Command Palette and About.
   Click: new tab; Shift+click: new window; Alt+click: split (WT).
-  `v7_open_profile_menu` opens it from the keyboard (unbound by default).
+  `v7_open_profile_menu` opens it from the keyboard: Ctrl+Shift+Space, Windows Terminal's key (owner decision 2026-11-29; pinned Ghostty binds nothing to it).
 - **+**, `new_tab`, `new_window`, `new_split` use the default profile.
 - **Palette**: "New Tab…" and "Split…" list the profiles; Backspace on an
   empty search or Esc goes back.
 - **Context menu**: the Tab and Split submenus end with one row per profile.
 - **Tabs** show their profile's icon and tab colour.
-- **Settings**: a Profiles category in the redesigned Settings window (other
-  work) lists profiles with icon and source and edits their files.
+- **Settings**: the Profiles category has its own editor. It lists every
+  profile with its icon (the default marked, hidden ones gray) and edits the
+  selected one's name, command line, starting directory (with "Use parent
+  process directory"), icon, tab title, tab colour, Run as Administrator and
+  Hide from menus, with New profile, Delete (your profiles) or Hide (installed
+  shells), Move Up/Down (`v7-profile-order`), Set as default
+  (`v7-default-profile`) and the `v7-profiles` and `v7-profile-detect`
+  switches. Apply writes each changed file one key at a time
+  (`config_edit`), so lines it does not change keep their bytes. The Name
+  field renames the file of a profile of your own, and sets
+  `v7-profile-name` for an installed shell.
 
 ## Keys
 
@@ -235,8 +244,8 @@ opens in place. Declining the UAC prompt does nothing.
 
 Per-profile appearance comes after themes: the appearance keys become
 profile-scoped and a Surface keeps its profile name to re-read them on
-reload. Startup-page items other than the default profile, the Settings
-Profiles category and the default terminal application are separate work.
+reload. Startup-page items other than the default profile, and the default
+terminal application, are separate work.
 
 ## Consequences
 

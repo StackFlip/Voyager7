@@ -113,7 +113,7 @@ pub enum Action {
     /// `v7_new_window_profile:N`: a new window.
     NewWindowProfile(u16),
     /// `v7_open_profile_menu`: the ▾ new-tab dropdown (Windows Terminal's
-    /// `openNewTabDropdown`). Unbound by default.
+    /// `openNewTabDropdown`), Ctrl+Shift+Space by default.
     ProfileMenu,
 }
 /// Ghostty's `adjust_selection` directions (`Binding.zig` `AdjustSelection`).
@@ -370,6 +370,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("performable:ctrl+shift+digit_7", "v7_new_tab_profile:7"),
     ("performable:ctrl+shift+digit_8", "v7_new_tab_profile:8"),
     ("performable:ctrl+shift+digit_9", "v7_new_tab_profile:9"),
+    // Windows Terminal's openNewTabDropdown key (owner decision 2026-11-29);
+    // pinned Ghostty binds nothing to it.
+    ("performable:ctrl+shift+space", "v7_open_profile_menu"),
     ("copy", "copy_to_clipboard"),
     ("paste", "paste_from_clipboard"),
     ("ctrl+comma", "v7_open_settings"),
