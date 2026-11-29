@@ -136,6 +136,8 @@ fn defaults_cover_exactly_the_implemented_inventory() {
         "command",
         "initial-command",
     ]);
+    // Profile metadata lives in profile files, not the main file's rows.
+    keys.retain(|key| !v7_core::profiles::FILE_KEYS.contains(key));
     keys.sort_unstable();
     let m = Editor::new(
         &Config::default(),

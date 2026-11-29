@@ -10,33 +10,38 @@ pub const PROFILES_MAX: usize = 64;
 pub const NAME_BYTES_MAX: usize = 128;
 /// `v7-profiles` defaults to on where several shells are usual (ADR 0013).
 pub const ENABLED_DEFAULT: bool = cfg!(target_os = "windows");
-/// The global profile keys and Ghostty's two command keys.
-pub const KEYS: [&str; 13] = [
+/// The main file's profile keys and Ghostty's two command keys (ADR 0013).
+pub const KEYS: [&str; 11] = [
     "v7-profiles",
     "v7-profile-detect",
     "v7-default-profile",
+    "v7-profile-order",
     "command",
     "initial-command",
-    "v7-profile-command",
     "v7-profile-name",
-    "v7-profile-working-directory",
     "v7-profile-icon",
-    "v7-profile-title",
     "v7-profile-tab-color",
     "v7-profile-elevate",
     "v7-profile-hidden",
 ];
-/// Keys whose value is `NAME=VALUE`, repeatable like Ghostty's `palette`.
-pub const PROFILE_KEYS: [&str; 8] = [
-    "v7-profile-command",
+/// Voyager7's profile metadata: only in a profile file.
+pub const FILE_KEYS: [&str; 5] = [
     "v7-profile-name",
-    "v7-profile-working-directory",
     "v7-profile-icon",
-    "v7-profile-title",
     "v7-profile-tab-color",
     "v7-profile-elevate",
     "v7-profile-hidden",
 ];
+/// The Ghostty keys a profile file may change (ADR 0013, "Profile files").
+pub const SURFACE_KEYS: [&str; 5] = [
+    "command",
+    "working-directory",
+    "title",
+    "shell-integration",
+    "shell-integration-features",
+];
+/// A profile file's extension, as Ghostty's `config.ghostty`.
+pub const FILE_EXTENSION: &str = ".ghostty";
 
 /// Where a profile starts.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -138,20 +143,122 @@ pub struct Detected {
     pub directory: Directory,
 }
 
-/// The configured fields of one profile; None is unset.
+/// One parsed profile file: `profiles\NAME.ghostty`. None is unset, so the
+/// detected layer or the main configuration shows through.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Fields {
-    command: Option<String>,
-    name: Option<String>,
-    directory: Option<Directory>,
-    icon: Option<Icon>,
-    title: Option<String>,
-    tab_color: Option<[u8; 3]>,
-    elevate: Option<bool>,
-    hidden: Option<bool>,
+pub struct ProfileFile {
+    /// The file name without its extension: the profile's identity.
+    pub key: String,
+    pub command: Option<String>,
+    pub name: Option<String>,
+    pub directory: Option<Directory>,
+    pub icon: Option<Icon>,
+    pub title: Option<String>,
+    pub tab_color: Option<[u8; 3]>,
+    pub elevate: Option<bool>,
+    pub hidden: Option<bool>,
+    /// `shell-integration` and `shell-integration-features` entries, applied
+    /// over the main configuration's when a Surface starts.
+    pub integration: Vec<(String, String)>,
+}
+impl ProfileFile {
+    /// Read the entries of profile `key`'s file (includes already loaded, in
+    /// order). Keys a profile cannot change are diagnosed and ignored.
+    #[must_use]
+    pub fn parse(key: &str, config: &crate::config::Config) -> (Self, Vec<String>) {
+        let mut file = Self {
+            key: key.into(),
+            ..Self::default()
+        };
+        let mut diagnostics: Vec<String> = config.diagnostics.clone();
+        for (index, (name, value)) in config.entries.iter().enumerate() {
+            let problem = file.set(name, value).err().map(|problem| match problem {
+                Problem::Invalid => crate::settings_editor::invalid(name, value),
+                Problem::Scope(text) => format!("{name}: {text}"),
+            });
+            if let Some(mut problem) = problem {
+                if let Some(location) = config.location(index) {
+                    problem.push('\t');
+                    problem.push_str(&location);
+                }
+                if !diagnostics.contains(&problem) {
+                    diagnostics.push(problem);
+                }
+            }
+        }
+        (file, diagnostics)
+    }
+    fn set(&mut self, key: &str, value: &str) -> Result<(), Problem> {
+        let empty = value.is_empty();
+        match key {
+            "command" => self.command = (!empty).then(|| value.into()),
+            "working-directory" => self.directory = (!empty).then(|| Directory::parse(value)),
+            "title" => self.title = (!empty).then(|| value.into()),
+            "shell-integration" | "shell-integration-features" => {
+                if !crate::shell_integration::Integration::default().set(key, value) {
+                    return Err(Problem::Invalid);
+                }
+                self.integration.push((key.into(), value.into()));
+            }
+            "v7-profile-name" => {
+                let shown = name(value).ok_or(Problem::Invalid)?;
+                self.name = (!empty).then(|| shown.into());
+            }
+            "v7-profile-icon" => self.icon = (!empty).then(|| Icon::parse(value)).flatten(),
+            "v7-profile-tab-color" => {
+                self.tab_color = if empty {
+                    None
+                } else {
+                    Some(crate::colors::rgb(value).ok_or(Problem::Invalid)?)
+                };
+            }
+            "v7-profile-elevate" | "v7-profile-hidden" => {
+                let on = if empty {
+                    None
+                } else {
+                    Some(boolean(value, false).ok_or(Problem::Invalid)?)
+                };
+                if key == "v7-profile-elevate" {
+                    self.elevate = on;
+                } else {
+                    self.hidden = on;
+                }
+            }
+            _ => return Err(Problem::Scope(scope(key))),
+        }
+        Ok(())
+    }
+}
+/// Why a profile file's entry was not applied.
+enum Problem {
+    Invalid,
+    Scope(&'static str),
+}
+/// The diagnostic for a key a profile cannot change.
+fn scope(key: &str) -> &'static str {
+    let appearance = crate::colors::KEYS.contains(&key)
+        || crate::font_config::KEYS.contains(&key)
+        || [
+            "cursor-",
+            "font-",
+            "adjust-",
+            "selection-",
+            "background-",
+            "minimum-contrast",
+        ]
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
+        || ["theme", "palette", "bold-color"].contains(&key);
+    if appearance {
+        "not supported in a profile yet; it applies to every terminal"
+    } else if crate::config::GHOSTTY_KEYS.binary_search(&key).is_ok() || key.starts_with("v7-") {
+        "applies to the whole application; ignored in a profile"
+    } else {
+        "unknown key"
+    }
 }
 
-/// The profile keys as configured, in the order profiles first appear.
+/// The main file's profile keys, as configured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileConfig {
     /// `v7-profiles`.
@@ -160,11 +267,14 @@ pub struct ProfileConfig {
     pub detect: bool,
     /// `v7-default-profile`.
     pub default: Option<String>,
-    /// Ghostty's `command`: every new Surface's command.
+    /// `v7-profile-order`: these profiles first, in this order.
+    pub order: Vec<String>,
+    /// Ghostty's `command`: every new Surface's.
     pub command: Option<String>,
-    /// Ghostty's `initial-command`: the first Surface's command.
+    /// Ghostty's `initial-command`: the first Surface's.
     pub initial: Option<String>,
-    overrides: Vec<(String, Fields)>,
+    /// Profile-file keys found in the main file, reported and ignored.
+    pub misplaced: Vec<String>,
 }
 impl Default for ProfileConfig {
     fn default() -> Self {
@@ -172,14 +282,15 @@ impl Default for ProfileConfig {
             enabled: ENABLED_DEFAULT,
             detect: true,
             default: None,
+            order: Vec::new(),
             command: None,
             initial: None,
-            overrides: Vec::new(),
+            misplaced: Vec::new(),
         }
     }
 }
 impl ProfileConfig {
-    /// Apply one entry; false for an invalid value (the setting is unchanged).
+    /// Apply one main-file entry; false for an invalid value.
     pub fn set(&mut self, key: &str, value: &str) -> bool {
         match key {
             "v7-profiles" => {
@@ -200,75 +311,28 @@ impl ProfileConfig {
                 };
                 self.default = (!name.is_empty()).then(|| name.into());
             }
-            "command" => self.command = (!value.is_empty()).then(|| value.into()),
-            "initial-command" => self.initial = (!value.is_empty()).then(|| value.into()),
-            _ => return self.set_field(key, value).is_some(),
-        }
-        true
-    }
-    fn set_field(&mut self, key: &str, value: &str) -> Option<()> {
-        let (profile, field) = value.split_once('=')?;
-        let profile = name(profile)?;
-        if profile.is_empty() {
-            return None;
-        }
-        let field = unquote(field.trim());
-        let mut fields = self.fields(profile).cloned().unwrap_or_default();
-        let empty = field.is_empty();
-        match key {
-            "v7-profile-command" => fields.command = (!empty).then(|| field.into()),
-            "v7-profile-name" => {
-                let shown = name(field)?;
-                fields.name = (!empty).then(|| shown.into());
-            }
-            "v7-profile-working-directory" => {
-                fields.directory = (!empty).then(|| Directory::parse(field));
-            }
-            "v7-profile-icon" => fields.icon = (!empty).then(|| Icon::parse(field)).flatten(),
-            "v7-profile-title" => fields.title = (!empty).then(|| field.into()),
-            "v7-profile-tab-color" => {
-                fields.tab_color = if empty {
-                    None
-                } else {
-                    Some(crate::colors::rgb(field)?)
+            "v7-profile-order" => {
+                let Some(name) = name(value) else {
+                    return false;
                 };
-            }
-            "v7-profile-elevate" | "v7-profile-hidden" => {
-                let on = if empty {
-                    None
-                } else {
-                    Some(boolean(field, false)?)
-                };
-                if key == "v7-profile-elevate" {
-                    fields.elevate = on;
-                } else {
-                    fields.hidden = on;
+                if name.is_empty() {
+                    self.order.clear();
+                } else if self.order.len() < PROFILES_MAX {
+                    self.order.push(name.into());
                 }
             }
-            _ => return None,
+            "command" => self.command = (!value.is_empty()).then(|| value.into()),
+            "initial-command" => self.initial = (!value.is_empty()).then(|| value.into()),
+            key if FILE_KEYS.contains(&key) => {
+                let text =
+                    format!("{key}: only in a profile file (profiles\\NAME{FILE_EXTENSION})");
+                if !self.misplaced.contains(&text) {
+                    self.misplaced.push(text);
+                }
+            }
+            _ => return false,
         }
-        self.store(profile, fields)
-    }
-    fn fields(&self, profile: &str) -> Option<&Fields> {
-        self.overrides
-            .iter()
-            .find(|(name, _)| same(name, profile))
-            .map(|(_, fields)| fields)
-    }
-    fn store(&mut self, profile: &str, fields: Fields) -> Option<()> {
-        if let Some((_, slot)) = self.overrides.iter_mut().find(|(n, _)| same(n, profile)) {
-            *slot = fields;
-            return Some(());
-        }
-        if self.overrides.len() >= PROFILES_MAX {
-            return None;
-        }
-        self.overrides.push((profile.into(), fields));
-        Some(())
-    }
-    /// The configured profile names, in the order they first appear.
-    pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.overrides.iter().map(|(name, _)| name.as_str())
+        true
     }
 }
 
@@ -289,6 +353,8 @@ pub struct Profile {
     pub elevate: bool,
     pub hidden: bool,
     pub source: Source,
+    /// The profile file's `shell-integration*` entries.
+    pub integration: Vec<(String, String)>,
     /// Per-profile appearance (Ghostty keys and values) comes after themes;
     /// always empty today (ADR 0013, "Seams left for later").
     pub appearance: Vec<(String, String)>,
@@ -305,23 +371,26 @@ pub struct Profiles {
     pub initial: Option<String>,
 }
 impl Profiles {
-    /// Merge `detected` (platform shell first), `command` and the configured
-    /// profiles. `comspec` runs `shell:` commands. Problems are appended to
-    /// `diagnostics`.
+    /// Merge `detected` (platform shell first), `command` and the profile
+    /// `files` (sorted by name). `comspec` runs `shell:` commands.
     #[must_use]
     pub fn resolve(
         config: &ProfileConfig,
         detected: &[Detected],
+        files: &[ProfileFile],
         comspec: &str,
-        diagnostics: &mut Vec<String>,
     ) -> Self {
-        let mut list = Vec::with_capacity(detected.len() + config.overrides.len() + 1);
-        if let Some(command) = &config.command {
-            let command = launch_command(command, comspec);
-            let key = String::from(program_name(&command));
+        let mut list = Vec::with_capacity(detected.len() + files.len() + 1);
+        // A profile file without `command` runs the main configuration's.
+        let inherited = config
+            .command
+            .as_deref()
+            .map(|command| launch_command(command, comspec));
+        if let Some(command) = &inherited {
+            let key = String::from(program_name(command));
             list.push(base(
                 &key,
-                &command,
+                command,
                 None,
                 Directory::Inherit,
                 Source::Command,
@@ -338,25 +407,24 @@ impl Profiles {
                 ));
             }
         }
-        for (key, fields) in &config.overrides {
-            let at = list.iter().position(|p| same(&p.key, key));
-            let at = if let Some(at) = at {
+        let shell = inherited.unwrap_or_else(|| comspec.into());
+        for file in files {
+            let at = if let Some(at) = list.iter().position(|p| same(&p.key, &file.key)) {
                 at
-            } else if let Some(command) = &fields.command {
-                if list.len() >= PROFILES_MAX {
-                    diagnostics.push(format!("{key}: more than {PROFILES_MAX} profiles"));
-                    continue;
-                }
-                list.push(base(key, command, None, Directory::Inherit, Source::Config));
+            } else if list.len() < PROFILES_MAX {
+                list.push(base(
+                    &file.key,
+                    &shell,
+                    None,
+                    Directory::Inherit,
+                    Source::Config,
+                ));
                 list.len() - 1
             } else {
-                diagnostics.push(format!(
-                    "v7-profile-command: profile \"{key}\" has no command and is not installed"
-                ));
-                continue;
+                break;
             };
             if let Some(profile) = list.get_mut(at) {
-                apply(profile, fields);
+                apply(profile, file, comspec);
             }
         }
         for profile in &mut list {
@@ -364,11 +432,15 @@ impl Profiles {
                 profile.icon = Icon::of_command(&profile.command);
             }
         }
-        if !config.enabled {
+        // `command`'s profile, else the platform shell, is the fallback default.
+        let fallback = list.first().map(|p| p.key.clone()).unwrap_or_default();
+        if config.enabled {
+            order(&mut list, &config.order);
+        } else {
             // Without profiles every Surface runs `command`, else the shell.
             list.truncate(1);
         }
-        let default = default_index(config, &list, diagnostics);
+        let default = default_index(config, &list, &fallback);
         Self {
             enabled: config.enabled,
             list,
@@ -427,28 +499,50 @@ fn base(
         elevate: false,
         hidden: false,
         source,
+        integration: Vec::new(),
         appearance: Vec::new(),
     }
 }
-fn apply(profile: &mut Profile, fields: &Fields) {
-    if let Some(command) = &fields.command {
-        profile.command.clone_from(command);
+fn apply(profile: &mut Profile, file: &ProfileFile, comspec: &str) {
+    if let Some(command) = &file.command {
+        profile.command = launch_command(command, comspec);
+        if profile.source != Source::Config {
+            // The detected icon belongs to the detected command.
+            profile.icon = None;
+        }
     }
-    if let Some(name) = &fields.name {
+    if let Some(name) = &file.name {
         profile.name.clone_from(name);
     }
-    if let Some(directory) = &fields.directory {
+    if let Some(directory) = &file.directory {
         profile.directory = directory.clone();
     }
-    if let Some(icon) = &fields.icon {
+    if let Some(icon) = &file.icon {
         profile.icon = Some(icon.clone());
     }
-    profile.title.clone_from(&fields.title);
-    profile.tab_color = fields.tab_color;
-    profile.elevate = fields.elevate.unwrap_or(false);
-    profile.hidden = fields.hidden.unwrap_or(false);
+    profile.title.clone_from(&file.title);
+    profile.tab_color = file.tab_color;
+    profile.elevate = file.elevate.unwrap_or(false);
+    profile.hidden = file.hidden.unwrap_or(false);
+    profile.integration.clone_from(&file.integration);
 }
-fn default_index(config: &ProfileConfig, list: &[Profile], diagnostics: &mut Vec<String>) -> usize {
+/// `v7-profile-order`'s profiles first, in its order; the rest keep theirs.
+fn order(list: &mut [Profile], names: &[String]) {
+    let mut next = 0;
+    for name in names {
+        let found = list
+            .iter()
+            .skip(next)
+            .position(|p| same(&p.key, name) || same(&p.name, name));
+        if let Some(offset) = found {
+            if let Some(span) = list.get_mut(next..=next + offset) {
+                span.rotate_right(1);
+            }
+            next += 1;
+        }
+    }
+}
+fn default_index(config: &ProfileConfig, list: &[Profile], fallback: &str) -> usize {
     if let Some(name) = &config.default
         && config.enabled
     {
@@ -459,12 +553,28 @@ fn default_index(config: &ProfileConfig, list: &[Profile], diagnostics: &mut Vec
         if let Some(index) = named {
             return index;
         }
-        diagnostics.push(format!(
-            "v7-default-profile: no profile is named \"{name}\""
-        ));
     }
-    // `command`'s profile is first when set; the platform shell otherwise.
-    0
+    list.iter().position(|p| p.key == fallback).unwrap_or(0)
+}
+/// Whether `name` can be a profile file's name on Windows: no reserved
+/// characters, no trailing dot or space, not a device name.
+#[must_use]
+pub fn file_name_valid(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim();
+    let device = ["CON", "PRN", "AUX", "NUL"]
+        .iter()
+        .any(|d| stem.eq_ignore_ascii_case(d))
+        || ((stem.len() == 4)
+            && ["COM", "LPT"]
+                .iter()
+                .any(|d| stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(d)))
+            && stem.as_bytes().get(3).is_some_and(u8::is_ascii_digit));
+    !name.is_empty()
+        && name.len() <= NAME_BYTES_MAX
+        && !name.ends_with(['.', ' '])
+        && !name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|', '='])
+        && !name.chars().any(char::is_control)
+        && !device
 }
 
 /// Ghostty's `command` as `CreateProcess` runs it: `direct:` is how Windows
@@ -588,47 +698,47 @@ mod tests {
         ]
     }
     fn config(lines: &[(&str, &str)]) -> ProfileConfig {
-        let mut config = ProfileConfig {
-            enabled: true,
-            ..ProfileConfig::default()
-        };
+        let mut config = ProfileConfig::default();
+        assert!(config.set("v7-profiles", "true"));
         for (key, value) in lines {
             assert!(config.set(key, value), "{key} = {value}");
         }
         config
+    }
+    /// A profile file parsed as Voyager7 reads it.
+    fn file(key: &str, text: &str) -> (ProfileFile, Vec<String>) {
+        let mut parsed = crate::config::Config::default();
+        parsed.file(&format!(r"C:\cfg\profiles\{key}.ghostty"), text.as_bytes());
+        ProfileFile::parse(key, &parsed)
     }
     fn names(profiles: &Profiles) -> Vec<&str> {
         profiles.visible().map(|(_, p)| p.name.as_str()).collect()
     }
 
     #[test]
-    fn without_configuration_the_platform_shell_is_the_default() {
-        let mut diagnostics = Vec::new();
-        let profiles = Profiles::resolve(&config(&[]), &detected(), "cmd.exe", &mut diagnostics);
+    fn without_files_the_platform_shell_is_the_default() {
+        let profiles = Profiles::resolve(&config(&[]), &detected(), &[], "cmd.exe");
         assert_eq!(names(&profiles), ["Command Prompt", "Git Bash"]);
         assert_eq!(profiles.default, 0);
         assert_eq!(profiles.nth(2).unwrap().key, "Git Bash");
         assert!(profiles.nth(3).is_none());
         assert!(profiles.nth(0).is_none());
-        assert!(diagnostics.is_empty());
     }
 
     #[test]
-    fn configured_profiles_follow_detected_ones_and_override_them() {
-        let mut diagnostics = Vec::new();
-        let config = config(&[
-            ("v7-profile-command", "Work = pwsh.exe -NoLogo"),
-            ("v7-profile-working-directory", "Work = D:\\work"),
-            ("v7-profile-tab-color", "work = #2d6cdf"),
-            ("v7-profile-hidden", "Git Bash = true"),
-            ("v7-profile-name", "Command Prompt = cmd"),
-            ("v7-profile-title", "Work = \"  Build  \""),
-            ("v7-profile-elevate", "Work=true"),
-            ("v7-default-profile", "WORK"),
-        ]);
-        let profiles = Profiles::resolve(&config, &detected(), "cmd.exe", &mut diagnostics);
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(names(&profiles), ["cmd", "Work"]);
+    fn profile_files_add_and_override_profiles() {
+        let (work, problems) = file(
+            "Work",
+            "command = pwsh.exe -NoLogo\nworking-directory = D:\\work\ntitle = \"  Build  \"\nv7-profile-tab-color = #2d6cdf\nv7-profile-elevate = true\nshell-integration = none\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        let (git, _) = file("git bash", "v7-profile-hidden = true\n");
+        let (cmd, _) = file("Command Prompt", "v7-profile-name = cmd\n");
+        let (plain, _) = file("Plain", "title = Plain\n");
+        let config = config(&[("v7-default-profile", "WORK")]);
+        let files = [cmd, git, plain, work];
+        let profiles = Profiles::resolve(&config, &detected(), &files, "cmd.exe");
+        assert_eq!(names(&profiles), ["cmd", "Plain", "Work"]);
         let work = profiles.default_profile().unwrap();
         assert_eq!(work.key, "Work");
         assert_eq!(work.source, Source::Config);
@@ -637,30 +747,65 @@ mod tests {
         assert_eq!(work.tab_color, Some([0x2d, 0x6c, 0xdf]));
         assert_eq!(work.title.as_deref(), Some("  Build  "));
         assert!(work.elevate);
-        // The icon of a configured profile is its program's.
+        assert_eq!(
+            work.integration,
+            [("shell-integration".into(), "none".into())]
+        );
         assert_eq!(work.icon, Icon::parse("pwsh.exe"));
-        // Hidden profiles keep their place but leave the menus and numbering.
-        assert_eq!(profiles.nth(2).unwrap().key, "Work");
-        assert!(profiles.find("git bash").unwrap().hidden);
-        assert!(profiles.find("cmd").is_some());
+        // A file without `command` runs the main configuration's shell.
+        assert_eq!(profiles.find("plain").unwrap().command, "cmd.exe");
+        // A detected profile keeps its command and icon unless the file sets them.
+        let git = profiles.find("Git Bash").unwrap();
+        assert!(git.hidden);
+        assert_eq!(
+            git.icon.as_ref().unwrap().path,
+            r"C:\Program Files\Git\git-bash.exe"
+        );
+        assert_eq!(profiles.nth(3).unwrap().key, "Work");
+    }
+
+    #[test]
+    fn scope_and_value_problems_are_reported_not_fatal() {
+        let (parsed, problems) = file(
+            "X",
+            "command = nu\nkeybind = ctrl+a=ignore\nbackground = #000000\nv7-profile-elevate = maybe\nv7-profile-tab-color = nope\nmade-up = 1\ninitial-command = x\n",
+        );
+        assert_eq!(parsed.command.as_deref(), Some("nu"));
+        assert_eq!(parsed.elevate, None);
+        let text = problems.join("\n");
+        assert!(
+            text.contains("keybind: applies to the whole application"),
+            "{text}"
+        );
+        assert!(text.contains("initial-command: applies to the whole application"));
+        assert!(text.contains("background: not supported in a profile yet"));
+        assert!(text.contains("made-up: unknown key"));
+        assert!(text.contains("v7-profile-elevate: invalid value"));
+        assert!(text.contains("v7-profile-tab-color: invalid value"));
+        assert!(text.contains(r"C:\cfg\profiles\X.ghostty, line 2"));
+        assert_eq!(problems.len(), 6);
+        // An empty value resets; the last value wins (Ghostty).
+        let (reset, _) = file("Y", "title = One\ntitle = Two\ntitle =\n");
+        assert_eq!(reset.title, None);
     }
 
     #[test]
     fn ghosttys_command_adds_the_default_profile() {
-        let mut diagnostics = Vec::new();
         let config = config(&[("command", "direct:nu --login")]);
-        let profiles = Profiles::resolve(&config, &detected(), "cmd.exe", &mut diagnostics);
-        assert_eq!(names(&profiles), ["nu", "Command Prompt", "Git Bash"]);
+        let (plain, _) = file("Plain", "title = x\n");
+        let profiles = Profiles::resolve(&config, &detected(), &[plain], "cmd.exe");
+        assert_eq!(
+            names(&profiles),
+            ["nu", "Command Prompt", "Git Bash", "Plain"]
+        );
         let default = profiles.default_profile().unwrap();
         assert_eq!(default.command, "nu --login");
         assert_eq!(default.source, Source::Command);
-        // An explicit default wins over `command`.
-        let config2 = {
-            let mut c = config.clone();
-            assert!(c.set("v7-default-profile", "Git Bash"));
-            c
-        };
-        let profiles = Profiles::resolve(&config2, &detected(), "cmd.exe", &mut diagnostics);
+        // Profile files inherit the main `command`.
+        assert_eq!(profiles.find("Plain").unwrap().command, "nu --login");
+        let mut named = config.clone();
+        assert!(named.set("v7-default-profile", "Git Bash"));
+        let profiles = Profiles::resolve(&named, &detected(), &[], "cmd.exe");
         assert_eq!(profiles.default_profile().unwrap().key, "Git Bash");
         assert_eq!(
             launch_command("shell:dir /w", r"C:\Windows\system32\cmd.exe"),
@@ -669,66 +814,80 @@ mod tests {
     }
 
     #[test]
+    fn order_puts_listed_profiles_first() {
+        let config = config(&[
+            ("v7-profile-order", "Work"),
+            ("v7-profile-order", "git bash"),
+            ("v7-profile-order", "Nobody"),
+        ]);
+        let (work, _) = file("Work", "command = pwsh.exe\n");
+        let profiles = Profiles::resolve(&config, &detected(), &[work], "cmd.exe");
+        assert_eq!(names(&profiles), ["Work", "Git Bash", "Command Prompt"]);
+        // The default stays the platform shell wherever the order puts it.
+        assert_eq!(profiles.default_profile().unwrap().key, "Command Prompt");
+        let mut cleared = config.clone();
+        assert!(cleared.set("v7-profile-order", ""));
+        assert!(cleared.order.is_empty());
+    }
+
+    #[test]
     fn disabled_profiles_leave_only_the_command() {
-        let mut diagnostics = Vec::new();
-        let mut off = config(&[("v7-profile-command", "Work = pwsh.exe")]);
+        let mut off = config(&[("v7-default-profile", "Work")]);
         assert!(off.set("v7-profiles", "false"));
-        assert!(off.set("v7-default-profile", "Work"));
-        let profiles = Profiles::resolve(&off, &detected(), "cmd.exe", &mut diagnostics);
+        let (work, _) = file("Work", "command = pwsh.exe\n");
+        let profiles =
+            Profiles::resolve(&off, &detected(), core::slice::from_ref(&work), "cmd.exe");
         assert_eq!(profiles.list.len(), 1);
         assert_eq!(profiles.default_profile().unwrap().key, "Command Prompt");
         assert!(profiles.nth(1).is_none());
         assert!(off.set("command", "nu"));
-        let profiles = Profiles::resolve(&off, &detected(), "cmd.exe", &mut diagnostics);
+        let profiles = Profiles::resolve(&off, &detected(), &[work], "cmd.exe");
         assert_eq!(profiles.default_profile().unwrap().command, "nu");
         assert!(off.set("v7-profiles", ""));
         assert_eq!(off.enabled, ENABLED_DEFAULT);
     }
 
     #[test]
-    fn invalid_values_are_rejected_and_keep_the_setting() {
-        let mut c = config(&[("v7-profile-command", "Work = pwsh.exe")]);
+    fn main_file_values() {
+        let mut c = config(&[]);
         for (key, value) in [
             ("v7-profiles", "yes"),
-            ("v7-profile-command", "no equals sign"),
-            ("v7-profile-command", " = pwsh.exe"),
-            ("v7-profile-tab-color", "Work = not-a-colour"),
-            ("v7-profile-elevate", "Work = maybe"),
-            ("v7-profile-hidden", "Work = 2"),
             ("v7-default-profile", "a=b"),
-            ("v7-profile-name", "Work = a=b"),
+            ("v7-profile-detect", "2"),
+            ("working-directory", "x"),
         ] {
             assert!(!c.set(key, value), "{key} = {value}");
         }
-        let long = format!("{}=x", "n".repeat(NAME_BYTES_MAX + 1));
-        assert!(!c.set("v7-profile-command", &long));
-        // An empty field resets it; the last value wins.
-        assert!(c.set("v7-profile-title", "Work = One"));
-        assert!(c.set("v7-profile-title", "Work = Two"));
-        assert!(c.set("v7-profile-title", "Work ="));
-        let mut diagnostics = Vec::new();
-        let profiles = Profiles::resolve(&c, &[], "cmd.exe", &mut diagnostics);
-        assert_eq!(profiles.find("Work").unwrap().title, None);
-        // A profile with neither a command nor a detected match is reported.
-        assert!(c.set("v7-profile-title", "Ghost = Boo"));
-        assert!(c.set("v7-default-profile", "Nobody"));
-        let profiles = Profiles::resolve(&c, &[], "cmd.exe", &mut diagnostics);
-        assert!(profiles.find("Ghost").is_none());
-        assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
-        assert_eq!(profiles.default, 0);
+        // Profile metadata in the main file is reported and ignored.
+        assert!(c.set("v7-profile-hidden", "true"));
+        assert!(c.set("v7-profile-icon", "x.ico"));
+        assert_eq!(c.misplaced.len(), 2);
+        assert!(c.misplaced[0].contains("only in a profile file"));
     }
 
     #[test]
     fn the_profile_count_is_bounded() {
-        let mut c = config(&[]);
-        for i in 0..PROFILES_MAX {
-            assert!(c.set("v7-profile-command", &format!("p{i} = cmd.exe")));
-        }
-        assert!(!c.set("v7-profile-command", "one more = cmd.exe"));
-        let mut diagnostics = Vec::new();
-        let profiles = Profiles::resolve(&c, &detected(), "cmd.exe", &mut diagnostics);
+        let files: Vec<ProfileFile> = (0..PROFILES_MAX)
+            .map(|i| ProfileFile {
+                key: format!("p{i}"),
+                ..ProfileFile::default()
+            })
+            .collect();
+        let profiles = Profiles::resolve(&config(&[]), &detected(), &files, "cmd.exe");
         assert_eq!(profiles.list.len(), PROFILES_MAX);
-        assert_eq!(diagnostics.len(), 2);
+    }
+
+    #[test]
+    fn file_names_follow_windows_rules() {
+        for good in ["Work", "Git Bash", "R&D", "pwsh 7.4", "日本語"] {
+            assert!(file_name_valid(good), "{good}");
+        }
+        for bad in [
+            "", "a/b", "a:b", "x?", "end.", "end ", "CON", "nul.txt", "COM1", "a=b",
+        ] {
+            assert!(!file_name_valid(bad), "{bad}");
+        }
+        assert!(file_name_valid("COM10"));
     }
 
     #[test]

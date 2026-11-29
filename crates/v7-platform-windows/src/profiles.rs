@@ -144,12 +144,34 @@ fn remote(path: &str) -> bool {
     unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
 }
 
+/// The profiles in `folder`: its `*.ghostty` file names without the
+/// extension, sorted without regard to case, at most `PROFILES_MAX`.
+#[must_use]
+pub fn files(folder: &str) -> Vec<String> {
+    let extension = v7_core::profiles::FILE_EXTENSION;
+    let mut names: Vec<String> = list(folder, &alloc::format!("*{extension}"), false)
+        .into_iter()
+        .filter_map(|name| {
+            let cut = name.len().checked_sub(extension.len())?;
+            let (stem, tail) = (name.get(..cut)?, name.get(cut..)?);
+            tail.eq_ignore_ascii_case(extension)
+                .then(|| String::from(stem))
+        })
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.truncate(v7_core::profiles::PROFILES_MAX);
+    names
+}
 fn folders(path: &str) -> Vec<String> {
+    list(path, "*", true)
+}
+/// Names in `path` matching `pattern`: folders, or files.
+fn list(path: &str, pattern: &str, folders: bool) -> Vec<String> {
     let mut found = Vec::new();
     if path.is_empty() || path.starts_with(r"\\") || remote(path) {
         return found;
     }
-    let pattern = wide(&v7_core::profile_detect::join(path, "*"));
+    let pattern = wide(&v7_core::profile_detect::join(path, pattern));
     // SAFETY: Plain C output struct; FindExInfoBasic and LARGE_FETCH exist on
     // Windows 7; the handle is closed below.
     unsafe {
@@ -158,7 +180,11 @@ fn folders(path: &str) -> Vec<String> {
             pattern.as_ptr(),
             FindExInfoBasic,
             (&raw mut data).cast(),
-            FindExSearchLimitToDirectories,
+            if folders {
+                FindExSearchLimitToDirectories
+            } else {
+                windows_sys::Win32::Storage::FileSystem::FindExSearchNameMatch
+            },
             ptr::null(),
             FIND_FIRST_EX_LARGE_FETCH,
         );
@@ -166,7 +192,7 @@ fn folders(path: &str) -> Vec<String> {
             return found;
         }
         for _ in 0..LISTING_MAX * 2 {
-            if data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0) == folders {
                 let length = data.cFileName.iter().position(|&c| c == 0).unwrap_or(0);
                 let name = String::from_utf16_lossy(data.cFileName.get(..length).unwrap_or(&[]));
                 if name != "." && name != ".." && found.len() < LISTING_MAX {

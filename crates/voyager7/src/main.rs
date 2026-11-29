@@ -160,6 +160,7 @@ fn interactive(
         cwd: options.cwd.as_deref(),
         directory: None,
         title: None,
+        integration: None,
         conpty: settings.conpty,
         interaction: &settings.interaction,
         sprites: !arguments.iter().any(|a| a == "--no-sprites"),
@@ -264,6 +265,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
                 directory: None,
                 title: None,
                 handoff: None,
+                integration: None,
             },
         );
     };

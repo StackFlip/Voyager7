@@ -1,7 +1,7 @@
 ---
-status: proposed
+status: accepted
 date: 2026-11-29
-owner-approved: false
+owner-approved: true
 ---
 
 # Shell profiles
@@ -14,11 +14,9 @@ VS Code do: a ▾ button beside + lists the profiles, Ctrl+Shift+1…9 open them
 the palette and the terminal context menu can open a tab or split with any of
 them, and the Settings window edits them.
 
-This proposal (2026-11-29, second draft) keeps the main configuration pure
-Ghostty: **each profile is a Ghostty configuration fragment in its own file**.
-The first draft spread profiles over `v7-profile-*` keys with `NAME=VALUE`
-values in the main file; that is what the first implementation commits parse,
-and it is replaced if this draft is approved.
+The main configuration stays pure Ghostty: **each profile is a Ghostty
+configuration fragment in its own file** (owner decision 2026-11-29, which
+replaced a first draft of `NAME=VALUE` keys in the main file).
 
 ## Enabling
 
@@ -203,7 +201,7 @@ joins an elevated Voyager7 of the same class (the IPC endpoint already names
 the elevation, docs/w68) or opens its own window. From an elevated process it
 opens in place. Declining the UAC prompt does nothing.
 
-## Problems this draft has to accept
+## Accepted trade-offs
 
 1. **Repeatable keys append**, as in Ghostty includes: a profile's
    `font-family` or `palette` adds to the main file's list unless the profile

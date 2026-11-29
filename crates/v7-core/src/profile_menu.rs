@@ -169,17 +169,26 @@ mod tests {
     fn profiles() -> Profiles {
         let mut config = ProfileConfig::default();
         assert!(config.set("v7-profiles", "true"));
-        assert!(config.set("v7-profile-command", "R&D = pwsh.exe"));
-        assert!(config.set("v7-profile-hidden", "Hidden = true"));
-        assert!(config.set("v7-profile-command", "Hidden = x.exe"));
+
         let detected = vec![Detected {
             name: "Command Prompt".into(),
             command: "cmd.exe".into(),
             icon: None,
             directory: Directory::Inherit,
         }];
-        let mut diagnostics = Vec::new();
-        Profiles::resolve(&config, &detected, "cmd.exe", &mut diagnostics)
+        let files = [
+            crate::profiles::ProfileFile {
+                key: "Hidden".into(),
+                hidden: Some(true),
+                ..Default::default()
+            },
+            crate::profiles::ProfileFile {
+                key: "R&D".into(),
+                command: Some("pwsh.exe".into()),
+                ..Default::default()
+            },
+        ];
+        Profiles::resolve(&config, &detected, &files, "cmd.exe")
     }
     fn labels(items: &[Item]) -> Vec<&str> {
         items.iter().map(|i| i.label.as_str()).collect()

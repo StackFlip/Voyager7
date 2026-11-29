@@ -36,6 +36,8 @@ pub struct Settings {
     /// Detected and configured profiles, merged on first use
     /// (`Settings::profiles`): detection stays off the startup path.
     pub profiles: core::cell::OnceCell<v7_core::profiles::Profiles>,
+    /// The folder of profile files (`profiles\NAME.ghostty`).
+    pub profiles_dir: String,
 }
 const INHERIT_KEYS: &[&str] = &[
     "tab-inherit-working-directory",
@@ -97,6 +99,10 @@ impl Settings {
                 }
             }
         }
+        for diagnostic in &settings.profile_config.misplaced {
+            settings.diagnostics.push_str(diagnostic);
+            settings.diagnostics.push('\n');
+        }
         for diagnostic in &config.diagnostics {
             settings.diagnostics.push_str(diagnostic);
             settings.diagnostics.push('\n');
@@ -133,6 +139,7 @@ impl Settings {
             win7_vt: true,
             profile_config: v7_core::profiles::ProfileConfig::default(),
             profiles: core::cell::OnceCell::new(),
+            profiles_dir: String::new(),
         }
     }
     fn inherit(&mut self, key: &str, value: &str) -> Result<(), ()> {

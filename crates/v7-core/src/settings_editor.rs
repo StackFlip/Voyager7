@@ -117,6 +117,8 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         | "v7-taskbar-tabs"
         | "v7-profiles"
         | "v7-profile-detect"
+        | "v7-profile-elevate"
+        | "v7-profile-hidden"
         | "progress-style"
         | "selection-clear-on-typing"
         | "selection-clear-on-copy"
@@ -131,8 +133,14 @@ pub fn choices(key: &str) -> &'static [&'static str] {
 }
 #[must_use]
 pub fn repeatable(key: &str) -> bool {
-    ["palette", "keybind", "font-family", "font-feature"].contains(&key)
-        || crate::profiles::PROFILE_KEYS.contains(&key)
+    [
+        "palette",
+        "keybind",
+        "font-family",
+        "font-feature",
+        "v7-profile-order",
+    ]
+    .contains(&key)
 }
 /// What a valid value looks like, phrased to follow "Expected".
 #[must_use]
@@ -162,13 +170,10 @@ pub fn expected(key: &str) -> String {
         "notify-on-command-finish-after" => "a duration such as 5s or 1m30s",
         "v7-default-profile" => "a profile name",
         "command" | "initial-command" => "a command line",
-        "v7-profile-command" => "NAME=COMMAND LINE, such as Work=pwsh.exe -NoLogo",
-        "v7-profile-name" => "NAME=SHOWN NAME",
-        "v7-profile-working-directory" => "NAME=home, NAME=inherit or NAME=PATH",
-        "v7-profile-icon" => "NAME=PATH, an .ico, .exe or .dll with an optional ,INDEX",
-        "v7-profile-title" => "NAME=TAB TITLE",
-        "v7-profile-tab-color" => "NAME=COLOR, such as Work=#2d6cdf",
-        "v7-profile-elevate" | "v7-profile-hidden" => "NAME=true or NAME=false",
+        "v7-profile-order" => "profile names, one per line",
+        "v7-profile-name" => "the name shown for this profile",
+        "v7-profile-icon" => "an .ico, .exe or .dll path with an optional ,INDEX",
+        "v7-profile-tab-color" => "a color such as #2d6cdf",
         key if crate::colors::KEYS.contains(&key) => "a color such as #RRGGBB or an X11 color name",
         _ => "a supported value",
     })
@@ -442,14 +447,7 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         ),
         ("v7-profile-detect", "true"),
         ("v7-default-profile", ""),
-        ("v7-profile-command", ""),
-        ("v7-profile-name", ""),
-        ("v7-profile-working-directory", ""),
-        ("v7-profile-icon", ""),
-        ("v7-profile-title", ""),
-        ("v7-profile-tab-color", ""),
-        ("v7-profile-elevate", ""),
-        ("v7-profile-hidden", ""),
+        ("v7-profile-order", ""),
     ] {
         entries.push((k.into(), v.into()));
     }

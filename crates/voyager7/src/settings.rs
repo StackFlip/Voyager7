@@ -8,6 +8,7 @@ impl Settings {
         let config = load_config(arguments, crate::platform::read_file)?;
         report(&config, arguments)?;
         let mut settings = Self::from_config(config)?;
+        settings.profiles_dir = profiles_dir(arguments);
         if arguments.iter().any(|a| a == "--no-bidi") {
             settings.implicit = false;
         }
@@ -17,42 +18,101 @@ impl Settings {
         Ok(settings)
     }
     /// Every profile, detected and configured (ADR 0013). Installed shells
-    /// are detected on the first call; problems go to the debug output.
+    /// are detected and every profile file read on the first call; problems
+    /// go to the debug output.
     pub fn profiles(&self) -> &v7_core::profiles::Profiles {
         self.profiles.get_or_init(|| {
             let config = &self.profile_config;
             let detected = crate::platform::profiles::detect(config.enabled && config.detect);
-            let (profiles, problems) = self.resolve(&detected);
-            for problem in problems {
-                crate::platform::debug(&format!("Voyager7: {problem}\n"));
+            let mut files = alloc::vec::Vec::new();
+            if config.enabled {
+                for key in crate::platform::profiles::files(&self.profiles_dir) {
+                    files.extend(self.profile_file(&key));
+                }
             }
-            profiles
+            v7_core::profiles::Profiles::resolve(
+                config,
+                &detected,
+                &files,
+                &crate::platform::shell(),
+            )
         })
     }
-    /// The default profile without detection when the configuration alone
-    /// names it: Command Prompt, `command`'s or a configured one.
+    /// The default profile, reading only its own file when the configuration
+    /// and that file name it fully: Command Prompt, `command`'s, or a profile
+    /// file with a `command`. A detected default needs detection.
     pub fn default_profile(&self) -> Option<v7_core::profiles::Profile> {
+        let config = &self.profile_config;
         if self.profiles.get().is_none() {
-            let (quick, _) = self.resolve(&crate::platform::profiles::detect(false));
-            let named = self.profile_config.default.as_deref();
-            if named.is_none_or(|name| quick.find(name).is_some()) || !self.profile_config.enabled {
+            let shell = crate::platform::profiles::detect(false);
+            let fallback = config.command.as_deref().map_or_else(
+                || shell.first().map_or("", |d| d.name.as_str()),
+                v7_core::profiles::program_name,
+            );
+            let key = config
+                .default
+                .as_deref()
+                .filter(|_| config.enabled)
+                .unwrap_or(fallback);
+            let file = self.profile_file(key).filter(|_| config.enabled);
+            let complete = config.default.is_none()
+                || file.as_ref().is_some_and(|f| f.command.is_some())
+                || v7_core::profiles::same(key, fallback);
+            if complete || !config.enabled {
+                let files: alloc::vec::Vec<_> = file.into_iter().collect();
+                let quick = v7_core::profiles::Profiles::resolve(
+                    config,
+                    &shell,
+                    &files,
+                    &crate::platform::shell(),
+                );
                 return quick.default_profile().cloned();
             }
         }
         self.profiles().default_profile().cloned()
     }
-    fn resolve(
-        &self,
-        detected: &[v7_core::profiles::Detected],
-    ) -> (v7_core::profiles::Profiles, alloc::vec::Vec<String>) {
-        let mut problems = alloc::vec::Vec::new();
-        let profiles = v7_core::profiles::Profiles::resolve(
-            &self.profile_config,
-            detected,
-            &crate::platform::shell(),
-            &mut problems,
+    /// Read `profiles\KEY.ghostty` with its includes; None when it does not
+    /// exist. Problems go to the debug output.
+    fn profile_file(&self, key: &str) -> Option<v7_core::profiles::ProfileFile> {
+        if self.profiles_dir.is_empty() || !v7_core::profiles::file_name_valid(key) {
+            return None;
+        }
+        let path = format!(
+            "{}\\{key}{}",
+            self.profiles_dir,
+            v7_core::profiles::FILE_EXTENSION
         );
-        (profiles, problems)
+        let bytes = crate::platform::read_file(&path).ok()?;
+        let mut config = v7_core::config::Config::default();
+        config.home(&crate::platform::fonts::environment("USERPROFILE"));
+        config.file(&path, &bytes);
+        config.includes(crate::platform::read_file);
+        let (file, problems) = v7_core::profiles::ProfileFile::parse(key, &config);
+        for problem in problems {
+            crate::platform::debug(&format!("Voyager7: {problem}\n"));
+        }
+        Some(file)
+    }
+}
+
+/// Where profile files are: `profiles` beside the configuration file that
+/// `--config` names, else in `%APPDATA%\Voyager7`.
+fn profiles_dir(arguments: &[String]) -> String {
+    let explicit = arguments
+        .iter()
+        .position(|a| a == "--config")
+        .and_then(|i| arguments.get(i + 1));
+    if let Some(path) = explicit {
+        let folder = path
+            .rfind(['\\', '/'])
+            .map_or(".", |i| path.get(..i).unwrap_or("."));
+        return format!("{folder}\\profiles");
+    }
+    let root = crate::platform::fonts::environment("APPDATA");
+    if root.is_empty() {
+        String::new()
+    } else {
+        format!("{root}\\Voyager7\\profiles")
     }
 }
 

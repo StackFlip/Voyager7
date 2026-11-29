@@ -17,16 +17,27 @@ pub struct Launch {
     /// The profile's key, for its tab icon and colour.
     pub profile: Option<String>,
     pub elevate: bool,
+    /// The main configuration's shell integration with the profile file's
+    /// `shell-integration*` entries applied; None when it has none.
+    pub integration: Option<v7_core::shell_integration::Integration>,
 }
 impl Launch {
     #[must_use]
-    pub fn of(profile: &Profile) -> Self {
+    pub fn of(settings: &Settings, profile: &Profile) -> Self {
+        let integration = (!profile.integration.is_empty()).then(|| {
+            let mut integration = settings.integration.clone();
+            for (key, value) in &profile.integration {
+                integration.set(key, value);
+            }
+            integration
+        });
         Self {
             command: profile.command.clone(),
             directory: directory(&profile.directory),
             title: profile.title.clone(),
             profile: Some(profile.key.clone()),
             elevate: profile.elevate,
+            integration,
         }
     }
     /// The default profile: what +, `new_tab`, `new_window` and `new_split`
@@ -36,7 +47,7 @@ impl Launch {
         settings
             .default_profile()
             .as_ref()
-            .map_or_else(Self::shell, Self::of)
+            .map_or_else(Self::shell, |profile| Self::of(settings, profile))
     }
     /// The platform shell, when there is no profile at all.
     fn shell() -> Self {
@@ -52,6 +63,7 @@ impl Launch {
             shell: Some(&self.command),
             directory: self.directory.as_deref(),
             title: self.title.as_deref(),
+            integration: self.integration.as_ref(),
             ..base
         }
     }
@@ -105,7 +117,7 @@ pub fn directory(directory: &Directory) -> Option<String> {
 #[must_use]
 pub fn creating(settings: &Settings, action: Action) -> Option<(Launch, Action)> {
     let profiles = settings.profiles();
-    let launch = |n| profiles.nth(n).map(Launch::of);
+    let launch = |n| profiles.nth(n).map(|profile| Launch::of(settings, profile));
     match action {
         Action::NewTab | Action::NewWindow | Action::NewSplit(_) => {
             Some((Launch::default_for(settings), action))
@@ -124,7 +136,10 @@ pub fn requested(settings: &Settings, options: &crate::instances::Options) -> La
         .profile
         .as_deref()
         .and_then(|name| settings.profiles().find(name))
-        .map_or_else(|| Launch::default_for(settings), Launch::of);
+        .map_or_else(
+            || Launch::default_for(settings),
+            |p| Launch::of(settings, p),
+        );
     if let Some(command) = &options.command {
         launch.command.clone_from(command);
         // An explicit command is not the profile's program.

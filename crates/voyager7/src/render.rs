@@ -23,6 +23,8 @@ pub struct Session<'a> {
     /// A profile's own starting directory, which wins over `cwd` (ADR 0013).
     pub directory: Option<&'a str>,
     pub title: Option<&'a str>,
+    /// A profile's shell integration, over the configuration's.
+    pub integration: Option<&'a v7_core::shell_integration::Integration>,
     pub conpty: &'a str,
     /// A console Windows handed over (`--v7-handoff=`, ADR 0014), for the
     /// first surface created with this session only.
@@ -492,11 +494,10 @@ impl Presentation {
             let limits = v7_vt::Options::parse("scrollback-max-bytes 10000000").map_err(|_| ())?;
             terminal.configure(&limits).map_err(|_| ())?;
         }
-        let plan = session.shell.map(|shell| {
-            self.settings
-                .integration
-                .plan(shell, &platform::fonts::environment("PROMPT"))
-        });
+        let integration = session.integration.unwrap_or(&self.settings.integration);
+        let plan = session
+            .shell
+            .map(|shell| integration.plan(shell, &platform::fonts::environment("PROMPT")));
         terminal.cmd_directory.enabled = plan.as_ref().is_some_and(|p| p.1.is_some());
         let (cols, rows) = terminal.size().map_err(|_| ())?;
         let mut input = platform::ipc::with_prompt(

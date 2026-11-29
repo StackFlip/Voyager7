@@ -129,9 +129,11 @@ fn validate_options(action: &str, options: &[&str], args: &[String]) -> Result<(
         }
         if let Some(key) = arg.strip_prefix("--") {
             let key = key.split('=').next().unwrap_or(key);
-            let config_key = matches!(action, "show-config")
+            let config_key = (matches!(action, "show-config")
                 && (v7_core::config::GHOSTTY_KEYS.contains(&key)
-                    || v7_core::config::EXTENSION_KEYS.contains(&key));
+                    || v7_core::config::EXTENSION_KEYS.contains(&key)))
+                // ADR 0013: one profile's effective configuration.
+                || (matches!(action, "show-config" | "validate-config") && key == "v7-profile");
             if [
                 "family",
                 "style",
@@ -141,6 +143,7 @@ fn validate_options(action: &str, options: &[&str], args: &[String]) -> Result<(
                 "option",
                 "keybind",
                 "config-file",
+                "v7-profile",
             ]
             .contains(&key)
                 && !arg.contains('=')

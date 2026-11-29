@@ -12,7 +12,8 @@ mod platform {
         }
     }
     pub fn read_file(path: &str) -> Result<Vec<u8>, u32> {
-        std::fs::read(path).map_err(|_| 1_u32)
+        // Profile paths are joined with Windows separators.
+        std::fs::read(path.replace('\\', "/")).map_err(|_| 2_u32)
     }
     pub fn shell() -> String {
         String::from(r"C:\Windows\system32\cmd.exe")
@@ -35,6 +36,18 @@ mod platform {
                 ));
             }
             found
+        }
+        pub fn files(folder: &str) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(folder.replace('\\', "/"))
+                .map(|entries| {
+                    entries
+                        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                        .filter_map(|n| n.strip_suffix(".ghostty").map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            names.sort();
+            names
         }
     }
 }
@@ -142,62 +155,80 @@ fn extensions_reset_and_unprefixed_keys_do_not_change_settings() -> Result<(), &
 }
 
 #[test]
-fn profiles_and_ghosttys_command() -> Result<(), &'static str> {
+fn profiles_and_ghosttys_command() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!("v7-profiles-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("profiles"))?;
+    let main = root.join("config");
+    let main = main.to_str().ok_or("path")?;
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text);
     let load = |args: &[&str]| {
-        let args: Vec<String> = args.iter().map(|a| (*a).into()).collect();
-        settings::Settings::load(&args)
+        let mut all: Vec<String> = vec!["--config".into(), main.into()];
+        all.extend(args.iter().map(|a| String::from(*a)));
+        settings::Settings::load(&all).map_err(|_| "load")
     };
-    let defaults = load(&[]).map_err(|_| "defaults")?;
-    let profiles = defaults.profiles();
-    assert_eq!(profiles.enabled, cfg!(target_os = "windows"));
+    write("config", "v7-profiles = true\n")?;
+    let defaults = load(&[])?;
     assert_eq!(
-        profiles.default_profile().map(|p| p.command.as_str()),
-        Some(r"C:\Windows\system32\cmd.exe")
+        defaults.default_profile().map(|p| p.command),
+        Some(String::from(r"C:\Windows\system32\cmd.exe"))
     );
-    let configured = load(&[
-        "--v7-profiles=true",
-        "--v7-profile-command=Work=pwsh.exe -NoLogo",
-        "--v7-profile-hidden=Git Bash=true",
-        "--v7-default-profile=work",
-        // Launch options are not configuration.
-        "--v7-profile=Git Bash",
-        "--title=x",
-    ])
-    .map_err(|_| "configured")?;
-    // The default is known without detection when configured.
-    assert_eq!(
-        configured.default_profile().map(|p| p.key),
-        Some(String::from("Work"))
+    write(
+        "profiles/Work.ghostty",
+        "command = pwsh.exe -NoLogo\ntitle = Build\nkeybind = ctrl+a=ignore\n",
+    )?;
+    write("profiles/Git Bash.ghostty", "v7-profile-hidden = true\n")?;
+    write("profiles/Plain.ghostty", "title = Plain\n")?;
+    write("config", "v7-profiles = true\nv7-default-profile = work\n")?;
+    // Launch options are not configuration.
+    let configured = load(&["--v7-profile=Git Bash", "--title=x"])?;
+    assert!(
+        configured.diagnostics.is_empty(),
+        "{}",
+        configured.diagnostics
     );
+    // The default is read from its own file, without detection.
+    let work = configured.default_profile().ok_or("default")?;
+    assert_eq!(work.command, "pwsh.exe -NoLogo");
+    assert_eq!(work.title.as_deref(), Some("Build"));
     let profiles = configured.profiles();
     let names: Vec<&str> = profiles.visible().map(|(_, p)| p.name.as_str()).collect();
-    assert_eq!(names, ["Command Prompt", "Work"]);
+    assert_eq!(names, ["Command Prompt", "Plain", "Work"]);
     assert_eq!(
         profiles.default_profile().map(|p| p.key.as_str()),
         Some("Work")
     );
-    // The CLI's --command= is Ghostty's `command`: every new Surface's.
-    let command = load(&["--v7-profiles=true", "--command=nu --login"]).map_err(|_| "command")?;
+    assert_eq!(
+        profiles.find("plain").map(|p| p.command.as_str()),
+        Some(r"C:\Windows\system32\cmd.exe")
+    );
+    // The CLI's --command= is Ghostty's `command`: the default and what
+    // profile files without one run.
+    write("config", "v7-profiles = true\n")?;
+    let command = load(&["--command=nu --login"])?;
     assert_eq!(
         command.default_profile().map(|p| p.command),
         Some(String::from("nu --login"))
     );
-    // Invalid profile values fail the load like any other invalid value.
-    assert!(load(&["--v7-profile-elevate=Work=perhaps"]).is_err());
+    assert_eq!(
+        command.profiles().find("Plain").map(|p| p.command.as_str()),
+        Some("nu --login")
+    );
+    // Profile metadata in the main file is a warning; bad values still fail.
+    let misplaced = load(&["--v7-profile-hidden=true"])?;
+    assert!(misplaced.diagnostics.contains("only in a profile file"));
     assert!(load(&["--v7-profiles=maybe"]).is_err());
     // An unknown default falls back to Command Prompt; a detected one is
     // found after detection.
-    let unknown =
-        load(&["--v7-profiles=true", "--v7-default-profile=Nobody"]).map_err(|_| "unknown")?;
+    let unknown = load(&["--v7-default-profile=Nobody"])?;
     assert_eq!(
         unknown.default_profile().map(|p| p.key),
         Some(String::from("Command Prompt"))
     );
-    let detected =
-        load(&["--v7-profiles=true", "--v7-default-profile=git bash"]).map_err(|_| "detected")?;
+    let detected = load(&["--v7-default-profile=git bash"])?;
     assert_eq!(
         detected.default_profile().map(|p| p.key),
         Some(String::from("Git Bash"))
     );
+    std::fs::remove_dir_all(root)?;
     Ok(())
 }

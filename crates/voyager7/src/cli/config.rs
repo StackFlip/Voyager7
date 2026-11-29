@@ -11,7 +11,8 @@ pub fn run(action: &str, args: &[String]) -> Result<(), String> {
         "validate-config" => {
             let config = load(args, false)?;
             diagnostics(&config)?;
-            if config.diagnostics.is_empty() {
+            let profiles = validate_profiles(args)?;
+            if config.diagnostics.is_empty() && profiles {
                 Ok(())
             } else {
                 Err("configuration validation failed".into())
@@ -205,6 +206,61 @@ fn validate(config: &mut Config) {
         }
     }
 }
+/// The profile files' folder: `profiles` beside the configuration file.
+fn profiles_folder(args: &[String]) -> Result<String, String> {
+    let path = value(args, "config-file")
+        .or_else(|| {
+            args.iter()
+                .position(|a| a == "--config")
+                .and_then(|i| args.get(i + 1))
+                .map(String::as_str)
+        })
+        .map_or_else(default_path, |p| Ok(String::from(p)))?;
+    let folder = path
+        .rfind(['\\', '/'])
+        .map_or(".", |i| path.get(..i).unwrap_or("."));
+    Ok(format!("{folder}\\profiles"))
+}
+/// Profile `name`'s file and its includes, parsed (ADR 0013).
+fn profile_file(
+    args: &[String],
+    name: &str,
+) -> Result<(v7_core::profiles::ProfileFile, Config), String> {
+    if !v7_core::profiles::file_name_valid(name) {
+        return Err(format!("v7-profile: not a profile name: {name}"));
+    }
+    let path = format!(
+        "{}\\{name}{}",
+        profiles_folder(args)?,
+        v7_core::profiles::FILE_EXTENSION
+    );
+    let bytes = platform::read_file(&path).map_err(|e| format!("{path}: cannot read ({e})"))?;
+    let mut config = Config::default();
+    config.home(&platform::fonts::environment("USERPROFILE"));
+    config.file(&path, &bytes);
+    config.includes(platform::read_file);
+    let (file, _) = v7_core::profiles::ProfileFile::parse(name, &config);
+    Ok((file, config))
+}
+/// `+validate-config`: the profile `--v7-profile` names, else every profile
+/// file. False when any has a problem.
+fn validate_profiles(args: &[String]) -> Result<bool, String> {
+    let names = match value(args, "v7-profile") {
+        Some(name) => alloc::vec![String::from(name)],
+        None => platform::profiles::files(&profiles_folder(args)?),
+    };
+    let mut valid = true;
+    for name in names {
+        let (_, config) = profile_file(args, &name)?;
+        let (_, problems) = v7_core::profiles::ProfileFile::parse(&name, &config);
+        for problem in &problems {
+            platform::cli::output(&format!("config error: {problem}\n"), true)
+                .map_err(|e| format!("stderr: {e}"))?;
+        }
+        valid &= problems.is_empty();
+    }
+    Ok(valid)
+}
 fn diagnostics(config: &Config) -> Result<(), String> {
     for diagnostic in &config.diagnostics {
         platform::cli::output(&format!("config error: {diagnostic}\n"), true)
@@ -240,6 +296,17 @@ fn show(args: &[String]) -> Result<(), String> {
         }
     }
     entries.extend(colors.entries());
+    // `--v7-profile=NAME`: that profile's keys over the main configuration.
+    if let Some(name) = value(args, "v7-profile") {
+        let (_, profile) = profile_file(args, name)?;
+        for (key, val) in profile.entries {
+            if let Some((_, current)) = entries.iter_mut().find(|(k, _)| *k == key) {
+                *current = val;
+            } else {
+                entries.push((key, val));
+            }
+        }
+    }
     let documentation = if docs {
         Some(unpack(include_bytes!("data/config-docs.z"))?)
     } else {
@@ -362,37 +429,29 @@ fn extension(key: &str) -> Option<&'static str> {
 fn profile_extension(key: &str) -> Option<&'static str> {
     Some(match key {
         "v7-profiles" => {
-            "Shell profiles (true by default on Windows, false on Linux and macOS): a \u{25be} button beside + lists the installed shells and your own profiles, Ctrl+Shift+1 to 9 open them, and the Command Palette, the terminal's right-click menu and the Settings window's Profiles page offer them. false runs command (or the platform shell) in every new terminal, as Ghostty does. Empty resets to the platform default.\n"
+            "Shell profiles (true by default on Windows, false on Linux and macOS): a \u{25be} button beside + lists the installed shells and the profiles in the profiles folder beside the configuration file (one Ghostty-syntax file per profile, NAME.ghostty, loaded after this configuration for that profile's terminals), Ctrl+Shift+1 to 9 open them, and the Command Palette and the right-click menu offer them. false runs command (or the platform shell) in every new terminal, as Ghostty does. Empty resets to the platform default.\n"
         }
         "v7-profile-detect" => {
-            "Add the shells installed on this computer to the profiles (true by default): Command Prompt, Windows PowerShell, PowerShell 7 (every install kind), Git Bash, Nushell, MSYS2, Cygwin and WSL distributions. Only files and the registry are read; nothing is started. false keeps Command Prompt and your own profiles. Reload re-detects.\n"
+            "Add the shells installed on this computer to the profiles (true by default): Command Prompt, Windows PowerShell, PowerShell 7 (every install kind), Git Bash, Nushell, MSYS2, Cygwin and WSL distributions. Only files and the registry are read; nothing is started. A profile file with the same name overrides or hides one. false keeps Command Prompt and your profile files. Reload re-detects.\n"
         }
         "v7-default-profile" => {
             "The profile that +, new_tab, new_window, new_split and Voyager7's first window start, by name (case does not matter). Unset: command's profile when command is set, else Command Prompt.\n"
         }
-        "v7-profile-command" => {
-            "A profile's command line, as NAME=COMMAND, for example Work=pwsh.exe -NoLogo. A new NAME creates a profile; a detected profile's name overrides its command. Repeat the key for more profiles; the last value for a name wins and NAME= resets it.\n"
+        "v7-profile-order" => {
+            "Profile names to list first, in this order (repeat the key; empty clears the list). The others follow: command's, the installed shells, then profile files by name. Ctrl+Shift+N counts in this order.\n"
         }
         "v7-profile-name" => {
-            "The name a profile shows in menus and tabs, as NAME=SHOWN NAME. Use it to rename a detected profile.\n"
-        }
-        "v7-profile-working-directory" => {
-            "Where a profile starts, as NAME=home, NAME=inherit or NAME=PATH (~/ and %VARIABLES% are expanded). inherit, the default, is \"use parent process directory\": the focused terminal's directory where the *-inherit-working-directory settings allow it, else the directory Voyager7 started in. A path or home wins over inheritance.\n"
+            "In a profile file: the name shown in menus and tabs. Unset: the file name.\n"
         }
         "v7-profile-icon" => {
-            "A profile's icon, as NAME=PATH: an .ico, or an .exe or .dll with an optional ,INDEX. Unset: the detected shell's icon, else its program's.\n"
+            "In a profile file: the icon, an .ico, or an .exe or .dll with an optional ,INDEX. Unset: the installed shell's icon, else its program's.\n"
         }
-        "v7-profile-title" => {
-            "A fixed tab title for a profile's terminals, as NAME=TITLE, with the meaning of title: programs cannot change it.\n"
-        }
-        "v7-profile-tab-color" => {
-            "A profile's tab colour, as NAME=COLOR (#RRGGBB or an X11 name).\n"
-        }
+        "v7-profile-tab-color" => "In a profile file: the tab colour (#RRGGBB or an X11 name).\n",
         "v7-profile-elevate" => {
-            "Run a profile as Administrator, as NAME=true: it opens in an Administrator Voyager7 window after the Windows UAC prompt, or in place when Voyager7 already runs as Administrator.\n"
+            "In a profile file: true runs the profile as Administrator. It opens in an Administrator Voyager7 window after the Windows UAC prompt, or in place when Voyager7 already runs as Administrator.\n"
         }
         "v7-profile-hidden" => {
-            "Keep a profile out of the menus and Ctrl+Shift+N numbering, as NAME=true. Detected profiles are hidden this way; they cannot be deleted.\n"
+            "In a profile file: true keeps the profile out of the menus and Ctrl+Shift+N numbering. Installed shells are hidden this way; they cannot be deleted.\n"
         }
         _ => return None,
     })
