@@ -173,8 +173,8 @@ impl Bar {
             self.activity = pass.now;
         }
         self.hovered = hovered;
-        // Matches show on the track while the find bar has them.
-        let searching = search.open && search.generation().is_some_and(|g| g.1 > Some(0));
+        // Matches show on the track while a search has them.
+        let searching = search.generation().is_some_and(|g| g.1 > Some(0));
         let held = self.hovered || self.press.is_some() || searching;
         let (alpha, mut wake) = geometry::alpha(pass.now, self.activity, held);
         if alpha == 0 {
@@ -196,10 +196,13 @@ impl Bar {
         search: &mut crate::search::SurfaceSearch,
         now: u64,
     ) -> Option<u32> {
-        let generation = search.generation().filter(|_| search.open);
+        let generation = search.generation();
         let selection = terminal.selection_rows().ok().flatten();
+        // A running search's count grows every pass: that waits for the
+        // refresh; a new search or a newly selected match does not.
         let urgent = terminal.prompt_serial() != self.prompt_serial
-            || generation.map(|g| (g.1, g.2)) != self.search.map(|g| (g.1, g.2))
+            || generation.map(|g| g.2) != self.search.map(|g| g.2)
+            || generation.is_some() != self.search.is_some()
             || selection != self.selection
             || self.drawing.alpha == 0;
         let stale = self.stale || generation != self.search;
