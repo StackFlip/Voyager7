@@ -37,6 +37,8 @@ struct WindowState {
     proxy: core::cell::Cell<Option<(usize, isize)>>,
     /// `WM_CAPTURECHANGED` arrived (a carried tab's capture may be gone).
     capture_lost: AtomicBool,
+    /// The window rectangle after its last move (`tab_drag::scrub_under`).
+    placed: core::cell::Cell<Option<[i32; 4]>>,
     /// The window as it minimized, for tab previews until it is shown again.
     restored: core::cell::RefCell<Option<crate::taskbar_tabs::Restored>>,
     /// Command-finish notifications (`notify::Tray`).
@@ -1855,6 +1857,31 @@ unsafe fn window_message(
                     place_caret(state, window, false);
                 } else if state.caret_size.take().is_some() {
                     windows_sys::Win32::UI::WindowsAndMessaging::DestroyCaret();
+                }
+                DefWindowProcW(window, message, word, long)
+            }
+            // WM_WINDOWPOSCHANGED on Windows 7 without composition: what this
+            // window uncovered of our other title bars repaints whole.
+            0x0047 if crate::caption::legacy() && !crate::aero7::composited() => {
+                let mut now = windows_sys::Win32::Foundation::RECT::default();
+                windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(window, &raw mut now);
+                let rect = [now.left, now.top, now.right, now.bottom];
+                // SWP_HIDEWINDOW: a hidden (or closing) window uncovers it all.
+                let hidden = (*(long
+                    as *const windows_sys::Win32::UI::WindowsAndMessaging::WINDOWPOS))
+                    .flags
+                    & 0x80
+                    != 0;
+                if let Some([left, top, right, bottom]) = state.placed.replace(Some(rect))
+                    && (hidden || (left, top) != (now.left, now.top))
+                {
+                    let old = windows_sys::Win32::Foundation::RECT {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    };
+                    crate::tab_drag::scrub_under(window, old);
                 }
                 DefWindowProcW(window, message, word, long)
             }

@@ -177,3 +177,53 @@ impl State {
         self.event.take()
     }
 }
+
+fn rect(window: HWND) -> RECT {
+    let mut rect = RECT::default();
+    // SAFETY: Writes one RECT owned by this frame.
+    unsafe {
+        GetWindowRect(window, &raw mut rect);
+    }
+    rect
+}
+
+/// After `carrier` (any window of ours) moved off `old` without composition:
+/// every other window of this thread whose title band it covered repaints its
+/// whole frame (`title7::scrub`), so nothing the move left there stays.
+pub(crate) fn scrub_under(carrier: HWND, old: RECT) {
+    use windows_sys::Win32::Foundation::{LPARAM, POINT};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, IsWindowVisible};
+    unsafe extern "system" fn each(window: HWND, data: LPARAM) -> i32 {
+        // SAFETY: `data` is the live (carrier, old) pair below, for this call.
+        unsafe {
+            let (carrier, old) = &*(data as *const (HWND, RECT));
+            if window == *carrier || IsWindowVisible(window) == 0 {
+                return 1;
+            }
+            let frame = rect(window);
+            let mut origin = POINT::default();
+            windows_sys::Win32::Graphics::Gdi::ClientToScreen(window, &raw mut origin);
+            // The title band: the frame's top down to the client's top.
+            let band = (
+                frame.left,
+                frame.top,
+                frame.right,
+                origin.y.max(frame.top + 1),
+            );
+            if old.left < band.2 && band.0 < old.right && old.top < band.3 && band.1 < old.bottom {
+                crate::title7::scrub(window);
+            }
+            1
+        }
+    }
+    let data = (carrier, old);
+    // SAFETY: The callback only reads `data` during this synchronous call.
+    unsafe {
+        EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(each),
+            (&raw const data) as LPARAM,
+        );
+    }
+}

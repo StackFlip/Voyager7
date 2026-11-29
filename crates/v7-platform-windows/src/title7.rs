@@ -128,6 +128,25 @@ pub fn set(window: HWND, menu: bool, shield: bool) {
     }
     refresh(window);
 }
+/// Schedule one full native frame repaint (then the overlay), as after a
+/// size change: a dragged tab's window moving off this caption leaves the
+/// frame uncovered strip by strip, and the visual style repaints such strips
+/// without the minimize button (its pixels kept the moving window's frame
+/// edge; build/fixes/tab-tearoff, round 3).
+pub fn scrub(window: HWND) {
+    // SAFETY: A scalar property and a deferred frame invalidation of our window.
+    unsafe {
+        if owned(window) {
+            SetPropW(window, w!("V7TitleFull"), 1_usize as _);
+        }
+        RedrawWindow(
+            window,
+            ptr::null(),
+            ptr::null_mut(),
+            RDW_FRAME | RDW_INVALIDATE,
+        );
+    }
+}
 /// Repaint the frame so the overlay is redrawn over a fresh native caption;
 /// under the Aero custom frame, repaint the glass caption band.
 pub fn refresh(window: HWND) {
