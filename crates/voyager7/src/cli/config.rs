@@ -152,6 +152,18 @@ pub fn load_using(
     }
     Ok(config)
 }
+/// Ghostty's defaults with the main configuration's theme (ADR 0015).
+fn theme_colors(args: &[String], config: &Config) -> v7_core::colors::Colors {
+    let mut colors = v7_core::colors::Colors::default();
+    if let (Some(theme), _) = main_theme(args, config) {
+        for (key, val) in &theme.entries {
+            if v7_core::colors::KEYS.contains(&key.as_str()) {
+                colors.set(key, val);
+            }
+        }
+    }
+    colors
+}
 /// The main configuration's theme for Windows' app mode now, and why it
 /// cannot be loaded.
 fn main_theme(args: &[String], config: &Config) -> (Option<Config>, Vec<String>) {
@@ -298,15 +310,7 @@ fn show(args: &[String]) -> Result<(), String> {
     diagnostics(&config)?;
     let mut entries = defaults_entries();
     entries.retain(|(k, _)| !v7_core::colors::KEYS.contains(&k.as_str()));
-    let mut colors = v7_core::colors::Colors::default();
-    // The theme's colours first; the configuration's win (ADR 0015).
-    if let (Some(theme), _) = main_theme(args, &config) {
-        for (key, val) in &theme.entries {
-            if v7_core::colors::KEYS.contains(&key.as_str()) {
-                colors.set(key, val);
-            }
-        }
-    }
+    let mut colors = theme_colors(args, &config);
     for (key, val) in &config.entries {
         if v7_core::colors::KEYS.contains(&key.as_str()) {
             colors.set(key, val);
@@ -384,7 +388,10 @@ fn explain(args: &[String]) -> Result<(), String> {
         })
         .ok_or("Usage: voyager7 +explain-config <option>")?;
     if value(args, "keybind").is_none() {
-        if let Some(text) = extension(name).or_else(|| profile_extension(name)) {
+        if let Some(text) = extension(name)
+            .or_else(|| profile_extension(name))
+            .or_else(|| super::list_themes::documentation(name))
+        {
             return output(text);
         }
         let docs = unpack(include_bytes!("data/config-docs.z"))?;
@@ -409,6 +416,7 @@ pub(super) fn unpack(bytes: &[u8]) -> Result<String, String> {
 fn lookup<'a>(docs: &'a str, key: &str) -> Option<&'a str> {
     extension(key)
         .or_else(|| profile_extension(key))
+        .or_else(|| super::list_themes::documentation(key))
         .or_else(|| {
             docs.split('\0')
                 .filter_map(|d| d.split_once('\n'))

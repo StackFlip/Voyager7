@@ -113,6 +113,10 @@ mod look;
 #[cfg(windows)]
 pub mod theme;
 
+/// The console while `+list-themes` previews (ADR 0015).
+#[cfg(windows)]
+pub mod console_tui;
+
 #[cfg(windows)]
 mod scroll;
 

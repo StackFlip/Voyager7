@@ -93,7 +93,6 @@ fn script() -> Result<String, Box<dyn std::error::Error>> {
         probe(&mut script, args, true)?;
     }
     for action in [
-        "list-themes",
         "toggle-quick-terminal",
         "crash-report",
         "ssh-cache",
@@ -222,6 +221,7 @@ const SUCCESS_ARGS: &[&str] = &[
     "+show-face --cp=0x41",
     "+show-face --string=Hello --style=bold --presentation=text",
     "+list-colors --plain >C:\\v7\\cli\\colors.txt",
+    "+list-themes --plain --path >C:\\v7\\cli\\themes.txt",
     "+list-keybinds --plain",
     "+list-actions --docs",
     "+boo >C:\\v7\\cli\\boo.txt",
@@ -231,13 +231,7 @@ const SUCCESS_ARGS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::{docs, help, inventory};
-    const PENDING: &[&str] = &[
-        "list-themes",
-        "ssh",
-        "ssh-cache",
-        "crash-report",
-        "toggle-quick-terminal",
-    ];
+    const PENDING: &[&str] = &["ssh", "ssh-cache", "crash-report", "toggle-quick-terminal"];
     #[test]
     fn compressed_help_matches_its_source() -> Result<(), Box<dyn std::error::Error>> {
         let source = std::fs::read_to_string(concat!(

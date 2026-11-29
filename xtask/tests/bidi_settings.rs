@@ -1,10 +1,25 @@
 extern crate alloc;
 #[path = "../../crates/voyager7/src/settings.rs"]
 mod settings;
+#[path = "../../crates/voyager7/src/themes.rs"]
+#[allow(dead_code)]
+mod themes;
 mod platform {
     pub fn debug(_: &str) {}
     pub mod theme {
         pub fn configure(_: v7_core::window_theme::WindowTheme, _: [u8; 3]) {}
+        pub fn system_dark() -> bool {
+            std::env::var_os("V7_TEST_DARK").is_some()
+        }
+    }
+    /// pwsh 6 under `tools6`; nothing else has a version resource here.
+    pub fn file_version(path: &str) -> String {
+        if path.contains("tools6") {
+            "6.2.7.0"
+        } else {
+            "unavailable"
+        }
+        .into()
     }
     pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), u32> {
         std::fs::write(path, bytes).map_err(|_| 1_u32)
@@ -37,6 +52,15 @@ mod platform {
             };
             let mut found = vec![shell("Command Prompt", &super::shell())];
             if all {
+                found.push(shell(
+                    "Windows PowerShell",
+                    r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                ));
+                found.push(shell(
+                    "PowerShell",
+                    r#""C:\Program Files\PowerShell\7\pwsh.exe""#,
+                ));
+                found.push(shell("PowerShell (path)", r"C:\tools6\pwsh.exe"));
                 found.push(shell(
                     "Git Bash",
                     r#""C:\Program Files\Git\bin\bash.exe" --login -i"#,
@@ -199,7 +223,9 @@ fn profiles_and_ghosttys_command() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(work.title.as_deref(), Some("Build"));
     let profiles = configured.profiles();
     let names: Vec<&str> = profiles.visible().map(|(_, p)| p.name.as_str()).collect();
-    assert_eq!(names, ["Command Prompt", "Plain", "Work"]);
+    let shells = ["Command Prompt", "Windows PowerShell", "PowerShell"];
+    assert_eq!(names[..3], shells);
+    assert_eq!(names[3..], ["PowerShell (path)", "Plain", "Work"]);
     assert_eq!(
         profiles.default_profile().map(|p| p.key.as_str()),
         Some("Work")
@@ -236,6 +262,108 @@ fn profiles_and_ghosttys_command() -> Result<(), Box<dyn std::error::Error>> {
         detected.default_profile().map(|p| p.key),
         Some(String::from("Git Bash"))
     );
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn themes_follow_ghostty_and_profiles() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!("v7-themes-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("profiles"))?;
+    std::fs::create_dir_all(root.join("themes"))?;
+    let main = root.join("config");
+    let main = main.to_str().ok_or("path")?;
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text);
+    let load = |args: &[&str]| {
+        let mut all: Vec<String> = vec!["--config".into(), main.into()];
+        all.extend(args.iter().map(|a| String::from(*a)));
+        settings::Settings::load(&all)
+    };
+    // A built-in theme; the configuration's colours win wherever they are.
+    write("config", "background = #010203\ntheme = Campbell\n")?;
+    let campbell = load(&[])?;
+    assert_eq!(campbell.colors.background, [1, 2, 3]);
+    assert_eq!(campbell.colors.foreground, [0xcc; 3]);
+    assert_eq!(campbell.colors.palette[4], [0x00, 0x37, 0xda]);
+    // The themes folder wins over the collection; theme and config-file
+    // are ignored inside a theme.
+    write(
+        "themes/Campbell",
+        "theme = Dracula\nconfig-file = x\nforeground = #0a0b0c\n",
+    )?;
+    let user = load(&[])?;
+    assert_eq!(user.colors.foreground, [10, 11, 12]);
+    assert_eq!(
+        user.colors.palette[4],
+        v7_core::colors::Colors::default().palette[4]
+    );
+    // Light and dark follow Windows' app mode; `auto` becomes `system`.
+    write("config", "theme = light:Campbell Powershell,dark:Dracula\n")?;
+    let light = load(&[])?;
+    assert_eq!(light.colors.background, [0x01, 0x24, 0x56]);
+    assert_eq!(
+        light.window_theme,
+        v7_core::window_theme::WindowTheme::System
+    );
+    // An unknown theme is a warning, never fatal.
+    write("config", "theme = Nope\n")?;
+    let unknown = load(&[])?;
+    assert!(
+        unknown.theme_problems.contains("theme \"Nope\" not found"),
+        "{}",
+        unknown.theme_problems
+    );
+    assert!(load(&["--theme=light:x"]).is_err());
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn profiles_have_their_own_colours() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!("v7-profile-themes-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("profiles"))?;
+    let main = root.join("config");
+    let main = main.to_str().ok_or("path")?;
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text);
+    let load = || settings::Settings::load(&["--config".into(), main.into()]);
+    // PowerShell before 7, not the default, gets Campbell Powershell.
+    write("config", "v7-profiles = true\n")?;
+    let plain = load()?;
+    let colors = |s: &settings::Settings, key: &str| {
+        let profile = s.profiles().find(key).cloned().ok_or("profile")?;
+        Ok::<_, &str>(s.profile_colors(&profile.appearance))
+    };
+    let ps = colors(&plain, "Windows PowerShell")?.ok_or("themed")?;
+    assert_eq!(ps.background, [0x01, 0x24, 0x56]);
+    assert!(colors(&plain, "PowerShell (path)")?.is_some());
+    assert!(colors(&plain, "PowerShell")?.is_none());
+    assert!(colors(&plain, "Command Prompt")?.is_none());
+    // ... unless it is the default, or colours are configured anywhere.
+    write(
+        "config",
+        "v7-profiles = true\nv7-default-profile = Windows PowerShell\n",
+    )?;
+    assert!(colors(&load()?, "Windows PowerShell")?.is_none());
+    write("config", "v7-profiles = true\npalette = 3=#333333\n")?;
+    assert!(colors(&load()?, "Windows PowerShell")?.is_none());
+    // A profile's own theme and colours, over the main configuration's.
+    write(
+        "config",
+        "v7-profiles = true\nforeground = #111111\nselection-background = #222222\n",
+    )?;
+    write(
+        "profiles/Work.ghostty",
+        "command = cmd.exe\nbackground = #444444\ntheme = Campbell Powershell\n",
+    )?;
+    let layered = load()?;
+    let work = colors(&layered, "Work")?.ok_or("work")?;
+    assert_eq!(work.background, [0x44; 3]);
+    assert_eq!(work.foreground, [0xcc; 3]);
+    assert_eq!(
+        work.selection_background,
+        Some(v7_core::colors::Color::Rgb([0x22; 3]))
+    );
+    assert_eq!(layered.colors.foreground, [0x11; 3]);
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

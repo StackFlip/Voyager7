@@ -85,18 +85,31 @@ Options:
              Ghostty.
   --plain    Accepted for Ghostty compatibility; output is always plain.
 [list-themes] Preview or list color themes
-Not yet supported in Voyager7: running it prints an error and exits with
-status 1. Voyager7 does not ship any themes yet.
+Preview or list the color themes the theme config key can name: the themes
+in the themes folder beside your configuration (%APPDATA%\Voyager7\themes),
+then the themes built into Voyager7 (Ghostty's collection, plus Campbell and
+Campbell Powershell from Windows Terminal). A theme in the themes folder wins
+over a built-in theme with the same name.
 
-When implemented, +list-themes will list the available color themes, or
-preview them interactively when run in a console, so one can be chosen with
-the theme config key.
+In a console, an interactive preview shows the list and the selected theme's
+colors. Press F1 or ? there for its keys: / searches, f cycles all, dark and
+light themes, c copies the name, Enter shows how to apply it and w writes
+auto\theme.ghostty beside your configuration. Esc or q quits.
 
-Planned options:
+When output is redirected, or with --plain, each theme prints as its name and
+location, user or resources.
 
-  --path            Show the full path of each theme file.
+Options:
+
+  --path            Also print each theme's path ((built in) for a theme
+                    built into Voyager7).
   --plain           Print a plain list instead of the preview.
   --color=<scheme>  Only dark, light or all themes (default: all).
+
+Examples:
+
+  voyager7 +list-themes
+  voyager7 +list-themes --plain --color=dark | findstr /i night
 [list-colors] List the named colors
 List the X11 color names Voyager7 recognizes, one per line, as
 name = #rrggbb. A name can be used anywhere a config option takes a color,

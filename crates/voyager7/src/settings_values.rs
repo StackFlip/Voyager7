@@ -59,7 +59,7 @@ pub struct Settings {
     /// Why the theme could not be loaded, shown when the window opens.
     pub theme_problems: String,
     /// The built-in themes, unpacked on first use.
-    pub themes: crate::themes::Cache,
+    pub themes: core::cell::OnceCell<Option<v7_core::themes::Collection>>,
 }
 const INHERIT_KEYS: &[&str] = &[
     "tab-inherit-working-directory",
@@ -67,15 +67,12 @@ const INHERIT_KEYS: &[&str] = &[
     "window-inherit-font-size",
 ];
 impl Settings {
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn from_config(config: v7_core::config::Config) -> Result<Self, String> {
         Self::from_themed(None, config)
     }
-    /// The configuration over its theme's entries: every key the
-    /// configuration sets wins over the theme, wherever it is (Ghostty).
-    pub fn from_themed(
-        theme: Option<v7_core::config::Config>,
-        mut config: v7_core::config::Config,
-    ) -> Result<Self, String> {
+    /// Every key Voyager7 applies.
+    fn implemented() -> alloc::vec::Vec<&'static str> {
         let mut implemented = alloc::vec::Vec::from(v7_core::config::EXTENSION_KEYS);
         implemented.extend_from_slice(v7_core::interaction::KEYS);
         implemented.extend_from_slice(&v7_core::notifications::KEYS);
@@ -94,11 +91,19 @@ impl Settings {
             "class",
             "title",
             "quit-after-last-window-closed",
+            v7_core::themes::KEY,
         ]);
-        implemented.push(v7_core::themes::KEY);
-        config.classify(&implemented);
+        implemented
+    }
+    /// The configuration over its theme's entries: every key the
+    /// configuration sets wins over the theme, wherever it is (Ghostty).
+    pub fn from_themed(
+        theme: Option<&v7_core::config::Config>,
+        mut config: v7_core::config::Config,
+    ) -> Result<Self, String> {
+        config.classify(&Self::implemented());
         let mut settings = Self::defaults();
-        if let Some(theme) = &theme {
+        if let Some(theme) = theme {
             settings.apply_theme(theme);
         }
         let mut errors = config
@@ -183,53 +188,7 @@ impl Settings {
             self.appearance.push((key.into(), value.into()));
         }
     }
-    /// A profile's colours (ADR 0015): the main configuration's, then the
-    /// profile's theme, then its colour keys. None when it sets none.
-    pub fn profile_colors(
-        &self,
-        appearance: &[(String, String)],
-    ) -> Option<v7_core::colors::Colors> {
-        if appearance.is_empty() {
-            return None;
-        }
-        let theme = appearance
-            .iter()
-            .rev()
-            .find(|(key, _)| key == v7_core::themes::KEY)
-            .map(|(_, value)| value.as_str());
-        let mut colors = if theme == Some("") {
-            // An empty `theme =` drops the main configuration's theme.
-            let mut colors = v7_core::colors::Colors::default();
-            for (key, value) in &self.appearance {
-                colors.set(key, value);
-            }
-            colors
-        } else {
-            self.colors.clone()
-        };
-        if let Some(Ok(Some(theme))) = theme.map(v7_core::themes::Theme::parse) {
-            match crate::themes::load(theme.name(self.dark), &self.themes_dir, &self.themes) {
-                Ok(entries) => {
-                    for (key, value) in &entries.entries {
-                        if v7_core::colors::KEYS.contains(&key.as_str()) {
-                            colors.set(key, value);
-                        }
-                    }
-                }
-                Err(problems) => {
-                    for problem in problems {
-                        crate::platform::debug(&alloc::format!("Voyager7: {problem}\n"));
-                    }
-                }
-            }
-        }
-        for (key, value) in appearance {
-            if key != v7_core::themes::KEY {
-                colors.set(key, value);
-            }
-        }
-        Some(colors)
-    }
+
     pub fn defaults() -> Self {
         Self {
             integration: v7_core::shell_integration::Integration::default(),
@@ -322,7 +281,7 @@ impl Settings {
         match (key, value) {
             ("title", value) => self.title = (!value.is_empty()).then(|| value.into()),
             (v7_core::themes::KEY, value) => {
-                self.theme = v7_core::themes::Theme::parse(value).map_err(|()| ())?;
+                self.theme = v7_core::themes::Theme::parse(value).map_err(|_| ())?;
             }
             ("v7-tab-animations", "true" | "") => self.tab_animations = true,
             ("v7-tab-animations", "false") => self.tab_animations = false,

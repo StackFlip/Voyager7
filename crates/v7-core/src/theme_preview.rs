@@ -363,6 +363,9 @@ pub struct Grid {
     pub height: u16,
     pub cells: Vec<Cell>,
     pub cursor: Option<(u16, u16)>,
+    /// The colours a 16-colour console must keep exact, most important
+    /// first: the previewed theme's background, foreground and palette.
+    pub priority: Vec<Rgb>,
 }
 /// A child area of the grid; drawing is clipped to it.
 #[derive(Clone, Copy, Debug)]
@@ -386,6 +389,7 @@ impl Grid {
             height,
             cells: alloc::vec![blank; usize::from(width) * usize::from(height)],
             cursor: None,
+            priority: Vec::new(),
         }
     }
     fn whole(&self) -> Area {
@@ -491,6 +495,13 @@ impl Preview {
     /// Draw the whole window.
     pub fn draw(&mut self, grid: &mut Grid) {
         grid.cursor = None;
+        grid.priority.clear();
+        if let Some(theme) = self.selected() {
+            let colors = &theme.colors;
+            grid.priority.push(colors.background);
+            grid.priority.push(colors.foreground);
+            grid.priority.extend(colors.palette.iter().take(16));
+        }
         let whole = grid.whole();
         let list = grid.child(whole, (0, 0), (LIST_WIDTH, grid.height), None);
         self.scroll(list.height);
@@ -502,20 +513,14 @@ impl Preview {
             (grid.width.saturating_sub(x), grid.height),
             None,
         );
-        match self.selected().cloned() {
-            Some(theme) => draw_theme(grid, preview, &theme, self.hex, self.ui().3),
-            None => {
-                let standard = self.ui().0;
-                grid.fill(whole, standard);
-                let text = "No theme found!";
-                grid.print(
-                    whole,
-                    grid.height / 2,
-                    (grid.width / 2).saturating_sub(7),
-                    text,
-                    standard,
-                );
-            }
+        if let Some(theme) = self.selected().cloned() {
+            draw_theme(grid, preview, &theme, self.hex, self.ui().3);
+        } else {
+            let standard = self.ui().0;
+            grid.fill(whole, standard);
+            let text = "No theme found!";
+            let col = (grid.width / 2).saturating_sub(7);
+            grid.print(whole, grid.height / 2, col, text, standard);
         }
         match self.mode {
             Mode::Normal => {}
@@ -889,7 +894,7 @@ fn resolve(name: &str, path: &str, text: &str) -> Theme {
         if crate::colors::KEYS.contains(&key.as_str()) && !colors.set(key, value) {
             let mut problem = crate::settings_editor::invalid(key, value);
             if let Some(line) = config.lines.get(index) {
-                problem.push_str(&format!(" (line {line})"));
+                let _ = core::fmt::Write::write_fmt(&mut problem, format_args!(" (line {line})"));
             }
             problems.push(problem);
         }
@@ -959,7 +964,7 @@ mod tests {
         assert!(all.contains("Dracula (user)\nDracula (resources)\n"));
         let paths = plain(&themes, Filter::Light, true);
         assert!(paths.contains("Dracula (user) C:\\c\\themes\\Dracula\n"));
-        assert!(paths.contains("Campbell Powershell (resources) (built in)\n") == false);
+        assert!(!paths.contains("Campbell Powershell (resources) (built in)\n"));
         let dark = plain(&themes, Filter::Dark, false);
         assert!(dark.contains("Campbell Powershell (resources)\n"));
         assert!(!dark.contains("Dracula (user)"));

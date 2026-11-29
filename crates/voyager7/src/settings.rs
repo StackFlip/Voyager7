@@ -12,7 +12,7 @@ impl Settings {
         let dark = crate::platform::theme::system_dark();
         let themes = crate::themes::Cache::new();
         let (theme, problems) = crate::themes::main(&config, &themes_dir, dark, &themes);
-        let mut settings = Self::from_themed(theme, config)?;
+        let mut settings = Self::from_themed(theme.as_ref(), config)?;
         for problem in problems {
             settings.theme_problems.push_str(&problem);
             settings.theme_problems.push('\n');
@@ -34,6 +34,53 @@ impl Settings {
         // a reload restyles the open ones.
         crate::platform::theme::configure(settings.window_theme, settings.colors.background);
         Ok(settings)
+    }
+    /// A profile's colours (ADR 0015): the main configuration's, then the
+    /// profile's theme, then its colour keys. None when it sets none.
+    pub fn profile_colors(
+        &self,
+        appearance: &[(String, String)],
+    ) -> Option<v7_core::colors::Colors> {
+        if appearance.is_empty() {
+            return None;
+        }
+        let theme = appearance
+            .iter()
+            .rev()
+            .find(|(key, _)| key == v7_core::themes::KEY)
+            .map(|(_, value)| value.as_str());
+        let mut colors = if theme == Some("") {
+            // An empty `theme =` drops the main configuration's theme.
+            let mut colors = v7_core::colors::Colors::default();
+            for (key, value) in &self.appearance {
+                colors.set(key, value);
+            }
+            colors
+        } else {
+            self.colors.clone()
+        };
+        if let Some(Ok(Some(theme))) = theme.map(v7_core::themes::Theme::parse) {
+            match crate::themes::load(theme.name(self.dark), &self.themes_dir, &self.themes) {
+                Ok(entries) => {
+                    for (key, value) in &entries.entries {
+                        if v7_core::colors::KEYS.contains(&key.as_str()) {
+                            colors.set(key, value);
+                        }
+                    }
+                }
+                Err(problems) => {
+                    for problem in problems {
+                        crate::platform::debug(&format!("Voyager7: {problem}\n"));
+                    }
+                }
+            }
+        }
+        for (key, value) in appearance {
+            if key != v7_core::themes::KEY {
+                colors.set(key, value);
+            }
+        }
+        Some(colors)
     }
     /// Every profile, detected and configured (ADR 0013). Installed shells
     /// are detected and every profile file read on the first call; problems

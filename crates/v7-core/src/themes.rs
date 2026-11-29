@@ -33,6 +33,10 @@ const SLOTS: usize = 16 + SLOT_KEYS.len();
 /// The keys a theme file cannot set; Ghostty ignores them silently.
 pub const IGNORED_KEYS: [&str; 2] = ["theme", "config-file"];
 
+/// A `theme` value Ghostty would reject.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Invalid;
+
 /// A `theme` value: one name or path for both modes, or a light/dark pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Theme {
@@ -43,14 +47,14 @@ impl Theme {
     /// Ghostty's `Theme.parseCLI`. Empty is the default (no theme): `None`.
     /// # Errors
     /// An invalid light/dark pair.
-    pub fn parse(value: &str) -> Result<Option<Self>, ()> {
+    pub fn parse(value: &str) -> Result<Option<Self>, Invalid> {
         if value.is_empty() {
             return Ok(None);
         }
         // A colon at index 1 is a drive letter (Ghostty's Windows rule).
         let colon = value.find(':').is_some_and(|i| i != 1);
         if value.contains([',', '=']) || colon {
-            return pair(value).map(Some);
+            return pair(value).map(Some).map_err(|()| Invalid);
         }
         let name = value.trim_matches(WHITESPACE);
         Ok(Some(Self {
@@ -485,7 +489,7 @@ mod tests {
             "light=foo,dark=bar",
             "dark:a,light:b,x:c",
         ] {
-            assert_eq!(Theme::parse(bad), Err(()), "{bad}");
+            assert_eq!(Theme::parse(bad), Err(Invalid), "{bad}");
         }
         // A colon at index 1 is a drive letter, not a pair (Ghostty).
         assert_eq!(Theme::parse("a:b"), Ok(Some(one("a:b"))));

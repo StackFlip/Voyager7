@@ -15,6 +15,7 @@ pub fn implemented(action: &str) -> bool {
             | "list-fonts"
             | "list-keybinds"
             | "list-colors"
+            | "list-themes"
             | "list-actions"
             | "edit-config"
             | "show-config"

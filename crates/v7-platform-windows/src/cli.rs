@@ -497,7 +497,7 @@ impl Drop for Animation {
     }
 }
 
-fn attach_parent() {
+pub(crate) fn attach_parent() {
     // SAFETY: Handles are borrowed. Save valid streams before AttachConsole can
     // replace them; invalid console handles must be replaced, not restored.
     unsafe {
@@ -548,7 +548,7 @@ fn attach_standard(kind: u32) {
     }
 }
 
-fn write_units(handle: HANDLE, units: &[u16]) -> Result<(), u32> {
+pub(crate) fn write_units(handle: HANDLE, units: &[u16]) -> Result<(), u32> {
     let mut offset = 0;
     while offset < units.len() {
         let mut written = 0;
