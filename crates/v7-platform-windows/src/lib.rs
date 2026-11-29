@@ -99,7 +99,13 @@ pub use config_ui::{Notice, Severity};
 pub mod settings_ui;
 
 #[cfg(windows)]
+mod defterm_list;
+#[cfg(windows)]
+mod doc_view;
+#[cfg(windows)]
 mod settings_edit;
+#[cfg(windows)]
+mod settings_keys;
 #[cfg(windows)]
 mod settings_profiles;
 

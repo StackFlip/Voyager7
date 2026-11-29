@@ -344,6 +344,22 @@ fn modifier_bits(m: Modifiers) -> u16 {
     }
     bits
 }
+/// The physical key of a Win32 key message (virtual key, scan code and
+/// extended flag), as `translate` finds it, for Settings' shortcut capture.
+#[must_use]
+pub fn physical(virtual_key: u16, scan_code: u8, extended: bool) -> Key {
+    physical_key(WindowsKey {
+        repeat_count: 1,
+        control_character: None,
+        virtual_key,
+        scan_code,
+        extended,
+        action: Action::Press,
+        modifiers: Modifiers::default(),
+        text: Text::None,
+        unshifted: None,
+    })
+}
 fn physical_key(input: WindowsKey<'_>) -> Key {
     // Pause has an E1 prefix, which Win32's extended (E0) flag cannot represent.
     // Its VK disambiguates scan 0x45 from NumLock before the Set-1 lookup.

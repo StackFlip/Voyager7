@@ -456,7 +456,7 @@ fn rgba(icon: HICON, size: i32) -> Option<Vec<u8>> {
     Some(color)
 }
 /// Read one icon; a name without a folder is looked up on `PATH`.
-fn extract(path: &str, index: i32, size: i32) -> HICON {
+pub(crate) fn extract(path: &str, index: i32, size: i32) -> HICON {
     let path = expand(path);
     if path.starts_with(r"\\") || remote(&path) {
         return ptr::null_mut();

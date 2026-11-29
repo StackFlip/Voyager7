@@ -24,6 +24,9 @@ impl Row {
     }
 }
 fn normalized(key: &str, value: &str) -> String {
+    if !flags(key).is_empty() && !value.contains('\n') {
+        return flag_value(key, &flag_states(key, value.trim()));
+    }
     if repeatable(key) {
         return value
             .lines()
@@ -69,6 +72,9 @@ pub struct Editor {
     /// template (`config_template`), so a file Settings creates explains
     /// itself like one created at start-up.
     pub template: Option<String>,
+    /// The fonts an empty `font-family` uses, in order (the platform fills
+    /// it from the fonts it finds).
+    pub default_fonts: Vec<String>,
 }
 #[must_use]
 pub fn choices(key: &str) -> &'static [&'static str] {
@@ -95,7 +101,6 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "copy-on-select" => &["none", "clipboard", "primary", "both", "true", "false"],
         "clipboard-read" | "clipboard-write" => &["allow", "deny", "ask"],
         "right-click-action" => &["copy-or-paste", "copy", "paste", "ignore", "context-menu"],
-        "split-preserve-zoom" => &["no-navigation", "navigation"],
         "resize-overlay" => &["after-first", "always", "never"],
         "notify-on-command-finish" => &["never", "unfocused", "always"],
         "resize-overlay-position" => &[
@@ -186,6 +191,80 @@ pub enum Kind {
     List,
     /// `font-family`: the list plus a picker of installed fonts.
     Fonts,
+    /// Ghostty's packed flags (`flags`): a check box per flag.
+    Flags,
+    /// `keybind`: shortcuts and actions (`keybind_editor`).
+    Keybind,
+}
+/// The flags of a key in Ghostty's packed-struct syntax (`true`, `false`,
+/// or a comma list of names, each optionally prefixed with `no-`, over the
+/// defaults), with their defaults; empty for other keys.
+#[must_use]
+pub fn flags(key: &str) -> &'static [(&'static str, bool)] {
+    match key {
+        "app-notifications" => &[("clipboard-copy", true), ("config-reload", true)],
+        "bell-features" => &[
+            ("system", false),
+            ("audio", false),
+            ("attention", true),
+            ("title", true),
+            ("border", false),
+        ],
+        "notify-on-command-finish-action" => &[("bell", true), ("notify", false)],
+        "split-preserve-zoom" => &[("navigation", false)],
+        // Ghostty's features; Voyager7 acts on `title` (README).
+        "shell-integration-features" => &[
+            ("cursor", true),
+            ("sudo", false),
+            ("title", true),
+            ("ssh-env", false),
+            ("ssh-terminfo", false),
+            ("path", true),
+        ],
+        _ => &[],
+    }
+}
+/// Each flag of `key` as `value` sets it over the defaults; names the key
+/// does not have are ignored.
+#[must_use]
+pub fn flag_states(key: &str, value: &str) -> Vec<bool> {
+    let table = flags(key);
+    let all = match value {
+        "1" | "t" | "T" | "true" => Some(true),
+        "0" | "f" | "F" | "false" => Some(false),
+        _ => None,
+    };
+    let mut states: Vec<bool> = table.iter().map(|(_, on)| all.unwrap_or(*on)).collect();
+    if all.is_none() {
+        for part in value.split(',').map(|p| p.trim_matches([' ', '\t'])) {
+            let (name, on) = part
+                .strip_prefix("no-")
+                .map_or((part, true), |n| (n, false));
+            if let Some(index) = table.iter().position(|(n, _)| *n == name)
+                && let Some(slot) = states.get_mut(index)
+            {
+                *slot = on;
+            }
+        }
+    }
+    states
+}
+/// The value for `states` of `key`'s flags: every flag, as `+show-config`
+/// writes it (`clipboard-copy,no-config-reload`).
+#[must_use]
+pub fn flag_value(key: &str, states: &[bool]) -> String {
+    flags(key)
+        .iter()
+        .zip(states)
+        .map(|((name, _), on)| {
+            if *on {
+                String::from(*name)
+            } else {
+                format!("no-{name}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 /// Bounds and step of a number, in units of `10^-decimals`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,8 +285,12 @@ pub fn kind(key: &str) -> Kind {
             decimals,
         })
     };
+    if !flags(key).is_empty() {
+        return Kind::Flags;
+    }
     match key {
         "font-family" => Kind::Fonts,
+        "keybind" => Kind::Keybind,
         // Ghostty's font-size is points, fractions allowed; 1 point steps.
         "font-size" => number(10, 2550, 10, 1),
         // Clamped by Ghostty to 0.15..1.
@@ -477,6 +560,7 @@ impl Editor {
             rows,
             original,
             template: None,
+            default_fonts: Vec::new(),
         }
     }
     #[must_use]
@@ -533,13 +617,18 @@ fn booleans(rows: &mut [Row]) {
 }
 fn effective_lists(config: &Config, rows: &mut [Row]) {
     let mut colors = Colors::default();
-    let mut bindings = Bindings::default();
+    // The keybind lines since the last reset (an empty value).
+    let mut keybinds: Vec<&str> = Vec::new();
     for (k, v) in &config.entries {
         if crate::colors::KEYS.contains(&k.as_str()) {
             colors.set(k, v);
         }
         if k == "keybind" {
-            bindings.set(v);
+            if v.is_empty() {
+                keybinds.clear();
+            } else {
+                keybinds.push(v);
+            }
         }
     }
     for row in rows {
@@ -553,12 +642,9 @@ fn effective_lists(config: &Config, rows: &mut [Row]) {
                 .join("\n");
         }
         if row.key == "keybind" {
-            row.value = String::from("clear\n")
-                + &bindings
-                    .entries()
-                    .map(|(t, a)| format!("{t}={}", bindings.action_label(a)))
-                    .collect::<Vec<_>>()
-                    .join("\n");
+            // What differs from the defaults (`keybind_editor`).
+            let effective = crate::keybind_editor::effective(&keybinds.join("\n"));
+            row.value = crate::keybind_editor::value(&effective);
         }
     }
 }

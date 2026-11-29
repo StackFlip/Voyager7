@@ -470,6 +470,14 @@ impl Default for Bindings {
     }
 }
 impl Bindings {
+    /// No bindings at all, as after `keybind = clear`.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            table: Vec::new(),
+            texts: Vec::new(),
+        }
+    }
     /// Ghostty's defaults, as `keybind =` with an empty value restores them.
     #[must_use]
     pub fn defaults() -> Self {
@@ -669,7 +677,16 @@ impl Bindings {
         let Some(trigger) = self.shortcut(action) else {
             return title.into();
         };
-        let mut label = format!("{title}\t");
+        format!("{title}\t{}", readable(trigger))
+    }
+}
+/// A trigger as menus and Settings show it: `ctrl+shift+arrow_left` is
+/// `Ctrl+Shift+Left`. Flags such as `performable:` are left out.
+#[must_use]
+pub fn readable(trigger: &str) -> String {
+    let trigger = flags(trigger).map_or(trigger, |(_, rest)| rest);
+    let mut label = String::new();
+    {
         for (i, part) in trigger.split('+').enumerate() {
             if i > 0 {
                 label.push('+');
@@ -703,8 +720,51 @@ impl Bindings {
                 }
             }
         }
-        label
     }
+    label
+}
+/// Whether two written triggers (flags allowed) are the same keys.
+#[must_use]
+pub fn same_trigger(a: &str, b: &str) -> bool {
+    let key = |t: &str| flags(t).and_then(|(_, t)| trigger_key(t));
+    matches!((key(a), key(b)), (Some(x), Some(y)) if x == y)
+}
+/// A binding's trigger and action as written: `trigger=action`, split at
+/// Ghostty's separator (`ctrl+==action` keeps its `=` key).
+#[must_use]
+pub fn split(binding: &str) -> Option<(&str, &str)> {
+    split_binding(binding)
+}
+/// The trigger a key press names: modifier bits (1 Shift, 2 Ctrl, 4 Alt,
+/// 8 Super) and the physical key; letters by their character as Ghostty's
+/// defaults write them (`ctrl+shift+t`). None for a modifier key alone.
+#[must_use]
+pub fn trigger_text(key: Key, mods: u16) -> Option<String> {
+    let name = key_name(key)?;
+    if matches!(
+        name,
+        "shift_left"
+            | "shift_right"
+            | "control_left"
+            | "control_right"
+            | "alt_left"
+            | "alt_right"
+            | "meta_left"
+            | "meta_right"
+    ) {
+        return None;
+    }
+    let mut text = String::new();
+    for (bit, word) in [(2, "ctrl+"), (4, "alt+"), (1, "shift+"), (8, "super+")] {
+        if mods & bit != 0 {
+            text.push_str(word);
+        }
+    }
+    match name.strip_prefix("key_") {
+        Some(letter) if letter.len() == 1 => text.push_str(letter),
+        _ => text.push_str(name),
+    }
+    Some(text)
 }
 impl Action {
     /// A Ghostty action name with its `:parameter`, or None for an unknown

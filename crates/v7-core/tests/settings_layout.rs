@@ -75,7 +75,10 @@ fn typed_editors() {
     assert_eq!(kind("background"), Kind::Color);
     assert_eq!(kind("split-divider-color"), Kind::Color);
     assert_eq!(kind("palette"), Kind::List);
-    assert_eq!(kind("keybind"), Kind::List);
+    assert_eq!(kind("keybind"), Kind::Keybind);
+    assert_eq!(kind("app-notifications"), Kind::Flags);
+    assert_eq!(kind("bell-features"), Kind::Flags);
+    assert_eq!(kind("split-preserve-zoom"), Kind::Flags);
     assert_eq!(kind("font-feature"), Kind::List);
     assert_eq!(kind("font-family"), Kind::Fonts);
     assert_eq!(kind("window-theme"), Kind::Choice);
@@ -149,6 +152,45 @@ fn duration_steps_use_seconds_then_milliseconds() {
         assert!(
             v7_core::settings_editor::valid("notify-on-command-finish-after", value),
             "{value}"
+        );
+    }
+}
+
+#[test]
+fn flag_lists_are_check_boxes() {
+    use v7_core::settings_editor::{flag_states, flag_value, flags};
+    let key = "app-notifications";
+    assert_eq!(flags(key).len(), 2);
+    assert_eq!(flag_states(key, ""), [true, true]);
+    assert_eq!(flag_states(key, "false"), [false, false]);
+    assert_eq!(flag_states(key, "no-clipboard-copy"), [false, true]);
+    assert_eq!(
+        flag_value(key, &[false, true]),
+        "no-clipboard-copy,config-reload"
+    );
+    assert_eq!(
+        flag_states("bell-features", "audio,no-title"),
+        [false, true, true, false, false]
+    );
+    // Every key with flags writes a value its parser accepts.
+    for key in [
+        "app-notifications",
+        "bell-features",
+        "notify-on-command-finish-action",
+        "split-preserve-zoom",
+        "shell-integration-features",
+    ] {
+        let defaults: Vec<bool> = flags(key).iter().map(|(_, on)| *on).collect();
+        let value = flag_value(key, &defaults);
+        assert!(
+            v7_core::settings_editor::valid(key, &value),
+            "{key}={value}"
+        );
+        assert_eq!(flag_states(key, &value), defaults);
+        let flipped: Vec<bool> = defaults.iter().map(|on| !on).collect();
+        assert!(
+            v7_core::settings_editor::valid(key, &flag_value(key, &flipped)),
+            "{key}"
         );
     }
 }

@@ -258,6 +258,24 @@ fn default_path() -> Result<String, ()> {
     Err(())
 }
 
+/// The fonts an empty `font-family` uses, in order: Cascadia Mono where
+/// Voyager7 finds it (installed, or the bundled copy), then Consolas, which
+/// always follows the configured family.
+#[cfg(windows)]
+pub fn default_families() -> Vec<String> {
+    let index = discover().index;
+    let mut families = Vec::new();
+    if index
+        .faces
+        .iter()
+        .any(|f| f.family.eq_ignore_ascii_case("Cascadia Mono"))
+    {
+        families.push(String::from("Cascadia Mono"));
+    }
+    families.push(String::from("Consolas"));
+    families
+}
+
 pub fn cli_index() -> Index {
     discover().index
 }

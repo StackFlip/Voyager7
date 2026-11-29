@@ -454,8 +454,10 @@ pub mod link;
 pub mod surface_actions;
 pub mod url;
 
+pub mod doc_text;
 pub mod inspector_events;
 pub mod inspector_view;
+pub mod keybind_editor;
 pub mod settings_category;
 pub mod settings_editor;
 

@@ -213,6 +213,86 @@ fn packaged(class: Guid) -> bool {
 pub fn windows_terminal() -> bool {
     packaged(WINDOWS_TERMINAL)
 }
+/// The program behind an entry, for its icon and version: `conhost.exe`,
+/// or Windows Terminal's executable in its package.
+pub(crate) fn program(choice: Choice) -> Option<String> {
+    match choice {
+        Choice::Conhost => Some(crate::profiles::expand(
+            "%SystemRoot%\\System32\\conhost.exe",
+        )),
+        Choice::WindowsTerminal => {
+            let package = package(WINDOWS_TERMINAL)?;
+            Some(format!("{}\\WindowsTerminal.exe", package_path(&package)?))
+        }
+        _ => None,
+    }
+}
+/// Windows Terminal's package version, as its own list shows it.
+pub(crate) fn package_version(choice: Choice) -> Option<String> {
+    if choice != Choice::WindowsTerminal {
+        return None;
+    }
+    // `Microsoft.WindowsTerminal_1.25.2733.0_x64__8wekyb3d8bbwe`
+    package(WINDOWS_TERMINAL)?
+        .split('_')
+        .nth(1)
+        .map(String::from)
+}
+/// The full name of the package serving `class`.
+fn package(class: Guid) -> Option<String> {
+    use windows_sys::Win32::System::Registry::RegEnumKeyExW;
+    let key = wide(&format!("{PACKAGED}{}", class.braced()));
+    let mut handle = ptr::null_mut();
+    let mut name = [0_u16; 256];
+    let mut length = 256_u32;
+    // SAFETY: Terminated path, writable handle and name outputs; closed here.
+    unsafe {
+        if RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            0,
+            KEY_READ,
+            &raw mut handle,
+        ) != 0
+        {
+            return None;
+        }
+        let status = RegEnumKeyExW(
+            handle,
+            0,
+            name.as_mut_ptr(),
+            &raw mut length,
+            ptr::null(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+        );
+        RegCloseKey(handle);
+        (status == 0)
+            .then(|| String::from_utf16_lossy(name.get(..length as usize).unwrap_or_default()))
+    }
+}
+/// `GetPackagePathByFullName` (Windows 8.1 and later), loaded when used.
+fn package_path(full: &str) -> Option<String> {
+    // SAFETY: kernel32 is loaded in every process; the export has this
+    // signature; the buffers outlive the calls.
+    unsafe {
+        let kernel = LoadLibraryW(w!("kernel32.dll"));
+        let address = GetProcAddress(kernel, c"GetPackagePathByFullName".as_ptr().cast())?;
+        let get: unsafe extern "system" fn(*const u16, *mut u32, *mut u16) -> i32 =
+            core::mem::transmute(address);
+        let name = wide(full);
+        let mut length = 1024_u32;
+        let mut buffer = vec![0_u16; 1024];
+        if get(name.as_ptr(), &raw mut length, buffer.as_mut_ptr()) != 0 {
+            return None;
+        }
+        let end = buffer.iter().position(|c| *c == 0).unwrap_or(0);
+        Some(String::from_utf16_lossy(
+            buffer.get(..end).unwrap_or_default(),
+        ))
+    }
+}
 fn values() -> (Option<String>, Option<String>) {
     (
         read(HKEY_CURRENT_USER, STARTUP, Some(CONSOLE_VALUE)),

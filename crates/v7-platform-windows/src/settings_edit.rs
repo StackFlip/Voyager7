@@ -51,8 +51,20 @@ pub(crate) const FONTS: i32 = 132;
 pub(crate) const PREVIEW: i32 = 133;
 pub(crate) const ENTRY_LABEL: i32 = 134;
 pub(crate) const FONTS_LABEL: i32 = 135;
+/// One check box per flag (`Kind::Flags`), at most `FLAGS_MAX`.
+pub(crate) const FLAG: i32 = 136;
+const FLAGS_MAX: i32 = 6;
+/// The search box over the installed fonts.
+pub(crate) const FONT_FILTER: i32 = 155;
 /// Every editor control, hidden unless the selected key's kind uses it.
-pub(crate) const CONTROLS: [i32; 17] = [
+pub(crate) const CONTROLS: [i32; 24] = [
+    FLAG,
+    FLAG + 1,
+    FLAG + 2,
+    FLAG + 3,
+    FLAG + 4,
+    FLAG + 5,
+    FONT_FILTER,
     VALUE,
     CHOICE,
     SWATCH,
@@ -93,6 +105,10 @@ pub(crate) struct Editor {
     pub families: Vec<(String, bool)>,
     /// The preview font and the family it shows.
     pub preview: Option<(HFONT, String)>,
+    /// What an empty `font-family` uses, shown in its place.
+    pub default_fonts: Vec<String>,
+    /// The `keybind` editor's state.
+    pub keys: crate::settings_keys::Keys,
 }
 impl Drop for Editor {
     fn drop(&mut self) {
@@ -128,11 +144,9 @@ fn enable(w: HWND, id: i32, on: bool) {
 /// Create every editor control, hidden.
 pub(crate) fn create(w: HWND, look: &Look) {
     let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
-    let value = look::control(w, look.body, "EDIT", "", edit, 0, VALUE);
-    crate::theme::field(value);
+    crate::native::field(w, look.body, "EDIT", edit, VALUE, false);
     let combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
-    let choice = look::control(w, look.body, "COMBOBOX", "", combo, 0, CHOICE);
-    crate::theme::subclass(choice);
+    crate::native::field(w, look.body, "COMBOBOX", combo, CHOICE, false);
     look::control(w, look.body, "STATIC", "", 13, 0, SWATCH);
     let check = WS_TABSTOP | BS_AUTOCHECKBOX as u32;
     look::control(w, look.body, "BUTTON", "&Enabled", check, 0, CHECK);
@@ -147,13 +161,11 @@ pub(crate) fn create(w: HWND, look: &Look) {
     let list = list | LBS_OWNERDRAWFIXED as u32;
     for id in [ITEMS, FONTS] {
         let font = if id == ITEMS { look.mono } else { look.body };
-        let control = look::control(w, font, "LISTBOX", "", list, 0, id);
-        crate::theme::field(control);
-        crate::scroll::attach(control);
+        let control = crate::native::field(w, font, "LISTBOX", list, id, true);
+        crate::native::track(control);
     }
     look::control(w, look.body, "STATIC", "E&ntry:", 0, 0, ENTRY_LABEL);
-    let entry = look::control(w, look.mono, "EDIT", "", edit, 0, ENTRY);
-    crate::theme::field(entry);
+    crate::native::field(w, look.mono, "EDIT", edit, ENTRY, false);
     // EM_SETLIMITTEXT: one entry is one config line.
     send(w, ENTRY, 0x00c5, 4096, 0);
     for (id, label) in LIST_BUTTONS {
@@ -163,19 +175,35 @@ pub(crate) fn create(w: HWND, look: &Look) {
         w,
         look.body,
         "STATIC",
-        "Installed fonts, fixed-pitch first:",
+        "&Installed fonts, fixed-pitch first (double-click adds one):",
         0,
         0,
         FONTS_LABEL,
     );
+    let filter = crate::native::field(w, look.body, "EDIT", edit, FONT_FILTER, false);
+    let cue = wide("Search installed fonts");
+    // SAFETY: EM_SETCUEBANNER copies the cue synchronously.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+            filter,
+            0x1501,
+            1,
+            cue.as_ptr() as isize,
+        );
+    }
+    for index in 0..FLAGS_MAX {
+        let check = WS_TABSTOP | BS_AUTOCHECKBOX as u32;
+        look::control(w, look.body, "BUTTON", "", check, 0, FLAG + index);
+    }
+    crate::settings_keys::create(w, look);
     look::control(w, look.body, "STATIC", "", 13, 0, PREVIEW);
     let row = isize::try_from(look.unit.1 + look.y(3)).unwrap_or(18);
     for id in [ITEMS, FONTS] {
         // LB_SETITEMHEIGHT: WM_MEASUREITEM arrived while the state was borrowed.
         send(w, id, 0x01a0, 0, row);
     }
-    for id in CONTROLS {
-        show(w, id, false);
+    for id in CONTROLS.iter().chain(&crate::settings_keys::CONTROLS) {
+        show(w, *id, false);
     }
 }
 
@@ -190,25 +218,29 @@ fn uses(kind: Kind) -> &'static [i32] {
         Kind::List => &[ITEMS, ENTRY_LABEL, ENTRY, NEW, EDIT, DELETE, UP, DOWN],
         Kind::Fonts => &[
             ITEMS,
-            ENTRY_LABEL,
-            ENTRY,
             NEW,
             EDIT,
             DELETE,
             UP,
             DOWN,
             FONTS_LABEL,
+            FONT_FILTER,
             FONTS,
             PREVIEW,
         ],
+        Kind::Flags => &[FLAG, FLAG + 1, FLAG + 2, FLAG + 3, FLAG + 4, FLAG + 5],
+        Kind::Keybind => &crate::settings_keys::CONTROLS,
     }
 }
 /// Show only the editor of `key` (None: no key selected) and fill it with
 /// `value`.
 pub(crate) fn load(w: HWND, editor: &mut Editor, key: Option<&str>, value: &str) {
     let current = key.map(kind);
-    for id in CONTROLS {
-        show(w, id, current.is_some_and(|k| uses(k).contains(&id)));
+    let flags = key.map_or(0, |k| v7_core::settings_editor::flags(k).len());
+    for id in CONTROLS.iter().chain(&crate::settings_keys::CONTROLS) {
+        let used = current.is_some_and(|k| uses(k).contains(id));
+        let spare = (FLAG..FLAG + FLAGS_MAX).contains(id) && *id - FLAG >= flags as i32;
+        show(w, *id, used && !spare);
     }
     let Some(key) = key else {
         editor.key.clear();
@@ -227,11 +259,25 @@ pub(crate) fn load(w: HWND, editor: &mut Editor, key: Option<&str>, value: &str)
                 .filter(|line| !line.is_empty())
                 .map(String::from)
                 .collect();
+            let fonts = kind == Kind::Fonts;
+            for (id, list, font) in [(NEW, "&New", "&Add"), (EDIT, "&Edit", "&Replace")] {
+                look::set_text(w, id, if fonts { font } else { list });
+            }
             entries(w, editor, 0);
-            if kind == Kind::Fonts {
+            if fonts {
                 families(w, editor);
             }
         }
+        Kind::Flags => {
+            let states = v7_core::settings_editor::flag_states(key, value.trim());
+            for (index, (name, _)) in v7_core::settings_editor::flags(key).iter().enumerate() {
+                let id = FLAG + index as i32;
+                look::set_text(w, id, name);
+                let on = states.get(index).copied().unwrap_or(false);
+                send(w, id, BM_SETCHECK, usize::from(on), 0);
+            }
+        }
+        Kind::Keybind => crate::settings_keys::load(w, &mut editor.keys, value),
         _ => crate::look::set_text(w, VALUE, value),
     }
     // SAFETY: Repaint request for a live child.
@@ -260,6 +306,14 @@ fn entries(w: HWND, editor: &Editor, index: usize) {
     for entry in &editor.entries {
         send(w, ITEMS, LB_ADDSTRING, 0, wide(entry).as_ptr() as isize);
     }
+    // An empty font-family shows the fonts it uses, marked as the default.
+    if editor.entries.is_empty() && editor.key == "font-family" {
+        for family in &editor.default_fonts {
+            let row = send(w, ITEMS, LB_ADDSTRING, 0, wide(family).as_ptr() as isize);
+            // LB_SETITEMDATA: a default row, not an entry.
+            send(w, ITEMS, 0x019a, row as usize, 1);
+        }
+    }
     let index = index.min(editor.entries.len().saturating_sub(1));
     if editor.entries.is_empty() {
         send(w, ITEMS, LB_SETCURSEL, usize::MAX, 0);
@@ -269,7 +323,9 @@ fn entries(w: HWND, editor: &Editor, index: usize) {
     selected_entry(w, editor);
 }
 fn selected(w: HWND) -> Option<usize> {
-    usize::try_from(send(w, ITEMS, LB_GETCURSEL, 0, 0)).ok()
+    let index = usize::try_from(send(w, ITEMS, LB_GETCURSEL, 0, 0)).ok()?;
+    // LB_GETITEMDATA: default rows are not entries.
+    (send(w, ITEMS, 0x0199, index, 0) != 1).then_some(index)
 }
 /// Show the selected entry in the field and enable the buttons that apply.
 pub(crate) fn selected_entry(w: HWND, editor: &Editor) {
@@ -303,6 +359,14 @@ pub(crate) fn value(w: HWND, editor: &Editor) -> Option<String> {
         } else {
             "false"
         })),
+        Kind::Flags => {
+            let count = v7_core::settings_editor::flags(&editor.key).len();
+            let states: Vec<bool> = (0..count)
+                .map(|i| send(w, FLAG + i as i32, BM_GETCHECK, 0, 0) == 1)
+                .collect();
+            Some(v7_core::settings_editor::flag_value(&editor.key, &states))
+        }
+        Kind::Keybind => Some(crate::settings_keys::value(&editor.keys)),
         // An empty entry would reset the whole list in the file: left out.
         Kind::List | Kind::Fonts => Some(
             editor
@@ -332,7 +396,17 @@ pub(crate) fn command(w: HWND, editor: &mut Editor, id: i32, code: u32) -> Optio
     const LBN_SELCHANGE: u32 = 1;
     const LBN_DBLCLK: u32 = 2;
     const CBN_SELCHANGE: u32 = 1;
+    if editor.key == "keybind"
+        && let Some(changed) = crate::settings_keys::command(w, &mut editor.keys, id, code)
+    {
+        return Some(if changed { Change::Value } else { Change::None });
+    }
     Some(match (id, code) {
+        (id, BN_CLICKED) if (FLAG..FLAG + FLAGS_MAX).contains(&id) => Change::Value,
+        (FONT_FILTER, EN_CHANGE) => {
+            filter_families(w, editor);
+            Change::None
+        }
         (VALUE, EN_CHANGE) => {
             invalidate(w, SWATCH);
             Change::Value
@@ -352,7 +426,7 @@ pub(crate) fn command(w: HWND, editor: &mut Editor, id: i32, code: u32) -> Optio
             preview_changed(w);
             Change::None
         }
-        (FONTS, LBN_DBLCLK) => list_command(w, editor, EDIT),
+        (FONTS, LBN_DBLCLK) => list_command(w, editor, NEW),
         (NEW | EDIT | DELETE | UP | DOWN, BN_CLICKED) => list_command(w, editor, id),
         _ => return None,
     })
@@ -403,8 +477,15 @@ fn picked_family(w: HWND, editor: &Editor) -> Option<String> {
     if editor.key != "font-family" {
         return None;
     }
-    let index = usize::try_from(send(w, FONTS, LB_GETCURSEL, 0, 0)).ok()?;
-    editor.families.get(index).map(|(name, _)| name.clone())
+    let Some(index) = usize::try_from(send(w, FONTS, LB_GETCURSEL, 0, 0)).ok() else {
+        // Nothing installed matches: the name as typed in the search box.
+        let typed = look::text_of(w, FONT_FILTER);
+        let typed = typed.trim();
+        return (!typed.is_empty()).then(|| String::from(typed));
+    };
+    // LB_GETITEMDATA: the family's index, whatever the search shows.
+    let family = usize::try_from(send(w, FONTS, 0x0199, index, 0)).ok()?;
+    editor.families.get(family).map(|(name, _)| name.clone())
 }
 /// New, Edit, Delete, Move Up and Move Down, as in Windows' Path editor.
 /// For `font-family`, New and Edit take the family picked below.
@@ -560,9 +641,29 @@ fn families(w: HWND, editor: &mut Editor) {
     if editor.families.is_empty() {
         editor.families = installed_families();
     }
-    send(w, FONTS, LB_RESETCONTENT, 0, 0);
-    for (name, _) in &editor.families {
-        send(w, FONTS, LB_ADDSTRING, 0, wide(name).as_ptr() as isize);
+    filter_families(w, editor);
+}
+/// List the installed families whose name contains the search text.
+fn filter_families(w: HWND, editor: &Editor) {
+    let filter = look::text_of(w, FONT_FILTER).to_lowercase();
+    let list = look::child(w, FONTS);
+    // SAFETY: Redraw is suspended around synchronous edits of the live list.
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_SETREDRAW};
+        SendMessageW(list, WM_SETREDRAW, 0, 0);
+        SendMessageW(list, LB_RESETCONTENT, 0, 0);
+        for (index, (name, _)) in editor.families.iter().enumerate() {
+            if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
+                continue;
+            }
+            let row = SendMessageW(list, LB_ADDSTRING, 0, wide(name).as_ptr() as isize);
+            SendMessageW(list, 0x019a, row as usize, index as isize); // LB_SETITEMDATA
+        }
+        if !filter.is_empty() {
+            SendMessageW(list, LB_SETCURSEL, 0, 0);
+        }
+        SendMessageW(list, WM_SETREDRAW, 1, 0);
+        windows_sys::Win32::Graphics::Gdi::InvalidateRect(list, ptr::null(), 1);
     }
     preview_changed(w);
 }
@@ -618,6 +719,8 @@ fn preview_changed(w: HWND) {
 fn previewed(w: HWND, editor: &Editor) -> String {
     picked_family(w, editor)
         .or_else(|| selected(w).and_then(|i| editor.entries.get(i).cloned()))
+        .or_else(|| editor.entries.first().cloned())
+        .or_else(|| editor.default_fonts.first().cloned())
         .unwrap_or_default()
 }
 
@@ -633,6 +736,7 @@ pub(crate) fn draw(w: HWND, editor: &mut Editor, look: &Look, item: &DRAWITEMSTR
             }
         }
         ITEMS | FONTS => row(editor, look, item),
+        crate::settings_keys::LIST => crate::settings_keys::draw(&editor.keys, look, item),
         PREVIEW => preview(w, editor, look, item),
         _ => return false,
     }
@@ -645,24 +749,46 @@ fn row(editor: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
     }
     let p = crate::theme::palette();
     let selected = item.itemState & ODS_SELECTED != 0;
-    let (back, ink) = look.selection(item.itemState & ODS_FOCUS != 0);
-    look::fill(item.hDC, &item.rcItem, if selected { back } else { p.well });
+    let hot = crate::native::hot(item.hwndItem) == Some(item.itemID);
+    let focused = item.itemState & ODS_FOCUS != 0;
+    let ink = crate::native::row(
+        item.hwndItem,
+        item.hDC,
+        &item.rcItem,
+        selected,
+        focused,
+        hot,
+    );
     let text = crate::grid::item_text(item.hwndItem, item.itemID);
     let mut cell = RECT {
         left: item.rcItem.left + look.x(3),
         right: item.rcItem.right - look.x(3),
         ..item.rcItem
     };
-    let ink = if selected { ink } else { p.text };
+    let gray = if ink == look::ink(false) {
+        p.muted
+    } else {
+        ink
+    };
+    let format = look::LINE | windows_sys::Win32::Graphics::Gdi::DT_RIGHT;
     if i32::try_from(item.CtlID).unwrap_or(0) == FONTS {
         let fixed = editor
             .families
-            .get(item.itemID as usize)
+            .get(item.itemData)
             .is_some_and(|(_, fixed)| *fixed);
         look::text(item.hDC, look.body, ink, &cell, &text, look::LINE);
         if fixed {
-            let format = look::LINE | windows_sys::Win32::Graphics::Gdi::DT_RIGHT;
-            look::text(item.hDC, look.body, p.muted, &cell, "fixed pitch", format);
+            look::text(item.hDC, look.body, gray, &cell, "fixed pitch", format);
+        }
+        return;
+    }
+    if editor.key == "font-family" {
+        // The fonts an empty list uses are gray and marked.
+        let default = item.itemData == 1 && editor.entries.is_empty();
+        let main = if default { gray } else { ink };
+        look::text(item.hDC, look.body, main, &cell, &text, look::LINE);
+        if default {
+            look::text(item.hDC, look.body, gray, &cell, "default", format);
         }
         return;
     }
@@ -702,7 +828,10 @@ fn preview(w: HWND, editor: &mut Editor, look: &Look, item: &DRAWITEMSTRUCT) {
         return;
     }
     let font = preview_font(editor, look, &family);
-    let inner = inset(&item.rcItem, look.x(4));
+    let mut inner = inset(&item.rcItem, look.x(4));
+    // The family's name, then the sample set in it.
+    look::text(item.hDC, look.body, p.muted, &inner, &family, look::LINE);
+    inner.left += Look::width(look.body, &family) + look.x(6);
     look::text(item.hDC, font, p.text, &inner, SAMPLE, look::LINE);
 }
 fn inset(rect: &RECT, by: i32) -> RECT {
@@ -787,6 +916,15 @@ pub(crate) fn layout(
             top + field
         }
         Kind::List | Kind::Fonts => list_layout(look, key, [left, top, width, bottom], positions),
+        Kind::Keybind => crate::settings_keys::layout(look, [left, top, width, bottom], positions),
+        Kind::Flags => {
+            let count = v7_core::settings_editor::flags(key).len() as i32;
+            let row = look.y(12);
+            for index in 0..count {
+                positions.push((FLAG + index, [left, top + row * index, width, row]));
+            }
+            top + row * count.max(1)
+        }
     }
 }
 fn list_layout(
@@ -806,9 +944,15 @@ fn list_layout(
     let fonts = kind(key) == Kind::Fonts;
     // The buttons run down beside the entries and the entry field.
     let column = (field + gap) * 5 - gap;
-    let entry_rows = gap + look.unit.1 + look.y(2) + field;
+    // Fonts are added from the installed list (or typed in its search box),
+    // so they need no entry field.
+    let entry_rows = if fonts {
+        0
+    } else {
+        gap + look.unit.1 + look.y(2) + field
+    };
     let preview = look.unit.1 * 2 + look.y(4);
-    let picker = look.unit.1 + look.y(2) + field * 3 + gap + preview + gap;
+    let picker = look.unit.1 + look.y(2) + field * 4 + look.y(2) + gap + preview + gap;
     let room = if fonts {
         // Entries are a handful of families; the picker takes the rest.
         (bottom - top - picker - gap).min((look.unit.1 + look.y(3)) * 4 + 2 + entry_rows)
@@ -824,14 +968,19 @@ fn list_layout(
         y += field + gap;
     }
     let mut y = top + items + gap;
-    positions.push((ENTRY_LABEL, [left, y, list_width, look.unit.1]));
-    y += look.unit.1 + look.y(2);
-    positions.push((ENTRY, [left, y, list_width, field]));
-    y = (y + field).max(top + column) + gap;
+    if !fonts {
+        positions.push((ENTRY_LABEL, [left, y, list_width, look.unit.1]));
+        y += look.unit.1 + look.y(2);
+        positions.push((ENTRY, [left, y, list_width, field]));
+        y += field;
+    }
+    y = y.max(top + column) + gap;
     if fonts {
         positions.push((FONTS_LABEL, [left, y, width, look.unit.1]));
         y += look.unit.1 + look.y(2);
-        let list = (bottom - y - preview - gap).max(field * 3);
+        positions.push((FONT_FILTER, [left, y, width, field]));
+        y += field + look.y(2);
+        let list = (bottom - y - preview - gap).max(field * 2);
         positions.push((FONTS, [left, y, width, list]));
         y += list + gap;
         positions.push((PREVIEW, [left, y, width, preview]));
@@ -841,13 +990,15 @@ fn list_layout(
 }
 /// Whether `key`'s editor stretches to the bottom of the pane.
 pub(crate) fn tall(key: &str) -> bool {
-    matches!(kind(key), Kind::List | Kind::Fonts)
+    matches!(kind(key), Kind::List | Kind::Fonts | Kind::Keybind)
 }
 /// Label above the editor.
 pub(crate) fn label(key: &str) -> &'static str {
     match kind(key) {
         Kind::List => "&Entries, in order:",
         Kind::Fonts => "Font &families, in order of preference:",
+        Kind::Keybind => "Key &bindings, your changes first:",
+        Kind::Flags => "Turned on:",
         Kind::Color => "&Colour:",
         _ => "&Value:",
     }
@@ -856,7 +1007,10 @@ pub(crate) fn label(key: &str) -> &'static str {
 pub(crate) fn hint_extra(key: &str) -> Option<&'static str> {
     match kind(key) {
         Kind::Duration => Some("Use the arrows to step a second (50 ms below one second)."),
-        Kind::Fonts => Some("New adds the font picked below; Edit replaces the selected entry."),
+        Kind::Fonts => Some("Add uses the font picked below, or the name typed in the search box."),
+        Kind::Keybind => Some(
+            "Click Shortcut and press the keys. Marked bindings differ from the defaults; Delete on a default binding removes it.",
+        ),
         _ => None,
     }
 }

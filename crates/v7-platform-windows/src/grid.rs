@@ -212,23 +212,6 @@ unsafe fn measure(dc: windows_sys::Win32::Graphics::Gdi::HDC, units: &[u16], rec
         );
     }
 }
-/// Height of `text` wrapped in the body font at `width` pixels.
-pub(crate) fn wrapped_height(look: &Look, text: &str, width: i32) -> i32 {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let mut rect = RECT {
-        right: width.max(1),
-        ..RECT::default()
-    };
-    // SAFETY: The screen DC is borrowed, restored and released on this thread.
-    unsafe {
-        let dc = GetDC(ptr::null_mut());
-        let previous = SelectObject(dc, look.body);
-        measure(dc, &units, &mut rect);
-        SelectObject(dc, previous);
-        ReleaseDC(ptr::null_mut(), dc);
-    }
-    rect.bottom
-}
 /// Height of a wrapped note at the list's current width.
 pub(crate) fn note_height(list: HWND, look: &Look, text: &str) -> i32 {
     let mut client = RECT::default();

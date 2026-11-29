@@ -334,6 +334,7 @@ pub fn editor() -> Result<(v7_core::settings_editor::Editor, String), String> {
     if missing {
         model.template = Some(crate::cli::config::template(&path));
     }
+    model.default_fonts = crate::fonts::default_families();
     for row in &mut model.rows {
         row.documentation = crate::cli::config::documentation(&row.key)?;
     }
