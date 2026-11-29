@@ -16,6 +16,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
+use v7_core::profile_menu;
 use v7_core::{
     app_menu,
     bindings::{Action, Bindings},
@@ -193,6 +194,10 @@ struct Tool {
     list: HWND,
     detail: HWND,
     rows: Vec<app_menu::Item>,
+    /// Palette: the profiles "New Tab…" and "Split…" list (ADR 0013), and
+    /// which of the two lists them now.
+    profiles: Option<v7_core::profiles::Profiles>,
+    pick: Option<Action>,
     scheme: Scheme,
     /// Palette on Windows 7-10: the rounded card behind it (Aero and modern).
     frame: Option<crate::card::Frame>,
@@ -243,6 +248,7 @@ pub fn open(
     palette: bool,
     bindings: &Bindings,
     selection: bool,
+    profiles: Option<v7_core::profiles::Profiles>,
     ink: Ink,
     top: i32,
 ) -> Result<HWND, String> {
@@ -287,6 +293,8 @@ pub fn open(
             list: ptr::null_mut(),
             detail: ptr::null_mut(),
             rows: Vec::new(),
+            profiles,
+            pick: None,
             scheme,
             frame,
             brushes: [
@@ -389,9 +397,8 @@ fn refresh(window: HWND, state: &mut Tool) {
         let mut text = [0_u16; 257];
         GetWindowTextW(state.edit, text.as_mut_ptr(), 257);
         let count = text.iter().position(|c| *c == 0).unwrap_or(256);
-        let rows = app_menu::filter(
-            &state.bindings,
-            state.selection,
+        let rows = palette_rows(
+            state,
             &String::from_utf16_lossy(text.get(..count).unwrap_or_default()),
         );
         if !update_rows(state, rows) {
@@ -430,6 +437,38 @@ fn refresh(window: HWND, state: &mut Tool) {
         ShowWindow(state.detail, if empty { SW_SHOW } else { SW_HIDE });
         InvalidateRect(state.list, ptr::null(), 0);
         InvalidateRect(window, ptr::null(), 0);
+    }
+}
+/// The palette's rows for `query`: the commands with "New Tab…" and
+/// "Split…" after New Tab, or the profiles one of those lists.
+fn palette_rows(state: &Tool, query: &str) -> Vec<app_menu::Item> {
+    let Some(profiles) = &state.profiles else {
+        return app_menu::filter(&state.bindings, state.selection, query);
+    };
+    if let Some(pick) = state.pick {
+        return profile_menu::palette_rows(&state.bindings, profiles, pick, query);
+    }
+    let mut rows = app_menu::filter(&state.bindings, state.selection, query);
+    let at = rows
+        .iter()
+        .position(|row| row.action == Some(Action::NewTab))
+        .map_or(rows.len(), |index| index + 1);
+    rows.splice(at..at, profile_menu::palette_entries(profiles, query));
+    rows
+}
+/// Show or leave the profile list of "New Tab…" or "Split…" (`pick`).
+///
+/// # Safety
+/// `window` is the live palette, whose state no caller holds a reference to.
+unsafe fn pick(window: HWND, pick: Option<Action>) {
+    // SAFETY: The caller guarantees a live palette and no other borrow; the
+    // edit's EN_CHANGE re-enters the procedure only after this borrow ends.
+    unsafe {
+        let state = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut Tool;
+        (*state).pick = pick;
+        let edit = (*state).edit;
+        windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW(edit, [0_u16].as_ptr());
+        refresh(window, &mut *state);
     }
 }
 /// Change the list's middle span with redraw disabled until layout is complete.
@@ -714,8 +753,19 @@ fn draw_row(state: &Tool, item: &DRAWITEMSTRUCT) {
     }
     let line = state.look.unit.1;
     let top = middle - line;
+    let profile = state
+        .profiles
+        .as_ref()
+        .zip(row.action)
+        .and_then(|(profiles, action)| profile_menu::profile(profiles, action));
+    let indent = if let Some(profile) = profile {
+        draw_profile_icon(dc, r.left + px(14), middle - px(8), profile);
+        px(24)
+    } else {
+        0
+    };
     let mut label = RECT {
-        left: r.left + px(14),
+        left: r.left + px(14) + indent,
         top,
         right: right - px(8),
         bottom: top + line,
@@ -723,8 +773,36 @@ fn draw_row(state: &Tool, item: &DRAWITEMSTRUCT) {
     look::text(dc, state.look.body, text, &label, title, look::LINE);
     label.top += line;
     label.bottom += line;
-    let description = row.action.map_or("", app_menu::description);
+    let description = profile.map_or_else(
+        || row.action.map_or("", app_menu::description),
+        |profile| profile.command.as_str(),
+    );
     look::text(dc, state.look.body, muted, &label, description, look::LINE);
+}
+/// A profile row's icon, Voyager7's when its own cannot be read.
+fn draw_profile_icon(dc: HDC, x: i32, y: i32, profile: &v7_core::profiles::Profile) {
+    let size = px(16);
+    let icon = profile
+        .icon
+        .as_ref()
+        .map_or(ptr::null_mut(), |icon| crate::profiles::icon(icon, size));
+    if icon.is_null() {
+        return;
+    }
+    // SAFETY: The cache's live icon, drawn into the row's paint DC.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::DrawIconEx(
+            dc,
+            x,
+            y,
+            icon,
+            size,
+            size,
+            0,
+            ptr::null_mut(),
+            windows_sys::Win32::UI::WindowsAndMessaging::DI_NORMAL,
+        );
+    }
 }
 /// Run the selected command and close the palette.
 ///
@@ -735,7 +813,14 @@ unsafe fn run(window: HWND, state: &Tool) {
     // DestroyWindow frees it.
     unsafe {
         let index = SendMessageW(state.list, LB_GETCURSEL, 0, 0) as usize;
-        if let Some(action) = state.rows.get(index).and_then(|row| row.action) {
+        let chosen = state.rows.get(index).and_then(|row| row.action);
+        if let Some(action) =
+            chosen.filter(|a| [profile_menu::PICK_TAB, profile_menu::PICK_SPLIT].contains(a))
+        {
+            pick(window, Some(action));
+            return;
+        }
+        if let Some(action) = chosen {
             let owner = GetWindow(window, GW_OWNER);
             // Use a separate range for palette commands including parameterized actions.
             let code = command_id(action);
@@ -806,6 +891,16 @@ pub fn dialog(window: HWND, message: &MSG) -> bool {
                 DestroyWindow(window);
                 return true;
             }
+            // Esc, or Backspace in an empty search, leaves a profile list.
+            let back = message.wParam == 27
+                || (message.wParam == 8
+                    && windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextLengthW(
+                        state.edit,
+                    ) == 0);
+            if state.palette && state.pick.is_some() && back {
+                pick(window, None);
+                return true;
+            }
             match message.wParam {
                 27 => {
                     DestroyWindow(window);
@@ -841,6 +936,9 @@ pub fn dialog(window: HWND, message: &MSG) -> bool {
     }
 }
 fn command_id(action: Action) -> Option<usize> {
+    if let Some(id) = crate::menu_ui::profile_command(action) {
+        return Some(id);
+    }
     app_menu::ITEMS
         .iter()
         .position(|i| i.is_some_and(|(a, _)| a == action))

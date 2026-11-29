@@ -1190,6 +1190,7 @@ impl Window {
             palette,
             &self.menu_bindings.borrow(),
             selection,
+            if palette { self.profiles() } else { None },
             self.strip.ink,
             i32::try_from(self.top()).unwrap_or(0),
         )?;
