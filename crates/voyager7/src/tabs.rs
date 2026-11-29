@@ -1193,6 +1193,11 @@ pub(super) fn run(
     use v7_core::bindings::Action;
     let mut quit_last = scene.settings.quit_last;
     let mut ipc = platform::ipc::Server::open(&scene.settings.class).map_err(|_| ())?;
+    // Later Surfaces start with the default profile (ADR 0013); the first
+    // one had the launch options, `initial-command` or that profile.
+    let mut shared = scene.settings.clone();
+    let mut base = crate::profiles::Launch::default_for(&shared);
+    let template = session;
     let mut windows = vec![LiveWindow::new(window, terminal, scene, session)?];
     // A received console belongs to the first surface only (ADR 0014).
     let session = Session {
@@ -1203,6 +1208,8 @@ pub(super) fn run(
     // and, for a torn-off tab, where it came from.
     let mut drag: Option<tab_drag::Drag> = None;
     loop {
+        let session = base.session(template);
+        let mut reloaded = false;
         for batch in 0..256 {
             if batch > 0 && windows.first().is_some_and(|w| !w.window.pending()) {
                 break;
@@ -1210,7 +1217,7 @@ pub(super) fn run(
             let Some(message) = platform::Message::next().map_err(|_| ())? else {
                 return Ok(());
             };
-            let request = ipc
+            let mut request = ipc
                 .poll(|args| {
                     crate::instances::Options::parse(args.get(1..).unwrap_or_default()).is_ok()
                 })
@@ -1220,6 +1227,7 @@ pub(super) fn run(
                         .map(|options| (args, options))
                 });
             let mut new_window = false;
+            let mut window_launch = None;
             let mut inherited_window = None;
             let mut inherited_font = None;
             let mut reload = false;
@@ -1231,12 +1239,31 @@ pub(super) fn run(
                     w.events.merge(event);
                     w.dispatches += 1;
                     let (tabs, scene, window) = (&w.tabs, &w.scene, &w.window);
-                    let binding @ (_, action) = bound_action(
+                    let (skip, action) = bound_action(
                         window,
                         &scene.settings.bindings,
                         &mut w.consumed,
-                        |action| tabs.performable(action),
+                        |action| tabs.performable(action) && creatable(&scene.settings, action),
                     );
+                    // A new tab, split or window starts its profile; an
+                    // elevated one opens in an Administrator window.
+                    let created =
+                        action.and_then(|a| crate::profiles::creating(&w.scene.settings, a));
+                    let (action, launch) = match created {
+                        Some((launch, _)) if launch.elsewhere() => {
+                            let cwd = w.tabs.tab().and_then(Tab::surface).and_then(Surface::cwd);
+                            launch.run_elevated(
+                                Some(&w.window),
+                                &w.scene.settings.class,
+                                cwd.as_deref(),
+                            );
+                            (None, None)
+                        }
+                        Some((launch, plain)) => (Some(plain), Some(launch)),
+                        None => (action, None),
+                    };
+                    let binding = (skip, action);
+                    let session = launch.as_ref().map_or(session, |l| l.session(session));
                     flush_tab_selection = w.window.tab_menu_pending() && action.is_some();
                     reload = action == Some(Action::Reload);
                     if let Some((index, grab, copy)) = w.window.take_tear() {
@@ -1321,6 +1348,7 @@ pub(super) fn run(
                                 inherited_window = focused.and_then(Surface::cwd);
                             }
                             inherited_font = focused.map(|s| s.font_size);
+                            window_launch.clone_from(&launch);
                             w.changed |= dispatch(
                                 &mut w.tabs,
                                 &mut w.window,
@@ -1367,6 +1395,8 @@ pub(super) fn run(
                 for w in &mut windows {
                     w.scene.settings = settings.clone();
                 }
+                shared = settings;
+                reloaded = true;
             }
             if let Some(window) = moved {
                 windows.push(window);
@@ -1377,13 +1407,31 @@ pub(super) fn run(
                 windows.retain(|w| !w.tabs.items.is_empty());
             }
             let options = request.as_ref().map(|(_, options)| options);
-            let create_session = Session {
-                shell: options.and_then(|o| o.command.as_deref()).or(session.shell),
-                cwd: options.and_then(|o| o.cwd.as_deref()).or(session.cwd),
-                title: options.and_then(|o| o.title.as_deref()),
-                handoff: options.and_then(|o| o.handoff.as_deref()),
-                ..session
-            };
+            // Another process's request names its own launch; a new window
+            // from this one starts its profile.
+            let requested = options.map(|o| crate::profiles::requested(&shared, o));
+            // A console Windows hands over never moves to another window.
+            if let Some(launch) = requested
+                .as_ref()
+                .filter(|l| l.elsewhere() && options.is_none_or(|o| o.handoff.is_none()))
+            {
+                let owner = windows
+                    .iter()
+                    .find(|w| w.window.focused())
+                    .map(|w| &w.window);
+                launch.run_elevated(owner, &shared.class, options.and_then(|o| o.cwd.as_deref()));
+                request = None;
+            }
+            let options = request.as_ref().map(|(_, options)| options);
+            let create_session =
+                requested
+                    .as_ref()
+                    .or(window_launch.as_ref())
+                    .map_or(session, |launch| Session {
+                        cwd: options.and_then(|o| o.cwd.as_deref()).or(session.cwd),
+                        handoff: options.and_then(|o| o.handoff.as_deref()),
+                        ..launch.session(session)
+                    });
             if request
                 .as_ref()
                 .is_some_and(|(args, _)| args.first().is_some_and(|a| a == "+new-tab"))
@@ -1447,6 +1495,21 @@ pub(super) fn run(
         for w in &mut windows {
             w.present(session)?;
         }
+        if reloaded {
+            base = crate::profiles::Launch::default_for(&shared);
+        }
+    }
+}
+
+/// Whether a creating action has a profile to start: `v7_new_tab_profile:N`
+/// needs an Nth visible profile, so without one its key reaches the program.
+fn creatable(settings: &crate::settings::Settings, action: v7_core::bindings::Action) -> bool {
+    use v7_core::bindings::Action;
+    match action {
+        Action::NewTabProfile(n) | Action::NewSplitProfile(n) | Action::NewWindowProfile(n) => {
+            settings.profiles.nth(n).is_some()
+        }
+        _ => true,
     }
 }
 

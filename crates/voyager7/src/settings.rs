@@ -8,6 +8,7 @@ impl Settings {
         let config = load_config(arguments, crate::platform::read_file)?;
         report(&config, arguments)?;
         let mut settings = Self::from_config(config)?;
+        settings.resolve_profiles();
         if arguments.iter().any(|a| a == "--no-bidi") {
             settings.implicit = false;
         }
@@ -15,6 +16,23 @@ impl Settings {
             crate::platform::debug(&settings.diagnostics);
         }
         Ok(settings)
+    }
+    /// Detect installed shells and merge them with the configured profiles
+    /// (ADR 0013). Problems join the configuration's diagnostics.
+    fn resolve_profiles(&mut self) {
+        let config = &self.profile_config;
+        let detected = crate::platform::profiles::detect(config.enabled && config.detect);
+        let mut problems = alloc::vec::Vec::new();
+        self.profiles = v7_core::profiles::Profiles::resolve(
+            &self.profile_config,
+            &detected,
+            &crate::platform::shell(),
+            &mut problems,
+        );
+        for problem in problems {
+            self.diagnostics.push_str(&problem);
+            self.diagnostics.push('\n');
+        }
     }
 }
 
@@ -54,10 +72,12 @@ fn load_config(
         if arg == "-e" {
             break;
         }
+        // Launch options name the first Surface, not configuration. The CLI's
+        // `--command=` is Ghostty's `command` as well (ADR 0013).
         if [
-            "--command=",
             "--working-directory=",
             "--title=",
+            "--v7-profile=",
             v7_core::default_terminal::HANDOFF_PREFIX,
         ]
         .iter()

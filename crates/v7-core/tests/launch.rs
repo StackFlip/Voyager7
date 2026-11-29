@@ -50,3 +50,15 @@ fn a_later_command_overrides_shell() {
     assert!(surface_arguments(&args(&[])).is_empty());
     assert!(surface_arguments(&[]).is_empty());
 }
+
+#[test]
+fn a_profile_travels_with_the_surface() {
+    assert_eq!(
+        surface_arguments(&args(&[
+            "--class=X",
+            "--v7-profile=Git Bash",
+            "--v7-profiles=true"
+        ])),
+        ["--v7-profile=Git Bash"]
+    );
+}

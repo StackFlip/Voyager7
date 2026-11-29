@@ -31,6 +31,10 @@ pub struct Settings {
     pub win7_vt: bool,
     pub conpty: &'static str,
     pub base: BaseSetting,
+    /// The profile keys and Ghostty's `command` (ADR 0013).
+    pub profile_config: v7_core::profiles::ProfileConfig,
+    /// Detected and configured profiles, merged by `Settings::load`.
+    pub profiles: v7_core::profiles::Profiles,
 }
 const INHERIT_KEYS: &[&str] = &[
     "tab-inherit-working-directory",
@@ -47,6 +51,7 @@ impl Settings {
         implemented.extend_from_slice(v7_core::colors::KEYS);
         implemented.extend_from_slice(v7_core::font_config::KEYS);
         implemented.extend_from_slice(INHERIT_KEYS);
+        implemented.extend_from_slice(&v7_core::profiles::KEYS);
         implemented.extend_from_slice(&[
             "shell-integration",
             "shell-integration-features",
@@ -125,6 +130,8 @@ impl Settings {
             conpty: "auto",
             legacy_default_colors: true,
             win7_vt: true,
+            profile_config: v7_core::profiles::ProfileConfig::default(),
+            profiles: v7_core::profiles::Profiles::default(),
         }
     }
     fn inherit(&mut self, key: &str, value: &str) -> Result<(), ()> {
@@ -158,6 +165,8 @@ impl Settings {
             Some(self.splits.set(key, value))
         } else if v7_core::command_finish::KEYS.contains(&key) {
             Some(self.command_finish.set(key, value))
+        } else if v7_core::profiles::KEYS.contains(&key) {
+            Some(self.profile_config.set(key, value))
         } else {
             None
         }

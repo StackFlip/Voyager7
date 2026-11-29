@@ -13,6 +13,7 @@ mod inspector;
 mod instances;
 mod memory;
 mod mouse;
+mod profiles;
 mod progress;
 mod render;
 mod scraper_smoke;
@@ -110,8 +111,6 @@ fn interactive(
     let Ok(options) = instances::Options::parse(&surface_args) else {
         return 1;
     };
-    // `--shell` arrives as `options.command` through `surface_arguments`.
-    let shell = platform::shell();
     let font = arguments
         .iter()
         .position(|a| a == "--font")
@@ -150,20 +149,27 @@ fn interactive(
     if terminal.set_colors(&settings.colors).is_err() {
         return 1;
     }
-    let shell = options.command.as_deref().unwrap_or(&shell);
-    let session = render::Session {
+    // `--shell` arrives as `options.command` through `surface_arguments`.
+    let launch = first_launch(&settings, &options);
+    if launch.elsewhere() && handoff.is_none() {
+        // An elevated default profile opens in an Administrator window.
+        launch.run_elevated(None, &settings.class, options.cwd.as_deref());
+        return 0;
+    }
+    let session = launch.session(render::Session {
         cwd: options.cwd.as_deref(),
-        title: options.title.as_deref(),
+        directory: None,
+        title: None,
         conpty: settings.conpty,
         interaction: &settings.interaction,
         sprites: !arguments.iter().any(|a| a == "--no-sprites"),
         bidi: settings.implicit,
         bidi_base: settings.base,
-        shell: Some(shell),
+        shell: None,
         handoff: handoff
             .as_deref()
             .and_then(|a| a.strip_prefix(v7_core::default_terminal::HANDOFF_PREFIX)),
-    };
+    });
     let failed = render::render(
         &mut terminal,
         font,
@@ -178,6 +184,20 @@ fn interactive(
         platform::trace(format_args!("stopped after an internal error"));
     }
     u32::from(failed)
+}
+
+/// The first Surface's launch: the launch options, else Ghostty's
+/// `initial-command`, else the default profile (ADR 0013).
+fn first_launch(settings: &settings::Settings, options: &instances::Options) -> profiles::Launch {
+    let mut launch = profiles::requested(settings, options);
+    if options.command.is_none()
+        && options.profile.is_none()
+        && let Some(initial) = &settings.profiles.initial
+    {
+        launch.command = v7_core::profiles::launch_command(initial, &platform::shell());
+        launch.profile = None;
+    }
+    launch
 }
 
 fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
@@ -241,6 +261,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
                 bidi_base: settings.base,
                 shell: None,
                 cwd: None,
+                directory: None,
                 title: None,
                 handoff: None,
             },

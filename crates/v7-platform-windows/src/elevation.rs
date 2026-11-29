@@ -30,6 +30,33 @@ pub fn shield() -> bool {
     }
 }
 
+/// Whether this process has an administrator's full token: elevated by
+/// UAC, or an administrator with UAC off (`TokenElevation`). A profile with
+/// `v7-profile-elevate` then opens in place (ADR 0013).
+#[must_use]
+pub fn elevated() -> bool {
+    use windows_sys::Win32::Security::TokenElevation;
+    let mut token = core::ptr::null_mut();
+    // SAFETY: Our own pseudo process handle; a sized u32 output buffer; the
+    // token handle is closed before return.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) == 0 {
+            return false;
+        }
+        let mut elevated = 0_u32;
+        let mut size = 0;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&raw mut elevated).cast(),
+            4,
+            &raw mut size,
+        );
+        CloseHandle(token);
+        ok != 0 && elevated != 0
+    }
+}
+
 /// `TOKEN_ELEVATION_TYPE` of our own token, or 0 when it cannot be read.
 fn elevation_type() -> u32 {
     let mut token = core::ptr::null_mut();

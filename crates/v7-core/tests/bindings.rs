@@ -897,3 +897,44 @@ fn alloc_label(direction: v7_core::split_tree::Direction) -> String {
     };
     format!("adjust_selection:{name}")
 }
+
+#[test]
+fn profile_keys_are_windows_terminals_and_performable() {
+    let mut b = Bindings::default();
+    // Ctrl+Shift+digit by its physical key, whatever Shift+digit types.
+    let mut key = event(Key::DIGIT_1, 3);
+    key.text = "!";
+    key.unshifted = Some('1');
+    assert_eq!(b.lookup(key), Some((Action::NewTabProfile(1), true)));
+    assert_eq!(
+        b.action(event(Key::DIGIT_9, 3)),
+        Some(Action::NewTabProfile(9))
+    );
+    let mut zero = event(Key::DIGIT_0, 3);
+    zero.unshifted = Some('0');
+    assert_eq!(b.action(zero), None);
+    assert_eq!(
+        b.menu_label("Git Bash", Action::NewTabProfile(2)),
+        "Git Bash\tCtrl+Shift+2"
+    );
+    for (name, action) in [
+        ("v7_new_tab_profile:3", Action::NewTabProfile(3)),
+        ("v7_new_split_profile:1", Action::NewSplitProfile(1)),
+        ("v7_new_window_profile:12", Action::NewWindowProfile(12)),
+    ] {
+        assert_eq!(Action::parse(name), Some(action));
+        assert_eq!(action.label(), name);
+    }
+    for invalid in [
+        "v7_new_tab_profile",
+        "v7_new_tab_profile:0",
+        "v7_new_tab_profile:x",
+        "v7_new_split_profile:-1",
+    ] {
+        assert_eq!(Action::parse(invalid), None, "{invalid}");
+    }
+    assert!(b.set("ctrl+shift+digit_1=unbind"));
+    assert_ne!(b.action(key), Some(Action::NewTabProfile(1)));
+    assert!(b.set("alt+shift+t=v7_new_split_profile:2"));
+    assert_eq!(b.action(event(Key::T, 5)), Some(Action::NewSplitProfile(2)));
+}

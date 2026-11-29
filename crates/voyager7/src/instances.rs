@@ -8,6 +8,8 @@ pub struct Options {
     pub title: Option<String>,
     /// A console handed over by Windows' default-terminal handoff.
     pub handoff: Option<String>,
+    /// `--v7-profile=NAME`: the profile the Surface starts with (ADR 0013).
+    pub profile: Option<String>,
 }
 impl Options {
     pub fn parse(args: &[String]) -> Result<Self, String> {
@@ -33,6 +35,8 @@ impl Options {
                 v7_core::default_terminal::Handoff::parse(value)
                     .ok_or_else(|| format!("invalid console handoff: {value}"))?;
                 result.handoff = Some(value.into());
+            } else if let Some(value) = arg.strip_prefix("--v7-profile=") {
+                result.profile = (!value.is_empty()).then(|| value.into());
             } else if arg.starts_with('+') || arg.starts_with("--class=") || arg == "--surface-id=0"
             {
             } else {
@@ -98,6 +102,9 @@ pub fn action(args: &[String]) -> Result<(), String> {
     }
     if let Some(title) = options.title {
         request.push(format!("--title={title}"));
+    }
+    if let Some(profile) = options.profile {
+        request.push(format!("--v7-profile={profile}"));
     }
     if platform::ipc::send(class, &request).map_err(|e| format!("IPC: {e}"))? {
         return Ok(());

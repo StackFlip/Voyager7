@@ -29,6 +29,12 @@ One terminal instance: its own libghostty-vt state and its own Backend. The alph
 has exactly one Surface per window.
 _Avoid_: tab, pane, session, terminal (when the instance is meant)
 
+**Profile**:
+A named way to start a Surface: a command line with its starting directory,
+icon, tab title, tab colour and elevation. Profiles are detected (installed
+shells) or configured with the `v7-profile-*` keys (ADR 0013).
+_Avoid_: shell (when the named launch is meant), preset
+
 **Renderer**:
 The part that turns a Surface snapshot into a frame on screen.
 

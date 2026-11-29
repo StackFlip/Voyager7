@@ -158,6 +158,7 @@ fn validate(config: &mut Config) {
         "progress-style",
     ]);
     keys.extend_from_slice(v7_core::font_config::KEYS);
+    keys.extend_from_slice(&["command", "initial-command"]);
     config.classify(&keys);
     let mut bindings = v7_core::bindings::Bindings::default();
     let mut font = v7_core::font_config::FontConfig::default();
@@ -189,6 +190,9 @@ fn validate(config: &mut Config) {
             "v7-conpty" => ["", "auto", "bundled", "system", "scraper"].contains(&val.as_str()),
             v7_core::taskbar_tabs::KEY => v7_core::taskbar_tabs::parse(&val).is_some(),
             "v7-bidi-base" => ["", "auto", "ltr", "rtl"].contains(&val.as_str()),
+            k if v7_core::profiles::KEYS.contains(&k) => {
+                v7_core::profiles::ProfileConfig::default().set(k, &val)
+            }
             k if v7_core::colors::KEYS.contains(&k) => colors.set(k, &val),
             k if v7_core::interaction::KEYS.contains(&k) => interaction.set(k, &val),
             k if v7_core::notifications::KEYS.contains(&k) => notifications.set(k, &val),
@@ -306,12 +310,14 @@ pub(super) fn unpack(bytes: &[u8]) -> Result<String, String> {
     String::from_utf8(data).map_err(|_| "invalid documentation UTF-8".into())
 }
 fn lookup<'a>(docs: &'a str, key: &str) -> Option<&'a str> {
-    extension(key).or_else(|| {
-        docs.split('\0')
-            .filter_map(|d| d.split_once('\n'))
-            .find(|(k, _)| *k == key)
-            .map(|(_, text)| text)
-    })
+    extension(key)
+        .or_else(|| profile_extension(key))
+        .or_else(|| {
+            docs.split('\0')
+                .filter_map(|d| d.split_once('\n'))
+                .find(|(k, _)| *k == key)
+                .map(|(_, text)| text)
+        })
 }
 fn extension(key: &str) -> Option<&'static str> {
     match key {
@@ -350,6 +356,46 @@ fn extension(key: &str) -> Option<&'static str> {
         ),
         _ => None,
     }
+}
+
+/// Shell profiles (ADR 0013).
+fn profile_extension(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "v7-profiles" => {
+            "Shell profiles (true by default on Windows, false on Linux and macOS): a \u{25be} button beside + lists the installed shells and your own profiles, Ctrl+Shift+1 to 9 open them, and the Command Palette, the terminal's right-click menu and the Settings window's Profiles page offer them. false runs command (or the platform shell) in every new terminal, as Ghostty does. Empty resets to the platform default.\n"
+        }
+        "v7-profile-detect" => {
+            "Add the shells installed on this computer to the profiles (true by default): Command Prompt, Windows PowerShell, PowerShell 7 (every install kind), Git Bash, Nushell, MSYS2, Cygwin and WSL distributions. Only files and the registry are read; nothing is started. false keeps Command Prompt and your own profiles. Reload re-detects.\n"
+        }
+        "v7-default-profile" => {
+            "The profile that +, new_tab, new_window, new_split and Voyager7's first window start, by name (case does not matter). Unset: command's profile when command is set, else Command Prompt.\n"
+        }
+        "v7-profile-command" => {
+            "A profile's command line, as NAME=COMMAND, for example Work=pwsh.exe -NoLogo. A new NAME creates a profile; a detected profile's name overrides its command. Repeat the key for more profiles; the last value for a name wins and NAME= resets it.\n"
+        }
+        "v7-profile-name" => {
+            "The name a profile shows in menus and tabs, as NAME=SHOWN NAME. Use it to rename a detected profile.\n"
+        }
+        "v7-profile-working-directory" => {
+            "Where a profile starts, as NAME=home, NAME=inherit or NAME=PATH (~/ and %VARIABLES% are expanded). inherit, the default, is \"use parent process directory\": the focused terminal's directory where the *-inherit-working-directory settings allow it, else the directory Voyager7 started in. A path or home wins over inheritance.\n"
+        }
+        "v7-profile-icon" => {
+            "A profile's icon, as NAME=PATH: an .ico, or an .exe or .dll with an optional ,INDEX. Unset: the detected shell's icon, else its program's.\n"
+        }
+        "v7-profile-title" => {
+            "A fixed tab title for a profile's terminals, as NAME=TITLE, with the meaning of title: programs cannot change it.\n"
+        }
+        "v7-profile-tab-color" => {
+            "A profile's tab colour, as NAME=COLOR (#RRGGBB or an X11 name).\n"
+        }
+        "v7-profile-elevate" => {
+            "Run a profile as Administrator, as NAME=true: it opens in an Administrator Voyager7 window after the Windows UAC prompt, or in place when Voyager7 already runs as Administrator.\n"
+        }
+        "v7-profile-hidden" => {
+            "Keep a profile out of the menus and Ctrl+Shift+N numbering, as NAME=true. Detected profiles are hidden this way; they cannot be deleted.\n"
+        }
+        _ => return None,
+    })
 }
 
 pub fn documentation(key: &str) -> Result<String, String> {

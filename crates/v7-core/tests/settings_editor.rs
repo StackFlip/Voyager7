@@ -133,6 +133,8 @@ fn defaults_cover_exactly_the_implemented_inventory() {
         "window-show-tab-bar",
         "app-notifications",
         "progress-style",
+        "command",
+        "initial-command",
     ]);
     keys.sort_unstable();
     let m = Editor::new(

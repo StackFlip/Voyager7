@@ -115,6 +115,8 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         | "v7-taskbar-progress"
         | "v7-title-progress"
         | "v7-taskbar-tabs"
+        | "v7-profiles"
+        | "v7-profile-detect"
         | "progress-style"
         | "selection-clear-on-typing"
         | "selection-clear-on-copy"
@@ -130,6 +132,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
 #[must_use]
 pub fn repeatable(key: &str) -> bool {
     ["palette", "keybind", "font-family", "font-feature"].contains(&key)
+        || crate::profiles::PROFILE_KEYS.contains(&key)
 }
 /// What a valid value looks like, phrased to follow "Expected".
 #[must_use]
@@ -157,6 +160,15 @@ pub fn expected(key: &str) -> String {
             "true, false, or a comma list of system, audio, attention, title and border, each optionally prefixed with no-"
         }
         "notify-on-command-finish-after" => "a duration such as 5s or 1m30s",
+        "v7-default-profile" => "a profile name",
+        "command" | "initial-command" => "a command line",
+        "v7-profile-command" => "NAME=COMMAND LINE, such as Work=pwsh.exe -NoLogo",
+        "v7-profile-name" => "NAME=SHOWN NAME",
+        "v7-profile-working-directory" => "NAME=home, NAME=inherit or NAME=PATH",
+        "v7-profile-icon" => "NAME=PATH, an .ico, .exe or .dll with an optional ,INDEX",
+        "v7-profile-title" => "NAME=TAB TITLE",
+        "v7-profile-tab-color" => "NAME=COLOR, such as Work=#2d6cdf",
+        "v7-profile-elevate" | "v7-profile-hidden" => "NAME=true or NAME=false",
         key if crate::colors::KEYS.contains(&key) => "a color such as #RRGGBB or an X11 color name",
         _ => "a supported value",
     })
@@ -226,6 +238,8 @@ pub fn valid(key: &str, text: &str) -> bool {
             value.len() <= 96 && !value.contains('\0')
         } else if key == "keybind" {
             bindings.set(value)
+        } else if crate::profiles::KEYS.contains(&key) {
+            crate::profiles::ProfileConfig::default().set(key, value)
         } else {
             value.is_empty() || choices(key).contains(value)
         }
@@ -416,6 +430,26 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         ("font-size", "12"),
         ("font-feature", ""),
         ("keybind", ""),
+        ("command", ""),
+        ("initial-command", ""),
+        (
+            "v7-profiles",
+            if crate::profiles::ENABLED_DEFAULT {
+                "true"
+            } else {
+                "false"
+            },
+        ),
+        ("v7-profile-detect", "true"),
+        ("v7-default-profile", ""),
+        ("v7-profile-command", ""),
+        ("v7-profile-name", ""),
+        ("v7-profile-working-directory", ""),
+        ("v7-profile-icon", ""),
+        ("v7-profile-title", ""),
+        ("v7-profile-tab-color", ""),
+        ("v7-profile-elevate", ""),
+        ("v7-profile-hidden", ""),
     ] {
         entries.push((k.into(), v.into()));
     }

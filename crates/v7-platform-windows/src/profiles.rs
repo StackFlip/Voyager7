@@ -1,0 +1,362 @@
+//! Windows support for shell profiles (ADR 0013): the probe detection reads
+//! through, profile icons and running a profile as Administrator.
+//!
+//! Every call here is from the UI thread. Detection reads the environment,
+//! file attributes, one folder listing and a few registry strings; icons are
+//! read on first use and kept for the life of the process.
+// Win32 sizes and indices are C integers.
+#![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+use crate::look::wide;
+use alloc::{string::String, vec::Vec};
+use core::{
+    ptr,
+    sync::atomic::{AtomicPtr, AtomicU32, Ordering},
+};
+use v7_core::profile_detect::{LISTING_MAX, Probe};
+use v7_core::profiles::{Detected, Icon};
+use windows_sys::Win32::{
+    Foundation::{ERROR_SUCCESS, INVALID_HANDLE_VALUE},
+    Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FIND_FIRST_EX_LARGE_FETCH, FindClose, FindExInfoBasic,
+        FindExSearchLimitToDirectories, FindFirstFileExW, FindNextFileW, GetDriveTypeW,
+        GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SearchPathW, WIN32_FIND_DATAW,
+    },
+    System::{
+        Registry::{
+            HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ,
+            RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
+        },
+        Threading::GetCurrentThreadId,
+    },
+    UI::{
+        Shell::{SHDefExtractIconW, ShellExecuteW},
+        WindowsAndMessaging::HICON,
+    },
+};
+
+/// `GetDriveTypeW`'s remote drive: never touched by detection.
+const DRIVE_REMOTE: u32 = 4;
+/// At most this many icons are kept (64 profiles at two sizes).
+const ICONS_MAX: usize = 128;
+
+/// What detection reads on this Windows system.
+#[derive(Debug, Default)]
+pub struct WindowsProbe;
+impl Probe for WindowsProbe {
+    fn env(&self, name: &str) -> String {
+        crate::fonts::environment(name)
+    }
+    fn file(&self, path: &str) -> bool {
+        if path.starts_with(r"\\") || remote(path) {
+            return false;
+        }
+        // SAFETY: A terminated path; the call only reads it.
+        let attributes = unsafe { GetFileAttributesW(wide(path).as_ptr()) };
+        attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_DIRECTORY == 0
+    }
+    fn folders(&self, path: &str) -> Vec<String> {
+        folders(path)
+    }
+    fn registry(&self, key: &str, value: &str) -> Option<String> {
+        let key = Key::open(key)?;
+        key.string(value)
+    }
+    fn subkeys(&self, key: &str) -> Vec<String> {
+        Key::open(key).map_or_else(Vec::new, |key| key.subkeys())
+    }
+    fn build(&self) -> u32 {
+        crate::caption::build()
+    }
+}
+
+/// The installed shells, Command Prompt first; Command Prompt only when
+/// `all` is false (`v7-profile-detect = false`).
+#[must_use]
+pub fn detect(all: bool) -> Vec<Detected> {
+    let start = crate::fonts::ticks();
+    let found = v7_core::profile_detect::windows(&WindowsProbe, all);
+    DETECT_US.store(
+        u32::try_from(crate::fonts::elapsed_us(start)).unwrap_or(u32::MAX),
+        Ordering::Relaxed,
+    );
+    found
+}
+static DETECT_US: AtomicU32 = AtomicU32::new(0);
+/// How long the last detection took, in microseconds (NOTES, the Inspector).
+#[must_use]
+pub fn detect_us() -> u32 {
+    DETECT_US.load(Ordering::Relaxed)
+}
+
+/// Whether a drive-letter path is on a network drive.
+fn remote(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    if bytes.get(1) != Some(&b':') {
+        return false;
+    }
+    let Some(letter) = path.get(..2) else {
+        return false;
+    };
+    let root = wide(&alloc::format!("{letter}\\"));
+    // SAFETY: A terminated root path.
+    unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
+}
+
+fn folders(path: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    if path.is_empty() || path.starts_with(r"\\") || remote(path) {
+        return found;
+    }
+    let pattern = wide(&v7_core::profile_detect::join(path, "*"));
+    // SAFETY: Plain C output struct; FindExInfoBasic and LARGE_FETCH exist on
+    // Windows 7; the handle is closed below.
+    unsafe {
+        let mut data: WIN32_FIND_DATAW = core::mem::zeroed();
+        let handle = FindFirstFileExW(
+            pattern.as_ptr(),
+            FindExInfoBasic,
+            (&raw mut data).cast(),
+            FindExSearchLimitToDirectories,
+            ptr::null(),
+            FIND_FIRST_EX_LARGE_FETCH,
+        );
+        if handle == INVALID_HANDLE_VALUE {
+            return found;
+        }
+        for _ in 0..LISTING_MAX * 2 {
+            if data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                let length = data.cFileName.iter().position(|&c| c == 0).unwrap_or(0);
+                let name = String::from_utf16_lossy(data.cFileName.get(..length).unwrap_or(&[]));
+                if name != "." && name != ".." && found.len() < LISTING_MAX {
+                    found.push(name);
+                }
+            }
+            if FindNextFileW(handle, &raw mut data) == 0 {
+                break;
+            }
+        }
+        FindClose(handle);
+    }
+    found
+}
+
+/// An open registry key, closed on drop.
+struct Key(HKEY);
+impl Key {
+    /// `HKLM\…` or `HKCU\…`.
+    fn open(path: &str) -> Option<Self> {
+        let (root, rest) = path.split_once('\\')?;
+        let root = match root {
+            "HKLM" => HKEY_LOCAL_MACHINE,
+            "HKCU" => HKEY_CURRENT_USER,
+            _ => return None,
+        };
+        let mut key = ptr::null_mut();
+        // SAFETY: A predefined root, a terminated subkey and a live output.
+        let status = unsafe { RegOpenKeyExW(root, wide(rest).as_ptr(), 0, KEY_READ, &raw mut key) };
+        (status == ERROR_SUCCESS).then_some(Self(key))
+    }
+    fn string(&self, value: &str) -> Option<String> {
+        let name = wide(value);
+        let mut buffer = [0_u16; 1024];
+        let mut size = (buffer.len() * 2) as u32;
+        let mut kind = 0;
+        // SAFETY: The open key; the output buffer is `size` bytes.
+        let status = unsafe {
+            RegQueryValueExW(
+                self.0,
+                name.as_ptr(),
+                ptr::null(),
+                &raw mut kind,
+                buffer.as_mut_ptr().cast(),
+                &raw mut size,
+            )
+        };
+        if status != ERROR_SUCCESS || (kind != REG_SZ && kind != REG_EXPAND_SZ) {
+            return None;
+        }
+        let units = (size as usize / 2).min(buffer.len());
+        let text = buffer.get(..units)?;
+        let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+        Some(String::from_utf16_lossy(text.get(..end)?))
+    }
+    fn subkeys(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        for index in 0..LISTING_MAX as u32 {
+            let mut buffer = [0_u16; 256];
+            let mut length = buffer.len() as u32;
+            // SAFETY: The open key; the name buffer holds `length` units.
+            let status = unsafe {
+                RegEnumKeyExW(
+                    self.0,
+                    index,
+                    buffer.as_mut_ptr(),
+                    &raw mut length,
+                    ptr::null(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                )
+            };
+            if status != ERROR_SUCCESS {
+                break;
+            }
+            names.push(String::from_utf16_lossy(
+                buffer.get(..length as usize).unwrap_or(&[]),
+            ));
+        }
+        names
+    }
+}
+impl Drop for Key {
+    fn drop(&mut self) {
+        // SAFETY: The key was opened by `open` and is closed once.
+        unsafe {
+            RegCloseKey(self.0);
+        }
+    }
+}
+
+/// Read icons, keyed by path, index and size. Owned by the UI thread.
+struct Icons {
+    thread: u32,
+    entries: Vec<(String, i32, i32, HICON)>,
+}
+static ICONS: AtomicPtr<Icons> = AtomicPtr::new(ptr::null_mut());
+
+/// A profile's icon at `size` pixels, or null when it cannot be read (the
+/// caller draws Voyager7's own). The handle stays owned by the cache.
+/// # Panics
+/// When called from a thread other than the first caller's (the UI thread).
+#[must_use]
+pub fn icon(icon: &Icon, size: i32) -> HICON {
+    // SAFETY: GetCurrentThreadId has no preconditions.
+    let thread = unsafe { GetCurrentThreadId() };
+    let mut cache = ICONS.load(Ordering::Relaxed);
+    if cache.is_null() {
+        cache = alloc::boxed::Box::into_raw(alloc::boxed::Box::new(Icons {
+            thread,
+            entries: Vec::with_capacity(16),
+        }));
+        ICONS.store(cache, Ordering::Relaxed);
+    }
+    // SAFETY: The cache is created once, never freed, and only this thread
+    // (asserted) reads or changes it, never re-entrantly.
+    let cache = unsafe { &mut *cache };
+    assert!(cache.thread == thread);
+    if let Some((.., handle)) = cache
+        .entries
+        .iter()
+        .find(|(path, index, at, _)| *at == size && *index == icon.index && *path == icon.path)
+    {
+        return *handle;
+    }
+    let handle = extract(&icon.path, icon.index, size);
+    if cache.entries.len() < ICONS_MAX {
+        cache
+            .entries
+            .push((icon.path.clone(), icon.index, size, handle));
+    }
+    handle
+}
+/// Read one icon; a name without a folder is looked up on `PATH`.
+fn extract(path: &str, index: i32, size: i32) -> HICON {
+    let path = expand(path);
+    if path.starts_with(r"\\") || remote(&path) {
+        return ptr::null_mut();
+    }
+    let found = if path.contains(['\\', '/']) {
+        Some(wide(&path))
+    } else {
+        search(&path)
+    };
+    let Some(found) = found else {
+        return ptr::null_mut();
+    };
+    let mut handle = ptr::null_mut();
+    let sizes = (size as u32 & 0xffff) | ((size as u32 & 0xffff) << 16);
+    // SAFETY: A terminated path and one live output; the handle is owned by
+    // the cache (or destroyed by the caller of a failed insert).
+    let status = unsafe {
+        SHDefExtractIconW(
+            found.as_ptr(),
+            index,
+            0,
+            &raw mut handle,
+            ptr::null_mut(),
+            sizes,
+        )
+    };
+    if status == 0 { handle } else { ptr::null_mut() }
+}
+/// `%VAR%` expanded as Windows does.
+#[must_use]
+pub fn expand(text: &str) -> String {
+    use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
+    if !text.contains('%') {
+        return text.into();
+    }
+    let source = wide(text);
+    let mut buffer = alloc::vec![0_u16; 2048];
+    // SAFETY: A terminated source; the output holds `buffer.len()` units.
+    let length = unsafe {
+        ExpandEnvironmentStringsW(source.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32)
+    } as usize;
+    if length == 0 || length > buffer.len() {
+        return text.into();
+    }
+    // The count includes the terminator.
+    String::from_utf16_lossy(buffer.get(..length - 1).unwrap_or(&[]))
+}
+/// `SearchPathW` with the default `.exe` extension.
+fn search(name: &str) -> Option<Vec<u16>> {
+    let mut buffer = alloc::vec![0_u16; 1024];
+    // SAFETY: Terminated inputs; the output holds `buffer.len()` units.
+    let length = unsafe {
+        SearchPathW(
+            ptr::null(),
+            wide(name).as_ptr(),
+            windows_sys::w!(".exe"),
+            buffer.len() as u32,
+            buffer.as_mut_ptr(),
+            ptr::null_mut(),
+        )
+    } as usize;
+    if length == 0 || length >= buffer.len() {
+        return None;
+    }
+    buffer.truncate(length);
+    buffer.push(0);
+    Some(buffer)
+}
+/// Whether this process already runs as Administrator: an elevated token,
+/// or UAC off for an administrator.
+#[must_use]
+pub fn elevated() -> bool {
+    crate::elevation::elevated()
+}
+
+/// Start another Voyager7 as Administrator with `arguments` (the UAC
+/// prompt). False when it could not start or the user declined.
+#[must_use]
+pub fn run_elevated(owner: Option<&crate::Window>, arguments: &str) -> bool {
+    let owner = owner.map_or(ptr::null_mut(), crate::Window::handle);
+    let Ok(executable) = crate::ipc::executable_path() else {
+        return false;
+    };
+    let executable = wide(&executable);
+    let arguments = wide(arguments);
+    // SAFETY: Terminated strings that outlive the call; the owner is this
+    // thread's window (or null).
+    let result = unsafe {
+        ShellExecuteW(
+            owner,
+            windows_sys::w!("runas"),
+            executable.as_ptr(),
+            arguments.as_ptr(),
+            ptr::null(),
+            1,
+        )
+    };
+    result as usize > 32
+}

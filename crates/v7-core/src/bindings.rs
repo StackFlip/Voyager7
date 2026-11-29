@@ -105,6 +105,13 @@ pub enum Action {
     /// `surface.notify-on-next-command-finish`). Ghostty has no keybind
     /// action for it, so it is not in [`Self::ALL`] and does not parse.
     NotifyOnNextCommandFinish,
+    /// `v7_new_tab_profile:N`: a new tab with the Nth visible profile
+    /// (ADR 0013), counting from 1.
+    NewTabProfile(u16),
+    /// `v7_new_split_profile:N`: a split, in Ghostty's `auto` direction.
+    NewSplitProfile(u16),
+    /// `v7_new_window_profile:N`: a new window.
+    NewWindowProfile(u16),
 }
 /// Ghostty's `adjust_selection` directions (`Binding.zig` `AdjustSelection`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -349,6 +356,17 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("performable:alt+digit_7", "goto_tab:7"),
     ("performable:alt+digit_8", "goto_tab:8"),
     ("performable:alt+9", "last_tab"),
+    // Windows Terminal's profile keys (ADR 0013); Ghostty binds no
+    // Ctrl+Shift+digit, and without that profile the key reaches the program.
+    ("performable:ctrl+shift+digit_1", "v7_new_tab_profile:1"),
+    ("performable:ctrl+shift+digit_2", "v7_new_tab_profile:2"),
+    ("performable:ctrl+shift+digit_3", "v7_new_tab_profile:3"),
+    ("performable:ctrl+shift+digit_4", "v7_new_tab_profile:4"),
+    ("performable:ctrl+shift+digit_5", "v7_new_tab_profile:5"),
+    ("performable:ctrl+shift+digit_6", "v7_new_tab_profile:6"),
+    ("performable:ctrl+shift+digit_7", "v7_new_tab_profile:7"),
+    ("performable:ctrl+shift+digit_8", "v7_new_tab_profile:8"),
+    ("performable:ctrl+shift+digit_9", "v7_new_tab_profile:9"),
     ("copy", "copy_to_clipboard"),
     ("paste", "paste_from_clipboard"),
     ("ctrl+comma", "v7_open_settings"),
@@ -666,6 +684,7 @@ impl Bindings {
                 "minus" => label.push('-'),
                 "equal" => label.push('='),
                 "period" => label.push('.'),
+                p if p.starts_with("digit_") => label.push_str(p.get(6..).unwrap_or(p)),
                 p => {
                     let mut chars = p.chars();
                     if let Some(c) = chars.next() {
@@ -697,6 +716,9 @@ impl Action {
         let (name, value) = name.split_once(':')?;
         Some(match name {
             "goto_tab" => Self::GotoTab(value.parse::<u16>().ok().filter(|n| *n > 0)?),
+            "v7_new_tab_profile" => Self::NewTabProfile(ordinal(value)?),
+            "v7_new_split_profile" => Self::NewSplitProfile(ordinal(value)?),
+            "v7_new_window_profile" => Self::NewWindowProfile(ordinal(value)?),
             "move_tab" => Self::MoveTab(value.parse().ok()?),
             "increase_font_size" => Self::IncreaseFontSize(hundredths(value)?),
             "decrease_font_size" => Self::DecreaseFontSize(hundredths(value)?),
@@ -774,6 +796,9 @@ impl Action {
                 | Self::Search(_)
                 | Self::GotoSplit(_)
                 | Self::ResizeSplit(..)
+                | Self::NewTabProfile(_)
+                | Self::NewSplitProfile(_)
+                | Self::NewWindowProfile(_)
         ) || matches!(self, Self::NewSplit(Some(_)))
     }
     /// The action as a configuration writes it. `Text` needs
@@ -782,6 +807,9 @@ impl Action {
     pub fn label(self) -> String {
         match self {
             Self::GotoTab(n) => format!("goto_tab:{n}"),
+            Self::NewTabProfile(n) | Self::NewSplitProfile(n) | Self::NewWindowProfile(n) => {
+                format!("{}:{n}", self.name())
+            }
             Self::MoveTab(n) => format!("move_tab:{n}"),
             Self::IncreaseFontSize(n) => format!("increase_font_size:{}", decimal(n.into())),
             Self::DecreaseFontSize(n) => format!("decrease_font_size:{}", decimal(n.into())),
@@ -893,6 +921,9 @@ impl Action {
         Self::SearchSelection,
         Self::NavigateSearch(true),
         Self::NavigateSearch(false),
+        Self::NewTabProfile(1),
+        Self::NewSplitProfile(1),
+        Self::NewWindowProfile(1),
     ];
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -959,15 +990,15 @@ impl Action {
             Self::SearchSelection => "search_selection",
             Self::NavigateSearch(_) => "navigate_search",
             Self::Search(_) => "search",
-            Self::NewSplit(_)
-            | Self::GotoSplit(_)
-            | Self::ToggleSplitZoom
-            | Self::ResizeSplit(..)
-            | Self::EqualizeSplits => self.split_name(),
+            // Splits and the profile actions.
+            _ => self.split_name(),
         }
     }
     fn split_name(self) -> &'static str {
         match self {
+            Self::NewTabProfile(_) => "v7_new_tab_profile",
+            Self::NewSplitProfile(_) => "v7_new_split_profile",
+            Self::NewWindowProfile(_) => "v7_new_window_profile",
             Self::NewSplit(_) => "new_split",
             Self::GotoSplit(_) => "goto_split",
             Self::ToggleSplitZoom => "toggle_split_zoom",
@@ -994,6 +1025,10 @@ impl Action {
             }
         })
     }
+}
+/// A profile position: a whole number from 1.
+fn ordinal(value: &str) -> Option<u16> {
+    value.parse::<u16>().ok().filter(|n| *n > 0)
 }
 /// Ghostty's binding flags before the trigger. Voyager7 implements
 /// `performable:`; `all:`, `global:` and `unconsumed:` are not supported yet

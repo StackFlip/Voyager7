@@ -20,6 +20,8 @@ pub struct Session<'a> {
     pub bidi_base: BaseSetting,
     pub shell: Option<&'a str>,
     pub cwd: Option<&'a str>,
+    /// A profile's own starting directory, which wins over `cwd` (ADR 0013).
+    pub directory: Option<&'a str>,
     pub title: Option<&'a str>,
     pub conpty: &'a str,
     /// A console Windows handed over (`--v7-handoff=`, ADR 0014), for the
@@ -505,7 +507,7 @@ impl Presentation {
                 }
             }),
             || {
-                platform::ipc::in_directory(session.cwd, || {
+                platform::ipc::in_directory(session.directory.or(session.cwd), || {
                     crate::backend::SurfaceInput::new(
                         window,
                         terminal,

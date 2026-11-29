@@ -14,6 +14,29 @@ mod platform {
     pub fn read_file(path: &str) -> Result<Vec<u8>, u32> {
         std::fs::read(path).map_err(|_| 1_u32)
     }
+    pub fn shell() -> String {
+        String::from(r"C:\Windows\system32\cmd.exe")
+    }
+    pub mod profiles {
+        use v7_core::profiles::{Detected, Directory, Icon};
+        /// A Windows 10 with Git for Windows.
+        pub fn detect(all: bool) -> Vec<Detected> {
+            let shell = |name: &str, command: &str| Detected {
+                name: name.into(),
+                command: command.into(),
+                icon: Icon::of_command(command),
+                directory: Directory::Inherit,
+            };
+            let mut found = vec![shell("Command Prompt", &super::shell())];
+            if all {
+                found.push(shell(
+                    "Git Bash",
+                    r#""C:\Program Files\Git\bin\bash.exe" --login -i"#,
+                ));
+            }
+            found
+        }
+    }
 }
 
 #[test]
@@ -115,5 +138,59 @@ fn extensions_reset_and_unprefixed_keys_do_not_change_settings() -> Result<(), &
     assert!(reset.implicit);
     assert_eq!(reset.base, BaseSetting::Auto);
     assert_eq!(reset.conpty, "auto");
+    Ok(())
+}
+
+#[test]
+fn profiles_and_ghosttys_command() -> Result<(), &'static str> {
+    let load = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).into()).collect();
+        settings::Settings::load(&args)
+    };
+    let defaults = load(&[]).map_err(|_| "defaults")?;
+    let profiles = &defaults.profiles;
+    assert_eq!(profiles.enabled, cfg!(target_os = "windows"));
+    assert_eq!(
+        profiles.default_profile().map(|p| p.command.as_str()),
+        Some(r"C:\Windows\system32\cmd.exe")
+    );
+    let configured = load(&[
+        "--v7-profiles=true",
+        "--v7-profile-command=Work=pwsh.exe -NoLogo",
+        "--v7-profile-hidden=Git Bash=true",
+        "--v7-default-profile=work",
+        // Launch options are not configuration.
+        "--v7-profile=Git Bash",
+        "--title=x",
+    ])
+    .map_err(|_| "configured")?;
+    let profiles = &configured.profiles;
+    let names: Vec<&str> = profiles.visible().map(|(_, p)| p.name.as_str()).collect();
+    assert_eq!(names, ["Command Prompt", "Work"]);
+    assert_eq!(
+        profiles.default_profile().map(|p| p.key.as_str()),
+        Some("Work")
+    );
+    assert!(
+        configured.diagnostics.is_empty(),
+        "{}",
+        configured.diagnostics
+    );
+    // The CLI's --command= is Ghostty's `command`: every new Surface's.
+    let command = load(&["--v7-profiles=true", "--command=nu --login"]).map_err(|_| "command")?;
+    assert_eq!(
+        command
+            .profiles
+            .default_profile()
+            .map(|p| p.command.as_str()),
+        Some("nu --login")
+    );
+    // Invalid profile values fail the load like any other invalid value.
+    assert!(load(&["--v7-profile-elevate=Work=perhaps"]).is_err());
+    assert!(load(&["--v7-profiles=maybe"]).is_err());
+    // An unknown default is a warning, not an error.
+    let unknown =
+        load(&["--v7-profiles=true", "--v7-default-profile=Nobody"]).map_err(|_| "unknown")?;
+    assert!(unknown.diagnostics.contains("Nobody"));
     Ok(())
 }

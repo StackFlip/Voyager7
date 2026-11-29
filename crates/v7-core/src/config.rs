@@ -21,6 +21,17 @@ pub const EXTENSION_KEYS: &[&str] = &[
     "v7-taskbar-progress",
     "v7-title-progress",
     "v7-taskbar-tabs",
+    "v7-profiles",
+    "v7-profile-detect",
+    "v7-default-profile",
+    "v7-profile-command",
+    "v7-profile-name",
+    "v7-profile-working-directory",
+    "v7-profile-icon",
+    "v7-profile-title",
+    "v7-profile-tab-color",
+    "v7-profile-elevate",
+    "v7-profile-hidden",
 ];
 /// Startup bounds: at most 128 files, 1 MiB each, 4096 entries/diagnostics.
 pub const FILE_BYTES_MAX: usize = 1024 * 1024;

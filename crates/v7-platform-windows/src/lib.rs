@@ -42,6 +42,8 @@ pub use window::{Events, Message, Window, cursor, place_next_window, system_dpi,
 pub mod desktop;
 #[cfg(windows)]
 pub mod diagnostics;
+#[cfg(windows)]
+pub mod profiles;
 /// Exercise allocator, memory and independent native window ownership.
 /// # Panics
 /// Panics if any platform smoke invariant fails.
