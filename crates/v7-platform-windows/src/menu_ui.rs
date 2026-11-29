@@ -488,6 +488,15 @@ pub fn menu(
             Popup::Profiles(x, y) => point = POINT { x, y },
         }
         SetForegroundWindow(owner);
+        // The dropdown's Alt+click: Alt must not end the menu loop.
+        let hook = matches!(popup, Popup::Profiles(..)).then(|| {
+            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowsHookExW(
+                windows_sys::Win32::UI::WindowsAndMessaging::WH_MSGFILTER,
+                Some(keep_open_on_alt),
+                ptr::null_mut(),
+                windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+            )
+        });
         let mut choice = TrackPopupMenuEx(
             menu,
             TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -496,6 +505,9 @@ pub fn menu(
             owner,
             ptr::null(),
         );
+        if let Some(hook) = hook.filter(|h| !h.is_null()) {
+            windows_sys::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(hook);
+        }
         if let Popup::Profiles(..) = popup {
             choice = dropdown_choice(choice);
         }
@@ -564,6 +576,35 @@ pub fn menu(
         PostMessageW(owner, WM_NULL, 0, 0);
     }
 }
+/// Set when an Alt+click chose a split while Alt is still held: its release
+/// then reaches the window, and must not focus the ☰ as a lone Alt would.
+static ALT_RELEASE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Whether this Alt release ends a dropdown Alt+click (and clears that).
+pub fn take_alt_release() -> bool {
+    ALT_RELEASE.swap(false, Ordering::Relaxed)
+}
+/// The dropdown's message filter: a menu loop ends on Alt (down, or its
+/// auto-repeat while held), so Alt+click could never choose a row. The key
+/// state still records Alt, which [`dropdown_choice`] reads.
+unsafe extern "system" fn keep_open_on_alt(
+    code: i32,
+    word: usize,
+    long: isize,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, MSG, MSGF_MENU, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    };
+    // SAFETY: For WH_MSGFILTER, `long` points at the MSG being filtered.
+    unsafe {
+        if code == MSGF_MENU as i32 && long != 0 {
+            let message = &*(long as *const MSG);
+            if matches!(message.message, WM_SYSKEYDOWN | WM_SYSKEYUP) && message.wParam == 0x12 {
+                return 1;
+            }
+        }
+        CallNextHookEx(ptr::null_mut(), code, word, long)
+    }
+}
 /// Windows Terminal's dropdown modifiers: Shift opens the profile in a new
 /// window, Alt in a split.
 fn dropdown_choice(choice: i32) -> i32 {
@@ -581,6 +622,12 @@ fn dropdown_choice(choice: i32) -> i32 {
     let action = if shift {
         Action::NewWindowProfile(n)
     } else if alt {
+        // SAFETY: Live key state; no preconditions.
+        let held = unsafe {
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(VK_MENU))
+                < 0
+        };
+        ALT_RELEASE.store(held, Ordering::Relaxed);
         Action::NewSplitProfile(n)
     } else {
         return choice;

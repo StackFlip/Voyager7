@@ -1921,6 +1921,8 @@ unsafe fn window_message(
             // F10 belongs to the key bindings (v7_focus_app_menu when bound) or
             // the terminal; it never starts native menu mode.
             0x0104 | 0x0105 if word == 0x79 => 0,
+            // The release of the Alt that chose a split in the ▾ dropdown.
+            0x0105 if word == 0x12 && crate::menu_ui::take_alt_release() => 0,
             0x0112
                 if crate::config_ui::COMMANDS
                     .iter()
