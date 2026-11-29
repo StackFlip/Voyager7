@@ -177,6 +177,15 @@ fn replace(options: &Options, progress: &mut dyn FnMut(u32)) -> Result<(), u32> 
         path,
         options.choices.get(3).copied().unwrap_or(false),
     )?;
+    registry::context_menu(
+        options.scope,
+        path,
+        options
+            .choices
+            .get(voyager7_setup::CONTEXT_MENU)
+            .copied()
+            .unwrap_or(false),
+    )?;
     progress(95);
     register(options, installed_bytes)?;
     refresh_icons(path);
@@ -317,6 +326,7 @@ fn remove(options: &Options) -> Result<(), u32> {
     if registered {
         registry::path(options.scope, path, false)?;
         shortcut(options.scope, path, false)?;
+        registry::context_menu(options.scope, path, false)?;
     }
     // Voyager7 as the default terminal (ADR 0014): give the choice back.
     v7_platform_windows::defterm::uninstall(path);

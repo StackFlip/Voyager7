@@ -21,6 +21,16 @@ function run(cmd) {
     }
     assert(code === 0, cmd + ': exit ' + code);
 }
+// "Open in Voyager7-Acceptance" verbs (ADR 0018): every class's command runs dest's exe.
+var verbClasses = ['Directory','Directory\\Background','Drive','LibraryFolder\\background'];
+function verbCommand(scope, cls) { try { return sh.RegRead(scope+'\\Software\\Classes\\'+cls+'\\shell\\Voyager7-Acceptance\\command\\'); } catch(e) { return null; } }
+function verbs(scope, dest) {
+    for (var i=0; i<verbClasses.length; i++) {
+        var want = '"'+dest+'\\voyager7.exe" --class=voyager7-acceptance "--working-directory=%V\\."';
+        assert(verbCommand(scope, verbClasses[i]) === want, scope+' '+verbClasses[i]+' context menu command: '+verbCommand(scope, verbClasses[i]));
+    }
+}
+function noVerbs(scope) { for (var i=0; i<verbClasses.length; i++) assert(verbCommand(scope, verbClasses[i]) === null, scope+' '+verbClasses[i]+' context menu key remains'); }
 function exists(k) { try { sh.RegRead(k + '\\InstallLocation'); return true; } catch(e) { return false; } }
 function pathType(key) { var p = sh.Exec('reg.exe query '+quote(key)+' /v Path'); var out = p.StdOut.ReadAll(); assert(out.indexOf('REG_EXPAND_SZ')>=0, 'PATH registry type'); WScript.Echo(out); }
 function registration(scope) { return sh.Exec('reg.exe query '+quote(scope+'\\'+key)).StdOut.ReadAll(); }
@@ -105,7 +115,7 @@ sh.Environment('PROCESS')('APPDATA') = root+'\\roaming';
 var inherited = sh.Environment('PROCESS')('PATH');
 try {
     var cmd = install('CURRENTUSER', userDest, '');
-    run(cmd); links(peruser, userDest);
+    run(cmd); links(peruser, userDest); verbs('HKCU', userDest);
     assert(fs.FileExists(userDest+'\\fonts\\SymbolsNerdFont-Regular.ttf'), 'Nerd Font not installed by default');
     assert(fs.FileExists(userDest+'\\fonts\\anakron-8x12.v7bf.z') && fs.FileExists(userDest+'\\fonts\\ANAKRON-OFL.txt'), 'ANAKRON not installed by default');
     assert(!fs.FileExists(userDest+'\\ANAKRON-OFL.txt'), 'ANAKRON notice outside fonts');
@@ -123,7 +133,8 @@ try {
     assert(!fs.FileExists(userDest+'\\ANAKRON-OFL.txt'), 'upgrade removes the retired root ANAKRON notice');
     assert(!fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF.ttf') && !fs.FileExists(userDest+'\\fonts\\CascadiaMonoNF-LICENSE.txt'), 'upgrade removes the retired Cascadia Mono NF files');
     var upgraded = sh.RegRead('HKCU\\'+key+'\\Choices');
-    assert(upgraded.length === 7 && upgraded.substr(5) === '11', 'five-choice upgrade adds both optional fonts');
+    assert(upgraded.length === 8 && upgraded.substr(5) === '111', 'five-choice upgrade adds both optional fonts and the context menu');
+    verbs('HKCU', userDest);
     assert(fs.FileExists(userDest+'\\fonts\\CascadiaMono.ttf') && fs.FileExists(userDest+'\\fonts\\NotoColorEmoji.ttf'), 'full font files');
     assert(exists('HKCU\\'+key), 'HKCU missing');
     assert(sh.RegRead(userEnv+'\\Path').toLowerCase().indexOf(userDest.toLowerCase())>=0, 'user PATH missing');
@@ -137,6 +148,11 @@ try {
     run(cmd); links(peruser,userDest);
     run(cmd+' /noshortcut'); assert(noLinks(peruser), 'user disabled shortcut cleanup');
     run(cmd+' /choices=11111'); links(peruser,userDest);
+    // The context menu (checked by default): opt out removes the keys and is retained.
+    run(cmd+' /nocontextmenu'); noVerbs('HKCU');
+    assert(sh.RegRead('HKCU\\'+key+'\\Choices').charAt(7) === '0', 'context menu opt-out saved');
+    run(cmd); noVerbs('HKCU');
+    run(cmd+' /choices=11111111'); verbs('HKCU', userDest);
     // The Nerd Font (checked by default): opt out removes it and is retained, opt in restores it.
     run(cmd+' /nonerdfont');
     assert(!fs.FileExists(userDest+'\\fonts\\SymbolsNerdFont-Regular.ttf') && !fs.FileExists(userDest+'\\fonts\\SymbolsNerdFont-LICENSE.txt'), 'Nerd Font opt-out removes the files');
@@ -156,8 +172,9 @@ try {
     run(quote(userDest+'\\uninstall.exe')+' /S '+quote('/D='+root+'\\ignored'));
     WScript.Sleep(1500);
     assert(!exists('HKCU\\'+key) && noLinks(peruser) && !fs.FileExists(userDest+'\\uninstall.exe') && !fs.FileExists(userDest+'\\fonts\\SymbolsNerdFont-Regular.ttf') && !fs.FileExists(userDest+'\\fonts\\anakron-8x12.v7bf.z'), 'user uninstall leftovers');
+    noVerbs('HKCU');
     cmd = install('ALLUSERS', allDest, '');
-    run(cmd); links(common, allDest);
+    run(cmd); links(common, allDest); verbs('HKLM', allDest);
     pathType(machineEnv); stringTypes('HKLM');
     copiedUninstall('HKLM',allDest,common,machineEnv);
     sh.RegWrite('HKLM\\'+key+'\\Choices', '11111', 'REG_EXPAND_SZ');
@@ -172,7 +189,8 @@ try {
     seedLayouts(common,allDest);
     run(cmd+' /nofonts /noemoji /noconpty'); links(common,allDest);
     run(cmd);
-    assert(sh.RegRead('HKLM\\'+key+'\\Choices') === '0011011', 'retained choices');
+    assert(sh.RegRead('HKLM\\'+key+'\\Choices') === '00110111', 'retained choices');
+    verbs('HKLM', allDest);
     run(cmd+' /noshortcut /nopath');
     assert(noLinks(common), 'disabled common shortcut remains');
     assert(sh.RegRead(machineEnv+'\\Path').toLowerCase().indexOf(allDest.toLowerCase())<0, 'disabled system PATH remains');
@@ -184,15 +202,17 @@ try {
     WScript.Echo('Original-parent cleanup wait passed.');
     WScript.Sleep(1500);
     assert(!exists('HKLM\\'+key) && noLinks(common) && !fs.FileExists(allDest+'\\uninstall.exe'), 'machine uninstall leftovers');
+    noVerbs('HKLM');
     assert(sh.RegRead(machineEnv+'\\Path').toLowerCase().indexOf(allDest.toLowerCase())<0, 'uninstall system PATH remains');
     assert(fs.FileExists(allDest+'\\foreign.txt'), 'foreign file removed');
     fs.DeleteFile(allDest+'\\foreign.txt'); fs.DeleteFolder(allDest);
-    WScript.Echo('ALL HEADLESS PACKAGE CHECKS PASSED: both scopes, cross-scope refusal, full install, upgrade, retained choices, shortcuts, PATH, uninstall, foreign-file preservation.');
+    WScript.Echo('ALL HEADLESS PACKAGE CHECKS PASSED: both scopes, cross-scope refusal, full install, upgrade, retained choices, shortcuts, PATH, context menu, uninstall, foreign-file preservation.');
 } finally {
     // Best-effort scratch uninstall before restoring exactly the saved environment.
     if (fs.FileExists(userDest+'\\uninstall.exe')) rc(quote(userDest+'\\uninstall.exe')+' /S');
     if (fs.FileExists(allDest+'\\uninstall.exe')) rc(quote(allDest+'\\uninstall.exe')+' /S');
     rc('reg.exe delete HKCU\\'+key+' /f'); rc('reg.exe delete HKLM\\'+key+' /f');
+    for (var v=0; v<verbClasses.length; v++) for (var h=0; h<2; h++) rc('reg.exe delete '+quote(['HKCU','HKLM'][h]+'\\Software\\Classes\\'+verbClasses[v]+'\\shell\\Voyager7-Acceptance')+' /f');
     WScript.Sleep(1500);
     if (fs.FileExists(allDest+'\\foreign.txt')) fs.DeleteFile(allDest+'\\foreign.txt');
     if (fs.FolderExists(allDest)) fs.DeleteFolder(allDest);

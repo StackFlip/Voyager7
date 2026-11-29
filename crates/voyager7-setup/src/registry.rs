@@ -10,7 +10,7 @@ use windows_sys::Win32::{
         HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
     },
 };
-const PRODUCT: voyager7_setup::Product =
+pub const PRODUCT: voyager7_setup::Product =
     voyager7_setup::product(option_env!("VOYAGER7_SETUP_TEST_ID").is_some());
 pub const KEY: &str = PRODUCT.key;
 pub const PRODUCT_FOLDER: &str = PRODUCT.folder;
@@ -93,6 +93,31 @@ pub fn remove(scope: Scope) {
     unsafe {
         RegDeleteTreeW(root(scope), wide(KEY).as_ptr());
     }
+}
+/// Write or remove the "Open in Voyager7" verbs in Explorer's folder,
+/// folder background, drive and library background menus. Every run
+/// removes them first, so an unchecked box, a moved folder or an upgrade
+/// leaves exactly the current keys (or none).
+pub fn context_menu(scope: Scope, directory: &str, add: bool) -> Result<(), u32> {
+    let keys = voyager7_setup::context_menu_keys(PRODUCT);
+    for key in &keys {
+        // SAFETY: Only this product's own verb keys are removed.
+        unsafe {
+            RegDeleteTreeW(root(scope), wide(key).as_ptr());
+        }
+    }
+    if !add {
+        return Ok(());
+    }
+    let text = voyager7_setup::context_menu_text(PRODUCT);
+    let icon = voyager7_setup::context_menu_icon(directory);
+    let command = voyager7_setup::context_menu_command(PRODUCT, directory);
+    for key in &keys {
+        write(scope, key, "", &text)?;
+        write(scope, key, "Icon", &icon)?;
+        write(scope, &alloc::format!("{key}\\command"), "", &command)?;
+    }
+    Ok(())
 }
 pub fn path(scope: Scope, directory: &str, add: bool) -> Result<(), u32> {
     let key = environment_key(scope);
