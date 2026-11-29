@@ -137,23 +137,24 @@ fn delete_tree(key: &str) {
         RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr());
     }
 }
-fn subkeys(root: HKEY, key: &str) -> u32 {
+/// A key's (subkey, value) counts; zeros when it does not exist.
+fn counts(root: HKEY, key: &str) -> (u32, u32) {
     let mut handle = ptr::null_mut();
-    let mut count = 0;
+    let (mut keys, mut values) = (0, 0);
     // SAFETY: Terminated path, writable handle and count outputs; closed here.
     unsafe {
         if RegOpenKeyExW(root, wide(key).as_ptr(), 0, KEY_READ, &raw mut handle) != 0 {
-            return 0;
+            return (0, 0);
         }
         RegQueryInfoKeyW(
             handle,
             ptr::null_mut(),
             ptr::null_mut(),
             ptr::null(),
-            &raw mut count,
+            &raw mut keys,
             ptr::null_mut(),
             ptr::null_mut(),
-            ptr::null_mut(),
+            &raw mut values,
             ptr::null_mut(),
             ptr::null_mut(),
             ptr::null_mut(),
@@ -161,7 +162,21 @@ fn subkeys(root: HKEY, key: &str) -> u32 {
         );
         RegCloseKey(handle);
     }
-    count
+    (keys, values)
+}
+/// Forget the remembered values, and Voyager7's state key when that was all
+/// it held.
+fn forget_previous() {
+    delete_value(STATE, PREVIOUS);
+    if exists(HKEY_CURRENT_USER, STATE) && counts(HKEY_CURRENT_USER, STATE) == (0, 0) {
+        // SAFETY: Terminated per-user path of an empty key.
+        unsafe {
+            windows_sys::Win32::System::Registry::RegDeleteKeyW(
+                HKEY_CURRENT_USER,
+                wide(STATE).as_ptr(),
+            );
+        }
+    }
 }
 fn exists(root: HKEY, key: &str) -> bool {
     let mut handle = ptr::null_mut();
@@ -184,7 +199,7 @@ pub fn supported() -> bool {
     )
 }
 fn packaged(class: Guid) -> bool {
-    subkeys(HKEY_LOCAL_MACHINE, &format!("{PACKAGED}{}", class.braced())) != 0
+    counts(HKEY_LOCAL_MACHINE, &format!("{PACKAGED}{}", class.braced())).0 != 0
 }
 /// Windows Terminal's package serves its terminal class.
 #[must_use]
@@ -277,7 +292,7 @@ pub fn set(choice: Choice, directory: &str, arguments: &str, local: bool) -> Res
     write(STARTUP, Some(CONSOLE_VALUE), &console.braced())?;
     write(STARTUP, Some(TERMINAL_VALUE), &terminal.braced())?;
     if choice != Choice::Voyager7 {
-        delete_value(STATE, PREVIOUS);
+        forget_previous();
         if let Some(owner) =
             server(VOYAGER7, "LocalServer32").and_then(|path| directory_of(&path).map(String::from))
         {
@@ -398,7 +413,7 @@ pub fn uninstall(directory: &str) {
             }
         }
     }
-    delete_value(STATE, PREVIOUS);
+    forget_previous();
     unregister(directory);
 }
 
