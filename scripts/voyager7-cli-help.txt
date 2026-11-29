@@ -1,8 +1,11 @@
 [version] Print the version and build information
-Usage: voyager7 +version
-       voyager7 --version
+Usage: voyager7 +version [--full]
+       voyager7 --version [--full]
 
 Print Voyager7's version and build configuration, then exit.
+
+  --full    Also print this system's details for a bug report: Windows,
+            the terminal backend and how Voyager7 is installed.
 
 --version takes priority over every other argument: voyager7 --version
 always prints the version, even with an action or --help.

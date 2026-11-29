@@ -115,8 +115,8 @@ pub enum Action {
     /// `v7_open_profile_menu`: the ▾ new-tab dropdown (Windows Terminal's
     /// `openNewTabDropdown`), Ctrl+Shift+Space by default.
     ProfileMenu,
-    /// `v7_copy_version_info`: copy `voyager7 +version`'s report, for bug
-    /// reports. Unbound by default; in the Command Palette.
+    /// `v7_copy_version_info`: copy `voyager7 +version --full`'s report,
+    /// for bug reports. Unbound by default; in the Command Palette.
     CopyVersionInfo,
 }
 /// Ghostty's `adjust_selection` directions (`Binding.zig` `AdjustSelection`).

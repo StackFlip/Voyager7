@@ -1,5 +1,7 @@
-//! `voyager7 +version` and the palette's Copy Version Info: everything a bug
-//! report needs, in Ghostty's `+version` layout (`src/cli/version.zig`).
+//! `voyager7 +version` (Version and Build Config, like Ghostty's
+//! `src/cli/version.zig`), and `+version --full` and the palette's Copy
+//! Version Info: everything a bug report needs, adding Windows, Backend and
+//! Install.
 //! Read-only and fast: registry reads, file checks and one device-only D3D11
 //! probe; no process spawns, and paths are shown relative to `%APPDATA%` etc.
 //! This only gathers; `v7_core::version_report` decides and formats.
@@ -7,11 +9,11 @@ use crate::platform::{self, system_info};
 use alloc::{format, string::String, vec::Vec};
 use v7_core::version_report::{self as report, Component};
 
-/// The complete report text.
+/// The report text; `full` adds this system's details (Windows, Backend,
+/// Install), which are gathered only then.
 #[must_use]
-pub fn text() -> String {
+pub fn text(full: bool) -> String {
     let vt = v7_vt::build_info();
-    let directory = executable_directory();
     report::text(&report::Report {
         version: env!("CARGO_PKG_VERSION"),
         channel: env!("V7_CHANNEL"),
@@ -37,9 +39,14 @@ pub fn text() -> String {
                 zig: v7_vt::ZIG_VERSION,
             },
         },
-        os: system_info::windows(),
-        backend: backend(&directory),
-        install: install(&directory),
+        system: full.then(|| {
+            let directory = executable_directory();
+            report::System {
+                os: system_info::windows(),
+                backend: backend(&directory),
+                install: install(&directory),
+            }
+        }),
     })
 }
 

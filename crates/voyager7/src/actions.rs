@@ -197,13 +197,14 @@ fn write_file(
     }
 }
 
-/// The palette's Copy Version Info: the same text as `voyager7 +version`,
-/// with CRLF so Notepad and browser text boxes keep the lines.
+/// The palette's Copy Version Info: the same text as
+/// `voyager7 +version --full`, with CRLF so Notepad and browser text boxes
+/// keep the lines.
 fn copy_version_info(
     window: &platform::Window,
     settings: &crate::settings::Settings,
 ) -> Result<(), String> {
-    let text = crate::cli::version::text().replace('\n', "\r\n");
+    let text = crate::cli::version::text(true).replace('\n', "\r\n");
     platform::set_clipboard(window, &text)
         .map(|()| copied_toast(window, settings))
         .map_err(|e| format!("copy version info failed: Windows error {e}"))

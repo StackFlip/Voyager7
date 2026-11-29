@@ -22,12 +22,13 @@ fn layout_follows_ghostty_version_command() {
             rows: vec![("DPI", "96 (100%)".into())],
         },
     ];
+    // One column for every section, the Version block included.
     assert_eq!(
         render("0.0.0", &sections),
         "Voyager7 0.0.0\n\n\
-         Version\n  - version: 0.0.0\n  - channel: alpha\n\
-         Build Config\n  - Rust version : 1.96.0\n  - libghostty-vt: 1.4.1-dev\n\
-         Windows\n  - DPI          : 96 (100%)\n"
+         Version\n  - version       : 0.0.0\n  - channel       : alpha\n\
+         Build Config\n  - Rust version  : 1.96.0\n  - libghostty-vt : 1.4.1-dev\n\
+         Windows\n  - DPI           : 96 (100%)\n"
     );
 }
 
@@ -205,11 +206,12 @@ fn package_flavours() {
     assert_eq!(package(&install), "installer, all users");
 }
 
-use v7_core::version_report::{Backend, Build, Component, Gpu, Install, Library, Os, Report, text};
+use v7_core::version_report::{
+    Backend, Build, Component, Gpu, Install, Library, Os, Report, System, text,
+};
 
-#[test]
-fn whole_report_on_windows_7() {
-    let report = Report {
+fn win7_report(full: bool) -> Report<'static> {
+    Report {
         version: "0.0.0",
         channel: "alpha",
         commit: "0123456789ab",
@@ -234,15 +236,35 @@ fn whole_report_on_windows_7() {
                 zig: "0.17.0",
             },
         },
-        os: win7_os(),
-        backend: Backend {
-            conpty: "auto".into(),
-            win7_vt: true,
-            ..Backend::default()
-        },
-        install: win7_install(),
-    };
-    assert_eq!(text(&report), WIN7);
+        system: full.then(|| System {
+            os: win7_os(),
+            backend: Backend {
+                conpty: "auto".into(),
+                win7_vt: true,
+                ..Backend::default()
+            },
+            install: win7_install(),
+        }),
+    }
+}
+
+#[test]
+fn whole_report_on_windows_7() {
+    assert_eq!(text(&win7_report(true)), WIN7);
+}
+
+#[test]
+fn short_report_is_version_and_build_config() {
+    // The column follows the longest printed label (libghostty-vt here).
+    assert_eq!(text(&win7_report(false)), WIN7_SHORT);
+    for report in [WIN7, WIN7_SHORT] {
+        let mut columns = report
+            .lines()
+            .filter(|l| l.starts_with("  - "))
+            .map(|l| l.find(" : "));
+        let first = columns.next().flatten();
+        assert!(first.is_some() && columns.all(|c| c == first), "{report}");
+    }
 }
 
 fn win7_os() -> Os {
@@ -286,42 +308,58 @@ fn win7_install() -> Install {
     }
 }
 
+const WIN7_SHORT: &str = r"Voyager7 0.0.0
+
+Version
+  - version       : 0.0.0
+  - channel       : alpha
+  - commit        : 0123456789ab
+Build Config
+  - Rust version  : 1.96.0
+  - build mode    : release (opt-level 3)
+  - app runtime   : Win32
+  - text engine   : cosmic-text 0.19.0
+  - renderer      : D3D11 WARP (software), feature level 10_1, Software Adapter
+  - libghostty-vt : 0.1.0-dev (ReleaseFast, SIMD), Ghostty v1.4.0-148-gc7f68a7f4 + 9 patches
+  - Zig version   : 0.17.0
+";
+
 const WIN7: &str = r"Voyager7 0.0.0
 
 Version
-  - version: 0.0.0
-  - channel: alpha
-  - commit: 0123456789ab
+  - version          : 0.0.0
+  - channel          : alpha
+  - commit           : 0123456789ab
 Build Config
-  - Rust version    : 1.96.0
-  - build mode      : release (opt-level 3)
-  - app runtime     : Win32
-  - text engine     : cosmic-text 0.19.0
-  - renderer        : D3D11 WARP (software), feature level 10_1, Software Adapter
-  - libghostty-vt   : 0.1.0-dev (ReleaseFast, SIMD), Ghostty v1.4.0-148-gc7f68a7f4 + 9 patches
-  - Zig version     : 0.17.0
+  - Rust version     : 1.96.0
+  - build mode       : release (opt-level 3)
+  - app runtime      : Win32
+  - text engine      : cosmic-text 0.19.0
+  - renderer         : D3D11 WARP (software), feature level 10_1, Software Adapter
+  - libghostty-vt    : 0.1.0-dev (ReleaseFast, SIMD), Ghostty v1.4.0-148-gc7f68a7f4 + 9 patches
+  - Zig version      : 0.17.0
 Windows
-  - product         : Windows 7 Ultimate
-  - version         : Service Pack 1 (6.1.7601.24544)
-  - edition         : Ultimate
-  - architecture    : x64
-  - composition     : off
-  - theme           : Windows 7 Basic
-  - DPI             : 96 (100%)
+  - product          : Windows 7 Ultimate
+  - version          : Service Pack 1 (6.1.7601.24544)
+  - edition          : Ultimate
+  - architecture     : x64
+  - composition      : off
+  - theme            : Windows 7 Basic
+  - DPI              : 96 (100%)
 Backend
-  - backend         : Hook (Scraper fallback)
-  - v7-conpty       : auto
-  - v7-win7-vt      : true
-  - default terminal: not supported by this Windows
+  - backend          : Hook (Scraper fallback)
+  - v7-conpty        : auto
+  - v7-win7-vt       : true
+  - default terminal : not supported by this Windows
 Install
-  - package         : installer, just me
-  - location        : %LOCALAPPDATA%\Programs\Voyager7
-  - console helper  : voyager7.com present
-  - terminal font   : on (Cascadia Mono)
-  - console host    : not offered on this Windows
-  - Start menu      : on
-  - PATH            : off
-  - config file     : none, defaults (%APPDATA%\Voyager7\config not created)
+  - package          : installer, just me
+  - location         : %LOCALAPPDATA%\Programs\Voyager7
+  - console helper   : voyager7.com present
+  - terminal font    : on (Cascadia Mono)
+  - console host     : not offered on this Windows
+  - Start menu       : on
+  - PATH             : off
+  - config file      : none, defaults (%APPDATA%\Voyager7\config not created)
 ";
 
 #[test]

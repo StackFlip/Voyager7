@@ -5,38 +5,34 @@ extern crate alloc;
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write;
 
-/// One titled block of `  - label: value` rows.
+/// One titled block of `  - label : value` rows.
 #[derive(Debug)]
 pub struct Section {
     pub title: &'static str,
     pub rows: Vec<(&'static str, String)>,
 }
 
-/// `Voyager7 <version>`, a blank line, then the sections. As upstream, the
-/// first (Version) block is not aligned; later blocks align their colons.
+/// `Voyager7 <version>`, a blank line, then the sections, in Ghostty's
+/// `label : value` style. Every row pads its label to the longest label in
+/// the printed report, so all colons and values share one column.
 #[must_use]
 pub fn render(version: &str, sections: &[Section]) -> String {
     let width = sections
         .iter()
-        .skip(1)
         .flat_map(|s| s.rows.iter())
         .map(|(label, _)| label.chars().count())
         .max()
         .unwrap_or(0);
     let mut text = format!("Voyager7 {version}\n\n");
-    for (index, section) in sections.iter().enumerate() {
+    for section in sections {
         text.push_str(section.title);
         text.push('\n');
         for (label, value) in &section.rows {
-            let pad = if index == 0 {
-                0
-            } else {
-                width.saturating_sub(label.chars().count())
-            };
+            let pad = width.saturating_sub(label.chars().count());
             text.push_str("  - ");
             text.push_str(label);
             text.extend(core::iter::repeat_n(' ', pad));
-            text.push_str(": ");
+            text.push_str(" : ");
             text.push_str(value);
             text.push('\n');
         }
@@ -187,6 +183,12 @@ pub struct Report<'a> {
     pub channel: &'a str,
     pub commit: &'a str,
     pub build: Build<'a>,
+    /// `+version --full` and the palette's copy: this system's details.
+    pub system: Option<System>,
+}
+/// The `--full` sections: Windows, Backend and Install.
+#[derive(Debug)]
+pub struct System {
     pub os: Os,
     pub backend: Backend,
     pub install: Install,
@@ -296,26 +298,28 @@ pub struct Install {
     pub config_default: String,
 }
 
-/// The whole `+version` text.
+/// The `+version` text: Version and Build Config, then Windows, Backend
+/// and Install when the report carries the [`System`] details.
 #[must_use]
 pub fn text(report: &Report<'_>) -> String {
-    render(
-        report.version,
-        &[
-            Section {
-                title: "Version",
-                rows: alloc::vec![
-                    ("version", report.version.into()),
-                    ("channel", report.channel.into()),
-                    ("commit", report.commit.into()),
-                ],
-            },
-            build_section(&report.build),
-            os_section(&report.os),
-            backend_section(&report.backend, report.os.version.2),
-            install_section(&report.install, report.os.version.2),
-        ],
-    )
+    let mut sections = alloc::vec![
+        Section {
+            title: "Version",
+            rows: alloc::vec![
+                ("version", report.version.into()),
+                ("channel", report.channel.into()),
+                ("commit", report.commit.into()),
+            ],
+        },
+        build_section(&report.build),
+    ];
+    if let Some(system) = &report.system {
+        let build = system.os.version.2;
+        sections.push(os_section(&system.os));
+        sections.push(backend_section(&system.backend, build));
+        sections.push(install_section(&system.install, build));
+    }
+    render(report.version, &sections)
 }
 fn on(value: bool) -> String {
     String::from(if value { "on" } else { "off" })

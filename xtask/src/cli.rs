@@ -108,6 +108,9 @@ fn script() -> Result<String, Box<dyn std::error::Error>> {
         "+show-face --cp=0x110000",
         "+list-actions --docs=invalid",
         "+boo --unknown",
+        "+version --unknown",
+        "+version extra",
+        "+version --full=maybe",
     ] {
         probe(&mut script, args, false)?;
     }
@@ -141,6 +144,8 @@ fn script() -> Result<String, Box<dyn std::error::Error>> {
     script.push_str(
         "C:\\v7\\cli\\voyager7.exe +version | findstr Voyager7\r\nif errorlevel 1 exit /b 1\r\n",
     );
+    // Plain +version stops after Build Config; --full adds the system sections.
+    script.push_str("C:\\v7\\cli\\voyager7.exe +version | findstr /b /c:Install\r\nif not errorlevel 1 exit /b 1\r\nC:\\v7\\cli\\voyager7.exe +version --full | findstr /b /c:Install\r\nif errorlevel 1 exit /b 1\r\n");
     script.push_str("powershell.exe -NoProfile -Command \"$p = Start-Process C:\\v7\\cli\\voyager7.exe -ArgumentList '+version' -NoNewWindow -Wait -PassThru -RedirectStandardOutput C:\\v7\\cli\\ps.txt; if ($p.ExitCode -ne 0) { exit 1 }; Get-Content C:\\v7\\cli\\ps.txt | Select-String Voyager7\"\r\nif errorlevel 1 exit /b 1\r\necho ALL CLI CHECKS PASSED\r\nexit /b 0\r\n");
     Ok(script)
 }
@@ -196,8 +201,10 @@ fn extension_probes(script: &mut String) -> TaskResult {
 
 const SUCCESS_ARGS: &[&str] = &[
     "+version",
+    "+version --full",
     "+help",
     "--version",
+    "--version --full",
     "--help",
     "+show-config --default --docs",
     "+show-config --changes-only=false",

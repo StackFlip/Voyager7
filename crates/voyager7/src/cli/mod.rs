@@ -51,11 +51,18 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
     // --version wins over everything, as upstream; +version --help shows help.
     if action == "version" && (!help_requested || args.iter().any(|a| a == "--version")) {
         for arg in args {
-            if arg != "+version" && arg != "--version" && arg != "--help" && arg != "-h" {
-                return Err(unsupported(arg));
+            if ["+version", "--version", "--help", "-h", "--full"].contains(&arg.as_str())
+                || arg.starts_with("--full=")
+            {
+                continue;
             }
+            return Err(if arg.starts_with('+') {
+                String::from("multiple actions are not allowed")
+            } else {
+                format!("invalid argument: {arg} (+version takes only --full)")
+            });
         }
-        return output(&version::text());
+        return output(&version::text(flag(args, "full", false)?));
     }
     if help_requested {
         return help(action);
