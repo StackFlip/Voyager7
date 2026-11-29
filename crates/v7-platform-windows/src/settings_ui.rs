@@ -87,8 +87,10 @@ struct State {
     /// Last Apply/Reload/Open outcome, and whether it is an error.
     status: (String, bool),
     key_width: i32,
-    /// The default-terminal entries offered, empty where unsupported.
-    defterm: Vec<v7_core::default_terminal::Choice>,
+    /// The default-terminal entries offered with their names, empty where
+    /// unsupported, and the current one.
+    defterm: Vec<(v7_core::default_terminal::Choice, String)>,
+    defterm_current: usize,
 }
 // A callback retains the model if an owned modal loop destroys its HWND.
 // Painting and color requests can arrive synchronously while the model is
@@ -202,10 +204,11 @@ pub(crate) fn open(
             status: (String::new(), false),
             key_width,
             defterm: if crate::defterm::supported() {
-                crate::defterm::choices()
+                crate::defterm::entries().0
             } else {
                 Vec::new()
             },
+            defterm_current: 0,
         }));
         let mut shared = Box::new(Shared {
             state,
@@ -321,6 +324,12 @@ fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
         WM_SIZE => {
             layout(w, s);
             Some(0)
+        }
+        // Activation (opening, reopening, coming back from Windows
+        // Terminal's Settings) re-reads the default terminal.
+        windows_sys::Win32::UI::WindowsAndMessaging::WM_ACTIVATE if wp & 0xffff != 0 => {
+            defterm_refresh(w, s);
+            None
         }
         0x02e0 => {
             // WM_DPICHANGED: honor the system's suggested window rectangle.
@@ -628,7 +637,7 @@ fn footer_layout(
     look: &Look,
     p: &Panes,
     positions: &mut Vec<(i32, [i32; 4])>,
-    defterm: &[v7_core::default_terminal::Choice],
+    defterm: &[(v7_core::default_terminal::Choice, String)],
 ) -> bool {
     let field = look.y(FIELD);
     let y = p.footer + (look.y(FOOTER) - field) / 2;
@@ -654,7 +663,7 @@ fn footer_layout(
     let label = Look::width(look.body, "Default terminal:") + look.x(3);
     let combo = defterm
         .iter()
-        .map(|c| Look::width(look.body, c.label()))
+        .map(|(c, _)| Look::width(look.body, c.label()))
         .max()
         .unwrap_or(0)
         + look.x(20);
@@ -665,29 +674,48 @@ fn footer_layout(
     x + label + combo <= right - look.x(6)
 }
 fn defterm_choices(w: HWND, s: &State) {
-    let current = crate::defterm::current();
     // SAFETY: The live combo box copies each terminated label synchronously.
     unsafe {
         SendDlgItemMessageW(w, DEFTERM, CB_RESETCONTENT, 0, 0);
-        for choice in &s.defterm {
-            SendDlgItemMessageW(
-                w,
-                DEFTERM,
-                CB_ADDSTRING,
-                0,
-                wide(choice.label()).as_ptr() as LPARAM,
-            );
+        for (_, label) in &s.defterm {
+            SendDlgItemMessageW(w, DEFTERM, CB_ADDSTRING, 0, wide(label).as_ptr() as LPARAM);
         }
-        let index = s.defterm.iter().position(|c| *c == current).unwrap_or(0);
-        SendDlgItemMessageW(w, DEFTERM, CB_SETCURSEL, index, 0);
+        SendDlgItemMessageW(w, DEFTERM, CB_SETCURSEL, s.defterm_current, 0);
+        // An "Other (…)" entry may be wider than the closed box.
+        let widest = s
+            .defterm
+            .iter()
+            .map(|(_, label)| Look::width(s.look.body, label))
+            .max()
+            .unwrap_or(0)
+            + s.look.x(12);
+        SendDlgItemMessageW(w, DEFTERM, 0x0160, usize::try_from(widest).unwrap_or(0), 0);
     }
 }
-/// Make the chosen entry Windows' default terminal now.
+/// Show Windows' real current default (read live: another app may have
+/// changed it), and say so when it was Voyager7 and changed elsewhere.
+fn defterm_refresh(w: HWND, s: &mut State) {
+    if s.defterm.is_empty() {
+        return;
+    }
+    if let Some(name) = crate::defterm::reconcile() {
+        set_status(
+            w,
+            s,
+            format!(
+                "Another app changed the default terminal to {name}. Voyager7 is no longer the default terminal."
+            ),
+            true,
+        );
+    }
+    (s.defterm, s.defterm_current) = crate::defterm::entries();
+    defterm_choices(w, s);
+}
 fn defterm_select(w: HWND, s: &mut State) {
     use v7_core::default_terminal::Choice;
     // SAFETY: Selection query of the live combo box.
     let index = unsafe { SendDlgItemMessageW(w, DEFTERM, CB_GETCURSEL, 0, 0) };
-    let Some(&choice) = usize::try_from(index).ok().and_then(|i| s.defterm.get(i)) else {
+    let Some(&(choice, _)) = usize::try_from(index).ok().and_then(|i| s.defterm.get(i)) else {
         return;
     };
     if choice == crate::defterm::current() || choice == Choice::Other {
@@ -707,10 +735,11 @@ fn defterm_select(w: HWND, s: &mut State) {
                 Choice::WindowsTerminal => "Console programs open in Windows Terminal.",
                 Choice::Windows | Choice::Other => "Windows decides where console programs open.",
             };
+            defterm_refresh(w, s);
             set_status(w, s, message.into(), false);
         }
         Err(error) => {
-            defterm_choices(w, s);
+            defterm_refresh(w, s);
             set_status(w, s, error, true);
         }
     }
@@ -1258,6 +1287,7 @@ fn reload_snapshot(w: HWND, s: &mut State) {
                 refresh(w, s);
                 select(w, s);
                 reload(w);
+                defterm_refresh(w, s);
             }
             Err(e) => set_status(w, s, e, true),
         }
