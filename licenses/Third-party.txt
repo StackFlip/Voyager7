@@ -28,6 +28,24 @@ Data ported from Ghostty into v7-text (crates/v7-text/src/nerd_font)
       MIT
       Copyright (c) 2014 Ryan L McIntyre
 
+Colour themes built into v7-core (crates/v7-core/data/themes.v7t.z, ADR 0015)
+  iTerm2-Color-Schemes, release-20261019-151001-86a776d, in Ghostty's
+  theme-file format: the 819 themes Ghostty v1.4.0 ships
+  (https://github.com/mbadolato/iTerm2-Color-Schemes):
+      MIT
+      Copyright (c) 2011 to Present Mark Badolato
+      Its licence adds: "This license covers the iTerm-Color-Schemes
+      repository collection of themes. The copyright/license for each
+      individual theme belongs to the author of that theme."
+  Campbell and Campbell Powershell, colour values from Windows Terminal
+  v1.25.3131.0 (src/cascadia/TerminalSettingsModel/defaults.json):
+      MIT
+      Copyright (c) Microsoft Corporation. All rights reserved.
+  The +list-themes preview's sample text and lorem ipsum
+  (crates/v7-core/data/lorem_ipsum.txt) are Ghostty's
+  (src/cli/list_themes.zig, src/cli/lorem_ipsum.txt), MIT, Copyright (c)
+  2024 Mitchell Hashimoto, Ghostty contributors.
+
 Rust crates (crates.io)
   cosmic-text 0.19.0
       MIT (offered: MIT OR Apache-2.0)

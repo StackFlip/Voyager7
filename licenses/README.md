@@ -21,6 +21,16 @@ Ghostty (`src/font/Glyph.zig`, `src/font/nerd_font_tables.zig`,
 `table.rs` from `vendor/ghostty`; Ghostty in turn generated its table from the
 Nerd Fonts v3.4.0 font-patcher (MIT, Copyright (c) 2014 Ryan L McIntyre).
 
+The built-in colour themes (`crates/v7-core/data/themes.v7t.z`, ADR 0015) are
+data, packed by `cargo xtask themes` from two SHA-256-pinned sources: the
+iTerm2-Color-Schemes release Ghostty v1.4.0 pins
+(`ghostty-themes-release-20261019-151001-86a776d.tgz`, MIT, Mark Badolato;
+each theme's copyright belongs to its author) and Windows Terminal
+v1.25.3131.0's `defaults.json` for Campbell and Campbell Powershell (MIT,
+Microsoft), checked in as `crates/v7-core/data/themes/`. The `+list-themes`
+sample text and `lorem_ipsum.txt` are Ghostty's (MIT). The notices are in
+[Third-party.txt](Third-party.txt).
+
 [Third-party.txt](Third-party.txt) inventories the other third-party code that is
 compiled into the shipped programs: what libghostty-vt bundles (uucode and its
 Unicode data, the Hoehrmann UTF-8 decoder, Zig's standard library) and every

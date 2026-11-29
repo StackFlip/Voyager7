@@ -264,6 +264,19 @@ always uses the system colours. A reload restyles open windows. Settings
 offers Automatic (`auto`), Windows theme, Dark and Light; `ghostty` still
 works in the file and shows as Automatic.
 
+Ghostty's `theme` works as in Ghostty ([ADR 0015](docs/adr/0015-themes.md)):
+a theme name, an absolute path, or `light:NAME,dark:NAME`, which follows
+Windows' app mode and switches live when it changes (Windows 7 is always
+light). Names are looked up in the `themes` folder beside the configuration
+(`%APPDATA%\Voyager7\themes`, Ghostty's `~/.config/ghostty/themes`), then in
+the collection built into `voyager7.exe`: the 819 themes Ghostty v1.4.0 ships
+plus Windows Terminal's Campbell and Campbell Powershell. A theme file is
+Ghostty configuration (it cannot set `theme` or `config-file`), and every
+colour key in your configuration overrides the theme, wherever it is. `voyager7
++list-themes` previews them all interactively in cmd, PowerShell or Voyager7
+(Windows 7 conhost included), or lists them with `--plain`, `--path` and
+`--color=light|dark|all`.
+
 Settings (Ctrl+,) keeps the compact Key / Value / Source list with a filter and
 adds a category tree on its left (Appearance, Font, Window, Tabs, Splits,
 Keybinds, Profiles, Notifications, Clipboard, Mouse, Terminal, and All
@@ -497,13 +510,26 @@ v7-profile-tab-color = #2d6cdf
 v7-profile-elevate = true
 ```
 
-A profile file can set `command`, `working-directory`, `title` and
-`shell-integration`, plus Voyager7's `v7-profile-name`, `v7-profile-icon`,
+A profile file can set `command`, `working-directory`, `title`,
+`shell-integration`, `theme` and the colour keys (`background`, `foreground`,
+`palette`, `cursor-*`, `selection-*`, `search-*`), plus Voyager7's `v7-profile-name`, `v7-profile-icon`,
 `v7-profile-tab-color`, `v7-profile-elevate` (run as Administrator, in an
 Administrator window) and `v7-profile-hidden`. A file named like an installed
 shell overrides it, for example `Git Bash.ghostty` with `v7-profile-hidden =
-true`. Without `command`, a profile runs the main configuration's. Other keys
-are reported and ignored for now; per-profile colours and fonts come later.
+true`. Without `command`, a profile runs the main configuration's. A
+profile's theme and colours apply to its own tabs and splits, over the main
+configuration's colours; other tabs keep theirs. Font and other appearance
+keys stay application-wide for now and are reported in a profile file.
+
+Like Windows Terminal, a detected PowerShell older than 7 (Windows
+PowerShell of any version, such as 2.0 on Windows 7 or 5.1, and PowerShell
+Core 6) uses the Campbell Powershell theme, unless it is the default profile.
+The version comes from its install folder or its file version; nothing is
+started. This applies only while neither your configuration nor that
+profile's file sets `theme` or a colour key. Every other profile (Command
+Prompt, PowerShell 7 and later, Git Bash, WSL, …) uses Ghostty's colours, so
+on Windows 7 a cmd tab is in Ghostty's colours and a Windows PowerShell tab
+in Campbell Powershell.
 In the main file, `v7-default-profile`, `v7-profile-order` (repeatable) and
 `v7-profile-detect` shape the list, and `v7-profiles = false` turns profiles
 off, which is the default on Linux and macOS. Settings (Ctrl+,) has a
