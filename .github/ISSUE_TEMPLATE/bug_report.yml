@@ -9,14 +9,14 @@ body:
   - type: textarea
     id: version
     attributes:
-      label: "`voyager7 +version` output"
+      label: "`voyager7 +version --full` output"
       description: |
-        Run `voyager7 +version | clip` in cmd or PowerShell and paste the
-        result here. `| clip` copies it to the clipboard; without it the text
-        prints in the console. If `voyager7` is not on your PATH, run it from
-        its folder (for example `.\voyager7.com +version`, or the standalone
-        exe's full name). In a Voyager7 window, the Command Palette's "Copy
-        Version Info to Clipboard" copies the same text.
+        Run `voyager7 +version --full | clip` in cmd or PowerShell and paste
+        the result here. `| clip` copies it to the clipboard; without it the
+        text prints in the console. If `voyager7` is not on your PATH, run it
+        from its folder (for example `.\voyager7.com +version --full`, or the
+        standalone exe's full name). In a Voyager7 window, the Command
+        Palette's "Copy Version Info to Clipboard" copies the same text.
         The output carries no user name: paths are shown relative to
         %LOCALAPPDATA%, %APPDATA% or %USERPROFILE%.
       render: text
