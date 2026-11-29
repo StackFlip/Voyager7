@@ -38,7 +38,8 @@ fn server_arguments(arguments: &[String]) -> String {
 }
 
 /// `--diag-default-terminal=show|windows|conhost|voyager7|windows-terminal`:
-/// report or set the per-user choice, as the Settings window does.
+/// report or set the per-user choice, as the Settings window does;
+/// `uninstall` runs the uninstaller's restore for this directory.
 pub fn diagnostic(arguments: &[String]) -> Option<u32> {
     let value = arguments
         .iter()
@@ -46,6 +47,13 @@ pub fn diagnostic(arguments: &[String]) -> Option<u32> {
     platform::cli::attach();
     let result = if value == "show" {
         Ok(())
+    } else if value == "uninstall" {
+        // What the uninstaller does for this executable's directory.
+        platform::ipc::executable_path()
+            .map(|exe| {
+                platform::defterm::uninstall(exe.rsplit_once('\\').map_or("", |(d, _)| d));
+            })
+            .map_err(|e| format!("executable: {e}"))
     } else {
         Choice::parse(value)
             .ok_or_else(|| format!("unknown choice {value}"))
