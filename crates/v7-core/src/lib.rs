@@ -517,4 +517,5 @@ pub mod theme_preview;
 pub mod themes;
 pub mod trace_log;
 pub mod version_report;
+pub mod window_config;
 pub mod window_theme;

@@ -118,6 +118,9 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         | "split-inherit-working-directory"
         | "focus-follows-mouse"
         | "quit-after-last-window-closed"
+        | "window-step-resize"
+        | "background-opacity-cells"
+        | "v7-window-save-scrollback"
         | "v7-tab-animations"
         | "v7-legacy-default-colors"
         | "v7-win7-vt"
@@ -138,7 +141,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         | "clipboard-trim-trailing-spaces"
         | "clipboard-paste-protection"
         | "clipboard-paste-bracketed-safe" => &["true", "false"],
-        _ => &[],
+        _ => crate::window_config::choices(key),
     }
 }
 #[must_use]
@@ -301,10 +304,15 @@ pub fn kind(key: &str) -> Kind {
         "font-size" => number(10, 2550, 10, 1),
         // Clamped by Ghostty to 0.15..1.
         "unfocused-split-opacity" => number(15, 100, 5, 2),
-        "bell-audio-volume" => number(0, 100, 5, 2),
+        // Both clamped by Ghostty to 0..1.
+        "bell-audio-volume" | "background-opacity" => number(0, 100, 5, 2),
+        // Cells; 0 leaves the size to Windows.
+        "window-width" | "window-height" => number(0, 1000, 1, 0),
         // Bytes; `unlimited` is still typed. One MiB a step.
         "clipboard-write-limit-bytes" => number(0, 4_294_967_295, 1_048_576, 0),
-        "notify-on-command-finish-after" | "resize-overlay-duration" => Kind::Duration,
+        "notify-on-command-finish-after" | "resize-overlay-duration" | "undo-timeout" => {
+            Kind::Duration
+        }
         key if repeatable(key) => Kind::List,
         key if crate::colors::KEYS.contains(&key) => Kind::Color,
         "split-divider-color" | "unfocused-split-fill" | "v7-profile-tab-color" => Kind::Color,
@@ -414,7 +422,12 @@ pub fn expected(key: &str) -> String {
         "bell-features" => {
             "true, false, or a comma list of system, audio, attention, title and border, each optionally prefixed with no-"
         }
-        "notify-on-command-finish-after" => "a duration such as 5s or 1m30s",
+        "notify-on-command-finish-after" | "undo-timeout" => "a duration such as 5s or 1m30s",
+        "window-padding-x" | "window-padding-y" => "points, such as 2, or two values such as 2,4",
+        "window-width" | "window-height" => "a number of cells, or 0",
+        "window-position-x" | "window-position-y" => "pixels from -32768 to 32767",
+        "background-opacity" => "a number from 0 to 1",
+        "background-blur" => "true, false, or an intensity from 0 to 255",
         "v7-default-profile" => "a profile name",
         "command" | "initial-command" => "a command line",
         "v7-profile-order" => "profile names, one per line",
@@ -486,6 +499,8 @@ pub fn valid(key: &str, text: &str) -> bool {
             crate::splits::Splits::default().set(key, value)
         } else if crate::command_finish::KEYS.contains(&key) {
             crate::command_finish::CommandFinish::default().set(key, value)
+        } else if crate::window_config::KEYS.contains(&key) {
+            crate::window_config::WindowConfig::default().set(key, value)
         } else if key == "class" {
             value.len() <= 96 && !value.contains('\0')
         } else if key == "keybind" {
@@ -694,6 +709,7 @@ pub fn defaults_entries() -> Vec<(String, String)> {
     entries.push(("palette".into(), String::new()));
     entries.extend(crate::splits::Splits::default().entries());
     entries.extend(crate::command_finish::CommandFinish::default().entries());
+    entries.extend(crate::window_config::WindowConfig::default().entries());
     for (k, v) in [
         ("shell-integration", "detect"),
         ("shell-integration-features", "title"),
