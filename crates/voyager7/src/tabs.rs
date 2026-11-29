@@ -207,6 +207,8 @@ struct Tab {
     title_override: Option<String>,
     /// What the tab shows: its override, else the focused surface's.
     title: String,
+    /// The length of `title`'s leading marks (🔔, 🔍).
+    marks: usize,
     /// This tab's own taskbar progress (`TBPF_*`, value) for its thumbnail.
     taskbar: (u32, u8),
     /// The tree laid out for `laid_out`'s area, generation and metrics.
@@ -225,6 +227,7 @@ impl Tab {
             surfaces: vec![surface],
             title_override: None,
             title: String::new(),
+            marks: 0,
             taskbar: (0, 0),
             panes,
             laid_out: None,
@@ -285,6 +288,17 @@ impl Tab {
                 title.push_str(mark);
             }
             title.push_str(plain);
+        }
+        self.marks = at;
+    }
+    /// The title for text Windows draws itself: without the marks where
+    /// that can't show emoji (Windows 7 and 8 draw a box for 🔔); the tab
+    /// strip keeps them.
+    fn native_title(&self) -> &str {
+        if platform::native_emoji() {
+            &self.title
+        } else {
+            self.title.get(self.marks..).unwrap_or(&self.title)
         }
     }
     /// Apply `set_surface_title:` or `set_tab_title:` from a keybind.
@@ -671,7 +685,7 @@ impl Tabs {
                 .iter()
                 .map(|t| v7_core::taskbar_tabs::Tab {
                     id: t.id,
-                    title: &t.title,
+                    title: t.native_title(),
                     progress: t.taskbar,
                 })
                 .collect()
@@ -781,7 +795,7 @@ impl Tabs {
         if let Some(tab) = self.items.get(self.active) {
             window.title(v7_core::manual_title::window(
                 self.window_title.as_deref(),
-                &tab.title,
+                tab.native_title(),
             ));
         }
     }

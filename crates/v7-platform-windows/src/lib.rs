@@ -198,6 +198,14 @@ mod toast_history;
 pub fn beep() {
     notify::beep();
 }
+/// Whether text Windows draws itself (the native caption, taskbar buttons
+/// and thumbnails) shows emoji such as 🔔. Before Windows 10 the caption
+/// font has no fallback for them and draws a box.
+#[cfg(windows)]
+#[must_use]
+pub fn native_emoji() -> bool {
+    caption::supported()
+}
 
 #[cfg(windows)]
 mod progress_bar;
