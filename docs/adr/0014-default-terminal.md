@@ -82,9 +82,23 @@ hides the option there.
 Both lists come from packaged app extensions: a package that declares
 `com.microsoft.windows.console.host` and `com.microsoft.windows.terminal.host`
 (each with a `Clsid` property) appears as one entry, console and terminal
-paired by package. Unpackaged Voyager7 cannot appear there. While Voyager7 is
-the default, Windows Terminal's dropdown matches no entry and shows none
-selected.
+paired by package. Unpackaged Voyager7 cannot appear there.
+
+**Windows Terminal's Settings takes the default back.** While Voyager7 is the
+default, Windows Terminal's list has no matching entry, so it shows "Let
+Windows decide" (`DelegationConfig::s_GetAvailablePackages` falls back to
+`packages.at(0)`), and every Save in its Settings writes the shown entry back
+(`CascadiaSettingsSerialization.cpp` `_writeSettingsToDisk` →
+`DefaultTerminal::Current`): the default silently stops being Voyager7, even
+when the user changed something unrelated. Voyager7 cannot prevent that. It
+reads the pair live each time its Settings window is activated or reloaded,
+shows the real default (a choice, another Windows Terminal channel, or
+`Other ({…}, {…})` with the class ids), and when Voyager7 had been chosen there
+but the pair changed since, says "Another app changed the default terminal to
+…" and removes the per-user registrations the new pair no longer uses
+(Voyager7's class; the bundled OpenConsole and proxy unless the pair still
+names OpenConsole's class with no package serving it). Pick Voyager7 again to
+get it back.
 
 Being listed would take an MSIX or a sparse package (package identity for an
 unpackaged exe) that declares both extensions, a `com:ExeServer` for
@@ -159,7 +173,8 @@ unsigned for the alpha.
   Voyager7 (Windows Settings) on a Windows 11 without Windows Terminal,
   "Let Windows decide" would start the bundled OpenConsole for its marker
   check, which then fails to reach Windows Terminal and falls back to conhost:
-  slower console starts until Voyager7 is chosen and unchosen, or uninstalled.
+  slower console starts until Voyager7's Settings is next opened (which
+  removes it, see above) or Voyager7 is uninstalled.
 - With Windows Terminal installed its newer OpenConsole hosts Voyager7's
   consoles. The interfaces are append-only by design (the IDL's "LOAD
   BEARING" note) and the signal packets have not changed since 2018.

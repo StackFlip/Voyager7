@@ -672,7 +672,12 @@ the console to Microsoft's OpenConsole first, so Voyager7 needs the newer
 ConPTY component (installed by default) or Windows Terminal. "Let Windows
 decide" means the console window on Windows 10 and Windows Terminal on
 Windows 11. Unpackaged programs cannot appear in Windows Terminal's or
-Windows Settings' own lists. See [ADR 0014](docs/adr/0014-default-terminal.md).
+Windows Settings' own lists. Because of that, Windows Terminal's Settings
+shows "Let Windows decide" while Voyager7 is the default and writes it back
+on any Save, which takes the default away from Voyager7. Voyager7's Settings
+always shows the real current default and says when another app changed it;
+pick Voyager7 again to get it back. See
+[ADR 0014](docs/adr/0014-default-terminal.md).
 
 ## Windows alpha packages
 
