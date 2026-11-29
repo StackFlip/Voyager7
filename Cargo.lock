@@ -457,6 +457,7 @@ dependencies = [
  "v7-platform-windows",
  "v7-text",
  "v7-vt",
+ "voyager7-setup",
 ]
 
 [[package]]

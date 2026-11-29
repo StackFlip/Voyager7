@@ -8,6 +8,10 @@ pub mod backgrounds;
 pub mod damage;
 pub mod loss_policy;
 #[cfg(windows)]
+mod probe;
+#[cfg(windows)]
+pub use probe::{Probe, probe};
+#[cfg(windows)]
 mod recovery;
 #[cfg(windows)]
 mod renderer;

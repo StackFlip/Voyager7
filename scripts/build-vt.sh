@@ -12,6 +12,8 @@ for t in $targets; do
   case "$t" in
     *-windows*) test -s "$root/build/out/$t/lib/ghostty-vt-static.lib" ;;
   esac
+  # `voyager7 +version` reports the Zig that built this library (v7-vt build.rs).
+  zig version > "$root/build/out/$t/zig-version"
   case "$t" in
     *-windows*) python3 "$root/scripts/check-win7-imports.py" "$root/build/out/$t/bin/ghostty-vt.dll" ;;
   esac

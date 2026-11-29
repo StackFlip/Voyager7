@@ -4,6 +4,7 @@ pub mod config;
 mod help;
 mod inventory;
 mod presentation;
+pub mod version;
 use crate::platform;
 use alloc::{format, string::String};
 
@@ -54,11 +55,7 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
                 return Err(unsupported(arg));
             }
         }
-        return output(concat!(
-            "Voyager7 ",
-            env!("CARGO_PKG_VERSION"),
-            "\n\nBuild Config\n  - app runtime: Win32 (Windows 7+)\n  - font engine: cosmic-text\n  - renderer: D3D11\n"
-        ));
+        return output(&version::text());
     }
     if help_requested {
         return help(action);

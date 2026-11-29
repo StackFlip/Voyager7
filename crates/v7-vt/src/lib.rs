@@ -542,7 +542,9 @@ pub mod search;
 pub mod selection;
 pub mod viewport;
 
+mod build_info;
 pub mod clipboard;
+pub use build_info::{BuildInfo, GHOSTTY_SOURCE, PATCHES, ZIG_VERSION, build_info};
 
 unsafe extern "C" fn render_hold(_terminal: *mut c_void, userdata: *mut c_void, held: bool) {
     if held {

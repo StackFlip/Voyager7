@@ -61,6 +61,7 @@ impl Presentation {
                     window.toggle_inspector()?;
                 }
             }
+            Action::CopyVersionInfo => copy_version_info(window, &self.settings)?,
             Action::ToggleMaximize => window.toggle_maximize(),
             Action::ToggleFullscreen => window
                 .toggle_fullscreen()
@@ -194,4 +195,16 @@ fn write_file(
             .map(|()| false)
             .map_err(|e| format!("cannot open {path}: {e}")),
     }
+}
+
+/// The palette's Copy Version Info: the same text as `voyager7 +version`,
+/// with CRLF so Notepad and browser text boxes keep the lines.
+fn copy_version_info(
+    window: &platform::Window,
+    settings: &crate::settings::Settings,
+) -> Result<(), String> {
+    let text = crate::cli::version::text().replace('\n', "\r\n");
+    platform::set_clipboard(window, &text)
+        .map(|()| copied_toast(window, settings))
+        .map_err(|e| format!("copy version info failed: Windows error {e}"))
 }

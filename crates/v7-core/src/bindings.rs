@@ -115,6 +115,9 @@ pub enum Action {
     /// `v7_open_profile_menu`: the ▾ new-tab dropdown (Windows Terminal's
     /// `openNewTabDropdown`), Ctrl+Shift+Space by default.
     ProfileMenu,
+    /// `v7_copy_version_info`: copy `voyager7 +version`'s report, for bug
+    /// reports. Unbound by default; in the Command Palette.
+    CopyVersionInfo,
 }
 /// Ghostty's `adjust_selection` directions (`Binding.zig` `AdjustSelection`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -931,6 +934,7 @@ impl Action {
         Self::NewSplitProfile(1),
         Self::NewWindowProfile(1),
         Self::ProfileMenu,
+        Self::CopyVersionInfo,
     ];
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -1007,6 +1011,7 @@ impl Action {
             Self::NewSplitProfile(_) => "v7_new_split_profile",
             Self::NewWindowProfile(_) => "v7_new_window_profile",
             Self::ProfileMenu => "v7_open_profile_menu",
+            Self::CopyVersionInfo => "v7_copy_version_info",
             Self::NewSplit(_) => "new_split",
             Self::GotoSplit(_) => "goto_split",
             Self::ToggleSplitZoom => "toggle_split_zoom",

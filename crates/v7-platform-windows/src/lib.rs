@@ -119,6 +119,10 @@ mod scroll;
 #[cfg(windows)]
 mod grid;
 
+/// Read-only system facts for `voyager7 +version`.
+#[cfg(windows)]
+pub mod system_info;
+
 /// Read a bounded native file version resource for diagnostics.
 #[cfg(windows)]
 #[must_use]
