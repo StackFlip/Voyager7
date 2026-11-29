@@ -433,6 +433,49 @@ Ctrl+Shift+V performable; Voyager7 does not, because without a selection
 Ctrl+Shift+C would reach a Windows console program as Ctrl+C and stop it. The
 other Ghostty prefixes (`all:`, `global:`, `unconsumed:`) are not supported
 yet. `goto_tab:N` past the last tab goes to the last tab, as in Ghostty.
+## Shell profiles
+
+On Windows, Voyager7 lists the shells you have installed, as Windows Terminal
+and VS Code do ([ADR 0013](docs/adr/0013-shell-profiles.md)). The ▾ beside +
+opens them, with Settings, the Command Palette and About below. Click a profile
+for a new tab, Shift+click for a new window, Alt+click for a split. Ctrl+Shift+1
+to 9 open the first nine. The palette's **New Tab…** and **Split…** list them
+too, and so do the Tab and Split submenus of the terminal's right-click menu.
+Each tab shows its profile's icon.
+
+Voyager7 finds Command Prompt, Windows PowerShell, PowerShell 7 (MSI, Store,
+scoop and dotnet installs), Git Bash, Nushell, MSYS2, Cygwin and your WSL
+distributions. It reads only files and the registry and starts nothing. +,
+Ctrl+Shift+T and new windows use the default profile, which is Command Prompt
+unless you set Ghostty's `command` or `v7-default-profile`.
+
+Your own profiles are Ghostty configuration files in a `profiles` folder
+beside the configuration (`%APPDATA%\Voyager7\profiles\Work.ghostty`). Voyager7
+loads a profile's file after the main configuration, for that profile's tabs:
+
+```
+# profiles\Work.ghostty
+command = pwsh.exe -NoLogo
+working-directory = D:\work
+title = Build
+v7-profile-icon = C:\Program Files\PowerShell\7\pwsh.exe
+v7-profile-tab-color = #2d6cdf
+v7-profile-elevate = true
+```
+
+A profile file can set `command`, `working-directory`, `title` and
+`shell-integration`, plus Voyager7's `v7-profile-name`, `v7-profile-icon`,
+`v7-profile-tab-color`, `v7-profile-elevate` (run as Administrator, in an
+Administrator window) and `v7-profile-hidden`. A file named like an installed
+shell overrides it, for example `Git Bash.ghostty` with `v7-profile-hidden =
+true`. Without `command`, a profile runs the main configuration's. Other keys
+are reported and ignored for now; per-profile colours and fonts come later.
+In the main file, `v7-default-profile`, `v7-profile-order` (repeatable) and
+`v7-profile-detect` shape the list, and `v7-profiles = false` turns profiles
+off, which is the default on Linux and macOS. `voyager7 +validate-config`
+checks every profile file; `--v7-profile=NAME` starts Voyager7, `+new-tab` or
+`+new-window` with a profile.
+
 ## Splits
 
 A tab can hold several terminals side by side or stacked, as in Ghostty. Each
