@@ -128,8 +128,8 @@ Ghostty writes Sentry envelopes, to send later, and its `+crash-report` lists
 them. Voyager7 keeps the listing but never sends anything anywhere: no network
 code, no upload option, now or later. A report is two local files in
 `%LOCALAPPDATA%\Voyager7\crash`: `<id>.txt` (build, process and role, the
-panic message or exception code and address, a backtrace unwound from the
-crashed context, then `+version --full` from a child process) and `<id>.dmp`
+exception code and address, a backtrace unwound from the crashed context,
+then `+version --full` from a child process) and `<id>.dmp`
 (a minidump: normal plus indirectly referenced memory, thread info and
 unloaded modules). The id is `YYYYMMDD-HHMMSS-PID`, local time. The 10 newest
 reports are kept. `+crash-report` prints `<id> (<local date>, <age> ago)`,
@@ -141,7 +141,9 @@ voyager7.com. Injected DLLs never install it. The panic handler and an
 unhandled-exception filter hand the crash to a new thread with a 1 MiB stack
 (the crashing thread may have overflowed its own) and wait for it; if that
 thread cannot start within 3 s the crashing thread writes the report itself.
-The crash path does not allocate. dbghelp.dll is loaded by its full System32
+The crash path does not allocate. A panic's message and source location are
+not read: that keeps every panic site's strings in the executable (about
+230 KB); the backtrace's first frames name the site instead. dbghelp.dll is loaded by its full System32
 path only when a dump is written, so startup pays nothing and no DLL can be
 planted. A crash in the report writer ends that thread; earlier stages stay
 written. Windows' own handling (WER) still runs after the filter. On 64-bit

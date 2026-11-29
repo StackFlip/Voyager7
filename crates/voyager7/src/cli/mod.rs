@@ -220,7 +220,7 @@ fn fonts(args: &[String]) -> Result<(), String> {
         }
     }
     if family.is_none() {
-        families.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        v7_core::crash_report::sort(&mut families, |a, b| a.0 < b.0);
         // As Ghostty's sorted full names: "X", "X Bold", "X Bold Italic", "X Italic".
         let rank = |s: &&str| {
             ["Regular", "Bold", "Bold Italic", "Italic"]
@@ -228,7 +228,7 @@ fn fonts(args: &[String]) -> Result<(), String> {
                 .position(|r| r == s)
         };
         for (_, styles) in &mut families {
-            styles.sort_unstable_by_key(rank);
+            v7_core::crash_report::sort(styles, |a, b| rank(a) < rank(b));
         }
     }
     let mut text = String::new();

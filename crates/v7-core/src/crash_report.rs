@@ -125,10 +125,9 @@ pub struct Entry {
 /// them (`<name> (<age> ago)`), with the local date added.
 #[must_use]
 pub fn list(mut entries: Vec<Entry>) -> String {
-    entries.sort_by(|a, b| a.id.cmp(&b.id));
-    entries.dedup_by(|a, b| a.id == b.id);
     // Newest first, as Ghostty sorts by modification time.
-    entries.sort_by(|a, b| b.written.cmp(&a.written).then_with(|| b.id.cmp(&a.id)));
+    sort(&mut entries, |a, b| (b.written, &b.id) < (a.written, &a.id));
+    entries.dedup_by(|a, b| a.id == b.id);
     let mut text = String::new();
     for entry in entries {
         let [year, month, day, hour, minute, second] = entry.written;
@@ -148,6 +147,21 @@ pub fn list(mut entries: Vec<Entry>) -> String {
         }
     }
     text
+}
+
+/// A stable insertion sort for the short lists here: core's sorts add
+/// several KB of code per use, and the executable has a size budget.
+pub fn sort<T>(items: &mut [T], less: impl Fn(&T, &T) -> bool) {
+    for end in 1..items.len() {
+        let mut index = end;
+        while index > 0
+            && let (Some(previous), Some(item)) = (items.get(index - 1), items.get(index))
+            && less(item, previous)
+        {
+            items.swap(index - 1, index);
+            index -= 1;
+        }
+    }
 }
 
 /// Ghostty's message for an empty list, shown only on a console.
@@ -188,7 +202,7 @@ impl Id {
 /// Sort and deduplicate `ids` in place; the leading part returned is what
 /// to remove so the newest `keep` remain. Allocation-free.
 pub fn prune(ids: &mut [Id], keep: usize) -> &[Id] {
-    ids.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+    sort(ids, |a, b| a.as_str() < b.as_str());
     let mut unique = 0;
     for index in 0..ids.len() {
         let Some(id) = ids.get(index).copied() else {
@@ -278,6 +292,14 @@ mod tests {
         assert_eq!(prune(&mut ids, 0).len(), 3);
         assert!(prune(&mut [], 1).is_empty());
         assert!(Id::of_file("voyager7.log").is_none());
+    }
+
+    #[test]
+    fn sorts_stably() {
+        let mut items = [(3, 'a'), (1, 'b'), (3, 'c'), (2, 'd'), (1, 'e')];
+        sort(&mut items, |a, b| a.0 < b.0);
+        assert_eq!(items, [(1, 'b'), (1, 'e'), (2, 'd'), (3, 'a'), (3, 'c')]);
+        sort(&mut [0_u8; 0], |a, b| a < b);
     }
 
     #[test]

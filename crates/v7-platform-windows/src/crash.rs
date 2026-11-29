@@ -165,32 +165,26 @@ fn report_callback_exceptions() {
 }
 
 /// What crashed, for the report thread.
-struct Crash<'a> {
+struct Crash {
     thread: u32,
     pointers: *const EXCEPTION_POINTERS,
-    panic: Option<Panic<'a>>,
-}
-struct Panic<'a> {
-    message: &'a str,
-    location: Option<(&'a str, u32, u32)>,
+    /// A Rust panic rather than an exception.
+    panic: bool,
 }
 
 /// `RtlCaptureContext` needs a 16-byte aligned `CONTEXT`.
 #[repr(C, align(16))]
 struct Aligned(CONTEXT);
 
-/// The panic handler's report, before it ends the process.
-pub(crate) fn panic(info: &core::panic::PanicInfo<'_>) {
+/// The panic handler's report, before it ends the process. The panic's
+/// message and source location are not used: reading them keeps every panic
+/// site's strings in the executable (about 230 KB, measured 2026-11-29). The
+/// backtrace's first frames name the panic site instead.
+pub(crate) fn panic() {
     use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureContext;
     if facts().is_none() {
         return;
     }
-    // Only a literal message: formatting one with arguments would keep every
-    // panic site's Debug and Display code in the executable (about 230 KB).
-    let message = info
-        .message()
-        .as_str()
-        .unwrap_or("(message with arguments)");
     // SAFETY: CONTEXT and EXCEPTION_RECORD are plain data; zero is valid.
     let mut context: Aligned = unsafe { core::mem::zeroed() };
     // SAFETY: The context is aligned and writable.
@@ -211,10 +205,7 @@ pub(crate) fn panic(info: &core::panic::PanicInfo<'_>) {
         // SAFETY: No arguments.
         thread: unsafe { GetCurrentThreadId() },
         pointers: &raw const pointers,
-        panic: Some(Panic {
-            message,
-            location: info.location().map(|l| (l.file(), l.line(), l.column())),
-        }),
+        panic: true,
     });
 }
 
@@ -223,13 +214,13 @@ unsafe extern "system" fn filter(pointers: *const EXCEPTION_POINTERS) -> i32 {
         // SAFETY: No arguments.
         thread: unsafe { GetCurrentThreadId() },
         pointers,
-        panic: None,
+        panic: false,
     });
     EXCEPTION_CONTINUE_SEARCH
 }
 
 /// Report `crash` from a new thread, waiting for it.
-fn handle(crash: &Crash<'_>) {
+fn handle(crash: &Crash) {
     const CREATE_SUSPENDED: u32 = 4;
     const STACK_SIZE_PARAM_IS_A_RESERVATION: u32 = 0x1_0000;
     const WAIT_TIMEOUT: u32 = 258;
@@ -283,13 +274,13 @@ fn handle(crash: &Crash<'_>) {
 
 unsafe extern "system" fn work(context: *mut c_void) -> u32 {
     // SAFETY: `handle` passes a `Crash` that outlives this thread's work.
-    let crash = unsafe { &*context.cast::<Crash<'_>>() };
+    let crash = unsafe { &*context.cast::<Crash>() };
     write(crash);
     0
 }
 
 /// Write the report once, whichever thread gets here first.
-fn write(crash: &Crash<'_>) {
+fn write(crash: &Crash) {
     if CLAIMED.swap(true, SeqCst) {
         return;
     }
@@ -343,7 +334,7 @@ fn write(crash: &Crash<'_>) {
 }
 
 /// The report's first lines: the build, this process and what happened.
-fn header(out: &mut impl Write, crash: &Crash<'_>, id: &str, time: [u16; 6], process: u32) {
+fn header(out: &mut impl Write, crash: &Crash, id: &str, time: [u16; 6], process: u32) {
     let [year, month, day, hour, minute, second] = time;
     let _ = write!(
         out,
@@ -377,13 +368,9 @@ fn header(out: &mut impl Write, crash: &Crash<'_>, id: &str, time: [u16; 6], pro
 }
 
 /// What happened, in one line.
-fn describe(out: &mut impl Write, crash: &Crash<'_>) {
-    if let Some(panic) = &crash.panic {
-        let _ = out.write_str("panic");
-        if let Some((file, line, column)) = panic.location {
-            let _ = write!(out, " at {file}:{line}:{column}");
-        }
-        let _ = write!(out, ": {}", panic.message);
+fn describe(out: &mut impl Write, crash: &Crash) {
+    if crash.panic {
+        let _ = out.write_str("Rust panic; the backtrace's first frames are its site");
         return;
     }
     // SAFETY: Windows passes valid exception pointers to the filter.
@@ -586,7 +573,7 @@ fn read_stack(address: u64) -> Option<u64> {
 }
 
 /// Write the minidump with `MiniDumpWriteDump` from System32's dbghelp.dll.
-fn dump(path: &Path, crash: &Crash<'_>) -> Result<(), u32> {
+fn dump(path: &Path, crash: &Crash) -> Result<(), u32> {
     use windows_sys::Win32::System::Diagnostics::Debug::{
         MINIDUMP_EXCEPTION_INFORMATION, MINIDUMP_TYPE, MiniDumpNormal,
         MiniDumpWithIndirectlyReferencedMemory, MiniDumpWithThreadInfo,
