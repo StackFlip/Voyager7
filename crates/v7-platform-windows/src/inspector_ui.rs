@@ -174,11 +174,45 @@ pub(crate) fn toggle(owner: HWND, previous: HWND) -> Result<HWND, String> {
         if w.is_null() {
             return Err("Cannot create Terminal Inspector".into());
         }
+        crate::dpi::adopt(w);
         crate::theme::frame(w);
         crate::look::show_painted(w, SW_SHOW);
         SetTimer(w, 3, 100, None);
         checked(owner, true);
         Ok(w)
+    }
+}
+/// A new DPI (`look::RESCALE`): the look is measured again and the controls
+/// made with its fonts; the next `update` fills the sheet anew.
+///
+/// # Safety
+/// `data` is this window's live `Data`, with no reference into it held.
+unsafe fn rescale(w: HWND, data: *mut Data) {
+    // SAFETY: Per the contract; the state borrow ends before the look moves.
+    unsafe {
+        let Ok(mut s) = (*data).state.try_borrow_mut() else {
+            PostMessageW(w, look::RESCALE, 0, 0);
+            return;
+        };
+        let index = selected(w);
+        let next = Rc::new(Look::new());
+        // The controls go first: they hold the old look's fonts.
+        look::destroy_children(w);
+        let old = core::mem::replace(&mut s.look, next.clone());
+        controls_create(w, &s.look);
+        SendDlgItemMessageW(w, NAV, LB_SETCURSEL, index, 0);
+        s.rows.clear();
+        s.columns.clear();
+        s.mono.clear();
+        s.name_width = 0;
+        s.panel = usize::MAX;
+        s.rows_panel = usize::MAX;
+        panel(w, &mut s);
+        layout(w, &s);
+        drop(s);
+        (*data).look = next;
+        drop(old);
+        InvalidateRect(w, ptr::null(), 1);
     }
 }
 fn controls_create(w: HWND, look: &Look) {
@@ -307,6 +341,15 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             checked(GetWindow(w, GW_OWNER), false);
             return 0;
         }
+        if msg == crate::dpi::WM_DPICHANGED {
+            crate::look::dpi_changed(w, wp, lp);
+            return 0;
+        }
+        let _dpi = crate::dpi::Scope::enter(w);
+        if msg == look::RESCALE {
+            rescale(w, data.cast_mut());
+            return 0;
+        }
         let look = &(*data).look;
         if msg == WM_NOTIFY
             && let Some(result) = crate::theme::custom_draw(lp)
@@ -356,25 +399,6 @@ fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             Some(0)
         }
         WM_SIZE => {
-            layout(w, s);
-            Some(0)
-        }
-        0x02e0 => {
-            // WM_DPICHANGED: honor the system's suggested window rectangle.
-            // SAFETY: This message carries a valid suggested RECT for this call.
-            let r = unsafe { &*(lp as *const RECT) };
-            // SAFETY: Position the live window; WM_SIZE follows after this callback.
-            unsafe {
-                windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
-                    w,
-                    ptr::null_mut(),
-                    r.left,
-                    r.top,
-                    r.right - r.left,
-                    r.bottom - r.top,
-                    0x0014,
-                );
-            }
             layout(w, s);
             Some(0)
         }

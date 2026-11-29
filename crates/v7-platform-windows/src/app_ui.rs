@@ -38,10 +38,10 @@ use windows_sys::Win32::{
         Input::KeyboardAndMouse::SetFocus,
         Shell::ShellExecuteW,
         WindowsAndMessaging::{
-            AdjustWindowRectEx, BS_DEFPUSHBUTTON, CREATESTRUCTW, CS_DROPSHADOW, CreateWindowExW,
-            DefWindowProcW, DestroyWindow, EN_CHANGE, ES_AUTOHSCROLL, GW_OWNER, GWLP_USERDATA,
-            GetClientRect, GetDlgItem, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
-            HICON, IDC_ARROW, IsChild, IsDialogMessageW, IsWindow, LB_DELETESTRING, LB_GETCURSEL,
+            BS_DEFPUSHBUTTON, CREATESTRUCTW, CS_DROPSHADOW, CreateWindowExW, DefWindowProcW,
+            DestroyWindow, EN_CHANGE, ES_AUTOHSCROLL, GW_OWNER, GWLP_USERDATA, GetClientRect,
+            GetDlgItem, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, HICON,
+            IDC_ARROW, IsChild, IsDialogMessageW, IsWindow, LB_DELETESTRING, LB_GETCURSEL,
             LB_GETTOPINDEX, LB_INSERTSTRING, LB_ITEMFROMPOINT, LB_SETCURSEL, LB_SETTOPINDEX,
             LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED,
             LoadCursorW, MSG, PostMessageW, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, SWP_NOACTIVATE,
@@ -77,7 +77,7 @@ pub fn action(id: u32) -> Option<Action> {
         .and_then(|i| i.map(|(a, _)| a))
 }
 fn dpi() -> i32 {
-    i32::from(crate::system_dpi())
+    i32::from(crate::dpi::current())
 }
 #[inline(never)]
 pub(crate) fn px(value: i32) -> i32 {
@@ -352,10 +352,11 @@ pub fn open(
                 right: px(392),
                 bottom: about_height(&(*raw).look),
             };
-            AdjustWindowRectEx(
-                &raw mut frame,
+            // Windows draws this frame, at the owner's DPI as Windows sees it.
+            crate::dpi::adjust_rect(
+                owner,
+                &mut frame,
                 WS_CAPTION | WS_SYSMENU,
-                0,
                 WS_EX_DLGMODALFRAME,
             );
             let mut rect = RECT::default();
@@ -407,6 +408,26 @@ pub fn open(
             GetDlgItem(window, 1)
         });
         Ok(window)
+    }
+}
+/// Make About again at its window's new DPI, where it is now.
+///
+/// # Safety
+/// `state` is `window`'s live Tool; nothing else refers into it.
+unsafe fn reopen(window: HWND, state: &Tool) {
+    // SAFETY: Per the contract; the state is copied out before the window
+    // (and with it the state) is destroyed.
+    unsafe {
+        let owner = GetWindow(window, GW_OWNER);
+        let (bindings, selection) = (state.bindings.clone(), state.selection);
+        let (profiles, ink) = (state.profiles.clone(), state.ink);
+        let mut rect = RECT::default();
+        GetWindowRect(window, &raw mut rect);
+        let _dpi = crate::dpi::Scope::enter(window);
+        DestroyWindow(window);
+        if let Ok(again) = open(owner, false, &bindings, selection, profiles, ink, 0) {
+            SetWindowPos(again, ptr::null_mut(), rect.left, rect.top, 0, 0, 0x0015);
+        }
     }
 }
 #[inline(never)]
@@ -1210,6 +1231,7 @@ unsafe extern "system" fn procedure(
     word: WPARAM,
     long: LPARAM,
 ) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: WM_NCCREATE transfers a stable Box to the HWND, reclaimed exactly at WM_NCDESTROY.
     unsafe {
         if let Some(result) = crate::look::minimize_owner(window, message, word) {
@@ -1218,6 +1240,7 @@ unsafe extern "system" fn procedure(
         if message == WM_NCCREATE {
             let create = &*(long as *const CREATESTRUCTW);
             SetWindowLongPtrW(window, GWLP_USERDATA, create.lpCreateParams as isize);
+            crate::dpi::record_current(window);
             return DefWindowProcW(window, message, word, long);
         }
         let data = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut Tool;
@@ -1239,6 +1262,16 @@ unsafe extern "system" fn procedure(
         }
         if message == WM_CLOSE || (message == WM_COMMAND && word == 1) {
             DestroyWindow(window);
+            return 0;
+        }
+        // About moved to a monitor at another scale: it opens again there,
+        // made at the new DPI, once this message has returned.
+        if message == crate::dpi::WM_DPICHANGED {
+            crate::look::dpi_changed(window, word, long);
+            return 0;
+        }
+        if message == look::RESCALE {
+            reopen(window, &*data);
             return 0;
         }
         let state = &mut *data;

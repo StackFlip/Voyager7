@@ -136,10 +136,11 @@ impl Inspector {
         sheet.field("Client area", &client);
         let (width, height) = window.inspector_window_size();
         sheet.field("Window", &format!("{width} × {height} px"));
-        let dpi = crate::platform::system_dpi();
+        // The window's own DPI: its monitor's (ADR 0019).
+        let dpi = window.dpi();
         sheet.field(
             "Display scale",
-            &format!("{}% ({dpi} DPI)", u32::from(dpi) * 100 / 96),
+            &format!("{}% ({dpi} DPI)", v7_core::dpi::percent(dpi)),
         );
         cursor(&mut sheet, state);
         let report = terminal.inspector_screen();

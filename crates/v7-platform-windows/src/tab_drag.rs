@@ -33,6 +33,9 @@ pub(crate) struct State {
     event: Option<Carry>,
     /// Off screen while the tab hovers a strip, so the opened slot shows.
     parked: bool,
+    /// The window's DPI `grab` is measured at: crossing to a monitor at
+    /// another scale moves the grab with the tab (ADR 0019).
+    dpi: u16,
 }
 
 fn copying() -> bool {
@@ -70,6 +73,7 @@ impl State {
     /// Carry `window` with client point `grab` under the pointer until the
     /// button comes up; a maximized window is restored first.
     pub fn start(&mut self, window: HWND, grab: (i32, i32)) {
+        self.dpi = crate::dpi::of(window);
         let mut rect = RECT::default();
         // SAFETY: Scalar queries, a restore and a capture of a live window.
         unsafe {
@@ -102,7 +106,7 @@ impl State {
     /// strip (it stays active and keeps the capture), or bring it back
     /// under the pointer.
     pub fn park(&mut self, window: HWND, parked: bool) {
-        let Some(grab) = self.grab.filter(|_| self.parked != parked) else {
+        let Some(grab) = self.grab(window).filter(|_| self.parked != parked) else {
             return;
         };
         self.parked = parked;
@@ -113,6 +117,22 @@ impl State {
             (x - grab.0, y - grab.1)
         };
         crate::window::place_client(window, x, y);
+    }
+    /// The grab at the window's DPI now: a move onto a monitor at another
+    /// scale resized the window around the same logical point.
+    fn grab(&mut self, window: HWND) -> Option<(i32, i32)> {
+        let grab = self.grab?;
+        let dpi = crate::dpi::of(window);
+        if dpi == self.dpi {
+            return Some(grab);
+        }
+        let scaled = (
+            v7_core::dpi::rescale(grab.0, self.dpi, dpi),
+            v7_core::dpi::rescale(grab.1, self.dpi, dpi),
+        );
+        self.dpi = dpi;
+        self.grab = Some(scaled);
+        Some(scaled)
     }
     /// Stop carrying without an event (the system move loop takes over).
     pub fn release(&mut self) {
@@ -141,7 +161,7 @@ impl State {
     /// Handle a message for the carrying window; false when not carrying.
     /// Other keys and buttons are swallowed while carrying.
     pub fn message(&mut self, window: HWND, message: &MSG) -> bool {
-        let Some(grab) = self.grab else {
+        let Some(grab) = self.grab(window) else {
             return false;
         };
         let (x, y) = (message.pt.x, message.pt.y);

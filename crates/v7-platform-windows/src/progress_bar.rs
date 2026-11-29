@@ -147,6 +147,7 @@ fn create(owner: HWND) -> HWND {
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: Win32 supplies the live bar; painting uses only its own words.
     unsafe {
         match message {

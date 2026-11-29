@@ -121,7 +121,7 @@ pub fn palette(focused: bool) -> v7_tab_strip::Palette {
 }
 /// Width of the application-button slot (54 px at 96 DPI): the ☰'s input.
 pub fn app_slot() -> i32 {
-    (i32::from(crate::system_dpi()) * 9 + 8) / 16
+    (i32::from(crate::dpi::current()) * 9 + 8) / 16
 }
 /// Everything left of the tabs: the application button, and when the strip
 /// holds the administrator shield (`strip_shield`) the shield's cell after it
@@ -129,7 +129,7 @@ pub fn app_slot() -> i32 {
 pub fn slot(window: HWND, chrome: v7_tab_strip::Chrome) -> i32 {
     app_slot()
         + if strip_shield(window, chrome) && crate::elevation::shield() {
-            (i32::from(crate::system_dpi()) * 21 + 48) / 96
+            (i32::from(crate::dpi::current()) * 21 + 48) / 96
         } else {
             0
         }
@@ -149,7 +149,7 @@ pub fn shield_rect(height: u32, unit: f32) -> Option<v7_tab_strip::Shield> {
     if !crate::elevation::shield() {
         return None;
     }
-    let dpi = crate::system_dpi();
+    let dpi = crate::dpi::current();
     let (width, tall, stroke) = v7_core::shield::size(v7_core::caption::SHIELD_W7, dpi);
     let app = app_rect(height, unit);
     let left = app.x + app.width + ((7 * i32::from(dpi) + 48) / 96) as f32;

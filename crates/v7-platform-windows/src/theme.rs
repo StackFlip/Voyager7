@@ -859,6 +859,7 @@ unsafe extern "system" fn face_procedure(
     word: usize,
     long: LPARAM,
 ) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: The property holds the control's original procedure.
     unsafe {
         let previous = GetPropW(window, windows_sys::core::w!("V7Proc"));

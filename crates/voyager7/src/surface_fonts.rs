@@ -102,7 +102,7 @@ impl Presentation {
             return Ok(self.geometry);
         }
         self.use_font(font)?;
-        let place = super::Place::new(&self.settings, (0, 0));
+        let place = super::Place::new(&self.settings, (0, 0), self.dpi);
         let geometry = geometry_size(
             &self.screen,
             &mut self.engine,

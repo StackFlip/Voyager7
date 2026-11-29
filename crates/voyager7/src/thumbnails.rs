@@ -112,7 +112,7 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(font_size),
-            super::Place::new(&self.settings, size),
+            super::Place::new(&self.settings, size, self.dpi),
         )
         .ok()?;
         let mut frame = Frame::new(size.0, size.1, self.settings.implicit, &screen);

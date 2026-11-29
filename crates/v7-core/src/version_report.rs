@@ -144,15 +144,26 @@ pub fn desktop_theme(
     }
 }
 
-/// The desktop's DPI and scale, and what Voyager7 (not DPI aware) sees.
+/// The desktop's DPI and scale; what Voyager7 sees when Windows scales it
+/// instead (not DPI aware); how it is DPI aware; and each monitor's scale
+/// when one differs from the desktop's (ADR 0019).
 #[must_use]
-pub fn dpi(system: u32, process: u32) -> String {
-    let scale = (system * 100 + 48) / 96;
-    if system == process {
-        format!("{system} ({scale}%)")
-    } else {
-        format!("{system} ({scale}%), Voyager7 sees {process} (scaled by Windows)")
+pub fn dpi(system: u32, process: u32, awareness: &str, monitors: &[u32]) -> String {
+    let named = |dpi: u32| format!("{dpi} ({}%)", (dpi * 100 + 48) / 96);
+    let mut text = named(system);
+    if system != process {
+        let _ = write!(text, ", Voyager7 sees {process} (scaled by Windows)");
     }
+    if !awareness.is_empty() {
+        text.push_str(", ");
+        text.push_str(awareness);
+    }
+    if monitors.iter().any(|m| *m != system) {
+        text.push_str("; monitors ");
+        let list: Vec<String> = monitors.iter().map(|m| named(*m)).collect();
+        text.push_str(&list.join(", "));
+    }
+    text
 }
 
 /// A `D3D_FEATURE_LEVEL` as Direct3D names it: 0xb000 is `11_0`.
@@ -246,8 +257,12 @@ pub struct Os {
     pub apps_dark: Option<bool>,
     /// The desktop's DPI setting.
     pub dpi: u32,
-    /// The DPI this (not DPI aware) process sees.
+    /// The system DPI this process sees: lower when Windows scales it.
     pub process_dpi: u32,
+    /// How this process is DPI aware ("per-monitor v2", "system aware").
+    pub awareness: &'static str,
+    /// Each monitor's effective DPI.
+    pub monitors: Vec<u32>,
 }
 /// What decides the Backend a new Surface gets.
 #[derive(Debug, Default)]
@@ -431,7 +446,10 @@ fn os_section(os: &Os) -> Section {
             ("architecture", os.architecture.into()),
             ("composition", on(os.composition)),
             ("theme", theme.into()),
-            ("DPI", dpi(os.dpi, os.process_dpi)),
+            (
+                "DPI",
+                dpi(os.dpi, os.process_dpi, os.awareness, &os.monitors)
+            ),
         ],
     }
 }

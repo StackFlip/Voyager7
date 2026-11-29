@@ -101,7 +101,7 @@ impl Frame {
             );
             (!window.is_null()).then(|| Self {
                 window,
-                card: Card::new(f32::from(crate::system_dpi()) / 96.0, shadow != 0),
+                card: Card::new(f32::from(crate::dpi::current()) / 96.0, shadow != 0),
                 surface: channels(surface),
                 border: channels(border),
                 last: Rect::default(),
@@ -387,6 +387,7 @@ unsafe extern "system" fn procedure(
     word: WPARAM,
     long: LPARAM,
 ) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     match message {
         // Clicks on the rim and shadow fall through to the window below.
         WM_NCHITTEST => HTTRANSPARENT as LRESULT,

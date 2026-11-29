@@ -194,7 +194,7 @@ struct Geometry {
 /// 18 px slot) and 1 px before it (High Contrast, 20 px slot).
 fn icon_edge(window: HWND, bar: i32, border: i32) -> i32 {
     if crate::glass::chrome(window) == v7_tab_strip::Chrome::Basic {
-        return bar + (2 * i32::from(crate::system_dpi()) + 48) / 96;
+        return bar + (2 * i32::from(crate::dpi::current()) + 48) / 96;
     }
     // SAFETY: Scalar system metrics.
     let (slot, small) = unsafe {
@@ -253,7 +253,7 @@ fn geometry(window: HWND) -> Option<Geometry> {
             icon,
             right,
             caption_bottom,
-            crate::system_dpi(),
+            crate::dpi::current(),
             active(window),
             crate::elevation::shield(),
         );
@@ -367,7 +367,7 @@ pub fn message(window: HWND, message: u32, word: usize, long: isize) -> Option<i
             // WM_SIZE, and theme, metric and composition changes: the next
             // frame paint is a full native one (see nonclient_paint), which
             // measures the span again.
-            0x0005 | 0x001a | 0x031a | 0x031e => {
+            0x0005 | 0x001a | 0x031a | 0x031e | 0x02e0 => {
                 SetPropW(window, w!("V7TitleFull"), 1_usize as _);
                 None
             }
@@ -1065,7 +1065,7 @@ pub(crate) fn button(
     themed: bool,
     (hot, pressed, focused): (bool, bool, bool),
 ) {
-    let dpi = f32::from(crate::system_dpi()) / 96.0;
+    let dpi = f32::from(crate::dpi::current()) / 96.0;
     let mut shift = 0;
     let ink;
     if themed {
@@ -1123,7 +1123,7 @@ pub(crate) fn button(
 /// icon it keeps its colours when the window is inactive.
 pub(crate) fn shield(memory: &Memory, r: RECT, focused: bool) {
     let (width, height) = (r.right - r.left, r.bottom - r.top);
-    let stroke = v7_core::shield::size(v7_core::caption::SHIELD_W7, crate::system_dpi()).2;
+    let stroke = v7_core::shield::size(v7_core::caption::SHIELD_W7, crate::dpi::current()).2;
     let text = crate::caption::high_contrast().then(|| {
         let c = sys(if focused { 9 } else { 19 }); // COLOR_(INACTIVE)CAPTIONTEXT
         [c as u8, (c >> 8) as u8, (c >> 16) as u8]

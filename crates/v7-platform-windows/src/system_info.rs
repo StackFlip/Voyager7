@@ -117,7 +117,7 @@ pub fn windows() -> v7_core::version_report::Os {
             .next()
             .and_then(|r| r.parse().ok())
     });
-    let process_dpi = u32::from(crate::system_dpi());
+    let process_dpi = u32::from(crate::dpi::system());
     v7_core::version_report::Os {
         product: read("ProductName"),
         release,
@@ -142,6 +142,8 @@ pub fn windows() -> v7_core::version_report::Os {
         .filter(|d| (48..=480).contains(d))
         .unwrap_or(process_dpi),
         process_dpi,
+        awareness: crate::dpi::awareness(),
+        monitors: crate::dpi::monitors().into_iter().map(u32::from).collect(),
     }
 }
 fn real_version() -> (u32, u32, u32) {

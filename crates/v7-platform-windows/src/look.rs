@@ -86,6 +86,50 @@ pub(crate) fn show_painted(window: HWND, command: i32) {
         }
     }
 }
+/// Posted by Settings and the Inspector to themselves after `WM_DPICHANGED`:
+/// make their look (fonts, units) and controls again at the new DPI.
+pub(crate) const RESCALE: u32 = 0x8061;
+/// `WM_DPICHANGED` for an owned tool window: the DPI is recorded and the
+/// window takes the rectangle Windows suggests; its look follows on
+/// `RESCALE`, once the message that moved it has returned.
+pub(crate) fn dpi_changed(window: HWND, word: usize, long: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SetWindowPos};
+    crate::dpi::set(
+        window,
+        u16::try_from(word & 0xffff).unwrap_or(crate::dpi::BASE),
+    );
+    // SAFETY: WM_DPICHANGED carries the suggested RECT for this call; the
+    // window is live on this thread.
+    unsafe {
+        if long != 0 {
+            let r = *(long as *const RECT);
+            SetWindowPos(
+                window,
+                ptr::null_mut(),
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                0x0014, // SWP_NOZORDER | SWP_NOACTIVATE
+            );
+        }
+        PostMessageW(window, RESCALE, 0, 0);
+    }
+}
+/// Destroy every child control of `window`, as a new look recreates them.
+pub(crate) fn destroy_children(window: HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyWindow, GW_CHILD, GetWindow};
+    // SAFETY: Destroys this window's own children on its thread.
+    unsafe {
+        for _ in 0..1024 {
+            let child = GetWindow(window, GW_CHILD);
+            if child.is_null() {
+                break;
+            }
+            DestroyWindow(child);
+        }
+    }
+}
 /// An owned window's `SC_MINIMIZE` (Win+Down, a tool) minimizes its owner,
 /// which takes the window along to the taskbar, instead of parking the owned
 /// window alone as a caption stub (`OWNED_WINDOW`).
@@ -135,6 +179,10 @@ impl Look {
             );
         }
         let mut font = metrics.lfMessageFont;
+        // Windows gives the font at the system DPI; the window may be at
+        // another (ADR 0019).
+        font.lfHeight = crate::dpi::from_system(font.lfHeight);
+        metrics.lfMessageFont.lfHeight = font.lfHeight;
         let regular = font.lfHeight;
         // SAFETY: Font creation copies each LOGFONT.
         let (body, title) = unsafe {
@@ -705,7 +753,7 @@ pub(crate) fn scaled_font(percent: i32, bold: bool) -> HFONT {
             0,
         );
         let mut font = metrics.lfMessageFont;
-        font.lfHeight = font.lfHeight * percent / 100;
+        font.lfHeight = crate::dpi::from_system(font.lfHeight) * percent / 100;
         if bold {
             let segoe = wide("Segoe UI");
             if font.lfFaceName.get(..segoe.len()) == Some(segoe.as_slice()) {

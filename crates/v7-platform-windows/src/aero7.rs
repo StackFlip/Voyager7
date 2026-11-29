@@ -171,7 +171,7 @@ fn hidden() -> i32 {
     unsafe { GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) }
 }
 fn px(value: i32) -> i32 {
-    (value * i32::from(crate::system_dpi()) + 48) / 96
+    (value * i32::from(crate::dpi::current()) + 48) / 96
 }
 
 /// Messages while the custom frame is on (`WM_NCCREATE`, composition and
@@ -363,7 +363,7 @@ fn layout(window: HWND) -> Option<v7_core::caption::GlassCaption> {
         buttons: buttons_left(window).unwrap_or(width - px(105)),
         border: if zoomed { 0 } else { hidden().min(band) },
         corner,
-        dpi: crate::system_dpi(),
+        dpi: crate::dpi::current(),
     };
     Some(v7_core::caption::glass_caption(
         metrics,

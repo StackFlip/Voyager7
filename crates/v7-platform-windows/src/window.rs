@@ -154,6 +154,8 @@ const ICONIC: u32 = 256;
 const ICONIC_IDLE: u32 = 512;
 /// The taskbar (re)created this window's button.
 const TASKBAR_CREATED: u32 = 1024;
+/// `WM_DPICHANGED` moved the window to another DPI (`dpi::of`).
+const DPI_CHANGED: u32 = 2048;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Events(u32);
 impl Events {
@@ -198,6 +200,12 @@ impl Events {
     #[must_use]
     pub fn iconic(&self) -> bool {
         self.0 & ICONIC != 0
+    }
+    /// The window's DPI changed (`Window::dpi`): fonts, cells and chrome
+    /// are measured again.
+    #[must_use]
+    pub fn dpi_changed(&self) -> bool {
+        self.0 & DPI_CHANGED != 0
     }
     /// No tab thumbnail was asked for in a while: free what draws them.
     #[must_use]
@@ -330,6 +338,9 @@ impl Dispatch {
         };
         let step = &self.step;
         crate::modal::with_tick(window as usize, message, tick, || {
+            // A menu or message box this opens is measured at its window's
+            // DPI (ADR 0020); a tick's own scopes nest inside.
+            let _dpi = crate::dpi::Scope::enter(window);
             // SAFETY: Each arm dispatches on this UI thread to its live window;
             // the menus own their data for the modal call.
             unsafe {
@@ -807,6 +818,17 @@ impl Window {
         }
     }
 
+    /// The DPI this window is drawn at (`dpi::of`): its monitor's, or
+    /// `--diag-dpi`'s.
+    #[must_use]
+    pub fn dpi(&self) -> u16 {
+        crate::dpi::of(self.handle)
+    }
+    /// Until it drops, drawing code without a window at hand works at this
+    /// window's DPI (`dpi::current`).
+    pub fn dpi_scope(&self) -> crate::DpiScope {
+        crate::dpi::Scope::enter(self.handle)
+    }
     /// Whether this window owns keyboard focus.
     #[must_use]
     pub fn focused(&self) -> bool {
@@ -845,7 +867,7 @@ impl Window {
     pub fn set_client_size(&self, width: u32, height: u32) -> Result<(), u32> {
         use windows_sys::Win32::Foundation::RECT;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            AdjustWindowRect, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
+            SM_CXPADDEDBORDER, SM_CYCAPTION, SM_CYSIZEFRAME, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
         };
         let mut rect = RECT {
             left: 0,
@@ -866,20 +888,18 @@ impl Window {
         };
         // SAFETY: RECT is initialized; this thread owns the live HWND.
         unsafe {
-            if AdjustWindowRect(&raw mut rect, crate::placement::style(), 0) == 0 {
+            // The frame is Windows' own, at the DPI Windows gives the window.
+            if !crate::dpi::adjust_rect(self.handle, &mut rect, crate::placement::style(), 0) {
                 return Err(6);
             }
             let width = rect.right - rect.left;
             let height = rect.bottom
                 - rect.top
                 - if crate::caption::enabled(self.handle) {
-                    windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                        windows_sys::Win32::UI::WindowsAndMessaging::SM_CYCAPTION,
-                    ) + windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                        windows_sys::Win32::UI::WindowsAndMessaging::SM_CYSIZEFRAME,
-                    ) + windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                        windows_sys::Win32::UI::WindowsAndMessaging::SM_CXPADDEDBORDER,
-                    ) - crate::caption::height()
+                    crate::dpi::metric(self.handle, SM_CYCAPTION)
+                        + crate::dpi::metric(self.handle, SM_CYSIZEFRAME)
+                        + crate::dpi::metric(self.handle, SM_CXPADDEDBORDER)
+                        - crate::caption::height_at(crate::dpi::of(self.handle))
                 } else {
                     0
                 };
@@ -2041,11 +2061,22 @@ unsafe extern "system" fn window_proc(
         if message == WM_NCCREATE {
             let create = &*(long as *const CREATESTRUCTW);
             SetWindowLongPtrW(window, GWLP_USERDATA, create.lpCreateParams as isize);
+            crate::dpi::non_client_scaling(window);
+            crate::dpi::init(window);
         }
         let data = GetWindowLongPtrW(window, GWLP_USERDATA) as *const WindowState;
         if data.is_null() {
             return DefWindowProcW(window, message, word, long);
         }
+        // The new DPI applies to the whole of WM_DPICHANGED, chrome included.
+        if message == crate::dpi::WM_DPICHANGED {
+            crate::dpi::set(
+                window,
+                u16::try_from(word & 0xffff).unwrap_or(crate::dpi::BASE),
+            );
+        }
+        // Everything this message draws or measures is at this window's DPI.
+        let _dpi = crate::dpi::Scope::enter(window);
         if message == 0x0215 {
             (*data).capture_lost.store(true, Ordering::Relaxed);
         }
@@ -2220,6 +2251,11 @@ unsafe fn window_message(
                     .config_command
                     .store(u32::try_from(word & 0xffff).unwrap_or(0), Ordering::Relaxed);
                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(window);
+                0
+            }
+            crate::dpi::WM_DPICHANGED => dpi_changed(state, window, long),
+            crate::dpi::DIAG_CHANGE if crate::dpi::diagnostic() => {
+                crate::dpi::fake_change(window, u16::try_from(word).unwrap_or(0));
                 0
             }
             // WM_CLOSE (the close box, Alt+F4, the taskbar) is Close Window,
@@ -2520,6 +2556,33 @@ unsafe fn place_ime(state: &WindowState, window: HWND) {
     }
 }
 
+/// `WM_DPICHANGED`: record the new DPI, take the rectangle Windows suggests
+/// (the same logical size on the new monitor) and have the app measure its
+/// fonts, cells and chrome again (`Events::dpi_changed`).
+/// `window_proc` has recorded the DPI already.
+unsafe fn dpi_changed(state: &WindowState, window: HWND, long: LPARAM) -> LRESULT {
+    state
+        .damage
+        .fetch_or(DPI_CHANGED | CLIENT_RESIZE | EXPOSED, Ordering::Relaxed);
+    if long != 0 {
+        // SAFETY: WM_DPICHANGED carries the suggested RECT for this call.
+        let rect = unsafe { *(long as *const windows_sys::Win32::Foundation::RECT) };
+        // SAFETY: Moves this thread's live window; WM_SIZE follows.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                window,
+                ptr::null_mut(),
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                0x0014, // SWP_NOZORDER | SWP_NOACTIVATE
+            );
+        }
+    }
+    0
+}
+
 /// `0x00RRGGBB` order for GDI: COLORREF is `0x00BBGGRR`.
 fn colorref([red, green, blue]: v7_core::colors::Rgb) -> u32 {
     u32::from(red) | u32::from(green) << 8 | u32::from(blue) << 16
@@ -2623,23 +2686,11 @@ pub(crate) fn smoke_check() -> Result<(), u32> {
     Ok(())
 }
 
-/// System DPI using only APIs present on Windows 7; no per-monitor DPI import.
+/// The system DPI (`dpi::system`): Windows 7's for every window, the
+/// primary monitor's at sign-in later. Per-window code uses `dpi::of`.
 #[must_use]
 pub fn system_dpi() -> u16 {
-    use windows_sys::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC};
-    // SAFETY: The desktop DC is released on this thread after the synchronous query.
-    unsafe {
-        let dc = GetDC(ptr::null_mut());
-        if dc.is_null() {
-            return 96;
-        }
-        let dpi = GetDeviceCaps(dc, 90);
-        ReleaseDC(ptr::null_mut(), dc);
-        u16::try_from(dpi)
-            .ok()
-            .filter(|dpi| (48..=384).contains(dpi))
-            .unwrap_or(96)
-    }
+    crate::dpi::system()
 }
 
 /// The tab menu's "Change Title…": Ghostty's `prompt_tab_title` for the

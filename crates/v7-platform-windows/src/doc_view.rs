@@ -19,8 +19,7 @@ use windows_sys::Win32::{
     Foundation::{COLORREF, HWND, RECT},
     Graphics::Gdi::{
         COLOR_BTNFACE, COLOR_WINDOW, COLOR_WINDOWTEXT, DT_CALCRECT, DT_NOPREFIX, DT_WORDBREAK,
-        DrawTextW, GetDC, GetDeviceCaps, GetObjectW, HFONT, LOGFONTW, LOGPIXELSY, ReleaseDC,
-        SelectObject,
+        DrawTextW, GetDC, GetObjectW, HFONT, LOGFONTW, ReleaseDC, SelectObject,
     },
     UI::WindowsAndMessaging::{CreateWindowExW, SendMessageW, WM_SETFONT, WS_CHILD, WS_VISIBLE},
 };
@@ -174,14 +173,9 @@ pub(crate) fn set(control: HWND, look: &Look, text: &str) {
         SendMessageW(control, 0x00b7, 0, 0); // EM_SCROLLCARET
     }
 }
+/// The DPI the look's fonts were made at: the window's (ADR 0019).
 fn screen_dpi() -> i32 {
-    // SAFETY: The screen DC is borrowed and released here.
-    unsafe {
-        let dc = GetDC(ptr::null_mut());
-        let dpi = GetDeviceCaps(dc, LOGPIXELSY as i32);
-        ReleaseDC(ptr::null_mut(), dc);
-        dpi
-    }
+    i32::from(crate::dpi::current())
 }
 fn face(font: HFONT) -> (String, i32) {
     // SAFETY: LOGFONTW is plain data; GetObjectW fills at most its size.

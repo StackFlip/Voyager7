@@ -257,6 +257,7 @@ pub(crate) fn open(
         if w.is_null() {
             return Err("Cannot create Settings window".into());
         }
+        crate::dpi::adopt(w);
         shared.window_owns = true;
         let _ = Box::into_raw(shared);
         crate::theme::frame(w);
@@ -300,6 +301,15 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 drop(Box::from_raw(data));
             }
             return DefWindowProcW(w, msg, wp, lp);
+        }
+        if msg == crate::dpi::WM_DPICHANGED {
+            crate::look::dpi_changed(w, wp, lp);
+            return 0;
+        }
+        let _dpi = crate::dpi::Scope::enter(w);
+        if msg == look::RESCALE {
+            rescale(w, data);
+            return 0;
         }
         let state = (*data).state.clone();
         if msg == crate::theme::changed_message() {
@@ -379,25 +389,6 @@ fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
         windows_sys::Win32::UI::WindowsAndMessaging::WM_ACTIVATE if wp & 0xffff != 0 => {
             defterm_refresh(w, s);
             None
-        }
-        0x02e0 => {
-            // WM_DPICHANGED: honor the system's suggested window rectangle.
-            // SAFETY: This message carries a valid suggested RECT for this call.
-            let r = unsafe { &*(lp as *const RECT) };
-            // SAFETY: Position the live window; WM_SIZE follows after this callback.
-            unsafe {
-                windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
-                    w,
-                    ptr::null_mut(),
-                    r.left,
-                    r.top,
-                    r.right - r.left,
-                    r.bottom - r.top,
-                    0x0014,
-                );
-            }
-            layout(w, s);
-            Some(0)
         }
         WM_GETMINMAXINFO => {
             // SAFETY: The message supplies a live, writable MINMAXINFO.
@@ -558,18 +549,38 @@ fn rebuild(w: HWND, s: &mut State) {
         return;
     }
     s.native = native::on();
-    let filter = look::text_of(w, FILTER);
-    // SAFETY: Destroys this window's own children on its thread.
+    recreate(w, s);
+}
+/// A new DPI (`look::RESCALE`): the look is measured again and the
+/// controls made with its fonts.
+///
+/// # Safety
+/// `data` is this window's live `Shared`, with no reference into it held.
+unsafe fn rescale(w: HWND, data: *mut Shared) {
+    // SAFETY: Per the contract; the state borrow ends before the look moves.
     unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::GW_CHILD;
-        for _ in 0..1024 {
-            let child = GetWindow(w, GW_CHILD);
-            if child.is_null() {
-                break;
-            }
-            DestroyWindow(child);
-        }
+        let state = (*data).state.clone();
+        let Ok(mut s) = state.try_borrow_mut() else {
+            PostMessageW(w, look::RESCALE, 0, 0);
+            return;
+        };
+        let next = Rc::new(Look::new());
+        let old = core::mem::replace(&mut s.look, next.clone());
+        s.key_width = key_width(&s.look, &s.model);
+        // Painting during the rebuild uses the new look too.
+        let shared = core::mem::replace(&mut (*data).look, next);
+        recreate(w, &mut s);
+        drop(s);
+        drop(shared);
+        drop(old);
     }
+}
+/// Make the controls again and show the same state: after a theme switch
+/// or a DPI change.
+fn recreate(w: HWND, s: &mut State) {
+    let filter = look::text_of(w, FILTER);
+    // The controls hold the old look's fonts: they go first.
+    look::destroy_children(w);
     s.editor = edit::Editor::default();
     CUSTOM.store(false, Ordering::Relaxed);
     let updating = s.updating;

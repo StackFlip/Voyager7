@@ -23,13 +23,13 @@ use windows_sys::Win32::{
     UI::{
         Input::KeyboardAndMouse::{EnableWindow, SetFocus},
         WindowsAndMessaging::{
-            AdjustWindowRectEx, BS_DEFPUSHBUTTON, CREATESTRUCTW, CreateWindowExW, DefWindowProcW,
-            DestroyWindow, GWLP_USERDATA, GetClientRect, GetDlgCtrlID, GetDlgItem,
-            GetWindowLongPtrW, GetWindowRect, IDC_ARROW, IsChild, IsDialogMessageW, IsWindow,
-            LoadCursorW, MSG, SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-            WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_KEYDOWN, WM_NCCREATE,
-            WM_NCDESTROY, WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_CONTROLPARENT,
-            WS_EX_DLGMODALFRAME, WS_POPUP, WS_SYSMENU, WS_TABSTOP,
+            BS_DEFPUSHBUTTON, CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow,
+            GWLP_USERDATA, GetClientRect, GetDlgCtrlID, GetDlgItem, GetWindowLongPtrW,
+            GetWindowRect, IDC_ARROW, IsChild, IsDialogMessageW, IsWindow, LoadCursorW, MSG,
+            SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, WM_CLOSE, WM_COMMAND,
+            WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_KEYDOWN, WM_NCCREATE, WM_NCDESTROY, WNDCLASSW,
+            WS_CAPTION, WS_CLIPCHILDREN, WS_EX_CONTROLPARENT, WS_EX_DLGMODALFRAME, WS_POPUP,
+            WS_SYSMENU, WS_TABSTOP,
         },
     },
 };
@@ -115,7 +115,8 @@ pub(crate) fn open(owner: HWND, text: [&str; 3], reply: &Reply) -> HWND {
             right: state.layout.size.0,
             bottom: state.layout.size.1,
         };
-        AdjustWindowRectEx(&raw mut frame, style, 0, ex_style);
+        // Windows draws this frame, at the owner's DPI as Windows sees it.
+        crate::dpi::adjust_rect(owner, &mut frame, style, ex_style);
         let (x, y, w, h) = centered(owner, frame.right - frame.left, frame.bottom - frame.top);
         let data = ptr::from_mut(state.as_mut());
         let window = CreateWindowExW(
@@ -270,6 +271,7 @@ fn color(state: &State, dc: HDC, control: HWND) -> LRESULT {
     }
 }
 unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(w);
     // SAFETY: The state is installed at WM_NCCREATE, used only on this thread,
     // and reclaimed once at WM_NCDESTROY.
     unsafe {

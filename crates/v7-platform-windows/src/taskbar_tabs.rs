@@ -458,6 +458,7 @@ unsafe extern "system" fn proxy_proc(
     word: WPARAM,
     long: LPARAM,
 ) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: Win32 passes a valid window and arguments; the user data is the
     // boxed Proxy, which outlives the window.
     unsafe {

@@ -589,6 +589,7 @@ unsafe extern "system" fn capture_procedure(
     word: WPARAM,
     long: LPARAM,
 ) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: The property holds the control's original procedure; messages
     // go to this control's live parent on its thread.
     unsafe {

@@ -17,14 +17,17 @@ pub(super) struct Place {
     pub padding: v7_core::window_config::Padding,
     pub balance: v7_core::window_config::Balance,
     pub pane: (u32, u32),
+    /// The window's DPI (ADR 0019): cells and padding are measured at it.
+    pub dpi: u16,
 }
 impl Place {
-    /// `settings`' padding at the display DPI, for a pane of `pane` pixels.
-    pub(super) fn new(settings: &crate::settings::Settings, pane: (u32, u32)) -> Self {
+    /// `settings`' padding at the window's `dpi`, for a pane of `pane` pixels.
+    pub(super) fn new(settings: &crate::settings::Settings, pane: (u32, u32), dpi: u16) -> Self {
         Self {
-            padding: padding(settings),
+            padding: padding(settings, dpi),
             balance: settings.window.balance,
             pane,
+            dpi,
         }
     }
 }
@@ -74,11 +77,13 @@ fn opacity() -> (f32, bool) {
         OPACITY_CELLS.load(Ordering::Relaxed),
     )
 }
-/// The explicit padding in physical pixels (Ghostty's `scaledPadding`).
-pub(super) fn padding(settings: &crate::settings::Settings) -> v7_core::window_config::Padding {
-    settings
-        .window
-        .padding(u32::from(platform::system_dpi()).max(1))
+/// The explicit padding in physical pixels at the window's `dpi` (Ghostty's
+/// `scaledPadding`).
+pub(super) fn padding(
+    settings: &crate::settings::Settings,
+    dpi: u16,
+) -> v7_core::window_config::Padding {
+    settings.window.padding(u32::from(dpi).max(1))
 }
 
 #[derive(Clone, Copy)]
@@ -190,7 +195,22 @@ fn prepare(
         font_size.unwrap_or_else(|| v7_core::font_size::FontSize::configured(settings.font.size)),
         settings.font.size,
     );
-    let place = Place::new(&settings, (0, 0));
+    // `window-decoration = none`: no title bar or borders.
+    platform::placement::decorate(
+        settings.window.decoration != v7_core::window_config::Decoration::None,
+    );
+    let placed = platform::next_window_placed();
+    // The window opens first: its monitor's DPI sizes the cells (ADR 0019).
+    let mut window = if output.is_none() {
+        Some(platform::Window::open(smoke, settings.colors.background).map_err(|_| ())?)
+    } else {
+        None
+    };
+    let dpi = window
+        .as_ref()
+        .map_or_else(platform::system_dpi, platform::Window::dpi);
+    let _dpi = platform::DpiScope::at(dpi);
+    let place = Place::new(&settings, (0, 0), dpi);
     let geometry = geometry_size(&screen, &mut engine, &attrs, pixels(font_size), place)?;
     if cell_pixels(terminal, geometry)? {
         state.update(terminal).map_err(|_| ())?;
@@ -201,16 +221,6 @@ fn prepare(
         cell_size(geometry)?,
         place.padding,
     );
-    // `window-decoration = none`: no title bar or borders.
-    platform::placement::decorate(
-        settings.window.decoration != v7_core::window_config::Decoration::None,
-    );
-    let placed = platform::next_window_placed();
-    let mut window = if output.is_none() {
-        Some(platform::Window::open(smoke, settings.colors.background).map_err(|_| ())?)
-    } else {
-        None
-    };
     let mut initial_top = 0;
     if let Some(window) = &mut window {
         initial_top = window.reserve_tab_bar(settings.tab_bar);
@@ -292,6 +302,7 @@ fn prepare(
             Presentation {
                 top: initial_top,
                 font_size,
+                dpi,
                 layer: 0,
                 target: (width, height),
                 pointer_origin: (0, 0),
@@ -506,6 +517,8 @@ struct Presentation {
     top: u32,
     /// The focused split's font size; geometry, frame and atlas follow it.
     font_size: v7_core::font_size::FontSize,
+    /// The window's DPI the geometry was measured at (ADR 0019).
+    dpi: u16,
     /// The renderer layer of the shown drawing (one per visible split).
     layer: usize,
     /// The renderer target's size: the terminal area.
@@ -932,7 +945,7 @@ impl Presentation {
             // Minimized: the area a restore brings back, not a 1x1 grid.
             size = self.target;
         }
-        let place = Place::new(&next, size);
+        let place = Place::new(&next, size, self.dpi);
         let geometry = geometry_size(&self.screen, &mut engine, &attrs, pixels(font_size), place)
             .map_err(|()| String::from("invalid font geometry"))?;
         let grid = resized_grid(size.0, size.1, geometry, place.padding)
@@ -979,7 +992,7 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(self.font_size),
-            Place::new(&self.settings, size),
+            Place::new(&self.settings, size, self.dpi),
         )
         .map_err(|()| String::from("geometry failed"))?;
         mouse
@@ -1393,7 +1406,7 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(self.font_size),
-            Place::new(&self.settings, size),
+            Place::new(&self.settings, size, self.dpi),
         )?;
         self.frame
             .resize(size.0, size.1, &mut self.screen, self.settings.implicit);
@@ -1619,6 +1632,7 @@ fn geometry(screen: &Screen, engine: &mut Engine, attrs: &Attrs<'_>) -> Result<G
             padding: four,
             balance: v7_core::window_config::Balance::False,
             pane: (0, 0),
+            dpi: platform::system_dpi(),
         },
     )
 }
@@ -1630,7 +1644,7 @@ fn geometry_size(
     place: Place,
 ) -> Result<Geometry, ()> {
     let metrics = if let Some(font) = engine.bitmap_font() {
-        nostalgia::metrics(font, size, platform::system_dpi())
+        nostalgia::metrics(font, size, place.dpi)
     } else {
         let metrics = engine.font_metrics(attrs, size).ok_or(())?;
         v7_core::FontMetrics {
@@ -1643,7 +1657,7 @@ fn geometry_size(
             decoration_thickness: LogicalPx(1.0),
         }
     };
-    let scale = f64::from(platform::system_dpi()) / 96.0;
+    let scale = f64::from(place.dpi) / 96.0;
     let build = |(x, y): (u32, u32)| {
         Geometry::new(
             metrics,

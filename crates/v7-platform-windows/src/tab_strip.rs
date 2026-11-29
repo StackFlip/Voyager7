@@ -50,7 +50,9 @@ pub(crate) struct Strip {
     frames: usize,
     caption_glyphs: Option<crate::caption::Glyphs>,
     caption_label: Option<crate::caption::Label>,
-    caption_font_tried: bool,
+    /// The UI unit the caption glyphs and label were rasterized at; 0
+    /// before the first try. A DPI change rasterizes them again.
+    caption_unit: f32,
     /// The engine's faces beyond Segoe UI, mapped when a title needs them.
     fonts: Option<crate::strip_fonts::Fonts>,
     glass_surface: Option<crate::glass::Surface>,
@@ -216,7 +218,7 @@ impl Strip {
     ) -> Result<(), u32> {
         let previous_height = self.height;
         self.ink = Some((colors.background, colors.foreground));
-        let unit = f32::from(crate::system_dpi()) / 8.0;
+        let unit = f32::from(crate::dpi::current()) / 8.0;
         let legacy = crate::caption::legacy();
         // Windows 7: `auto` hides the row with one tab; the ☰ then moves into
         // the title bar: Basic and Classic paint it over the native caption
@@ -415,8 +417,10 @@ impl Strip {
             );
         }
         widget.set_marks(&self.marks);
-        if caption && !self.caption_font_tried {
-            self.caption_font_tried = true;
+        #[allow(clippy::float_cmp)] // The unit is recomputed exactly from the DPI.
+        if caption && self.caption_unit != unit {
+            self.caption_unit = unit;
+            self.caption_label = None;
             self.caption_glyphs = crate::caption::Glyphs::load();
             // The elevated status label (docs/w71-2026-11-09.txt).
             if crate::elevation::shield()
@@ -1247,6 +1251,7 @@ unsafe extern "system" fn surface_proc(
     long: isize,
 ) -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::{DefWindowProcW, GetParent, PostMessageW};
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: Win32 provides the live child. Only scalar input messages cross to its owner.
     unsafe {
         let owner = GetParent(window);
@@ -1354,6 +1359,7 @@ unsafe extern "system" fn strip_proc(
     word: usize,
     long: isize,
 ) -> isize {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: Win32 supplies the live child; painting never invalidates terminal damage.
     unsafe {
         if message == 0x02a3 && crate::caption::enabled(GetParent(window)) {
@@ -1398,5 +1404,5 @@ fn tooltip_relay(tooltip: HWND, child: HWND) {
 
 /// Rounded physical height shared by initial reservation and live layout.
 pub(crate) fn row_height() -> u32 {
-    (u32::from(crate::system_dpi()) * 27 + 40) / 80
+    (u32::from(crate::dpi::current()) * 27 + 40) / 80
 }

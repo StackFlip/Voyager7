@@ -341,12 +341,13 @@ pub(crate) fn frame_inset(window: HWND) -> i32 {
 /// Voyager7's in the dark one.
 pub(crate) fn bar_width() -> i32 {
     if on() {
+        // Windows' bar is at the system DPI; the window may be at another.
         // SAFETY: Reading a system metric has no preconditions.
-        unsafe {
+        crate::dpi::from_system(unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
                 windows_sys::Win32::UI::WindowsAndMessaging::SM_CXVSCROLL,
             )
-        }
+        })
     } else {
         crate::scroll::width()
     }
@@ -412,6 +413,7 @@ unsafe extern "system" fn hot_procedure(
     word: WPARAM,
     long: LPARAM,
 ) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: The property holds the control's original procedure.
     unsafe {
         let previous = GetPropW(window, windows_sys::core::w!("V7HotProc"));

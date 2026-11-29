@@ -266,11 +266,13 @@ fn fonts(style: Style) -> ([HFONT; 3], i32) {
             (&raw mut metrics).cast(),
             0,
         );
-        let base: LOGFONTW = if style == Style::Modern {
+        let mut base: LOGFONTW = if style == Style::Modern {
             metrics.lfMessageFont
         } else {
             metrics.lfMenuFont
         };
+        // At the owner window's DPI, not the system's (ADR 0019).
+        base.lfHeight = crate::dpi::from_system(base.lfHeight);
         let body = CreateFontIndirectW(&raw const base);
         let mut bold = base;
         let segoe = wide("Segoe UI");

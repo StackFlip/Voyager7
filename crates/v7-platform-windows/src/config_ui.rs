@@ -296,6 +296,7 @@ pub(crate) fn follow_at(owner: HWND, window: HWND) {
     }
 }
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: State is installed at WM_NCCREATE, used only on this thread and
     // reclaimed at WM_NCDESTROY.
     unsafe {

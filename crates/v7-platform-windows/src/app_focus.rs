@@ -39,7 +39,7 @@ fn target(owner: HWND) -> Option<RECT> {
     // SAFETY: Read-only scalar property on the live owner.
     let height = unsafe { GetPropW(owner, w!("V7TabHeight")) as usize } as u32;
     if crate::caption::legacy() && height > 0 {
-        let unit = f32::from(crate::system_dpi()) / 8.0;
+        let unit = f32::from(crate::dpi::current()) / 8.0;
         let r = crate::glass::app_rect(height, unit);
         // Below the Aero custom frame's caption band (aero7).
         let band = crate::aero7::band(owner) as i32;
@@ -221,6 +221,7 @@ fn changed(owner: HWND, on: bool) {
     }
 }
 unsafe extern "system" fn subclass(window: HWND, message: u32, word: usize, long: isize) -> isize {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: Win32 supplies the live child; the stored procedure is the BUTTON one.
     unsafe {
         let owner = windows_sys::Win32::UI::WindowsAndMessaging::GetParent(window);

@@ -296,7 +296,7 @@ impl Skin {
                 char_width,
                 glyph: close_part.unwrap_or((line * 2 / 3, line * 2 / 3)),
                 radius: if rounded {
-                    (ROUND_SMALL * i32::from(crate::system_dpi()) + 48) / 96
+                    (ROUND_SMALL * i32::from(crate::dpi::current()) + 48) / 96
                 } else {
                     0
                 },
@@ -850,7 +850,10 @@ fn status_font() -> HFONT {
             (&raw mut metrics).cast(),
             0,
         );
-        CreateFontIndirectW(&raw const metrics.lfStatusFont)
+        let mut font = metrics.lfStatusFont;
+        // At the owner window's DPI, not the system's (ADR 0019).
+        font.lfHeight = crate::dpi::from_system(font.lfHeight);
+        CreateFontIndirectW(&raw const font)
     }
 }
 
@@ -1087,6 +1090,7 @@ fn hover(toast: HWND, state: &mut State, message: u32, l: LPARAM) {
 }
 
 unsafe extern "system" fn procedure(toast: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(toast);
     // SAFETY: State is installed at WM_NCCREATE, used only on this thread and
     // reclaimed at WM_NCDESTROY.
     unsafe {

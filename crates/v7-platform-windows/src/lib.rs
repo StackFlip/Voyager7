@@ -3,6 +3,10 @@
 #[cfg(windows)]
 pub mod crash;
 #[cfg(windows)]
+mod dpi;
+#[cfg(windows)]
+pub use dpi::Scope as DpiScope;
+#[cfg(windows)]
 mod heap;
 #[cfg(windows)]
 mod input;

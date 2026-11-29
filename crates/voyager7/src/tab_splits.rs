@@ -12,11 +12,11 @@ const ANIMATION_FRAME_MS: u32 = 16;
 /// Divider and drag margin (1 and 3 logical pixels, Ghostty's GTK separator
 /// and macOS hit box), and the smallest pane: one cell and its padding.
 pub(super) fn metrics(scene: &Presentation) -> Result<Metrics, ()> {
-    let dpi = u32::from(platform::system_dpi());
+    let dpi = u32::from(scene.dpi);
     let scale = |logical: u32| (logical * dpi + 48) / 96;
     let cell_width = u32::try_from(scene.geometry.cell_width_px().0).map_err(|_| ())?;
     let cell_height = u32::try_from(scene.geometry.cell_height_px().0).map_err(|_| ())?;
-    let padding = super::super::padding(&scene.settings);
+    let padding = super::super::padding(&scene.settings, scene.dpi);
     Ok(Metrics {
         divider: scale(1).max(1),
         margin: scale(3),
@@ -447,7 +447,7 @@ impl Tabs {
                     pane_size.0,
                     pane_size.1,
                     scene.geometry_for(surface.font_size, surface.font.as_ref())?,
-                    super::super::padding(&scene.settings),
+                    super::super::padding(&scene.settings, scene.dpi),
                 )?;
                 surface.viewport = Some((pane_size, grid));
             }

@@ -373,6 +373,7 @@ unsafe extern "system" fn procedure(
     word: WPARAM,
     long: LPARAM,
 ) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: State is installed at WM_NCCREATE, used only on this thread and
     // reclaimed at WM_NCDESTROY.
     unsafe {
@@ -493,6 +494,7 @@ unsafe extern "system" fn target_procedure(
     word: WPARAM,
     long: LPARAM,
 ) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: The property holds the control's original procedure; the bar
     // state is live while the bar property is set.
     unsafe {

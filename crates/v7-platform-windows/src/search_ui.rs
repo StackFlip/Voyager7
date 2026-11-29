@@ -81,6 +81,8 @@ pub(crate) struct Bar {
     window: HWND,
     /// The surface's top in client pixels (below the tab strip).
     top: i32,
+    /// The DPI the bar was made at; at another it is made again (ADR 0019).
+    dpi: u16,
 }
 struct State {
     look: Look,
@@ -173,11 +175,23 @@ impl Bar {
             self.hide(owner);
             return;
         };
+        let dpi = crate::dpi::of(owner);
+        let mut focused = false;
+        if !self.window.is_null() && self.dpi != dpi {
+            focused = self.has_focus();
+            // SAFETY: The bar is our live child; its state goes with it.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(self.window);
+            }
+            self.window = ptr::null_mut();
+        }
         if self.window.is_null() {
             self.window = create(owner, ink);
             if self.window.is_null() {
                 return;
             }
+            self.dpi = dpi;
+            self.top = -1;
         }
         let top = i32::try_from(top).unwrap_or(0);
         // SAFETY: The bar is our live child, on this thread.
@@ -207,7 +221,7 @@ impl Bar {
             }
             state.setting.set(false);
         }
-        if view.focus {
+        if view.focus || focused {
             // SAFETY: The field is live; -1 selects to the end, as GTK does.
             unsafe {
                 SetFocus(state.field);
@@ -575,6 +589,7 @@ unsafe extern "system" fn procedure(
     word: WPARAM,
     long: LPARAM,
 ) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: WM_NCCREATE transfers a stable Box to the HWND, reclaimed exactly
     // at WM_NCDESTROY; no reference to it outlives one message.
     unsafe {

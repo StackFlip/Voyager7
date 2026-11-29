@@ -91,7 +91,7 @@ impl Surface {
                 size.0,
                 size.1,
                 scene.geometry_for(font_size, font.as_ref())?,
-                super::padding(&scene.settings),
+                super::padding(&scene.settings, scene.dpi),
             )?
         };
         let mut terminal = v7_vt::Terminal::new(cols, rows).map_err(|_| ())?;
@@ -158,7 +158,7 @@ impl Surface {
             pane_size.0,
             pane_size.1,
             scene.geometry_for(self.font_size, self.font.as_ref())?,
-            super::padding(&scene.settings),
+            super::padding(&scene.settings, scene.dpi),
         )?;
         let overlay = scene.settings.splits.overlay;
         if let Some(window) = shown
@@ -655,7 +655,7 @@ impl Tabs {
             (since, now),
             width,
             scene.screen.background,
-            platform::system_dpi(),
+            scene.dpi,
         ));
     }
     /// Command-finish notifications and the bell for every surface (GTK's
@@ -944,7 +944,11 @@ impl Tabs {
             &mut scene.engine,
             &scene.attrs,
             pixels(scene.font_size),
-            super::Place::new(&scene.settings, (scene.frame.width, scene.frame.height)),
+            super::Place::new(
+                &scene.settings,
+                (scene.frame.width, scene.frame.height),
+                scene.dpi,
+            ),
         )?;
         scene.geometry = geometry;
         if window.sizing() {
@@ -1039,7 +1043,7 @@ impl Tabs {
                         .resize_columns(
                             columns,
                             cell_width,
-                            super::padding(&scene.settings).horizontal(),
+                            super::padding(&scene.settings, scene.dpi).horizontal(),
                         )
                         .is_err()
                     {
@@ -1134,6 +1138,21 @@ impl Tabs {
         Ok(())
     }
 }
+impl Tabs {
+    /// The window moved to `dpi`: the shown geometry is measured there, and
+    /// every surface fits its pane and every tab is drawn again at it.
+    fn rescale(&mut self, scene: &mut Presentation, dpi: u16) {
+        scene.dpi = dpi;
+        self.capture = true;
+        for tab in &mut self.items {
+            tab.laid_out = None;
+            for surface in &mut tab.surfaces {
+                surface.viewport = None;
+                surface.view = None;
+            }
+        }
+    }
+}
 struct LiveWindow {
     window: platform::Window,
     scene: Presentation,
@@ -1187,6 +1206,7 @@ impl LiveWindow {
         })
     }
     fn present(&mut self, session: Session<'_>) -> Result<(), ()> {
+        let _dpi = self.window.dpi_scope();
         let built = self.builds;
         self.draw(session)?;
         let Self {
@@ -1235,6 +1255,12 @@ impl LiveWindow {
         let arguments = platform::arguments();
         let diagnostic = diagnostic_path(&arguments);
         events.merge(window.events());
+        // Another monitor's DPI (WM_DPICHANGED): every surface measures its
+        // cells again and the window lays out anew (ADR 0019).
+        if window.dpi() != scene.dpi {
+            tabs.rescale(scene, window.dpi());
+            *changed = true;
+        }
         if events.notice_hidden() {
             super::hide_notice(if tabs.host_notice {
                 v7_core::app_state::CONSOLE_HOST_NOTICE
@@ -1368,6 +1394,7 @@ pub(super) fn run(
                 });
                 ticked?;
                 let w = windows.get_mut(index).ok_or(())?;
+                let _dpi = w.window.dpi_scope();
                 if let Some(event) = w.window.dispatch_end(delivery).map_err(|_| ())? {
                     w.events.merge(event);
                     w.dispatches += 1;
@@ -1414,6 +1441,11 @@ pub(super) fn run(
                             platform::place_next_window(x - grab.0, y - grab.1);
                             moved = move_out(w, index, session);
                             if let Some(m) = &mut moved {
+                                // The new window may be on a monitor at another scale.
+                                let grab = (
+                                    v7_core::dpi::rescale(grab.0, w.scene.dpi, m.scene.dpi),
+                                    v7_core::dpi::rescale(grab.1, w.scene.dpi, m.scene.dpi),
+                                );
                                 m.window.carry(grab);
                                 drag = Some(tab_drag::Drag::Carry {
                                     window: m.window.handle(),
@@ -1750,6 +1782,7 @@ fn modal_tick(windows: &mut [LiveWindow], session: Session<'_>) -> Result<(), ()
         if w.window.closed() || w.tabs.items.is_empty() {
             continue;
         }
+        let _dpi = w.window.dpi_scope();
         let events = w.window.idle();
         w.events.merge(events);
         w.changed |= dispatch(
@@ -1845,7 +1878,7 @@ fn adopt_window(
     mut tab: Tab,
     session: Session<'_>,
     shared: alloc::rc::Rc<crate::settings::Settings>,
-    size: Option<(u32, u32)>,
+    size: Option<((u32, u32), u16)>,
 ) -> Result<LiveWindow, alloc::boxed::Box<Tab>> {
     let split = tab.tree.is_split();
     let focused = tab.focused;
@@ -1866,6 +1899,12 @@ fn adopt_window(
     let Ok(Some((window, scene))) = prepared else {
         return Err(alloc::boxed::Box::new(tab));
     };
+    // `size` was measured at the DPI given with it: the same logical size
+    // at the new window's.
+    let size = size.map(|((width, height), dpi)| {
+        let rescale = |v| v7_core::dpi::rescale_size(v, dpi, scene.dpi);
+        (rescale(width), rescale(height))
+    });
     if split
         && let Some((width, height)) = size.filter(|s| s.0 > 0 && s.1 > 0)
         && window.set_client_size(width, height).is_err()
@@ -1927,7 +1966,9 @@ fn rehome(tab: &mut Tab, window: &platform::Window, scene: &Presentation, sessio
 /// Move tab `index` of `w` into a new window; the tab stays when no window
 /// could be made.
 fn move_out(w: &mut LiveWindow, index: usize, session: Session<'_>) -> Option<LiveWindow> {
-    let size = tab_splits::layout_size(&w.window, &w.scene).ok();
+    let size = tab_splits::layout_size(&w.window, &w.scene)
+        .ok()
+        .map(|size| (size, w.scene.dpi));
     let tab = w.tabs.take(index)?;
     match adopt_window(tab, session, w.scene.settings.clone(), size) {
         Ok(window) => Some(window),
@@ -2022,7 +2063,11 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(self.font_size),
-            super::Place::new(&self.settings, (self.frame.width, self.frame.height)),
+            super::Place::new(
+                &self.settings,
+                (self.frame.width, self.frame.height),
+                self.dpi,
+            ),
         )?;
         if super::cell_pixels(terminal, self.geometry)? {
             self.state.update(terminal).map_err(|_| ())?;
@@ -2047,7 +2092,7 @@ impl Presentation {
 /// `window-step-resize`: sizing follows the focused surface's cells.
 fn step_resize(window: &platform::Window, scene: &Presentation) {
     let step = if scene.settings.window.step_resize {
-        let padding = super::padding(&scene.settings);
+        let padding = super::padding(&scene.settings, scene.dpi);
         super::cell_size(scene.geometry)
             .ok()
             .map(|cell| (cell, (padding.horizontal(), padding.vertical())))

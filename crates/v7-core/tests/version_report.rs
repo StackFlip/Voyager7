@@ -95,10 +95,23 @@ fn desktop_themes() {
 
 #[test]
 fn scale_and_levels() {
-    assert_eq!(dpi(96, 96), "96 (100%)");
+    assert_eq!(dpi(96, 96, "", &[]), "96 (100%)");
     assert_eq!(
-        dpi(144, 96),
-        "144 (150%), Voyager7 sees 96 (scaled by Windows)"
+        dpi(144, 96, "unaware", &[144]),
+        "144 (150%), Voyager7 sees 96 (scaled by Windows), unaware"
+    );
+    assert_eq!(
+        dpi(96, 96, "system aware", &[96]),
+        "96 (100%), system aware"
+    );
+    // Per-monitor: each monitor's own scale, when one differs.
+    assert_eq!(
+        dpi(144, 144, "per-monitor v2", &[144, 96]),
+        "144 (150%), per-monitor v2; monitors 144 (150%), 96 (100%)"
+    );
+    assert_eq!(
+        dpi(120, 120, "per-monitor v2", &[120, 120]),
+        "120 (125%), per-monitor v2"
     );
     assert_eq!(feature_level(0xb000), "11_0");
     assert_eq!(feature_level(0xa100), "10_1");
@@ -309,6 +322,8 @@ fn win7_os() -> Os {
         apps_dark: None,
         dpi: 96,
         process_dpi: 96,
+        awareness: "system aware",
+        monitors: vec![96],
     }
 }
 
@@ -381,7 +396,7 @@ Windows
   - architecture     : x64
   - composition      : off
   - theme            : Windows 7 Basic
-  - DPI              : 96 (100%)
+  - DPI              : 96 (100%), system aware
 Backend
   - backend          : Hook (Scraper fallback)
   - v7-conpty        : auto

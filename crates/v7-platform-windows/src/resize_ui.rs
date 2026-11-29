@@ -20,7 +20,7 @@ use crate::look::{self, wide};
 use alloc::vec::Vec;
 use core::{
     ptr,
-    sync::atomic::{AtomicPtr, Ordering},
+    sync::atomic::{AtomicPtr, AtomicU32, Ordering},
 };
 use windows_sys::{
     Win32::{
@@ -55,8 +55,31 @@ pub(crate) struct Labels {
 }
 /// The longest label text drawn: a link preview's target, cut beyond this.
 const TEXT_UNITS: usize = 1024;
-/// The label font: the message font, made once.
-static FONT: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(ptr::null_mut());
+/// The label font at each DPI in use (ADR 0019): a window on another
+/// monitor draws its labels at its own scale. Kept for the process.
+static FONTS: [(AtomicU32, AtomicPtr<core::ffi::c_void>); 4] = [
+    (AtomicU32::new(0), AtomicPtr::new(ptr::null_mut())),
+    (AtomicU32::new(0), AtomicPtr::new(ptr::null_mut())),
+    (AtomicU32::new(0), AtomicPtr::new(ptr::null_mut())),
+    (AtomicU32::new(0), AtomicPtr::new(ptr::null_mut())),
+];
+/// The label font at `crate::dpi::current()`.
+fn font() -> windows_sys::Win32::Graphics::Gdi::HFONT {
+    let dpi = u32::from(crate::dpi::current());
+    if let Some((_, font)) = FONTS.iter().find(|(d, _)| d.load(Ordering::Relaxed) == dpi) {
+        return font.load(Ordering::Relaxed);
+    }
+    let font = look::scaled_font(100, false);
+    // A free slot, else the last one (its font stays alive for the windows
+    // still using it).
+    let slot = FONTS
+        .iter()
+        .find(|(d, _)| d.load(Ordering::Relaxed) == 0)
+        .unwrap_or(&FONTS[3]);
+    slot.1.store(font, Ordering::Relaxed);
+    slot.0.store(dpi, Ordering::Relaxed);
+    font
+}
 
 impl Labels {
     /// Show `label` for surface `id`, replacing what it showed.
@@ -79,11 +102,7 @@ impl Labels {
             self.windows.push((id, window));
             window
         };
-        let mut font = FONT.load(Ordering::Relaxed);
-        if font.is_null() {
-            font = look::scaled_font(100, false);
-            FONT.store(font, Ordering::Relaxed);
-        }
+        let font = font();
         let scheme = crate::app_ui::scheme(crate::app_ui::kind(owner, false), ink);
         let under = ink.map_or(scheme.surface, |(back, _)| look::rgb(back));
         let (text_width, line) = look::Look::extent(font, label.text);
@@ -172,6 +191,7 @@ fn create(owner: HWND) -> HWND {
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: Win32 supplies the live label; painting uses only its own
     // words and text.
     unsafe {
@@ -207,7 +227,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 );
                 look::text(
                     dc,
-                    FONT.load(Ordering::Relaxed),
+                    font(),
                     second as u32,
                     &client,
                     &text,

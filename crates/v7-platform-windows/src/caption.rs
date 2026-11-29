@@ -9,8 +9,8 @@
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
     UI::WindowsAndMessaging::{
-        DefWindowProcW, GetClientRect, GetCursorPos, GetPropW, GetSystemMenu, GetSystemMetrics,
-        IsZoomed, NCCALCSIZE_PARAMS, PostMessageW, RemovePropW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE,
+        DefWindowProcW, GetClientRect, GetCursorPos, GetPropW, GetSystemMenu, IsZoomed,
+        NCCALCSIZE_PARAMS, PostMessageW, RemovePropW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE,
         SC_RESTORE, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYCAPTION, SM_CYSIZEFRAME, SendMessageW,
         SetPropW, SystemParametersInfoW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
         WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONUP, WM_NCACTIVATE, WM_NCCALCSIZE,
@@ -78,10 +78,14 @@ pub fn enabled(window: HWND) -> bool {
     unsafe { !GetPropW(window, w!("V7Caption")).is_null() }
 }
 pub fn height() -> i32 {
-    (i32::from(crate::system_dpi()) * 324 + 480) / 960
+    height_at(crate::dpi::current())
+}
+/// The caption height at `dpi`.
+pub fn height_at(dpi: u16) -> i32 {
+    (i32::from(dpi) * 324 + 480) / 960
 }
 pub fn button() -> i32 {
-    (i32::from(crate::system_dpi()) * 408 + 480) / 960
+    (i32::from(crate::dpi::current()) * 408 + 480) / 960
 }
 /// The strip's ☰ input span in client x: the Windows 7 application button's
 /// slot, or the Windows 10+ ☰ cell. The ☰ never moves (docs/w70-2026-11-09.txt).
@@ -101,8 +105,9 @@ pub fn layout(window: HWND) -> v7_core::caption::Layout {
             width: rect.right,
             height: height(),
             button: button(),
-            top: (i32::from(crate::system_dpi()) * 36 + 480) / 960,
-            corner: GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER),
+            top: (i32::from(crate::dpi::current()) * 36 + 480) / 960,
+            corner: crate::dpi::metric(window, SM_CXSIZEFRAME)
+                + crate::dpi::metric(window, SM_CXPADDEDBORDER),
             maximized: IsZoomed(window) != 0,
         }
     }
@@ -220,7 +225,8 @@ pub unsafe fn message(window: HWND, message: u32, word: usize, long: isize) -> O
                 DefWindowProcW(window, message, word, long);
                 (*rect).top = top
                     + if IsZoomed(window) != 0 {
-                        GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER)
+                        crate::dpi::metric(window, SM_CYSIZEFRAME)
+                            + crate::dpi::metric(window, SM_CXPADDEDBORDER)
                     } else {
                         0
                     };
@@ -398,7 +404,7 @@ pub fn draw(
             GetPropW(window, w!("V7CaptionPressed")) as usize,
         )
     };
-    let scale = f32::from(crate::system_dpi()) / 96.0;
+    let scale = f32::from(crate::dpi::current()) / 96.0;
     let stroke = v7_core::tab_strip::pixels(scale).max(1.0);
     for (index, code) in [8, 9, 20].into_iter().enumerate() {
         let x = (row.width - row.button * (3 - index as i32)) as f32;
@@ -461,7 +467,7 @@ pub fn draw(
     // The ☰ belongs to the tab row, not to the caption buttons: nothing at rest,
     // and a rounded plate centred on the tabs on hover, press (menu open) and
     // keyboard focus, in the tabs' hover colour and the close button's radius.
-    let unit = f32::from(crate::system_dpi()) / 8.0;
+    let unit = f32::from(crate::dpi::current()) / 8.0;
     let tab_top = v7_core::tab_strip::pixels(unit / 3.0);
     let centre = v7_core::tab_strip::pixels(f32::midpoint(tab_top, row.height as f32));
     let plate_height = v7_core::tab_strip::pixels(24.0 * scale);
@@ -544,7 +550,7 @@ fn status(
     label: Option<&Label>,
     row: v7_core::caption::Layout,
 ) {
-    let dpi = crate::system_dpi();
+    let dpi = crate::dpi::current();
     let layout = widget.layout;
     let plus = (layout.maximum_scroll <= 0.0).then(|| {
         let heading = layout.viewport.x
@@ -600,7 +606,7 @@ fn shield_glyph(
     color: [u8; 3],
 ) {
     let (width, tall, stroke) =
-        v7_core::shield::size(v7_core::caption::SHIELD_FLAT, crate::system_dpi());
+        v7_core::shield::size(v7_core::caption::SHIELD_FLAT, crate::dpi::current());
     for y in 0..tall {
         for x in 0..width {
             let alpha = v7_core::shield::pixel(x, y, width, tall, stroke).outline;
@@ -677,9 +683,9 @@ pub fn frame(window: HWND) {
                 core::mem::transmute(address);
             // Extending only one pixel loses the inactive top border on Win10.
             // Extend the native caption height, then expose only its first row.
-            let top = GetSystemMetrics(SM_CYCAPTION)
-                + GetSystemMetrics(SM_CYSIZEFRAME)
-                + GetSystemMetrics(SM_CXPADDEDBORDER);
+            let top = crate::dpi::metric(window, SM_CYCAPTION)
+                + crate::dpi::metric(window, SM_CYSIZEFRAME)
+                + crate::dpi::metric(window, SM_CXPADDEDBORDER);
             let margins = if crate::backdrop::active(window) {
                 crate::backdrop::MARGINS
             } else {
@@ -754,7 +760,7 @@ impl Glyphs {
                 engine.shape(
                     text,
                     &v7_text::Attrs::new().family(v7_text::Family::Name(family)),
-                    f32::from(crate::system_dpi()) / 9.6,
+                    f32::from(crate::dpi::current()) / 9.6,
                     &mut run,
                 );
                 let glyph = run.glyphs().first()?;
@@ -762,7 +768,7 @@ impl Glyphs {
                     return None;
                 }
                 let mut bitmap = v7_text::Bitmap::new(64 * 64 * 4);
-                engine.rasterize(glyph, f32::from(crate::system_dpi()) / 9.6, &mut bitmap);
+                engine.rasterize(glyph, f32::from(crate::dpi::current()) / 9.6, &mut bitmap);
                 if bitmap.width() >= 64 || bitmap.height() >= 64 {
                     return None;
                 }
