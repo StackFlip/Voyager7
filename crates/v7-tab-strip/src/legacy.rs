@@ -302,6 +302,8 @@ enum Glyph {
     Close,
     Left,
     Right,
+    /// The ▾ profile dropdown's chevron.
+    Down,
 }
 fn glyph_distance(glyph: Glyph, c: (f32, f32), size: f32, stroke: f32, p: (f32, f32)) -> f32 {
     let h = size * 0.5;
@@ -317,7 +319,48 @@ fn glyph_distance(glyph: Glyph, c: (f32, f32), size: f32, stroke: f32, p: (f32, 
             };
             line((c.0 - w, c.1 - h), (c.0 + w, c.1)).min(line((c.0 + w, c.1), (c.0 - w, c.1 + h)))
         }
+        Glyph::Down => {
+            let v = h * 0.5;
+            line((c.0 - h, c.1 - v), (c.0, c.1 + v)).min(line((c.0, c.1 + v), (c.0 + h, c.1 - v)))
+        }
     }
+}
+/// The ▾ chevron for both strips: as wide as the scroll arrows are tall,
+/// anti-aliased, at scale `s` (one at 96 DPI).
+pub(crate) fn chevron(out: &mut Vec<Instance>, clip: Rect, c: (f32, f32), s: f32, color: [u8; 3]) {
+    glyph_ink(out, clip, Glyph::Down, c, s, pm(color, 1.0), None);
+}
+/// A glyph's ink centred on `c`, after an optional glow.
+#[inline(never)] // One shared body; inlining every call site costs size.
+fn glyph_ink(
+    out: &mut Vec<Instance>,
+    clip: Rect,
+    glyph: Glyph,
+    c: (f32, f32),
+    s: f32,
+    color: Rgba,
+    glow: Option<Rgba>,
+) {
+    let (size, stroke) = match glyph {
+        Glyph::Close => (pixels(7.0 * s), 1.3 * s),
+        Glyph::Left | Glyph::Right | Glyph::Down => (pixels(8.0 * s), 1.4 * s),
+    };
+    // Odd strokes sit on pixel centres, even strokes on pixel edges.
+    let snap = |v: f32| {
+        if (stroke as i32) % 2 == 1 {
+            libm::floorf(v) + 0.5
+        } else {
+            libm::roundf(v)
+        }
+    };
+    let c = (snap(c.0), snap(c.1));
+    let reach = size * 0.5 + stroke + 4.0 * s;
+    let bounds = Rect::new(c.0 - reach, c.1 - reach, reach * 2.0, reach * 2.0);
+    let distance = |x, y| glyph_distance(glyph, c, size, stroke, (x, y));
+    if let Some(glow) = glow {
+        ink(out, clip, bounds, glow, 3.0 * s, &distance);
+    }
+    ink(out, clip, bounds, color, 0.0, &distance);
 }
 
 /// Colours and metrics resolved once per frame.
@@ -577,35 +620,8 @@ impl Look {
         alpha: f32,
         glow: bool,
     ) {
-        let s = self.s;
-        let (size, stroke) = match glyph {
-            Glyph::Close => (pixels(7.0 * s), 1.3 * s),
-            Glyph::Left | Glyph::Right => (pixels(8.0 * s), 1.4 * s),
-        };
-        // Odd strokes sit on pixel centres, even strokes on pixel edges.
-        let snap = |v: f32| {
-            if (stroke as i32) % 2 == 1 {
-                libm::floorf(v) + 0.5
-            } else {
-                libm::roundf(v)
-            }
-        };
-        let c = (snap(c.0), snap(c.1));
-        let reach = size * 0.5 + stroke + 4.0 * s;
-        let bounds = Rect::new(c.0 - reach, c.1 - reach, reach * 2.0, reach * 2.0);
-        if glow && self.glass() {
-            ink(
-                out,
-                clip,
-                bounds,
-                pm(WHITE, 0.7 * alpha),
-                3.0 * s,
-                &|x, y| glyph_distance(glyph, c, size, stroke, (x, y)),
-            );
-        }
-        ink(out, clip, bounds, pm(color, alpha), 0.0, &|x, y| {
-            glyph_distance(glyph, c, size, stroke, (x, y))
-        });
+        let glow = (glow && self.glass()).then(|| pm(WHITE, 0.7 * alpha));
+        glyph_ink(out, clip, glyph, c, self.s, pm(color, alpha), glow);
     }
     #[inline(never)] // One shared body; inlining every call site costs size.
     fn close_button(self, out: &mut Vec<Instance>, clip: Rect, c: (f32, f32), pressed: bool) {
@@ -891,29 +907,16 @@ pub(crate) fn draw(w: &mut Widget) {
     let hot = w.hover == Hit::New;
     let drop = w.dropdown_bounds();
     let drop_hot = w.hover == Hit::Profiles;
-    let unit = w.layout.unit;
     let out = &mut w.instances;
     // Same top and baseline as the inactive plates, so it reads as part of the row.
     let top = tab_top + pixels(2.0 * s);
     let button = Rect::new(slot.x, top, slot.width - pixels(2.0 * s), floor - one - top);
     new_tab_button(look, out, clip, button, hot, hot && w.down);
     if drop.width > 0.0 {
-        // The ▾ profile dropdown (ADR 0013), a second plate in the same style.
-        let plate = Rect::new(drop.x, top, drop.width - pixels(2.0 * s), floor - one - top);
-        if look.classic() {
-            look.bevel(
-                out,
-                row,
-                plate,
-                false,
-                drop_hot && w.down,
-                look.palette.face,
-            );
-        } else {
-            look.plate(out, row, plate, drop_hot, drop_hot && w.down);
-        }
-        let centre = (plate.x + plate.width * 0.5, plate.y + plate.height * 0.5);
-        crate::profiles::chevron(out, row, centre, unit, look.text);
+        // The ▾ profile dropdown (ADR 0013): the "+" button's twin.
+        let button = Rect::new(drop.x, top, drop.width - pixels(2.0 * s), floor - one - top);
+        // Outside the scrolling viewport: clipped to the row only.
+        dropdown_button(look, out, row, button, drop_hot, drop_hot && w.down);
     }
     if w.layout.maximum_scroll > 0.0 {
         for (n, enabled) in [
@@ -1016,6 +1019,39 @@ fn new_tab_button(
     // A mini inactive plate carrying the Windows 7 green "add" glyph.
     look.plate(out, area, button, hot, pressed);
     green_plus(look, out, area, centre);
+}
+
+/// The ▾ profile dropdown: the "+" button's plate (Classic: its push
+/// button, sunken while pressed) with a chevron for the glyph.
+#[inline(never)] // One shared body; inlining every call site costs size.
+fn dropdown_button(
+    look: Look,
+    out: &mut Vec<Instance>,
+    clip: Rect,
+    button: Rect,
+    hot: bool,
+    pressed: bool,
+) {
+    let area = intersect(clip, button);
+    if area.width <= 0.0 {
+        return;
+    }
+    let shift = if look.classic() {
+        look.bevel(out, area, button, false, pressed, look.palette.face);
+        if pressed {
+            pixels(look.s).max(1.0)
+        } else {
+            0.0
+        }
+    } else {
+        look.plate(out, area, button, hot, pressed);
+        0.0
+    };
+    let centre = (
+        pixels(button.x + button.width * 0.5) + shift,
+        pixels(button.y + button.height * 0.5) + shift,
+    );
+    chevron(out, area, centre, look.s, look.text);
 }
 
 /// Classic two-pixel cross (at 96 DPI) on pixel edges, crisp and button-weight.

@@ -86,7 +86,8 @@ impl Widget {
             paint_icon(&mut self.instances, clip, (x, y), icon);
         }
     }
-    /// The ▾ beside "+", with the "+" plate's hover and pressed states.
+    /// The ▾ beside "+": the "+" slot's size, its hover and pressed
+    /// plate, and a chevron.
     pub(crate) fn draw_dropdown(&mut self, foreground: [u8; 3], hover: [u8; 3], pressed: [u8; 3]) {
         let slot = self.dropdown_bounds();
         if slot.width <= 0.0 {
@@ -97,43 +98,31 @@ impl Widget {
         let tab = self.layout.tab(0, 0.0);
         let middle = libm::floorf(tab.y + tab.height * 0.5);
         if self.hover == Hit::Profiles {
+            // As `new_tab` draws the "+" plate.
             let height = pixels(unit * 2.0);
-            let plate = Rect::new(slot.x, middle - height * 0.5, slot.width, height);
+            let width = slot.width - pixels(unit / 3.0);
+            let plate = Rect::new(
+                slot.x + (slot.width - width) * 0.5,
+                middle - height * 0.5,
+                width,
+                height,
+            );
             let color = if self.down { pressed } else { hover };
             crate::rounded_close(&mut self.instances, clip, plate, unit * 7.0 / 12.0, color);
         }
-        chevron(
+        crate::legacy::chevron(
             &mut self.instances,
             clip,
             (slot.x + slot.width * 0.5, middle),
-            unit,
+            unit / 12.0,
             foreground,
         );
     }
 }
 
-/// The ▾ slot's width for `unit`: two thirds of "+"'s.
+/// The ▾ slot's width for `unit`: the "+" slot's.
 pub(crate) fn dropdown_width(dropdown: bool, unit: f32) -> f32 {
-    if dropdown { pixels(unit * 1.6) } else { 0.0 }
-}
-/// A small downward chevron centred on `centre`, one pixel per row.
-pub(crate) fn chevron(
-    out: &mut Vec<Instance>,
-    clip: Rect,
-    centre: (f32, f32),
-    unit: f32,
-    color: [u8; 3],
-) {
-    let half = libm::floorf(unit / 3.0).max(2.0);
-    let rows = libm::floorf(half * 0.5).max(1.0) as u32 + 1;
-    let x = libm::floorf(centre.0);
-    let top = libm::floorf(centre.1 - rows as f32 * 0.5);
-    for n in 0..rows {
-        let n = n as f32;
-        let width = (half - n) * 2.0 + 1.0;
-        let row = Rect::new(x - (half - n), top + n, width.max(1.0), 1.0);
-        solid(out, clip, row, color);
-    }
+    if dropdown { pixels(unit * 2.4) } else { 0.0 }
 }
 fn solid(out: &mut Vec<Instance>, clip: Rect, rect: Rect, color: [u8; 3]) {
     let r = intersect(clip, rect);
@@ -218,7 +207,9 @@ mod tests {
         assert!(!w.set_profiles(true, &[]));
         let slot = w.dropdown_bounds();
         assert_eq!(slot.x, w.new_tab_bounds().right());
-        assert!(slot.width > 0.0);
+        // The "+" button's twin (owner feedback 2026-11-29).
+        assert_eq!(slot.width, w.new_tab_bounds().width);
+        assert_eq!(slot.height, w.new_tab_bounds().height);
         assert!(w.dropdown_anchor().is_some());
     }
 
