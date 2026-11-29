@@ -115,6 +115,25 @@ pub fn title_menu(
         ],
     }
 }
+/// Windows 7 Basic and Classic: the span cut out of a `WM_NCPAINT` update
+/// region, so the native title never reaches the screen there; None paints
+/// the native region whole (the overlay follows at once).
+///
+/// `painted` is the span measured after the last native frame paint, None
+/// when there was none since the last size or theme change. `buttons` is the
+/// leftmost caption button's left edge measured now, inside `WM_NCPAINT`
+/// before the native paint. There the title bar information is not to be
+/// trusted: on Windows 7 Basic it reports the caption buttons one caption
+/// button width (`SM_CXSIZE`) right of where they are painted, so a span
+/// measured then covers the minimize button and the first columns of
+/// maximize, and they kept whatever the screen showed there before (owner
+/// feedback 2026-11-29, build/fixes/caption-artifacts). The hole is the
+/// painted span, never reaching past `buttons` either.
+#[must_use]
+pub fn title_paint_hole(painted: Option<[i32; 4]>, buttons: i32) -> Option<[i32; 4]> {
+    let [left, top, right, bottom] = painted?;
+    Some([left, top, right.min(buttons).max(left), bottom.max(top)])
+}
 /// The Windows 7 shield at 96 DPI (title bar and strip): the size of the
 /// caption icon's artwork, 13 x 15.
 pub const SHIELD_W7: (i32, i32) = (13, 15);
@@ -388,6 +407,32 @@ mod tests {
         assert!(strip_visible("always", 1, false, false));
         assert!(!strip_visible("never", 5, false, true));
         assert!(strip_visible("never", 1, true, false));
+    }
+    #[test]
+    fn title_paint_hole_never_reaches_the_caption_buttons() {
+        use super::{title_menu, title_paint_hole};
+        // Windows 7 Basic at 96 DPI, a 744 px Voyager7 window: minimize
+        // 637..668, maximize 670..701 (window x). After a paint the title bar
+        // information gives the minimize button at 637; inside WM_NCPAINT,
+        // before the native paint, at 672 (SM_CXSIZE, 35 px, to the right).
+        let painted = title_menu([24, 8, 736, 29], 26, 637, 30, 96, true, false).area;
+        let measured = title_menu([24, 8, 736, 29], 26, 672, 30, 96, true, false).area;
+        assert_eq!(painted, [26, 8, 637, 30]);
+        assert_eq!(measured[2], 672);
+        // Before the fix the hole was `measured`: all of minimize and two
+        // columns of maximize were cut out of every native frame paint.
+        let hole = title_paint_hole(Some(painted), measured[2]).expect("painted before");
+        assert_eq!(hole, painted);
+        for button in [[637, 10, 668, 27], [670, 10, 701, 27]] {
+            assert!(hole[2] <= button[0], "{hole:?} reaches {button:?}");
+        }
+        // Nothing painted since the last size or theme change: the native
+        // region whole, never a hole from the pre-paint measurement.
+        assert_eq!(title_paint_hole(None, measured[2]), None);
+        // Buttons measured further left bound the hole too, and it stays
+        // ordered.
+        assert_eq!(title_paint_hole(Some(painted), 400), Some([26, 8, 400, 30]));
+        assert_eq!(title_paint_hole(Some(painted), 10), Some([26, 8, 26, 30]));
     }
     #[test]
     fn title_menu_follows_icon_and_text_stops_at_buttons() {

@@ -26,8 +26,12 @@
 //! - `WM_NCPAINT` gets the update region without our span, so the native title
 //!   never reaches the screen there; the span runs from just after the icon to
 //!   the first caption button and down to the caption's last row, and is drawn
-//!   from memory. The first paint after a size change keeps the native region
-//!   (the visual style skips its minimize button otherwise).
+//!   from memory. The span cut out is the one measured after the previous
+//!   native paint (`painted`): inside `WM_NCPAINT`, before the native paint,
+//!   the title bar information puts the caption buttons one caption button
+//!   width to the right, and a span measured then cut the minimize button out
+//!   of the paint (owner feedback 2026-11-29, build/fixes/caption-artifacts).
+//!   The first paint after a size or theme change keeps the native region.
 //! - `WM_NCACTIVATE` runs natively (hiding it loses the caption-button and frame
 //!   state), with the overlay prepared beforehand so one blit follows it.
 //! - `WM_SETTEXT` and `WM_SETICON` run with drawing locked out, then the frame
@@ -130,9 +134,9 @@ pub fn set(window: HWND, menu: bool, shield: bool) {
 }
 /// Schedule one full native frame repaint (then the overlay), as after a
 /// size change: a dragged tab's window moving off this caption leaves the
-/// frame uncovered strip by strip, and the visual style repaints such strips
-/// without the minimize button (its pixels kept the moving window's frame
-/// edge; build/fixes/tab-tearoff, round 3).
+/// frame uncovered strip by strip (build/fixes/tab-tearoff, round 3). The
+/// minimize button those strips lost came from the span cut out of their
+/// paint (`outside`, build/fixes/caption-artifacts).
 pub fn scrub(window: HWND) {
     // SAFETY: A scalar property and a deferred frame invalidation of our window.
     unsafe {
@@ -360,9 +364,10 @@ pub fn message(window: HWND, message: u32, word: usize, long: isize) -> Option<i
             // itself; let it change the text or icon with drawing locked out,
             // then repaint the frame through WM_NCPAINT above.
             0x000c | 0x0080 => Some(unpainted(window, message, word, long)),
-            // WM_SIZE: the next frame paint is a full native one (see
-            // nonclient_paint).
-            0x0005 => {
+            // WM_SIZE, and theme, metric and composition changes: the next
+            // frame paint is a full native one (see nonclient_paint), which
+            // measures the span again.
+            0x0005 | 0x001a | 0x031a | 0x031e => {
                 SetPropW(window, w!("V7TitleFull"), 1_usize as _);
                 None
             }
@@ -417,10 +422,10 @@ pub(crate) fn pointer(window: HWND, message: u32, word: usize) -> Option<isize> 
 }
 /// `WM_NCPAINT` with our span excluded from the native paint, then the overlay.
 ///
-/// The first paint after a size change keeps the native region: a visual style
-/// that is given a region without our span right after a maximize or restore
-/// leaves its minimize button unpainted (measured on Windows 7 Basic, see
-/// docs/w66-2026-11-09.txt). The overlay follows at once, as for every paint.
+/// The first paint after a size or theme change keeps the native region: the
+/// span is only known once the frame has painted (`outside`). The overlay
+/// follows at once, as for every paint, and records the span it covered for
+/// the next paint's hole.
 fn nonclient_paint(window: HWND, word: usize, long: isize) -> isize {
     // SAFETY: Scalar property on our live HWND.
     let full = unsafe { !RemovePropW(window, w!("V7TitleFull")).is_null() };
@@ -446,11 +451,46 @@ fn nonclient_paint(window: HWND, word: usize, long: isize) -> isize {
         }
         result
     };
-    // Drawn after the native paint: right after a size change the title bar
-    // geometry is only current once the frame has painted.
-    paint(window, None);
+    // Drawn after the native paint: the title bar geometry is only current
+    // once the frame has painted.
+    if let Some(overlay) = Overlay::render(window, None) {
+        remember(window, overlay.geometry.area);
+        overlay.present(window);
+    }
     result
 }
+/// The span the overlay covered after a native frame paint, in window
+/// coordinates, for the next paint's hole (`painted`).
+fn remember(window: HWND, area: RECT) {
+    // SAFETY: Scalar properties on our live HWND.
+    unsafe {
+        for (name, value) in SPAN
+            .into_iter()
+            .zip([area.left, area.top, area.right, area.bottom])
+        {
+            SetPropW(window, name, (value + 32768).max(1) as usize as _);
+        }
+    }
+}
+/// The span `remember` recorded; None before the first paint.
+fn painted(window: HWND) -> Option<[i32; 4]> {
+    let mut span = [0; 4];
+    for (value, name) in span.iter_mut().zip(SPAN) {
+        // SAFETY: Read-only scalar property on our live HWND.
+        let raw = unsafe { GetPropW(window, name) } as usize;
+        if raw == 0 {
+            return None;
+        }
+        *value = i32::try_from(raw).ok()? - 32768;
+    }
+    Some(span)
+}
+const SPAN: [windows_sys::core::PCWSTR; 4] = [
+    w!("V7TitleSpanLeft"),
+    w!("V7TitleSpanTop"),
+    w!("V7TitleSpanRight"),
+    w!("V7TitleSpanBottom"),
+];
 /// `WM_NCACTIVATE`: native processing (it paints the whole caption in the new
 /// state), with the overlay prepared beforehand so only one blit follows.
 ///
@@ -503,13 +543,25 @@ fn unpainted(window: HWND, message: u32, word: usize, long: isize) -> isize {
     }
 }
 /// The `WM_NCPAINT` update region without the span `paint` redraws, in screen
-/// coordinates; null keeps the native region (no overlay will be drawn).
+/// coordinates; null keeps the native region (the overlay follows at once).
+///
+/// The span is the one measured after the previous native paint
+/// (`v7_core::caption::title_paint_hole`). Measured now, before this paint,
+/// Windows 7 Basic puts the caption buttons `SM_CXSIZE` to the right, and that
+/// span covers the minimize button and two columns of maximize: the native
+/// paint then never repainted them, so they kept what the screen showed there
+/// before (the desktop, a window that moved off them, an earlier state).
 fn outside(window: HWND, word: usize) -> windows_sys::Win32::Graphics::Gdi::HRGN {
     use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, RGN_DIFF, RGN_ERROR};
     if crate::glass::mode(window) == 0 {
         return ptr::null_mut();
     }
     let Some(g) = geometry(window) else {
+        return ptr::null_mut();
+    };
+    let Some([left, top, right, bottom]) =
+        v7_core::caption::title_paint_hole(painted(window), g.area.right)
+    else {
         return ptr::null_mut();
     };
     let mut frame = RECT::default();
@@ -527,10 +579,10 @@ fn outside(window: HWND, word: usize) -> windows_sys::Win32::Graphics::Gdi::HRGN
             copy
         };
         let span = CreateRectRgn(
-            frame.left + g.area.left,
-            frame.top + g.area.top,
-            frame.left + g.area.right,
-            frame.top + g.area.bottom,
+            frame.left + left,
+            frame.top + top,
+            frame.left + right,
+            frame.top + bottom,
         );
         if region.is_null()
             || span.is_null()
