@@ -15,6 +15,7 @@ mod policy_gpu;
 mod render;
 mod sidecar;
 mod size;
+mod themes;
 use std::env;
 use std::error::Error;
 use std::fmt::Write;
@@ -82,6 +83,7 @@ fn dispatch() -> TaskResult {
         Some("size") => size::size(),
         Some("sidecar") => sidecar::sidecar(),
         Some("anakron") => anakron::anakron(args.next().as_deref() == Some("--check")),
+        Some("themes") => themes::themes(args.next().as_deref() == Some("--check")),
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),
         Some("vm-cli") => cli::vm_cli(),

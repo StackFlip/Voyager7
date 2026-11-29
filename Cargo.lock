@@ -375,6 +375,7 @@ name = "v7-core"
 version = "0.0.0"
 dependencies = [
  "libm",
+ "miniz_oxide 0.8.9",
 ]
 
 [[package]]

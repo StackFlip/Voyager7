@@ -40,6 +40,23 @@ pub const SURFACE_KEYS: [&str; 5] = [
     "shell-integration",
     "shell-integration-features",
 ];
+/// The colour keys a profile file may set (ADR 0015): Ghostty's `theme`
+/// and the colours in [`crate::colors::KEYS`].
+#[must_use]
+pub fn appearance_key(key: &str) -> bool {
+    key == crate::themes::KEY || crate::colors::KEYS.contains(&key)
+}
+/// Ghostty colour keys Voyager7 does not implement yet: accepted in a
+/// profile and reported "not supported yet", as in the main file.
+pub const APPEARANCE_PENDING: [&str; 5] = [
+    "bold-color",
+    "minimum-contrast",
+    "palette-generate",
+    "palette-harmonious",
+    "faint-opacity",
+];
+/// The theme a detected PowerShell older than 7 gets by default (ADR 0015).
+pub const POWERSHELL_THEME: &str = "Campbell Powershell";
 /// A profile file's extension, as Ghostty's `config.ghostty`.
 pub const FILE_EXTENSION: &str = ".ghostty";
 
@@ -160,6 +177,8 @@ pub struct ProfileFile {
     /// `shell-integration` and `shell-integration-features` entries, applied
     /// over the main configuration's when a Surface starts.
     pub integration: Vec<(String, String)>,
+    /// `theme` and colour entries, in order (ADR 0015).
+    pub appearance: Vec<(String, String)>,
 }
 impl ProfileFile {
     /// Read the entries of profile `key`'s file (includes already loaded, in
@@ -203,6 +222,20 @@ impl ProfileFile {
             "v7-profile-name" => {
                 let shown = name(value).ok_or(Problem::Invalid)?;
                 self.name = (!empty).then(|| shown.into());
+            }
+            key if appearance_key(key) => {
+                let valid = if key == crate::themes::KEY {
+                    crate::themes::Theme::parse(value).is_ok()
+                } else {
+                    crate::colors::Colors::default().set(key, value)
+                };
+                if !valid {
+                    return Err(Problem::Invalid);
+                }
+                self.appearance.push((key.into(), value.into()));
+            }
+            key if APPEARANCE_PENDING.contains(&key) => {
+                return Err(Problem::Scope("not supported yet"));
             }
             "v7-profile-icon" => self.icon = (!empty).then(|| Icon::parse(value)).flatten(),
             "v7-profile-tab-color" => {
@@ -355,8 +388,8 @@ pub struct Profile {
     pub source: Source,
     /// The profile file's `shell-integration*` entries.
     pub integration: Vec<(String, String)>,
-    /// Per-profile appearance (Ghostty keys and values) comes after themes;
-    /// always empty today (ADR 0013, "Seams left for later").
+    /// Its `theme` and colour entries (ADR 0015): the profile file's, else a
+    /// built-in default theme. Empty: the main configuration's colours.
     pub appearance: Vec<(String, String)>,
 }
 
@@ -479,6 +512,55 @@ impl Profiles {
     pub fn default_profile(&self) -> Option<&Profile> {
         self.list.get(self.default)
     }
+    /// Give each detected PowerShell older than 7 [`POWERSHELL_THEME`]
+    /// (ADR 0015), unless it is the default profile, the main configuration
+    /// sets a theme or colour (`configured`) or its file does. `version`
+    /// reads the major version of a program's file version resource.
+    pub fn default_themes(&mut self, configured: bool, version: impl Fn(&str) -> Option<u32>) {
+        if configured {
+            return;
+        }
+        let default = self.default;
+        for (index, profile) in self.list.iter_mut().enumerate() {
+            if index != default
+                && profile.source == Source::Detected
+                && profile.appearance.is_empty()
+                && powershell_major(&profile.command, &version).is_some_and(|major| major < 7)
+            {
+                profile
+                    .appearance
+                    .push((crate::themes::KEY.into(), POWERSHELL_THEME.into()));
+            }
+        }
+    }
+}
+
+/// The major version of the PowerShell a command runs, None for any other
+/// program or an unknown version. Windows PowerShell (`powershell.exe`) is
+/// at most 5; `pwsh.exe` takes its MSI folder's version
+/// (`PowerShell\6\pwsh.exe`), else its file version, without starting it.
+#[must_use]
+pub fn powershell_major(command: &str, version: impl Fn(&str) -> Option<u32>) -> Option<u32> {
+    let name = program_name(command);
+    if name.eq_ignore_ascii_case("powershell") {
+        return Some(5);
+    }
+    if !name.eq_ignore_ascii_case("pwsh") {
+        return None;
+    }
+    let path = program(command);
+    let mut folders = path.rsplit(['\\', '/']).skip(1);
+    let folder = folders.next().unwrap_or("");
+    let parent = folders.next().unwrap_or("");
+    let digits = folder
+        .find(|c: char| !c.is_ascii_digit())
+        .map_or(folder, |end| folder.get(..end).unwrap_or(""));
+    if parent.eq_ignore_ascii_case("PowerShell")
+        && let Ok(major) = digits.parse()
+    {
+        return Some(major);
+    }
+    version(path)
 }
 
 fn base(
@@ -525,6 +607,7 @@ fn apply(profile: &mut Profile, file: &ProfileFile, comspec: &str) {
     profile.elevate = file.elevate.unwrap_or(false);
     profile.hidden = file.hidden.unwrap_or(false);
     profile.integration.clone_from(&file.integration);
+    profile.appearance.clone_from(&file.appearance);
 }
 /// `v7-profile-order`'s profiles first, in its order; the rest keep theirs.
 fn order(list: &mut [Profile], names: &[String]) {
@@ -778,12 +861,14 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("initial-command: applies to the whole application"));
-        assert!(text.contains("background: not supported in a profile yet"));
+        // Colours are profile-scoped (ADR 0015).
+        assert!(!text.contains("background"), "{text}");
+        assert_eq!(parsed.appearance, [("background".into(), "#000000".into())]);
         assert!(text.contains("made-up: unknown key"));
         assert!(text.contains("v7-profile-elevate: invalid value"));
         assert!(text.contains("v7-profile-tab-color: invalid value"));
         assert!(text.contains(r"C:\cfg\profiles\X.ghostty, line 2"));
-        assert_eq!(problems.len(), 6);
+        assert_eq!(problems.len(), 5);
         // An empty value resets; the last value wins (Ghostty).
         let (reset, _) = file("Y", "title = One\ntitle = Two\ntitle =\n");
         assert_eq!(reset.title, None);
@@ -863,6 +948,128 @@ mod tests {
         assert!(c.set("v7-profile-icon", "x.ico"));
         assert_eq!(c.misplaced.len(), 2);
         assert!(c.misplaced[0].contains("only in a profile file"));
+    }
+
+    #[test]
+    fn colours_and_themes_are_profile_scoped() {
+        let (file, problems) = file(
+            "W",
+            "theme = light:A,dark:B\nbackground = #102030\npalette = 1=red\nfont-size = 9\nbold-color = red\ncursor-color = nope\ntheme = light:A\n",
+        );
+        assert_eq!(
+            file.appearance,
+            [
+                ("theme".into(), "light:A,dark:B".into()),
+                ("background".into(), "#102030".into()),
+                ("palette".into(), "1=red".into()),
+            ]
+        );
+        let text = problems.join("\n");
+        assert!(
+            text.contains("font-size: not supported in a profile yet"),
+            "{text}"
+        );
+        assert!(text.contains("bold-color: not supported yet"), "{text}");
+        assert!(text.contains("cursor-color: invalid value"), "{text}");
+        assert!(text.contains("theme: invalid value"), "{text}");
+        assert_eq!(problems.len(), 4);
+    }
+
+    fn shells() -> Vec<Detected> {
+        let mut shells = detected();
+        for (name, command) in [
+            (
+                "Windows PowerShell",
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            ),
+            ("PowerShell", r#""C:\Program Files\PowerShell\7\pwsh.exe""#),
+            (
+                "PowerShell Core 6",
+                r#""C:\Program Files\PowerShell\6\pwsh.exe""#,
+            ),
+            ("PowerShell (scoop)", r"C:\Users\me\scoop\shims\pwsh.exe"),
+        ] {
+            shells.push(Detected {
+                name: name.into(),
+                command: command.into(),
+                icon: None,
+                directory: Directory::Inherit,
+            });
+        }
+        shells
+    }
+    fn themed(profiles: &Profiles) -> Vec<&str> {
+        profiles
+            .list
+            .iter()
+            .filter(|p| p.appearance == [("theme".into(), POWERSHELL_THEME.into())])
+            .map(|p| p.key.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn powershell_before_7_defaults_to_campbell_powershell() {
+        let unknown = |_: &str| None;
+        let mut profiles = Profiles::resolve(&config(&[]), &shells(), &[], "cmd.exe");
+        profiles.default_themes(false, unknown);
+        assert_eq!(
+            themed(&profiles),
+            ["Windows PowerShell", "PowerShell Core 6"]
+        );
+        // The file version decides for a shim; 6.2 is older than 7.
+        let mut profiles = Profiles::resolve(&config(&[]), &shells(), &[], "cmd.exe");
+        profiles.default_themes(false, |path: &str| path.contains("scoop").then_some(6));
+        assert_eq!(
+            themed(&profiles),
+            [
+                "Windows PowerShell",
+                "PowerShell Core 6",
+                "PowerShell (scoop)"
+            ]
+        );
+        // The main configuration's colours win everywhere.
+        let mut profiles = Profiles::resolve(&config(&[]), &shells(), &[], "cmd.exe");
+        profiles.default_themes(true, unknown);
+        assert!(themed(&profiles).is_empty());
+        // The default profile keeps Ghostty's colours.
+        let named = config(&[("v7-default-profile", "Windows PowerShell")]);
+        let mut profiles = Profiles::resolve(&named, &shells(), &[], "cmd.exe");
+        profiles.default_themes(false, unknown);
+        assert_eq!(themed(&profiles), ["PowerShell Core 6"]);
+        // A profile file's own colour wins; one without colours keeps the default.
+        let (own, _) = file("Windows PowerShell", "palette = 0=#000000\n");
+        let (plain, _) = file("PowerShell Core 6", "title = six\n");
+        let mut profiles = Profiles::resolve(&config(&[]), &shells(), &[own, plain], "cmd.exe");
+        profiles.default_themes(false, unknown);
+        assert_eq!(themed(&profiles), ["PowerShell Core 6"]);
+        // A profile file that is not detected never gets it.
+        let (mine, _) = file("Mine", "command = powershell.exe\n");
+        let mut profiles = Profiles::resolve(&config(&[]), &detected(), &[mine], "cmd.exe");
+        profiles.default_themes(false, unknown);
+        assert!(themed(&profiles).is_empty());
+    }
+
+    #[test]
+    fn powershell_versions_come_from_folder_or_file_version() {
+        let none = |_: &str| None;
+        assert_eq!(
+            powershell_major(r"C:\x\POWERSHELL.EXE -NoLogo", none),
+            Some(5)
+        );
+        assert_eq!(
+            powershell_major(r#""C:\Program Files\PowerShell\6-preview\pwsh.exe""#, none),
+            Some(6)
+        );
+        assert_eq!(
+            powershell_major(r"C:\Programs\PowerShell\7.4\pwsh.exe -NoLogo", none),
+            Some(7)
+        );
+        assert_eq!(powershell_major(r"C:\tools\pwsh.exe", none), None);
+        assert_eq!(
+            powershell_major(r"C:\tools\pwsh.exe", |_: &str| Some(6)),
+            Some(6)
+        );
+        assert_eq!(powershell_major("cmd.exe", |_: &str| Some(6)), None);
     }
 
     #[test]

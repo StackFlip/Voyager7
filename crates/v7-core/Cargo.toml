@@ -11,3 +11,5 @@ workspace = true
 [dependencies]
 # Already used by the text stack; no_std exponential UI animation and rounding.
 libm = "0.2"
+# Already used by voyager7 and v7-text; unpacks the built-in themes.
+miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }

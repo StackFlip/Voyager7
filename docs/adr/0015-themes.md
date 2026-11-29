@@ -102,7 +102,7 @@ pair with two different names turns `window-theme = auto` into `system`.
   the packing is lossless. `--check` proves the checked-in table matches the
   sources. A theme is unpacked back into Ghostty's theme-file text when it is
   used, so it goes through the same parser as a user's file.
-- **Embedded everywhere**: the packed table is 45,9xx bytes (the text files
+- **Embedded everywhere**: the packed table is 46,845 bytes (the text files
   are 400,610 bytes; the Ghostty `.tgz` is 109,286). Under the ~60 KB the
   owner set for embedding, so it is compiled into `voyager7.exe` in every
   package (Setup, ZIP, standalone-full, standalone-min): no Setup component,
@@ -175,27 +175,42 @@ frame) follows the main configuration, as Ghostty's window chrome follows the
 window's configuration. On a reload and on a light/dark change every Surface
 re-reads its profile's colours.
 
-### The built-in default: Windows PowerShell in Campbell Powershell
+### The built-in default: PowerShell before 7 in Campbell Powershell
 
-Like Windows Terminal, the detected **Windows PowerShell** profile (5.1,
-`powershell.exe`) has `theme = Campbell Powershell` by default. The default
-applies only when all of these hold:
+Like Windows Terminal's Windows PowerShell profile, a detected profile that
+runs **PowerShell older than 7** has `theme = Campbell Powershell` by
+default (owner decision 2026-11-29). That is:
 
-- Windows PowerShell is **not** the default profile (`v7-default-profile`,
-  or the fallback, which is Command Prompt or `command`'s profile). The
-  default profile always keeps Ghostty's default colours, like every other
-  profile;
+- Windows PowerShell, `powershell.exe`, of any version (2.0 on a stock
+  Windows 7, 3.0, 4.0, 5.0, 5.1): every Windows PowerShell is older than 7;
+- PowerShell Core 6.x, `pwsh.exe`. Its version comes from what detection
+  already knows, without starting it: the `PowerShell\<version>` folder of
+  an MSI install (`6`, `6.2.7`, `6-preview`), else the major version in the
+  exe's file version resource. A `pwsh.exe` whose version cannot be read
+  (a Store app alias, the .NET global tool or Scoop shim, which in practice
+  install 7 or later) counts as 7 or later.
+
+PowerShell 7 and later keep Ghostty's colours. The decision follows the
+profile's command as it is after its profile file is applied, and only
+detected profiles get it: a profile file that is not a detected profile
+(or Ghostty's `command`) never gets a built-in theme.
+
+The default applies only when all of these hold:
+
+- that profile is **not** the default profile (`v7-default-profile`, or the
+  fallback, which is Command Prompt or `command`'s profile). The default
+  profile always keeps Ghostty's default colours, like every other profile;
 - the main configuration (files, includes, CLI) sets neither `theme` nor
   any profile-scoped colour key: then the user's choice applies everywhere;
-- `profiles\Windows PowerShell.ghostty` sets neither `theme` nor any colour
-  key: then the file's choice applies.
+- the profile's own file (`profiles\Windows PowerShell.ghostty`, …) sets
+  neither `theme` nor any colour key: then the file's choice applies.
 
-Every other profile (Command Prompt, PowerShell 7, Git Bash, Nushell, MSYS2,
-Cygwin, WSL, profile files) uses Ghostty's default colours. So on Windows 7,
-where Command Prompt is the default, a cmd tab is in Ghostty's colours and
-a Windows PowerShell tab in Campbell Powershell. Without user configuration
-the default profile is Command Prompt on every Windows version (the
-fallback above); Windows 10 included.
+Every other profile (Command Prompt, PowerShell 7 and later, Git Bash,
+Nushell, MSYS2, Cygwin, WSL, profile files) uses Ghostty's default colours.
+So on Windows 7, where Command Prompt is the default, a cmd tab is in
+Ghostty's colours and a Windows PowerShell tab in Campbell Powershell.
+Without user configuration the default profile is Command Prompt on every
+Windows version (the fallback above), Windows 10 included.
 
 ## Alternatives considered
 
@@ -217,8 +232,8 @@ fallback above); Windows 10 included.
   the same precedence; `+list-themes` exists.
 - `voyager7.exe` grows by the packed table and the preview code (numbers in
   the report).
-- Windows PowerShell tabs change colour for users without colour settings;
-  setting `theme` or any colour key, or making Windows PowerShell the
-  default profile, turns that off.
+- Tabs of PowerShell before 7 change colour for users without colour
+  settings; setting `theme` or any colour key, a colour in that profile's
+  file, or making that profile the default turns it off.
 - A theme picker in the Settings window is later work; the Settings editor
   shows `theme` as a text value until then.
