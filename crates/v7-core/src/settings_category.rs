@@ -208,11 +208,12 @@ pub fn category(key: &str) -> Category {
 
 /// Keys this table places in `Terminal` on purpose (the rest of `Terminal`
 /// is the fallback for unnamed keys).
-pub const TERMINAL: [&str; 6] = [
+pub const TERMINAL: [&str; 7] = [
     "shell-integration",
     "shell-integration-features",
     "v7-conpty",
     "v7-win7-vt",
+    "v7-default-terminal-exclude",
     "v7-bidi",
     "v7-bidi-base",
 ];

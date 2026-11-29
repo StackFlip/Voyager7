@@ -607,6 +607,8 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         ("keybind", ""),
         ("command", ""),
         ("initial-command", ""),
+        // ADR 0015: programs the default-terminal hook leaves alone.
+        ("v7-default-terminal-exclude", ""),
         (
             "v7-profiles",
             if crate::profiles::ENABLED_DEFAULT {
