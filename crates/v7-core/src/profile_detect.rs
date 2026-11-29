@@ -163,8 +163,10 @@ pub fn powershell_core(probe: &impl Probe) -> Vec<(String, String)> {
             });
         }
     }
-    if let Some(path) = on_path(probe, "pwsh.exe")
-        && !found.iter().any(|p| p.path.eq_ignore_ascii_case(&path))
+    // VS Code's fallback; `PATH` is searched only when nothing else is
+    // found, since each folder costs a file check.
+    if found.is_empty()
+        && let Some(path) = on_path(probe, "pwsh.exe")
     {
         found.push(Pwsh {
             major: 0,
@@ -279,7 +281,10 @@ fn git_bash(probe: &impl Probe, found: &mut Vec<Detected>) {
     roots.push(join(&probe.env("ProgramFiles(x86)"), "Git"));
     roots.push(join(&local, r"Programs\Git"));
     roots.push(join(&profile, r"scoop\apps\git\current"));
-    if let Some(git) = on_path(probe, "git.exe") {
+    let installed = roots
+        .iter()
+        .any(|root| probe.file(&join(root, r"bin\bash.exe")));
+    if !installed && let Some(git) = on_path(probe, "git.exe") {
         // `ROOT\cmd\git.exe`, the folder Git for Windows adds to PATH.
         if let Some(root) = git
             .rsplit_once('\\')
@@ -577,8 +582,17 @@ mod tests {
                 "PowerShell Core 6",
                 "PowerShell (msix)",
                 "PowerShell (scoop)",
-                "PowerShell (path)",
             ]
+        );
+        // `PATH` is the fallback when no install is found elsewhere.
+        let mut only = base();
+        only.files.push(r"C:\v7\apps7\pwsh7\pwsh.exe");
+        assert_eq!(
+            powershell_core(&only),
+            [(
+                String::from("PowerShell"),
+                String::from(r"C:\v7\apps7\pwsh7\pwsh.exe")
+            )]
         );
         let found = windows(&t, true);
         let pwsh = found.iter().find(|d| d.name == "PowerShell").unwrap();

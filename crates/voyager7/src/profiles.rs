@@ -34,8 +34,8 @@ impl Launch {
     #[must_use]
     pub fn default_for(settings: &Settings) -> Self {
         settings
-            .profiles
             .default_profile()
+            .as_ref()
             .map_or_else(Self::shell, Self::of)
     }
     /// The platform shell, when there is no profile at all.
@@ -98,7 +98,7 @@ pub fn directory(directory: &Directory) -> Option<String> {
 /// makes its tab, split or window. None for any other action.
 #[must_use]
 pub fn creating(settings: &Settings, action: Action) -> Option<(Launch, Action)> {
-    let profiles = &settings.profiles;
+    let profiles = settings.profiles();
     let launch = |n| profiles.nth(n).map(Launch::of);
     match action {
         Action::NewTab | Action::NewWindow | Action::NewSplit(_) => {
@@ -117,7 +117,7 @@ pub fn requested(settings: &Settings, options: &crate::instances::Options) -> La
     let mut launch = options
         .profile
         .as_deref()
-        .and_then(|name| settings.profiles.find(name))
+        .and_then(|name| settings.profiles().find(name))
         .map_or_else(|| Launch::default_for(settings), Launch::of);
     if let Some(command) = &options.command {
         launch.command.clone_from(command);
@@ -133,4 +133,48 @@ pub fn requested(settings: &Settings, options: &crate::instances::Options) -> La
         launch.title = Some(title.clone());
     }
     launch
+}
+
+/// `--diag-profiles PATH`: write every profile, the default and how long
+/// detection took, for tests on the Windows VMs.
+/// # Errors
+/// When the configuration is invalid or the report cannot be written.
+pub fn report(path: &str) -> Result<(), u32> {
+    report_to(path).map_err(|()| 1)
+}
+fn report_to(path: &str) -> Result<(), ()> {
+    use core::fmt::Write;
+    let settings = Settings::load(&platform::arguments()).map_err(|_| ())?;
+    let profiles = settings.profiles();
+    let mut text = String::new();
+    writeln!(
+        text,
+        "enabled={} detect_us={} default={}",
+        profiles.enabled,
+        platform::profiles::detect_us(),
+        profiles.default_profile().map_or("", |p| p.key.as_str())
+    )
+    .map_err(|_| ())?;
+    for profile in &profiles.list {
+        let icon = profile.icon.as_ref().map(v7_core::profiles::Icon::label);
+        let loaded = profile
+            .icon
+            .as_ref()
+            .is_some_and(|icon| !platform::profiles::icon(icon, 16).is_null());
+        writeln!(
+            text,
+            "{}\t{}\t{:?}\t{}\ticon={} loaded={loaded} hidden={} elevate={} dir={}",
+            profile.key,
+            profile.name,
+            profile.source,
+            profile.command,
+            icon.unwrap_or_default(),
+            profile.hidden,
+            profile.elevate,
+            profile.directory.label()
+        )
+        .map_err(|_| ())?;
+    }
+    text.push_str(&settings.diagnostics);
+    platform::write_file(path, text.as_bytes()).map_err(|_| ())
 }

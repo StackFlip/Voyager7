@@ -39,15 +39,39 @@ const DRIVE_REMOTE: u32 = 4;
 /// At most this many icons are kept (64 profiles at two sizes).
 const ICONS_MAX: usize = 128;
 
-/// What detection reads on this Windows system.
+/// What detection reads on this Windows system. Drive types are read once
+/// per letter: `GetDriveTypeW` costs more than the file check itself.
 #[derive(Debug, Default)]
-pub struct WindowsProbe;
+pub struct WindowsProbe {
+    /// Bit N: drive letter N has been checked; bit 32 + N: it is remote.
+    drives: core::cell::Cell<u64>,
+}
+impl WindowsProbe {
+    fn remote(&self, path: &str) -> bool {
+        let Some(letter) = path
+            .as_bytes()
+            .first()
+            .filter(|_| path.as_bytes().get(1) == Some(&b':'))
+            .map(u8::to_ascii_uppercase)
+            .filter(u8::is_ascii_uppercase)
+        else {
+            return false;
+        };
+        let bit = u32::from(letter - b'A');
+        let drives = self.drives.get();
+        if drives & (1 << bit) == 0 {
+            let remote = u64::from(remote(path)) << (32 + bit);
+            self.drives.set(drives | (1 << bit) | remote);
+        }
+        self.drives.get() & (1 << (32 + bit)) != 0
+    }
+}
 impl Probe for WindowsProbe {
     fn env(&self, name: &str) -> String {
-        crate::fonts::environment(name)
+        environment(name)
     }
     fn file(&self, path: &str) -> bool {
-        if path.starts_with(r"\\") || remote(path) {
+        if path.starts_with(r"\\") || self.remote(path) {
             return false;
         }
         // SAFETY: A terminated path; the call only reads it.
@@ -74,7 +98,7 @@ impl Probe for WindowsProbe {
 #[must_use]
 pub fn detect(all: bool) -> Vec<Detected> {
     let start = crate::fonts::ticks();
-    let found = v7_core::profile_detect::windows(&WindowsProbe, all);
+    let found = v7_core::profile_detect::windows(&WindowsProbe::default(), all);
     DETECT_US.store(
         u32::try_from(crate::fonts::elapsed_us(start)).unwrap_or(u32::MAX),
         Ordering::Relaxed,
@@ -88,6 +112,24 @@ pub fn detect_us() -> u32 {
     DETECT_US.load(Ordering::Relaxed)
 }
 
+/// An environment variable, empty when unset. Most fit the first buffer.
+fn environment(name: &str) -> String {
+    use windows_sys::Win32::System::Environment::GetEnvironmentVariableW;
+    let name = wide(name);
+    let mut buffer = alloc::vec![0_u16; 512];
+    for _ in 0..2 {
+        // SAFETY: A terminated name; the output holds `buffer.len()` units.
+        let count = unsafe {
+            GetEnvironmentVariableW(name.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32)
+        } as usize;
+        if count < buffer.len() {
+            return String::from_utf16_lossy(buffer.get(..count).unwrap_or(&[]));
+        }
+        // Too small: `count` is the size needed, terminator included.
+        buffer.resize(count.min(32_768), 0);
+    }
+    String::new()
+}
 /// Whether a drive-letter path is on a network drive.
 fn remote(path: &str) -> bool {
     let bytes = path.as_bytes();

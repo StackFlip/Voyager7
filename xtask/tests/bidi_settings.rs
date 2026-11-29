@@ -148,7 +148,7 @@ fn profiles_and_ghosttys_command() -> Result<(), &'static str> {
         settings::Settings::load(&args)
     };
     let defaults = load(&[]).map_err(|_| "defaults")?;
-    let profiles = &defaults.profiles;
+    let profiles = defaults.profiles();
     assert_eq!(profiles.enabled, cfg!(target_os = "windows"));
     assert_eq!(
         profiles.default_profile().map(|p| p.command.as_str()),
@@ -164,33 +164,40 @@ fn profiles_and_ghosttys_command() -> Result<(), &'static str> {
         "--title=x",
     ])
     .map_err(|_| "configured")?;
-    let profiles = &configured.profiles;
+    // The default is known without detection when configured.
+    assert_eq!(
+        configured.default_profile().map(|p| p.key),
+        Some(String::from("Work"))
+    );
+    let profiles = configured.profiles();
     let names: Vec<&str> = profiles.visible().map(|(_, p)| p.name.as_str()).collect();
     assert_eq!(names, ["Command Prompt", "Work"]);
     assert_eq!(
         profiles.default_profile().map(|p| p.key.as_str()),
         Some("Work")
     );
-    assert!(
-        configured.diagnostics.is_empty(),
-        "{}",
-        configured.diagnostics
-    );
     // The CLI's --command= is Ghostty's `command`: every new Surface's.
     let command = load(&["--v7-profiles=true", "--command=nu --login"]).map_err(|_| "command")?;
     assert_eq!(
-        command
-            .profiles
-            .default_profile()
-            .map(|p| p.command.as_str()),
-        Some("nu --login")
+        command.default_profile().map(|p| p.command),
+        Some(String::from("nu --login"))
     );
     // Invalid profile values fail the load like any other invalid value.
     assert!(load(&["--v7-profile-elevate=Work=perhaps"]).is_err());
     assert!(load(&["--v7-profiles=maybe"]).is_err());
-    // An unknown default is a warning, not an error.
+    // An unknown default falls back to Command Prompt; a detected one is
+    // found after detection.
     let unknown =
         load(&["--v7-profiles=true", "--v7-default-profile=Nobody"]).map_err(|_| "unknown")?;
-    assert!(unknown.diagnostics.contains("Nobody"));
+    assert_eq!(
+        unknown.default_profile().map(|p| p.key),
+        Some(String::from("Command Prompt"))
+    );
+    let detected =
+        load(&["--v7-profiles=true", "--v7-default-profile=git bash"]).map_err(|_| "detected")?;
+    assert_eq!(
+        detected.default_profile().map(|p| p.key),
+        Some(String::from("Git Bash"))
+    );
     Ok(())
 }

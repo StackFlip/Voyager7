@@ -33,8 +33,9 @@ pub struct Settings {
     pub base: BaseSetting,
     /// The profile keys and Ghostty's `command` (ADR 0013).
     pub profile_config: v7_core::profiles::ProfileConfig,
-    /// Detected and configured profiles, merged by `Settings::load`.
-    pub profiles: v7_core::profiles::Profiles,
+    /// Detected and configured profiles, merged on first use
+    /// (`Settings::profiles`): detection stays off the startup path.
+    pub profiles: core::cell::OnceCell<v7_core::profiles::Profiles>,
 }
 const INHERIT_KEYS: &[&str] = &[
     "tab-inherit-working-directory",
@@ -131,7 +132,7 @@ impl Settings {
             legacy_default_colors: true,
             win7_vt: true,
             profile_config: v7_core::profiles::ProfileConfig::default(),
-            profiles: v7_core::profiles::Profiles::default(),
+            profiles: core::cell::OnceCell::new(),
         }
     }
     fn inherit(&mut self, key: &str, value: &str) -> Result<(), ()> {

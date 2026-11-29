@@ -1507,7 +1507,7 @@ fn creatable(settings: &crate::settings::Settings, action: v7_core::bindings::Ac
     use v7_core::bindings::Action;
     match action {
         Action::NewTabProfile(n) | Action::NewSplitProfile(n) | Action::NewWindowProfile(n) => {
-            settings.profiles.nth(n).is_some()
+            settings.profiles().nth(n).is_some()
         }
         _ => true,
     }

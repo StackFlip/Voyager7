@@ -8,7 +8,6 @@ impl Settings {
         let config = load_config(arguments, crate::platform::read_file)?;
         report(&config, arguments)?;
         let mut settings = Self::from_config(config)?;
-        settings.resolve_profiles();
         if arguments.iter().any(|a| a == "--no-bidi") {
             settings.implicit = false;
         }
@@ -17,22 +16,43 @@ impl Settings {
         }
         Ok(settings)
     }
-    /// Detect installed shells and merge them with the configured profiles
-    /// (ADR 0013). Problems join the configuration's diagnostics.
-    fn resolve_profiles(&mut self) {
-        let config = &self.profile_config;
-        let detected = crate::platform::profiles::detect(config.enabled && config.detect);
+    /// Every profile, detected and configured (ADR 0013). Installed shells
+    /// are detected on the first call; problems go to the debug output.
+    pub fn profiles(&self) -> &v7_core::profiles::Profiles {
+        self.profiles.get_or_init(|| {
+            let config = &self.profile_config;
+            let detected = crate::platform::profiles::detect(config.enabled && config.detect);
+            let (profiles, problems) = self.resolve(&detected);
+            for problem in problems {
+                crate::platform::debug(&format!("Voyager7: {problem}\n"));
+            }
+            profiles
+        })
+    }
+    /// The default profile without detection when the configuration alone
+    /// names it: Command Prompt, `command`'s or a configured one.
+    pub fn default_profile(&self) -> Option<v7_core::profiles::Profile> {
+        if self.profiles.get().is_none() {
+            let (quick, _) = self.resolve(&crate::platform::profiles::detect(false));
+            let named = self.profile_config.default.as_deref();
+            if named.is_none_or(|name| quick.find(name).is_some()) || !self.profile_config.enabled {
+                return quick.default_profile().cloned();
+            }
+        }
+        self.profiles().default_profile().cloned()
+    }
+    fn resolve(
+        &self,
+        detected: &[v7_core::profiles::Detected],
+    ) -> (v7_core::profiles::Profiles, alloc::vec::Vec<String>) {
         let mut problems = alloc::vec::Vec::new();
-        self.profiles = v7_core::profiles::Profiles::resolve(
+        let profiles = v7_core::profiles::Profiles::resolve(
             &self.profile_config,
-            &detected,
+            detected,
             &crate::platform::shell(),
             &mut problems,
         );
-        for problem in problems {
-            self.diagnostics.push_str(&problem);
-            self.diagnostics.push('\n');
-        }
+        (profiles, problems)
     }
 }
 

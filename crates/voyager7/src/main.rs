@@ -192,7 +192,7 @@ fn first_launch(settings: &settings::Settings, options: &instances::Options) -> 
     let mut launch = profiles::requested(settings, options);
     if options.command.is_none()
         && options.profile.is_none()
-        && let Some(initial) = &settings.profiles.initial
+        && let Some(initial) = &settings.profile_config.initial
     {
         launch.command = v7_core::profiles::launch_command(initial, &platform::shell());
         launch.profile = None;
@@ -315,7 +315,8 @@ fn scraper_diagnostic(arguments: &[String]) -> Option<u32> {
     if let Some(code) = defterm::diagnostic(arguments) {
         return Some(code);
     }
-    let oracles: [(&str, Oracle); 9] = [
+    let oracles: [(&str, Oracle); 10] = [
+        ("--diag-profiles", profiles::report),
         ("--scraper-cwd", scraper_smoke::cwd),
         ("--scraper-history", scraper_smoke::history),
         ("--scraper-mixed", scraper_smoke::mixed),
