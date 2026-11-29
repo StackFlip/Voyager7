@@ -104,20 +104,40 @@ fn gtk_decides_by_focus_duration_and_the_one_shot_toggle() {
         duration_ms: 6_000,
     };
     let none = Actions::default();
-    // never: only the one-shot toggle notifies.
+    // never: only the one-shot toggle notifies. Unlike Ghostty, it always
+    // sends a desktop notification (plus the configured bell), whatever
+    // `notify-on-command-finish-action` and `-after` say.
+    let told = Actions {
+        bell: true,
+        notify: true,
+    };
     assert_eq!(c.actions(long, false, false), none);
-    assert_eq!(c.actions(long, true, true), c.action);
+    assert_eq!(c.actions(long, true, true), told);
+    let instant = Finished {
+        exit_code: Some(0),
+        duration_ms: 0,
+    };
+    assert_eq!(c.actions(instant, true, true), told);
+    c.set("notify-on-command-finish-action", "no-bell");
+    assert_eq!(
+        c.actions(instant, false, true),
+        Actions {
+            bell: false,
+            notify: true
+        }
+    );
+    c.set("notify-on-command-finish-action", "");
     c.set("notify-on-command-finish", "unfocused");
     assert_eq!(c.actions(long, true, false), none);
     assert_eq!(c.actions(long, false, false), c.action);
     c.set("notify-on-command-finish", "always");
     assert_eq!(c.actions(long, true, false), c.action);
-    // The command must run longer than the threshold, toggle or not.
+    // Without the toggle the command must run longer than the threshold.
     let exactly = Finished {
         duration_ms: 5_000,
         ..long
     };
-    assert_eq!(c.actions(exactly, false, true), none);
+    assert_eq!(c.actions(exactly, false, false), none);
     assert_eq!(
         c.actions(
             Finished {

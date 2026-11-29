@@ -528,10 +528,14 @@ defaults:
   Ghostty; `no-bell,notify` for the notification only).
 - `notify-on-command-finish-after = 5s` (default): only commands that ran
   longer, in Ghostty's duration syntax (`1m30s`, `250ms`).
-- **Notify on Next Command Finish** in the terminal's right-click menu turns
-  it on for the next command in that split only, whatever the settings say;
-  it shows a check mark while on. Ghostty has no key binding or palette entry
-  for it, so neither has Voyager7.
+- **Notify on Next Command Finish** in the terminal's right-click menu tells
+  you when the next command in that split finishes, whatever the settings
+  say: it always shows a desktop notification (and rings the bell if the
+  action includes `bell`), however short the command was. It shows a check
+  mark while on. This differs from Ghostty, where the toggle only lifts
+  `never` and `unfocused`, so with Ghostty's defaults (`bell` only, 5 s) it
+  often shows nothing. Ghostty has no key binding or palette entry for it,
+  so neither has Voyager7.
 
 The notification reads like Ghostty's: "Command Succeeded" or "Command Failed"
 and "Command took 1m 5s 230ms and exited with code 2." It is a notification

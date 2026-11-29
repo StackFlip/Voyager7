@@ -141,7 +141,12 @@ replacing its earlier entry, a full surface dropping its first, three seconds
 for one sent while focused, and all of a surface's withdrawn, including their
 Action Center toasts, when it gets the focus or closes. `attention` is
 `FlashWindowEx`. `system` is `MessageBeep`. `audio` and `border` are accepted
-but not acted on yet. Differences from Ghostty: a command whose shell sent no
+but not acted on yet. Differences from Ghostty: "Notify on Next Command
+Finish" always sends a desktop notification, plus the configured bell, and
+ignores `notify-on-command-finish-after`; in GTK it only overrides `never` and
+`unfocused`, so with the default action (`bell`) and threshold (5 s) the owner
+saw nothing and had to change `notify-on-command-finish-action` to learn what it
+does. The configuration defaults stay Ghostty's. A command whose shell sent no
 exit code (cmd) gets Ghostty's "Command Finished" text instead of "exited with
 code 0". An icon shows one balloon at a time. Windows 10 drops the toast of
 a balloon cut short by the next one, so there each notification waits for the
