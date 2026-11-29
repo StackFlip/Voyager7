@@ -157,6 +157,139 @@ pub fn options(key: &str) -> Vec<(&'static str, &'static str)> {
     }
     choices(key).iter().map(|value| (*value, *value)).collect()
 }
+/// The typed editor Settings shows for a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A one-line text field.
+    Text,
+    /// A colour: swatch, hex field and the system colour picker.
+    Color,
+    /// A drop-down of `options`.
+    Choice,
+    /// A check box: `true` or `false`.
+    Toggle,
+    /// A number field with a spin button (`Number`).
+    Number(Number),
+    /// A Ghostty duration field with a spin button.
+    Duration,
+    /// A repeatable key: an ordered list of entries.
+    List,
+    /// `font-family`: the list plus a picker of installed fonts.
+    Fonts,
+}
+/// Bounds and step of a number, in units of `10^-decimals`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Number {
+    pub min: i64,
+    pub max: i64,
+    pub step: i64,
+    pub decimals: u32,
+}
+/// The editor for `key`.
+#[must_use]
+pub fn kind(key: &str) -> Kind {
+    let number = |min, max, step, decimals| {
+        Kind::Number(Number {
+            min,
+            max,
+            step,
+            decimals,
+        })
+    };
+    match key {
+        "font-family" => Kind::Fonts,
+        // Ghostty's font-size is points, fractions allowed; 1 point steps.
+        "font-size" => number(10, 2550, 10, 1),
+        // Clamped by Ghostty to 0.15..1.
+        "unfocused-split-opacity" => number(15, 100, 5, 2),
+        "bell-audio-volume" => number(0, 100, 5, 2),
+        // Bytes; `unlimited` is still typed. One MiB a step.
+        "clipboard-write-limit-bytes" => number(0, 4_294_967_295, 1_048_576, 0),
+        "notify-on-command-finish-after" | "resize-overlay-duration" => Kind::Duration,
+        key if repeatable(key) => Kind::List,
+        key if crate::colors::KEYS.contains(&key) => Kind::Color,
+        "split-divider-color" | "unfocused-split-fill" | "v7-profile-tab-color" => Kind::Color,
+        key if choices(key) == ["true", "false"] => Kind::Toggle,
+        key if !choices(key).is_empty() => Kind::Choice,
+        _ => Kind::Text,
+    }
+}
+/// The value one spin step (`delta` steps, negative is down) from `value`
+/// for a number or duration key; None for other keys. A value that does not
+/// parse starts from the lower bound (numbers) or zero (durations).
+#[must_use]
+pub fn step(key: &str, value: &str, delta: i32) -> Option<String> {
+    match kind(key) {
+        Kind::Number(number) => {
+            let scale = 10_i64.pow(number.decimals);
+            let current = decimal(value.trim(), number.decimals).unwrap_or(number.min);
+            // Snap to the step grid, then move.
+            let snapped = current - current.rem_euclid(number.step);
+            let moved = if delta < 0 && snapped != current {
+                snapped + i64::from(delta + 1) * number.step
+            } else {
+                snapped + i64::from(delta) * number.step
+            };
+            let next = moved.clamp(number.min, number.max);
+            let whole = next / scale;
+            let fraction = next % scale;
+            if fraction == 0 {
+                return Some(format!("{whole}"));
+            }
+            let width = usize::try_from(number.decimals).unwrap_or(0);
+            let digits = format!("{fraction:0width$}");
+            Some(format!("{whole}.{}", digits.trim_end_matches('0')))
+        }
+        Kind::Duration => {
+            let ms = crate::resize_overlay::duration_ms(value.trim()).unwrap_or(0);
+            // Whole seconds from one second up, 50 ms below it.
+            let unit: u64 = if ms > 1000 || (ms == 1000 && delta > 0) {
+                1000
+            } else {
+                50
+            };
+            let snapped = ms - ms % unit;
+            let magnitude = u64::from(delta.unsigned_abs()) * unit;
+            let next = if delta < 0 {
+                let base = if snapped == ms { ms } else { snapped + unit };
+                base.saturating_sub(magnitude)
+            } else {
+                snapped.saturating_add(magnitude)
+            };
+            // Empty would reset the key; zero is written as a bare 0.
+            Some(if next == 0 {
+                String::from("0")
+            } else {
+                crate::command_finish::duration(next.min(86_400_000))
+            })
+        }
+        _ => None,
+    }
+}
+/// A decimal string as a whole number of `10^-decimals` units, rounded.
+fn decimal(text: &str, decimals: u32) -> Option<i64> {
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    if whole.is_empty() && fraction.is_empty() {
+        return None;
+    }
+    if !whole.bytes().all(|b| b.is_ascii_digit()) || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut value: i64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
+    let mut digits = fraction.bytes();
+    for _ in 0..decimals {
+        value = value.checked_mul(10)?;
+        value += i64::from(digits.next().map_or(0, |d| d - b'0'));
+    }
+    if digits.next().is_some_and(|d| d >= b'5') {
+        value += 1;
+    }
+    Some(value)
+}
 /// What a valid value looks like, phrased to follow "Expected".
 #[must_use]
 pub fn expected(key: &str) -> String {

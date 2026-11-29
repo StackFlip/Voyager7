@@ -1,0 +1,858 @@
+//! The typed editors of the Settings detail pane (layout A): a text field,
+//! a colour (swatch, hex field, Windows' colour picker), a drop-down, a
+//! check box, a number or duration with a spin button, and for repeatable
+//! keys an ordered list edited like Windows' Path dialog (New, Edit, Delete,
+//! Move Up, Move Down, with the selected entry in a field below), which for
+//! `font-family` adds a picker of installed fonts with a preview.
+//!
+//! `v7_core::settings_editor::kind` picks the editor; every control is a
+//! native Win32 control in the app UI theme (`crate::theme`).
+// Native HWND dimensions, pixel geometry and bounded control indices use
+// Win32 scalar types.
+#![allow(
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation
+)]
+use crate::look::{self, Look, wide};
+use alloc::{string::String, vec::Vec};
+use core::ptr;
+use v7_core::settings_editor::{Kind, kind, options};
+use windows_sys::Win32::{
+    Foundation::{COLORREF, HWND, LPARAM, RECT},
+    Graphics::Gdi::HFONT,
+    UI::{
+        Controls::DRAWITEMSTRUCT,
+        Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+        WindowsAndMessaging::{
+            BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT,
+            CB_SETCURSEL, CBS_DROPDOWNLIST, ES_AUTOHSCROLL, LB_ADDSTRING, LB_DELETESTRING,
+            LB_GETCURSEL, LB_INSERTSTRING, LB_RESETCONTENT, LB_SETCURSEL, LBS_HASSTRINGS,
+            LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED, SendDlgItemMessageW, WS_TABSTOP,
+            WS_VSCROLL,
+        },
+    },
+};
+
+pub(crate) const VALUE: i32 = 103;
+pub(crate) const CHOICE: i32 = 104;
+pub(crate) const SWATCH: i32 = 109;
+pub(crate) const CHECK: i32 = 122;
+pub(crate) const SPIN: i32 = 123;
+pub(crate) const PICK: i32 = 124;
+pub(crate) const ITEMS: i32 = 125;
+pub(crate) const ENTRY: i32 = 126;
+pub(crate) const NEW: i32 = 127;
+pub(crate) const EDIT: i32 = 128;
+pub(crate) const DELETE: i32 = 129;
+pub(crate) const UP: i32 = 130;
+pub(crate) const DOWN: i32 = 131;
+pub(crate) const FONTS: i32 = 132;
+pub(crate) const PREVIEW: i32 = 133;
+pub(crate) const ENTRY_LABEL: i32 = 134;
+pub(crate) const FONTS_LABEL: i32 = 135;
+/// Every editor control, hidden unless the selected key's kind uses it.
+pub(crate) const CONTROLS: [i32; 17] = [
+    VALUE,
+    CHOICE,
+    SWATCH,
+    CHECK,
+    SPIN,
+    PICK,
+    ITEMS,
+    ENTRY,
+    NEW,
+    EDIT,
+    DELETE,
+    UP,
+    DOWN,
+    FONTS,
+    PREVIEW,
+    ENTRY_LABEL,
+    FONTS_LABEL,
+];
+const LIST_BUTTONS: [(i32, &str); 5] = [
+    (NEW, "&New"),
+    (EDIT, "&Edit"),
+    (DELETE, "De&lete"),
+    (UP, "Move &Up"),
+    (DOWN, "Move Do&wn"),
+];
+/// Installed font families listed at most.
+const FAMILIES_MAX: usize = 4096;
+/// Text the font preview draws.
+const SAMPLE: &str = "The quick brown fox  0O 1lI {}[] => != 0123456789";
+
+/// The editor of one selected key: its kind and, for repeatable keys, the
+/// entries being edited.
+#[derive(Debug, Default)]
+pub(crate) struct Editor {
+    pub key: String,
+    pub entries: Vec<String>,
+    /// Installed font families (name, fixed pitch), read on first use.
+    pub families: Vec<(String, bool)>,
+    /// The preview font and the family it shows.
+    pub preview: Option<(HFONT, String)>,
+}
+impl Drop for Editor {
+    fn drop(&mut self) {
+        if let Some((font, _)) = self.preview.take() {
+            // SAFETY: The preview font is owned here and no longer selected.
+            unsafe {
+                windows_sys::Win32::Graphics::Gdi::DeleteObject(font);
+            }
+        }
+    }
+}
+
+fn send(w: HWND, id: i32, message: u32, word: usize, long: isize) -> isize {
+    // SAFETY: Messages to live children of the Settings window on its thread.
+    unsafe { SendDlgItemMessageW(w, id, message, word, long) }
+}
+fn show(w: HWND, id: i32, visible: bool) {
+    // SAFETY: Visibility change of a live child on this thread.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+            crate::look::child(w, id),
+            if visible { 5 } else { 0 },
+        );
+    }
+}
+fn enable(w: HWND, id: i32, on: bool) {
+    // SAFETY: Enabling a live child on this thread.
+    unsafe {
+        EnableWindow(crate::look::child(w, id), i32::from(on));
+    }
+}
+
+/// Create every editor control, hidden.
+pub(crate) fn create(w: HWND, look: &Look) {
+    let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
+    let value = look::control(w, look.body, "EDIT", "", edit, 0, VALUE);
+    crate::theme::field(value);
+    let combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
+    let choice = look::control(w, look.body, "COMBOBOX", "", combo, 0, CHOICE);
+    crate::theme::subclass(choice);
+    look::control(w, look.body, "STATIC", "", 13, 0, SWATCH);
+    let check = WS_TABSTOP | BS_AUTOCHECKBOX as u32;
+    look::control(w, look.body, "BUTTON", "&Enabled", check, 0, CHECK);
+    let spin = look::control(w, look.body, "msctls_updown32", "", 0, 0, SPIN);
+    crate::theme::subclass(spin);
+    // UDM_SETRANGE32 and UDM_SETPOS32: the position never moves (UDN_DELTAPOS
+    // refuses it); only the direction of a click matters.
+    send(w, SPIN, 0x046f, 0, 100);
+    send(w, SPIN, 0x0471, 0, 50);
+    look::control(w, look.body, "BUTTON", "&Pick colour…", WS_TABSTOP, 0, PICK);
+    let list = WS_TABSTOP | (LBS_NOTIFY | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT) as u32;
+    let list = list | LBS_OWNERDRAWFIXED as u32;
+    for id in [ITEMS, FONTS] {
+        let font = if id == ITEMS { look.mono } else { look.body };
+        let control = look::control(w, font, "LISTBOX", "", list, 0, id);
+        crate::theme::field(control);
+        crate::scroll::attach(control);
+    }
+    look::control(w, look.body, "STATIC", "E&ntry:", 0, 0, ENTRY_LABEL);
+    let entry = look::control(w, look.mono, "EDIT", "", edit, 0, ENTRY);
+    crate::theme::field(entry);
+    // EM_SETLIMITTEXT: one entry is one config line.
+    send(w, ENTRY, 0x00c5, 4096, 0);
+    for (id, label) in LIST_BUTTONS {
+        look::control(w, look.body, "BUTTON", label, WS_TABSTOP, 0, id);
+    }
+    look::control(
+        w,
+        look.body,
+        "STATIC",
+        "Installed fonts, fixed-pitch first:",
+        0,
+        0,
+        FONTS_LABEL,
+    );
+    look::control(w, look.body, "STATIC", "", 13, 0, PREVIEW);
+    let row = isize::try_from(look.unit.1 + look.y(3)).unwrap_or(18);
+    for id in [ITEMS, FONTS] {
+        // LB_SETITEMHEIGHT: WM_MEASUREITEM arrived while the state was borrowed.
+        send(w, id, 0x01a0, 0, row);
+    }
+    for id in CONTROLS {
+        show(w, id, false);
+    }
+}
+
+/// The controls `kind` shows.
+fn uses(kind: Kind) -> &'static [i32] {
+    match kind {
+        Kind::Text => &[VALUE],
+        Kind::Color => &[VALUE, SWATCH, PICK],
+        Kind::Choice => &[CHOICE],
+        Kind::Toggle => &[CHECK],
+        Kind::Number(_) | Kind::Duration => &[VALUE, SPIN],
+        Kind::List => &[ITEMS, ENTRY_LABEL, ENTRY, NEW, EDIT, DELETE, UP, DOWN],
+        Kind::Fonts => &[
+            ITEMS,
+            ENTRY_LABEL,
+            ENTRY,
+            NEW,
+            EDIT,
+            DELETE,
+            UP,
+            DOWN,
+            FONTS_LABEL,
+            FONTS,
+            PREVIEW,
+        ],
+    }
+}
+/// Show only the editor of `key` (None: no key selected) and fill it with
+/// `value`.
+pub(crate) fn load(w: HWND, editor: &mut Editor, key: Option<&str>, value: &str) {
+    let current = key.map(kind);
+    for id in CONTROLS {
+        show(w, id, current.is_some_and(|k| uses(k).contains(&id)));
+    }
+    let Some(key) = key else {
+        editor.key.clear();
+        return;
+    };
+    editor.key = String::from(key);
+    let kind = kind(key);
+    match kind {
+        Kind::Choice => choice(w, key, value),
+        Kind::Toggle => {
+            send(w, CHECK, BM_SETCHECK, usize::from(value == "true"), 0);
+        }
+        Kind::List | Kind::Fonts => {
+            editor.entries = value
+                .lines()
+                .filter(|line| !line.is_empty())
+                .map(String::from)
+                .collect();
+            entries(w, editor, 0);
+            if kind == Kind::Fonts {
+                families(w, editor);
+            }
+        }
+        _ => crate::look::set_text(w, VALUE, value),
+    }
+    // SAFETY: Repaint request for a live child.
+    unsafe {
+        windows_sys::Win32::Graphics::Gdi::InvalidateRect(
+            crate::look::child(w, SWATCH),
+            ptr::null(),
+            1,
+        );
+    }
+}
+fn choice(w: HWND, key: &str, value: &str) {
+    let options = options(key);
+    send(w, CHOICE, CB_RESETCONTENT, 0, 0);
+    for (_, label) in &options {
+        send(w, CHOICE, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
+    }
+    // CB_SETMINVISIBLE: every value shows without a scroll bar.
+    send(w, CHOICE, 0x1701, options.len().max(1), 0);
+    // A value the list leaves out (`window-theme`'s default, `auto`)
+    // selects nothing; the hint says what it does.
+    let index = options
+        .iter()
+        .position(|(v, _)| *v == value)
+        .unwrap_or(usize::MAX);
+    send(w, CHOICE, CB_SETCURSEL, index, 0);
+}
+/// Refill the entry list, select `index` and show it in the entry field.
+fn entries(w: HWND, editor: &Editor, index: usize) {
+    send(w, ITEMS, LB_RESETCONTENT, 0, 0);
+    for entry in &editor.entries {
+        send(w, ITEMS, LB_ADDSTRING, 0, wide(entry).as_ptr() as isize);
+    }
+    let index = index.min(editor.entries.len().saturating_sub(1));
+    if editor.entries.is_empty() {
+        send(w, ITEMS, LB_SETCURSEL, usize::MAX, 0);
+    } else {
+        send(w, ITEMS, LB_SETCURSEL, index, 0);
+    }
+    selected_entry(w, editor);
+}
+fn selected(w: HWND) -> Option<usize> {
+    usize::try_from(send(w, ITEMS, LB_GETCURSEL, 0, 0)).ok()
+}
+/// Show the selected entry in the field and enable the buttons that apply.
+pub(crate) fn selected_entry(w: HWND, editor: &Editor) {
+    let index = selected(w);
+    let text = index
+        .and_then(|i| editor.entries.get(i))
+        .map_or("", String::as_str);
+    crate::look::set_text(w, ENTRY, text);
+    let count = editor.entries.len();
+    enable(w, ENTRY, index.is_some());
+    enable(w, EDIT, index.is_some());
+    enable(w, DELETE, index.is_some());
+    enable(w, UP, index.is_some_and(|i| i > 0));
+    enable(w, DOWN, index.is_some_and(|i| i + 1 < count));
+    if editor.key == "font-family" {
+        preview_changed(w);
+    }
+}
+
+/// The value the editor holds now, as the configuration writes it.
+pub(crate) fn value(w: HWND, editor: &Editor) -> Option<String> {
+    match kind(&editor.key) {
+        Kind::Choice => {
+            let index = usize::try_from(send(w, CHOICE, CB_GETCURSEL, 0, 0)).ok()?;
+            options(&editor.key)
+                .get(index)
+                .map(|(value, _)| String::from(*value))
+        }
+        Kind::Toggle => Some(String::from(if send(w, CHECK, BM_GETCHECK, 0, 0) == 1 {
+            "true"
+        } else {
+            "false"
+        })),
+        // An empty entry would reset the whole list in the file: left out.
+        Kind::List | Kind::Fonts => Some(
+            editor
+                .entries
+                .iter()
+                .filter(|entry| !entry.trim().is_empty())
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        _ => Some(crate::look::text_of(w, VALUE)),
+    }
+}
+
+/// What a command from an editor control did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// The value changed: stage it.
+    Value,
+    /// Only the editor's own state changed.
+    None,
+}
+/// `WM_COMMAND` from an editor control; None when it is not one.
+pub(crate) fn command(w: HWND, editor: &mut Editor, id: i32, code: u32) -> Option<Change> {
+    const EN_CHANGE: u32 = 0x0300;
+    const BN_CLICKED: u32 = 0;
+    const LBN_SELCHANGE: u32 = 1;
+    const LBN_DBLCLK: u32 = 2;
+    const CBN_SELCHANGE: u32 = 1;
+    Some(match (id, code) {
+        (VALUE, EN_CHANGE) => {
+            invalidate(w, SWATCH);
+            Change::Value
+        }
+        (CHOICE, CBN_SELCHANGE) | (CHECK, BN_CLICKED) => Change::Value,
+        (PICK, BN_CLICKED) => pick(w),
+        (ITEMS, LBN_SELCHANGE) => {
+            selected_entry(w, editor);
+            Change::None
+        }
+        (ITEMS, LBN_DBLCLK) => {
+            focus_entry(w);
+            Change::None
+        }
+        (ENTRY, EN_CHANGE) => entry_changed(w, editor),
+        (FONTS, LBN_SELCHANGE) => {
+            preview_changed(w);
+            Change::None
+        }
+        (FONTS, LBN_DBLCLK) => list_command(w, editor, EDIT),
+        (NEW | EDIT | DELETE | UP | DOWN, BN_CLICKED) => list_command(w, editor, id),
+        _ => return None,
+    })
+}
+fn invalidate(w: HWND, id: i32) {
+    // SAFETY: Repaint request for a live child.
+    unsafe {
+        windows_sys::Win32::Graphics::Gdi::InvalidateRect(
+            crate::look::child(w, id),
+            ptr::null(),
+            1,
+        );
+    }
+}
+fn focus_entry(w: HWND) {
+    // SAFETY: Focus and selection of a live child on this thread.
+    unsafe {
+        SetFocus(crate::look::child(w, ENTRY));
+    }
+    // EM_SETSEL: all of it.
+    send(w, ENTRY, 0x00b1, 0, -1);
+}
+fn entry_changed(w: HWND, editor: &mut Editor) -> Change {
+    let Some(index) = selected(w) else {
+        return Change::None;
+    };
+    let text = crate::look::text_of(w, ENTRY).replace(['\r', '\n'], "");
+    let Some(slot) = editor.entries.get_mut(index) else {
+        return Change::None;
+    };
+    if *slot == text {
+        return Change::None;
+    }
+    slot.clone_from(&text);
+    send(w, ITEMS, LB_DELETESTRING, index, 0);
+    send(
+        w,
+        ITEMS,
+        LB_INSERTSTRING,
+        index,
+        wide(&text).as_ptr() as isize,
+    );
+    send(w, ITEMS, LB_SETCURSEL, index, 0);
+    Change::Value
+}
+/// The family picked in the installed-font list, if any.
+fn picked_family(w: HWND, editor: &Editor) -> Option<String> {
+    if editor.key != "font-family" {
+        return None;
+    }
+    let index = usize::try_from(send(w, FONTS, LB_GETCURSEL, 0, 0)).ok()?;
+    editor.families.get(index).map(|(name, _)| name.clone())
+}
+/// New, Edit, Delete, Move Up and Move Down, as in Windows' Path editor.
+/// For `font-family`, New and Edit take the family picked below.
+fn list_command(w: HWND, editor: &mut Editor, id: i32) -> Change {
+    let index = selected(w);
+    let count = editor.entries.len();
+    match id {
+        NEW => {
+            let at = index.map_or(count, |i| i + 1).min(count);
+            let family = picked_family(w, editor);
+            let filled = family.is_some();
+            editor.entries.insert(at, family.unwrap_or_default());
+            entries(w, editor, at);
+            if !filled {
+                focus_entry(w);
+                return Change::None;
+            }
+        }
+        EDIT => {
+            let Some(index) = index else {
+                return Change::None;
+            };
+            let Some(family) = picked_family(w, editor) else {
+                focus_entry(w);
+                return Change::None;
+            };
+            if let Some(slot) = editor.entries.get_mut(index) {
+                *slot = family;
+            }
+            entries(w, editor, index);
+        }
+        DELETE => {
+            let Some(index) = index.filter(|i| *i < count) else {
+                return Change::None;
+            };
+            editor.entries.remove(index);
+            entries(w, editor, index);
+        }
+        UP | DOWN => {
+            let Some(index) = index else {
+                return Change::None;
+            };
+            let other = if id == UP {
+                index.checked_sub(1)
+            } else {
+                Some(index + 1).filter(|i| *i < count)
+            };
+            let Some(other) = other else {
+                return Change::None;
+            };
+            editor.entries.swap(index, other);
+            entries(w, editor, other);
+        }
+        _ => return Change::None,
+    }
+    Change::Value
+}
+
+/// A spin-button click (`UDN_DELTAPOS`): step the number or duration.
+pub(crate) fn spin(w: HWND, editor: &Editor, delta: i32) -> Change {
+    let current = crate::look::text_of(w, VALUE);
+    match v7_core::settings_editor::step(&editor.key, &current, delta) {
+        Some(next) if next != current => {
+            crate::look::set_text(w, VALUE, &next);
+            Change::Value
+        }
+        _ => Change::None,
+    }
+}
+
+/// `ChooseColorW` (comdlg32, loaded when first used) as `windows-sys`
+/// declares it under a feature this crate does not enable.
+#[repr(C)]
+struct ChooseColor {
+    size: u32,
+    owner: HWND,
+    instance: HWND,
+    result: COLORREF,
+    custom: *mut COLORREF,
+    flags: u32,
+    data: LPARAM,
+    hook: usize,
+    template: *const u16,
+}
+/// Windows' colour picker, starting at the field's colour; the choice is
+/// written to the field as `#rrggbb`.
+fn pick(w: HWND) -> Change {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    // The picker's 16 custom colours, kept for the process like Paint does.
+    static CUSTOM: [AtomicU32; 16] = [const { AtomicU32::new(0x00ff_ffff) }; 16];
+    let start = v7_core::colors::rgb(&crate::look::text_of(w, VALUE)).map_or(0, look::rgb);
+    let mut custom: [COLORREF; 16] = core::array::from_fn(|i| {
+        CUSTOM
+            .get(i)
+            .map_or(0x00ff_ffff, |c| c.load(Ordering::Relaxed))
+    });
+    let mut dialog = ChooseColor {
+        size: u32::try_from(core::mem::size_of::<ChooseColor>()).unwrap_or(0),
+        owner: w,
+        instance: ptr::null_mut(),
+        result: start,
+        custom: custom.as_mut_ptr(),
+        flags: 0x1 | 0x2 | 0x100, // CC_RGBINIT | CC_FULLOPEN | CC_ANYCOLOR
+        data: 0,
+        hook: 0,
+        template: ptr::null(),
+    };
+    // SAFETY: comdlg32 stays loaded; the structure and custom colours outlive
+    // the modal call; the signature is ChooseColorW's.
+    let chosen = unsafe {
+        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        let dll = LoadLibraryW(windows_sys::core::w!("comdlg32.dll"));
+        if dll.is_null() {
+            return Change::None;
+        }
+        let Some(address) = GetProcAddress(dll, c"ChooseColorW".as_ptr().cast()) else {
+            return Change::None;
+        };
+        let choose: unsafe extern "system" fn(*mut ChooseColor) -> i32 =
+            core::mem::transmute(address);
+        choose(&raw mut dialog) != 0
+    };
+    for (slot, value) in CUSTOM.iter().zip(custom) {
+        slot.store(value, Ordering::Relaxed);
+    }
+    // SAFETY: A modal dialog can dispatch the destruction of its owner.
+    if !chosen || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(w) } == 0 {
+        return Change::None;
+    }
+    let color = dialog.result;
+    let text = alloc::format!(
+        "#{:02x}{:02x}{:02x}",
+        color & 0xff,
+        (color >> 8) & 0xff,
+        (color >> 16) & 0xff
+    );
+    crate::look::set_text(w, VALUE, &text);
+    invalidate(w, SWATCH);
+    Change::Value
+}
+
+/// Fill the installed-font list once: fixed-pitch families first.
+fn families(w: HWND, editor: &mut Editor) {
+    if editor.families.is_empty() {
+        editor.families = installed_families();
+    }
+    send(w, FONTS, LB_RESETCONTENT, 0, 0);
+    for (name, _) in &editor.families {
+        send(w, FONTS, LB_ADDSTRING, 0, wide(name).as_ptr() as isize);
+    }
+    preview_changed(w);
+}
+fn installed_families() -> Vec<(String, bool)> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        DEFAULT_CHARSET, EnumFontFamiliesExW, GetDC, LOGFONTW, ReleaseDC, TEXTMETRICW,
+    };
+    unsafe extern "system" fn each(
+        font: *const LOGFONTW,
+        _: *const TEXTMETRICW,
+        _: u32,
+        list: LPARAM,
+    ) -> i32 {
+        // SAFETY: The callback gets a live LOGFONT and our list for this call.
+        unsafe {
+            let list = &mut *(list as *mut Vec<(String, bool)>);
+            let face = &(*font).lfFaceName;
+            let length = face.iter().position(|c| *c == 0).unwrap_or(face.len());
+            let name = String::from_utf16_lossy(face.get(..length).unwrap_or_default());
+            // Vertical (`@`) faces are the same family turned for CJK.
+            if !name.is_empty() && !name.starts_with('@') && !list.iter().any(|(n, _)| *n == name) {
+                list.push((name, (*font).lfPitchAndFamily & 3 == 1));
+            }
+            i32::from(list.len() < FAMILIES_MAX)
+        }
+    }
+    let mut list: Vec<(String, bool)> = Vec::new();
+    // SAFETY: The screen DC is borrowed and released; the callback writes
+    // only to `list`, which outlives the synchronous enumeration.
+    unsafe {
+        let dc = GetDC(ptr::null_mut());
+        let mut query: LOGFONTW = core::mem::zeroed();
+        query.lfCharSet = DEFAULT_CHARSET;
+        EnumFontFamiliesExW(
+            dc,
+            &raw const query,
+            Some(each),
+            (&raw mut list) as LPARAM,
+            0,
+        );
+        ReleaseDC(ptr::null_mut(), dc);
+    }
+    list.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+    list
+}
+fn preview_changed(w: HWND) {
+    invalidate(w, PREVIEW);
+}
+/// The family the preview shows: the one picked below, else the entry.
+fn previewed(w: HWND, editor: &Editor) -> String {
+    picked_family(w, editor)
+        .or_else(|| selected(w).and_then(|i| editor.entries.get(i).cloned()))
+        .unwrap_or_default()
+}
+
+/// `WM_DRAWITEM` for an editor control; false when it is not one.
+pub(crate) fn draw(w: HWND, editor: &mut Editor, look: &Look, item: &DRAWITEMSTRUCT) -> bool {
+    match i32::try_from(item.CtlID).unwrap_or(0) {
+        SWATCH => {
+            let p = crate::theme::palette();
+            look::fill(item.hDC, &item.rcItem, p.window);
+            match v7_core::colors::rgb(&crate::look::text_of(w, VALUE)) {
+                Some(rgb) => look::swatch(item.hDC, &item.rcItem, rgb),
+                None => look::frame(item.hDC, &item.rcItem),
+            }
+        }
+        ITEMS | FONTS => row(editor, look, item),
+        PREVIEW => preview(w, editor, look, item),
+        _ => return false,
+    }
+    true
+}
+fn row(editor: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
+    use windows_sys::Win32::UI::Controls::{ODS_FOCUS, ODS_SELECTED};
+    if item.itemID == u32::MAX {
+        return;
+    }
+    let p = crate::theme::palette();
+    let selected = item.itemState & ODS_SELECTED != 0;
+    let (back, ink) = look.selection(item.itemState & ODS_FOCUS != 0);
+    look::fill(item.hDC, &item.rcItem, if selected { back } else { p.well });
+    let text = crate::grid::item_text(item.hwndItem, item.itemID);
+    let mut cell = RECT {
+        left: item.rcItem.left + look.x(3),
+        right: item.rcItem.right - look.x(3),
+        ..item.rcItem
+    };
+    let ink = if selected { ink } else { p.text };
+    if i32::try_from(item.CtlID).unwrap_or(0) == FONTS {
+        let fixed = editor
+            .families
+            .get(item.itemID as usize)
+            .is_some_and(|(_, fixed)| *fixed);
+        look::text(item.hDC, look.body, ink, &cell, &text, look::LINE);
+        if fixed {
+            let format = look::LINE | windows_sys::Win32::Graphics::Gdi::DT_RIGHT;
+            look::text(item.hDC, look.body, p.muted, &cell, "fixed pitch", format);
+        }
+        return;
+    }
+    // Palette entries show their colour.
+    if editor.key == "palette"
+        && let Some(rgb) = text
+            .split_once('=')
+            .and_then(|(_, color)| v7_core::colors::rgb(color.trim()))
+    {
+        let size = look.unit.1 - look.y(3);
+        let top = i32::midpoint(cell.top, cell.bottom) - size / 2;
+        let sample = RECT {
+            left: cell.left,
+            top,
+            right: cell.left + size,
+            bottom: top + size,
+        };
+        look::swatch(item.hDC, &sample, rgb);
+        cell.left = sample.right + look.x(3);
+    }
+    look::text(item.hDC, look.mono, ink, &cell, &text, look::LINE);
+}
+fn preview(w: HWND, editor: &mut Editor, look: &Look, item: &DRAWITEMSTRUCT) {
+    let p = crate::theme::palette();
+    crate::theme::outline(item.hDC, &item.rcItem, p.border, p.input);
+    let family = previewed(w, editor);
+    if family.is_empty() {
+        let inner = inset(&item.rcItem, look.x(4));
+        look::text(
+            item.hDC,
+            look.body,
+            p.muted,
+            &inner,
+            "No font chosen",
+            look::LINE,
+        );
+        return;
+    }
+    let font = preview_font(editor, look, &family);
+    let inner = inset(&item.rcItem, look.x(4));
+    look::text(item.hDC, font, p.text, &inner, SAMPLE, look::LINE);
+}
+fn inset(rect: &RECT, by: i32) -> RECT {
+    RECT {
+        left: rect.left + by,
+        top: rect.top + 1,
+        right: rect.right - by,
+        bottom: rect.bottom - 1,
+    }
+}
+/// The preview font for `family`, made once per family shown.
+fn preview_font(editor: &mut Editor, look: &Look, family: &str) -> HFONT {
+    use windows_sys::Win32::Graphics::Gdi::{CreateFontIndirectW, DeleteObject, LOGFONTW};
+    if let Some((font, name)) = &editor.preview
+        && name == family
+    {
+        return *font;
+    }
+    let mut logfont: LOGFONTW = unsafe_zeroed();
+    logfont.lfHeight = -(look.unit.1 * 5 / 4);
+    for (slot, unit) in logfont
+        .lfFaceName
+        .iter_mut()
+        .zip(family.encode_utf16().take(31))
+    {
+        *slot = unit;
+    }
+    // SAFETY: Font creation copies the LOGFONT; the previous font is no
+    // longer selected into any DC.
+    let font = unsafe { CreateFontIndirectW(&raw const logfont) };
+    if let Some((previous, _)) = editor.preview.replace((font, String::from(family))) {
+        // SAFETY: See above.
+        unsafe {
+            DeleteObject(previous);
+        }
+    }
+    font
+}
+fn unsafe_zeroed() -> windows_sys::Win32::Graphics::Gdi::LOGFONTW {
+    // SAFETY: LOGFONTW is plain data; zero is a valid value.
+    unsafe { core::mem::zeroed() }
+}
+
+/// Place the editor of `key` in `[left, top, width, bottom]`; returns the y
+/// below it.
+pub(crate) fn layout(
+    look: &Look,
+    key: &str,
+    [left, top, width, bottom]: [i32; 4],
+    positions: &mut Vec<(i32, [i32; 4])>,
+) -> i32 {
+    let field = look.y(14);
+    let gap = look.y(4);
+    match kind(key) {
+        Kind::Text => {
+            positions.push((VALUE, [left, top, width, field]));
+            top + field
+        }
+        Kind::Choice => {
+            positions.push((CHOICE, [left, top, width, field + look.unit.1 * 12]));
+            top + field
+        }
+        Kind::Toggle => {
+            positions.push((CHECK, [left, top, width, field]));
+            top + field
+        }
+        Kind::Color => {
+            let swatch = field * 2;
+            positions.push((SWATCH, [left, top, swatch, field]));
+            let x = left + swatch + look.x(4);
+            positions.push((VALUE, [x, top, width - (x - left), field]));
+            let label = "Pick colour…";
+            let button = Look::width(look.body, label) + look.x(16);
+            positions.push((PICK, [left, top + field + gap, button, field]));
+            top + 2 * field + gap
+        }
+        Kind::Number(_) | Kind::Duration => {
+            let spin = look.x(10);
+            let edit = look.x(70).min(width - spin);
+            positions.push((VALUE, [left, top, edit, field]));
+            positions.push((SPIN, [left + edit + 1, top, spin, field]));
+            top + field
+        }
+        Kind::List | Kind::Fonts => list_layout(look, key, [left, top, width, bottom], positions),
+    }
+}
+fn list_layout(
+    look: &Look,
+    key: &str,
+    [left, top, width, bottom]: [i32; 4],
+    positions: &mut Vec<(i32, [i32; 4])>,
+) -> i32 {
+    let field = look.y(14);
+    let gap = look.y(4);
+    let button = LIST_BUTTONS
+        .iter()
+        .map(|(_, label)| Look::width(look.body, &label.replace('&', "")))
+        .max()
+        .unwrap_or(0)
+        + look.x(16);
+    let fonts = kind(key) == Kind::Fonts;
+    // The buttons run down beside the entries and the entry field.
+    let column = (field + gap) * 5 - gap;
+    let entry_rows = gap + look.unit.1 + look.y(2) + field;
+    let preview = look.unit.1 * 2 + look.y(4);
+    let picker = look.unit.1 + look.y(2) + field * 3 + gap + preview + gap;
+    let room = if fonts {
+        // Entries are a handful of families; the picker takes the rest.
+        (bottom - top - picker - gap).min((look.unit.1 + look.y(3)) * 4 + 2 + entry_rows)
+    } else {
+        bottom - top
+    };
+    let items = (room.max(column) - entry_rows).max(field * 2);
+    let list_width = width - button - look.x(4);
+    positions.push((ITEMS, [left, top, list_width, items]));
+    let mut y = top;
+    for (id, _) in LIST_BUTTONS {
+        positions.push((id, [left + list_width + look.x(4), y, button, field]));
+        y += field + gap;
+    }
+    let mut y = top + items + gap;
+    positions.push((ENTRY_LABEL, [left, y, list_width, look.unit.1]));
+    y += look.unit.1 + look.y(2);
+    positions.push((ENTRY, [left, y, list_width, field]));
+    y = (y + field).max(top + column) + gap;
+    if fonts {
+        positions.push((FONTS_LABEL, [left, y, width, look.unit.1]));
+        y += look.unit.1 + look.y(2);
+        let list = (bottom - y - preview - gap).max(field * 3);
+        positions.push((FONTS, [left, y, width, list]));
+        y += list + gap;
+        positions.push((PREVIEW, [left, y, width, preview]));
+        y += preview;
+    }
+    y
+}
+/// Whether `key`'s editor stretches to the bottom of the pane.
+pub(crate) fn tall(key: &str) -> bool {
+    matches!(kind(key), Kind::List | Kind::Fonts)
+}
+/// Label above the editor.
+pub(crate) fn label(key: &str) -> &'static str {
+    match kind(key) {
+        Kind::List => "&Entries, in order:",
+        Kind::Fonts => "Font &families, in order of preference:",
+        Kind::Color => "&Colour:",
+        _ => "&Value:",
+    }
+}
+/// A line the hint adds for some editors.
+pub(crate) fn hint_extra(key: &str) -> Option<&'static str> {
+    match kind(key) {
+        Kind::Duration => Some("Use the arrows to step a second (50 ms below one second)."),
+        Kind::Fonts => Some("New adds the font picked below; Edit replaces the selected entry."),
+        _ => None,
+    }
+}

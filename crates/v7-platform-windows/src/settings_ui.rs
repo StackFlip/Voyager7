@@ -1,14 +1,28 @@
 //! Modeless native Settings. All HWNDs and the staging model belong to the UI thread.
 //!
-//! Layout: a filter and the key list (Key, Value, Source) on the left; the
-//! selected key's name, source, documentation and editor on the right; a gray
-//! command bar with the secondary actions on the left and Apply/Close on the
-//! right. Scalar keys use a one-line edit or a drop-down list; only repeatable
-//! keys use the multi-line entries editor.
+//! Layout A ("compact + categories", owner-approved 2026-11-29): a filter
+//! over a category tree and the compact key list (Key, Value, Source); the
+//! tree only filters the list ("All settings" is every key, and the filter
+//! searches the chosen category). On the right, the selected key's name,
+//! source, documentation and its typed editor (`settings_edit`). A gray
+//! command bar holds the secondary actions on the left and Apply/Close on
+//! the right. Everything follows the app UI theme (`crate::theme`).
+//!
+//! Extension point: a category whose pane is a dedicated editor
+//! (`Category::custom`, for the shell-profile editor in `Profiles`) plugs in
+//! at `custom_pane`.
 use crate::look::{self, Look, wide};
-use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
-use core::{cell::RefCell, ptr};
-use v7_core::settings_editor::{Editor, expected, repeatable, source_label};
+use crate::settings_edit::{self as edit, Change};
+use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
+use core::{
+    cell::RefCell,
+    ptr,
+    sync::atomic::{AtomicU8, Ordering},
+};
+use v7_core::{
+    settings_category::{Category, TREE, shows},
+    settings_editor::{Editor, expected, source_label},
+};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
     Graphics::Gdi::{COLOR_BTNFACE, COLOR_WINDOW, HDC, InvalidateRect},
@@ -19,51 +33,48 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             BS_DEFPUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL,
             CBN_SELCHANGE, CBS_DROPDOWNLIST, CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW,
-            DefWindowProcW, DestroyWindow, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
-            ES_READONLY, ES_WANTRETURN, GW_OWNER, GWLP_USERDATA, GetClientRect, GetDlgItem,
-            GetWindow, GetWindowLongPtrW, IDC_ARROW, IDYES, IsDialogMessageW, IsWindow,
-            LB_ADDSTRING, LB_GETCURSEL, LB_GETTOPINDEX, LB_RESETCONTENT, LB_SETITEMDATA,
-            LB_SETITEMHEIGHT, LB_SETTOPINDEX, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT,
-            LBS_NOTIFY, LBS_OWNERDRAWFIXED, LoadCursorW, MB_ICONQUESTION, MB_YESNO, MINMAXINFO,
-            MSG, MessageBoxW, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SendDlgItemMessageW,
-            SendMessageW, SetDlgItemTextW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
-            WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM,
-            WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MEASUREITEM, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY,
-            WM_SETREDRAW, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_CONTROLPARENT,
-            WS_TABSTOP, WS_VSCROLL,
+            DefWindowProcW, DestroyWindow, EN_CHANGE, ES_AUTOHSCROLL, ES_MULTILINE, ES_READONLY,
+            GW_OWNER, GWLP_USERDATA, GetClientRect, GetDlgItem, GetWindow, GetWindowLongPtrW,
+            IDC_ARROW, IDYES, IsDialogMessageW, IsWindow, LB_ADDSTRING, LB_GETCURSEL,
+            LB_GETTOPINDEX, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMDATA, LB_SETITEMHEIGHT,
+            LB_SETTOPINDEX, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
+            LBS_OWNERDRAWFIXED, LoadCursorW, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MSG,
+            MessageBoxW, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SendDlgItemMessageW,
+            SendMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, WM_CLOSE, WM_COMMAND,
+            WM_CREATE, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND,
+            WM_GETMINMAXINFO, WM_MEASUREITEM, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_SETREDRAW,
+            WM_SIZE, WM_SYSCOMMAND, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_CONTROLPARENT, WS_TABSTOP,
+            WS_VSCROLL,
         },
     },
 };
 pub type Loader = fn() -> Result<(Editor, String), String>;
 pub type Validator = fn(&str, &str) -> Result<(), String>;
 type OpenFile = fn() -> Result<(), String>;
-// Control IDs. Acceptance probes use 1, 100, 101, 103, 104, 105 and 106-108.
+// Control IDs. Acceptance probes use 1, 100, 101, 103, 104, 105 and 106-108;
+// the editors' are in `settings_edit`.
 const APPLY: i32 = 1;
 const CLOSE: i32 = 2;
 const FILTER: i32 = 100;
 const LIST: i32 = 101;
 const DOC: i32 = 102;
-const VALUE: i32 = 103;
-const CHOICE: i32 = 104;
 const STATUS: i32 = 105;
 const RESET: i32 = 106;
 const RELOAD: i32 = 107;
 const OPEN: i32 = 108;
-const SWATCH: i32 = 109;
 const FILTER_LABEL: i32 = 110;
 const LEGEND: i32 = 111;
 const VALUE_LABEL: i32 = 112;
 const HINT: i32 = 113;
 const NAME: i32 = 115;
 const SOURCE: i32 = 116;
-const ENTRIES: i32 = 117;
 const HEADER: i32 = 118;
 /// Windows' default terminal application (ADR 0014): not a configuration
 /// key, applied when chosen. Absent where Windows has no such setting.
 const DEFTERM_LABEL: i32 = 119;
 const DEFTERM: i32 = 120;
-/// Controls of the detail pane, hidden while no key is selected.
-const DETAIL: [i32; 7] = [VALUE_LABEL, VALUE, ENTRIES, CHOICE, SWATCH, HINT, RESET];
+/// The category tree.
+const TREE_LIST: i32 = 121;
 // Row flags stored as list item data.
 const MODIFIED: usize = 1;
 const RESTART: usize = 2;
@@ -73,6 +84,8 @@ const PLACEHOLDER: usize = 8;
 const MARGIN: i32 = 8;
 const FOOTER: i32 = 28;
 const FIELD: i32 = 14;
+/// The category last shown, for the next Settings window of this process.
+static CATEGORY: AtomicU8 = AtomicU8::new(0);
 #[derive(Debug)]
 struct State {
     model: Editor,
@@ -91,6 +104,8 @@ struct State {
     /// unsupported, and the current one.
     defterm: Vec<(v7_core::default_terminal::Choice, String)>,
     defterm_current: usize,
+    category: Category,
+    editor: edit::Editor,
 }
 // A callback retains the model if an owned modal loop destroys its HWND.
 // Painting and color requests can arrive synchronously while the model is
@@ -102,46 +117,44 @@ struct Shared {
     window_owns: bool,
 }
 
-fn text(w: HWND, id: i32, s: &str) {
-    // SAFETY: The live child copies this terminated string synchronously.
-    unsafe {
-        SetDlgItemTextW(w, id, wide(s).as_ptr());
-    }
-}
-fn child(w: HWND, id: i32) -> HWND {
-    // SAFETY: Child lookup on the live parent has no preconditions.
-    unsafe { GetDlgItem(w, id) }
-}
 fn show(w: HWND, id: i32, visible: bool) {
     // SAFETY: Visibility change of a live child on this thread.
     unsafe {
-        ShowWindow(child(w, id), if visible { SW_SHOW } else { SW_HIDE });
+        ShowWindow(look::child(w, id), if visible { SW_SHOW } else { SW_HIDE });
     }
 }
-fn read(w: HWND, id: i32) -> String {
-    // SAFETY: Querying a child on this thread neither transfers ownership nor
-    // retains the bounded output buffer. Use the actual length for Win7 edits.
-    let control = unsafe { GetDlgItem(w, id) };
-    let length =
-        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextLengthW(control) };
-    let capacity = usize::try_from(length)
-        .unwrap_or(0)
-        .min(v7_core::config::FILE_BYTES_MAX)
-        + 1;
-    let mut buffer = vec![0; capacity];
-    // SAFETY: The live control writes at most this allocated buffer's length.
-    let count = unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW(
-            control,
-            buffer.as_mut_ptr(),
-            i32::try_from(capacity).unwrap_or(0),
-        )
-    };
-    String::from_utf16_lossy(
-        buffer
-            .get(..usize::try_from(count).unwrap_or(0))
-            .unwrap_or_default(),
-    )
+fn send(w: HWND, id: i32, message: u32, word: usize, long: isize) -> isize {
+    // SAFETY: Messages to live children of this window on its thread.
+    unsafe { SendDlgItemMessageW(w, id, message, word, long) }
+}
+/// The open Settings window of this process, if any.
+fn existing(previous: HWND) -> HWND {
+    // SAFETY: Window queries on this thread; nothing is retained.
+    unsafe {
+        if !previous.is_null() && IsWindow(previous) != 0 {
+            return previous;
+        }
+        let mut found = ptr::null_mut();
+        loop {
+            found = windows_sys::Win32::UI::WindowsAndMessaging::FindWindowExW(
+                ptr::null_mut(),
+                found,
+                windows_sys::core::w!("Voyager7Settings"),
+                ptr::null(),
+            );
+            if found.is_null() {
+                return found;
+            }
+            let mut pid = 0;
+            windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                found,
+                &raw mut pid,
+            );
+            if pid == windows_sys::Win32::System::Threading::GetCurrentProcessId() {
+                return found;
+            }
+        }
+    }
 }
 /// Reuse a live owned window, otherwise load a fresh staging snapshot.
 /// # Errors
@@ -156,31 +169,7 @@ pub(crate) fn open(
 ) -> Result<HWND, String> {
     // SAFETY: Called only on the terminal UI thread; strings are copied by Win32.
     unsafe {
-        let previous = if !previous.is_null() && IsWindow(previous) != 0 {
-            previous
-        } else {
-            let mut found = ptr::null_mut();
-            loop {
-                found = windows_sys::Win32::UI::WindowsAndMessaging::FindWindowExW(
-                    ptr::null_mut(),
-                    found,
-                    windows_sys::core::w!("Voyager7Settings"),
-                    ptr::null(),
-                );
-                if found.is_null() {
-                    break;
-                }
-                let mut pid = 0;
-                windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
-                    found,
-                    &raw mut pid,
-                );
-                if pid == windows_sys::Win32::System::Threading::GetCurrentProcessId() {
-                    break;
-                }
-            }
-            found
-        };
+        let previous = existing(previous);
         if !previous.is_null() {
             ShowWindow(previous, SW_RESTORE);
             SetForegroundWindow(previous);
@@ -189,8 +178,12 @@ pub(crate) fn open(
         let (model, path) = loader()?;
         crate::grid::load_common_controls();
         let look = Rc::new(Look::new());
-        let size = (look.x(470), look.y(300));
+        let size = (look.x(540), look.y(340));
         let key_width = key_width(&look, &model);
+        let category = TREE
+            .get(usize::from(CATEGORY.load(Ordering::Relaxed)))
+            .copied()
+            .unwrap_or(Category::Appearance);
         let state = Rc::new(RefCell::new(State {
             model,
             path,
@@ -209,6 +202,8 @@ pub(crate) fn open(
                 Vec::new()
             },
             defterm_current: 0,
+            category,
+            editor: edit::Editor::default(),
         }));
         let mut shared = Box::new(Shared {
             state,
@@ -290,25 +285,8 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             close(w, &state);
             return 0;
         }
-        let look = &(*data).look;
-        match msg {
-            WM_ERASEBKGND => {
-                background(w, look, wp as HDC);
-                return 1;
-            }
-            WM_CTLCOLORSTATIC => return color(look, wp as HDC, lp as HWND),
-            WM_CTLCOLORLISTBOX => return crate::theme::field_color(wp as HDC, true),
-            0x0133 => return crate::theme::field_color(wp as HDC, false), // WM_CTLCOLOREDIT
-            WM_NOTIFY => {
-                if let Some(result) = crate::theme::custom_draw(lp) {
-                    return result;
-                }
-            }
-            WM_COMMAND if matches!(wp >> 16, 0x0100 | 0x0200) => {
-                // EN_SETFOCUS, EN_KILLFOCUS: a field's frame shows the focus.
-                crate::theme::focus_moved(lp as HWND);
-            }
-            _ => {}
+        if let Some(result) = paint_message(w, &(*data).look, msg, wp, lp) {
+            return result;
         }
         let Ok(mut s) = state.try_borrow_mut() else {
             if msg == WM_DRAWITEM {
@@ -322,6 +300,25 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         // Release the borrow so that nested layout can access the model.
         drop(s);
         result.unwrap_or_else(|| DefWindowProcW(w, msg, wp, lp))
+    }
+}
+/// Painting and colour requests, answered without the model.
+fn paint_message(w: HWND, look: &Look, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    match msg {
+        WM_ERASEBKGND => {
+            background(w, look, wp as HDC);
+            Some(1)
+        }
+        WM_CTLCOLORSTATIC => Some(color(look, wp as HDC, lp as HWND)),
+        WM_CTLCOLORLISTBOX => Some(crate::theme::field_color(wp as HDC, true)),
+        0x0133 => Some(crate::theme::field_color(wp as HDC, false)), // WM_CTLCOLOREDIT
+        WM_NOTIFY => crate::theme::custom_draw(lp),
+        WM_COMMAND if matches!(wp >> 16, 0x0100 | 0x0200 | 4 | 5) => {
+            // EN_/LBN_SETFOCUS and KILLFOCUS: a field's frame shows the focus.
+            crate::theme::focus_moved(lp as HWND);
+            None
+        }
+        _ => None,
     }
 }
 fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
@@ -381,10 +378,7 @@ fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             draw(w, s, item);
             Some(1)
         }
-        WM_NOTIFY => {
-            crate::grid::notify(w, lp, LIST);
-            Some(0)
-        }
+        WM_NOTIFY => Some(notify(w, s, lp)),
         WM_COMMAND if !s.updating => {
             command(
                 w,
@@ -396,6 +390,23 @@ fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
         }
         _ => None,
     }
+}
+/// Column resizes, and the spin button (`UDN_DELTAPOS`), which steps the
+/// value and never moves its own position.
+fn notify(w: HWND, s: &mut State, lp: LPARAM) -> LRESULT {
+    use windows_sys::Win32::UI::Controls::{NMHDR, NMUPDOWN, UDN_DELTAPOS};
+    // SAFETY: WM_NOTIFY carries a live NMHDR for this call.
+    let header = unsafe { &*(lp as *const NMHDR) };
+    if header.code == UDN_DELTAPOS {
+        // SAFETY: UDN_DELTAPOS carries an NMUPDOWN.
+        let delta = unsafe { (*(lp as *const NMUPDOWN)).iDelta };
+        if edit::spin(w, &s.editor, delta.signum()) == Change::Value {
+            stage(w, s);
+        }
+        return 1;
+    }
+    crate::grid::notify(w, lp, LIST);
+    0
 }
 fn close(w: HWND, state: &RefCell<State>) {
     // SAFETY: Requests target this UI thread's owned window. Defer closing
@@ -420,74 +431,72 @@ fn close(w: HWND, state: &RefCell<State>) {
     }
 }
 
+/// Create the controls in tab order: filter, categories, list, the detail
+/// pane and its editor, then the command bar.
 fn controls(w: HWND, s: &State) {
     let look = &s.look;
-    let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
+    let edit_style = WS_TABSTOP | ES_AUTOHSCROLL as u32;
     look::control(w, look.body, "STATIC", "&Filter:", 0, 0, FILTER_LABEL);
-    let filter = look::control(w, look.body, "EDIT", "", edit, 0, FILTER);
+    let filter = look::control(w, look.body, "EDIT", "", edit_style, 0, FILTER);
     crate::theme::field(filter);
+    cue(w, s.category);
+    let list = WS_TABSTOP | LBS_NOTIFY as u32 | LBS_HASSTRINGS as u32;
+    let list = list | LBS_NOINTEGRALHEIGHT as u32 | LBS_OWNERDRAWFIXED as u32;
+    let tree = look::control(w, look.body, "LISTBOX", "", list, 0, TREE_LIST);
+    crate::theme::field(tree);
+    for category in TREE {
+        send(
+            w,
+            TREE_LIST,
+            LB_ADDSTRING,
+            0,
+            wide(category.label()).as_ptr() as isize,
+        );
+    }
+    let index = TREE.iter().position(|c| *c == s.category).unwrap_or(0);
+    send(w, TREE_LIST, LB_SETCURSEL, index, 0);
     crate::grid::header(w, look, HEADER);
     // Lists and long text scroll with Voyager7's own bar (`crate::scroll`),
     // which follows the app UI theme on every Windows.
-    let list = WS_TABSTOP | LBS_NOTIFY as u32 | LBS_HASSTRINGS as u32;
-    let list = list | LBS_NOINTEGRALHEIGHT as u32 | LBS_OWNERDRAWFIXED as u32;
-    let list = look::control(w, look.body, "LISTBOX", "", list, 0, LIST);
-    crate::scroll::attach(list);
-    look::control(
-        w,
-        look.body,
-        "STATIC",
-        "Changed, not yet applied",
-        13,
-        0,
-        LEGEND,
-    );
+    let keys = look::control(w, look.body, "LISTBOX", "", list, 0, LIST);
+    crate::scroll::attach(keys);
+    let legend = "Changed, not yet applied";
+    look::control(w, look.body, "STATIC", legend, 13, 0, LEGEND);
     look::control(w, look.title, "STATIC", "", 0x80 | 0x4000, 0, NAME);
     look::control(w, look.body, "STATIC", "", 0x80 | 0x8000, 0, SOURCE);
     let doc = WS_TABSTOP | ES_MULTILINE as u32 | ES_READONLY as u32;
     let doc = look::control(w, look.body, "EDIT", "", doc, 0, DOC);
     crate::scroll::attach(doc);
     look::control(w, look.body, "STATIC", "&Value:", 0, 0, VALUE_LABEL);
-    let value = look::control(w, look.body, "EDIT", "", edit, 0, VALUE);
-    crate::theme::field(value);
-    let entries = WS_TABSTOP | ES_MULTILINE as u32 | ES_AUTOVSCROLL as u32;
-    let entries = entries | ES_WANTRETURN as u32;
-    let entries = look::control(w, look.mono, "EDIT", "", entries, 0, ENTRIES);
-    crate::theme::field(entries);
-    crate::scroll::attach(entries);
-    let combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
-    let choice = look::control(w, look.body, "COMBOBOX", "", combo, 0, CHOICE);
-    crate::theme::subclass(choice);
-    look::control(w, look.body, "STATIC", "", 13, 0, SWATCH);
+    edit::create(w, look);
     look::control(w, look.body, "STATIC", "", 0x80, 0, HINT);
     look::control(w, look.body, "STATIC", "", 13, 0, STATUS);
     buttons(w, look);
     if !s.defterm.is_empty() {
-        look::control(
-            w,
-            look.body,
-            "STATIC",
-            "Default &terminal:",
-            0,
-            0,
-            DEFTERM_LABEL,
-        );
+        let label = "Default &terminal:";
+        look::control(w, look.body, "STATIC", label, 0, 0, DEFTERM_LABEL);
+        let combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
         let defterm = look::control(w, look.body, "COMBOBOX", "", combo, 0, DEFTERM);
         crate::theme::subclass(defterm);
         defterm_choices(w, s);
     }
     crate::grid::columns(w, HEADER, look, "Key:20\tValue:20\tSource:10");
     let row = isize::try_from(look.unit.1 + look.y(4)).unwrap_or(20);
-    // SAFETY: Fixed owner-drawn rows; WM_MEASUREITEM arrived while the state was borrowed.
-    unsafe {
-        SendDlgItemMessageW(w, LIST, LB_SETITEMHEIGHT, 0, row);
-    }
-    // SAFETY: The editors are live; the limits are copied synchronously.
-    unsafe {
-        for id in [VALUE, ENTRIES] {
-            SendDlgItemMessageW(w, id, 0x00c5, v7_core::config::FILE_BYTES_MAX, 0);
-        }
-    }
+    let tree_row = isize::try_from(look.unit.1 + look.y(6)).unwrap_or(22);
+    // Fixed owner-drawn rows; WM_MEASUREITEM arrived while the state was borrowed.
+    send(w, LIST, LB_SETITEMHEIGHT, 0, row);
+    send(w, TREE_LIST, LB_SETITEMHEIGHT, 0, tree_row);
+    // EM_SETLIMITTEXT: the editor never holds more than a config file.
+    send(w, edit::VALUE, 0x00c5, v7_core::config::FILE_BYTES_MAX, 0);
+}
+/// The filter's placeholder (`EM_SETCUEBANNER`): what it searches.
+fn cue(w: HWND, category: Category) {
+    let cue = if category == Category::All {
+        "Search all settings"
+    } else {
+        "Search this category"
+    };
+    send(w, FILTER, 0x1501, 1, wide(cue).as_ptr() as isize);
 }
 /// Push buttons in tab order: Reset with the editor, then the command bar.
 fn buttons(w: HWND, look: &Look) {
@@ -523,42 +532,75 @@ fn panes(w: HWND, look: &Look) -> Panes {
         look.x(170),
     )
 }
-fn place(rects: &mut Vec<(i32, [i32; 4])>, id: i32, rect: [i32; 4]) {
-    rects.push((id, rect));
+/// Width of the category tree: its longest label and a match count.
+fn tree_width(look: &Look) -> i32 {
+    TREE.iter()
+        .map(|c| Look::width(look.body, c.label()))
+        .max()
+        .unwrap_or(0)
+        + look.x(30)
+}
+/// The key list's frame (header included) and the tree's rectangle.
+fn list_panes(look: &Look, p: &Panes) -> ([i32; 4], [i32; 4]) {
+    let [left, top, width, height] = p.list;
+    let field = look.y(FIELD);
+    let below = top + field + look.y(6);
+    let legend = look.unit.1 + look.y(4);
+    let tree = tree_width(look).min(width / 3);
+    let bottom = top + height - legend;
+    (
+        [
+            left + tree + look.x(4),
+            below,
+            width - tree - look.x(4),
+            bottom - below,
+        ],
+        [left, below, tree, bottom - below],
+    )
 }
 fn layout(w: HWND, s: &State) {
     let look = &s.look;
     let mut positions = Vec::new();
     let p = panes(w, look);
-    let [left, top, width, height] = p.list;
+    let [left, top, width, _] = p.list;
     let field = look.y(FIELD);
     let label = Look::width(look.body, "Filter:") + look.x(4);
-    place(
-        &mut positions,
+    positions.push((
         FILTER_LABEL,
         [left, top + (field - look.unit.1) / 2, label, look.unit.1],
-    );
-    place(
-        &mut positions,
-        FILTER,
-        [left + label, top, width - label, field],
-    );
-    let header_top = top + field + look.y(6);
+    ));
+    positions.push((FILTER, [left + label, top, width - label, field]));
+    let (list, tree) = list_panes(look, &p);
+    positions.push((TREE_LIST, tree));
+    // Header and rows sit one pixel inside the frame `background` paints.
+    let [list_left, list_top, list_width, list_height] = list;
     let header = look.unit.1 + look.y(6);
-    let legend = look.unit.1;
-    let list_top = header_top + header;
-    let list_height = height - (list_top - top) - legend - look.y(4);
-    place(&mut positions, HEADER, [left, header_top, width, header]);
-    place(&mut positions, LIST, [left, list_top, width, list_height]);
-    place(
-        &mut positions,
+    positions.push((
+        HEADER,
+        [list_left + 1, list_top + 1, list_width - 2, header],
+    ));
+    positions.push((
+        LIST,
+        [
+            list_left + 1,
+            list_top + 1 + header,
+            list_width - 2,
+            list_height - header - 2,
+        ],
+    ));
+    positions.push((
         LEGEND,
-        [left, list_top + list_height + look.y(4), width, legend],
+        [left, list_top + list_height + look.y(4), width, look.unit.1],
+    ));
+    let inner = list_width - 2 - crate::scroll::width();
+    let key = s.key_width.min(inner * 50 / 100);
+    let source = (inner / 5).max(look.x(50));
+    let value = inner - key - source;
+    crate::grid::widths(
+        w,
+        HEADER,
+        &[key, value.max(1), source + crate::scroll::width()],
     );
-    let key = s.key_width.min(width * 50 / 100);
-    let source = (width / 5).max(look.x(50));
-    let value = width - key - source;
-    crate::grid::widths(w, HEADER, &[key, value.max(1), source]);
     detail_layout(w, s, &p, &mut positions);
     let defterm = footer_layout(look, &p, &mut positions, &s.defterm);
     look::positions(w, &positions);
@@ -572,53 +614,48 @@ fn detail_layout(w: HWND, s: &State, p: &Panes, positions: &mut Vec<(i32, [i32; 
     let [left, top, width, height] = p.detail;
     let bottom = top + height;
     let mut y = top;
-    place(positions, NAME, [left, y, width, look.title_height]);
+    positions.push((NAME, [left, y, width, look.title_height]));
     y += look.title_height + look.y(2);
-    place(positions, SOURCE, [left, y, width, look.unit.1]);
+    positions.push((SOURCE, [left, y, width, look.unit.1]));
     y += look.unit.1 + look.y(6);
-    let row = s.selected.and_then(|i| s.model.rows.get(i));
-    let list = row.is_some_and(|r| repeatable(&r.key));
-    let reserved = look.y(14) * if list { 3 } else { 2 } + 5 * look.unit.1 + look.y(24);
-    let cap = (bottom - y - reserved)
-        .max(look.unit.1)
-        .min(look.unit.1 * if list { 5 } else { 10 });
-    let content = crate::grid::wrapped_height(
-        look,
-        &read(w, DOC),
-        width - look.x(4) - crate::scroll::width(),
-    );
-    let doc = content.max(look.unit.1).min(cap) + look.y(2);
-    place(positions, DOC, [left, y, width, doc]);
-    y += doc + look.y(8);
-    place(positions, VALUE_LABEL, [left, y, width, look.unit.1]);
-    y += look.unit.1 + look.y(3);
+    let key = s
+        .selected
+        .and_then(|i| s.model.rows.get(i))
+        .map(|row| row.key.as_str());
+    let tall = key.is_some_and(edit::tall);
     let field = look.y(FIELD);
-    let note = 3 * look.unit.1;
-    let tail = look.y(4) + note + look.y(4) + field;
-    let editor = if list {
-        (bottom - tail - y).max(field * 2)
+    // Lists leave two lines for the hint; the rest three.
+    let note = if tall { 2 } else { 3 } * look.unit.1;
+    // Below the editor: the hint or outcome, then Reset.
+    let below = look.y(4) + note + look.y(4) + field;
+    let reserved = if tall {
+        look.unit.1 * 9
     } else {
-        field
+        look.y(14) * 3 + 5 * look.unit.1 + look.y(24)
     };
-    let swatch = if row.is_some_and(|r| is_color(&r.key)) {
-        field + look.x(4)
-    } else {
-        0
-    };
-    place(positions, VALUE, [left, y, width - swatch, field]);
-    place(positions, SWATCH, [left + width - field, y, field, field]);
-    place(positions, ENTRIES, [left, y, width, editor]);
-    place(
-        positions,
-        CHOICE,
-        [left, y, width, field + look.unit.1 * 10],
-    );
-    y += editor + look.y(4);
-    place(positions, HINT, [left, y, width, note]);
-    place(positions, STATUS, [left, y, width, note]);
-    y += note + look.y(4);
+    let cap = (bottom - y - reserved - below)
+        .max(look.unit.1)
+        .min(look.unit.1 * if tall { 3 } else { 10 });
+    let width_text = width - look.x(4) - crate::scroll::width();
+    let content = crate::grid::wrapped_height(look, &look::text_of(w, DOC), width_text);
+    let doc = content.max(look.unit.1).min(cap) + look.y(2);
+    positions.push((DOC, [left, y, width, doc]));
+    y += doc + look.y(8);
+    positions.push((VALUE_LABEL, [left, y, width, look.unit.1]));
+    y += look.unit.1 + look.y(3);
+    if let Some(key) = key {
+        y = edit::layout(look, key, [left, y, width, bottom - below], positions);
+    }
+    y += look.y(4);
+    positions.push((HINT, [left, y, width, note]));
+    positions.push((STATUS, [left, y, width, note]));
     let reset = Look::width(look.body, "Reset to default") + look.x(16);
-    place(positions, RESET, [left, y, reset.max(look.x(50)), field]);
+    let reset_top = if tall {
+        bottom - field
+    } else {
+        y + note + look.y(4)
+    };
+    positions.push((RESET, [left, reset_top, reset.max(look.x(50)), field]));
 }
 /// Join hard-wrapped documentation lines into paragraphs; keep blank lines,
 /// list items and indented lines as they are.
@@ -652,13 +689,13 @@ fn footer_layout(
         (RELOAD, "Reload configuration"),
         (OPEN, "Open configuration file"),
     ] {
-        place(positions, id, [x, y, button(label), field]);
+        positions.push((id, [x, y, button(label), field]));
         x += button(label) + look.x(4);
     }
     let mut right = p.detail[0] + p.detail[2];
     for (id, label) in [(CLOSE, "Close"), (APPLY, "Apply")] {
         right -= button(label);
-        place(positions, id, [right, y, button(label), field]);
+        positions.push((id, [right, y, button(label), field]));
         right -= look.x(4);
     }
     if defterm.is_empty() {
@@ -674,28 +711,25 @@ fn footer_layout(
         + look.x(20);
     let x = x + look.x(6);
     let text = y + (field - look.unit.1) / 2;
-    place(positions, DEFTERM_LABEL, [x, text, label, look.unit.1]);
-    place(positions, DEFTERM, [x + label, y, combo, look.y(120)]);
+    positions.push((DEFTERM_LABEL, [x, text, label, look.unit.1]));
+    positions.push((DEFTERM, [x + label, y, combo, look.y(120)]));
     x + label + combo <= right - look.x(6)
 }
 fn defterm_choices(w: HWND, s: &State) {
-    // SAFETY: The live combo box copies each terminated label synchronously.
-    unsafe {
-        SendDlgItemMessageW(w, DEFTERM, CB_RESETCONTENT, 0, 0);
-        for (_, label) in &s.defterm {
-            SendDlgItemMessageW(w, DEFTERM, CB_ADDSTRING, 0, wide(label).as_ptr() as LPARAM);
-        }
-        SendDlgItemMessageW(w, DEFTERM, CB_SETCURSEL, s.defterm_current, 0);
-        // An "Other (…)" entry may be wider than the closed box.
-        let widest = s
-            .defterm
-            .iter()
-            .map(|(_, label)| Look::width(s.look.body, label))
-            .max()
-            .unwrap_or(0)
-            + s.look.x(12);
-        SendDlgItemMessageW(w, DEFTERM, 0x0160, usize::try_from(widest).unwrap_or(0), 0);
+    send(w, DEFTERM, CB_RESETCONTENT, 0, 0);
+    for (_, label) in &s.defterm {
+        send(w, DEFTERM, CB_ADDSTRING, 0, wide(label).as_ptr() as LPARAM);
     }
+    send(w, DEFTERM, CB_SETCURSEL, s.defterm_current, 0);
+    // An "Other (…)" entry may be wider than the closed box.
+    let widest = s
+        .defterm
+        .iter()
+        .map(|(_, label)| Look::width(s.look.body, label))
+        .max()
+        .unwrap_or(0)
+        + s.look.x(12);
+    send(w, DEFTERM, 0x0160, usize::try_from(widest).unwrap_or(0), 0);
 }
 /// Show Windows' real current default (read live: another app may have
 /// changed it), and say so when it was Voyager7 and changed elsewhere.
@@ -718,8 +752,7 @@ fn defterm_refresh(w: HWND, s: &mut State) {
 }
 fn defterm_select(w: HWND, s: &mut State) {
     use v7_core::default_terminal::Choice;
-    // SAFETY: Selection query of the live combo box.
-    let index = unsafe { SendDlgItemMessageW(w, DEFTERM, CB_GETCURSEL, 0, 0) };
+    let index = send(w, DEFTERM, CB_GETCURSEL, 0, 0);
     let Some(&(choice, _)) = usize::try_from(index).ok().and_then(|i| s.defterm.get(i)) else {
         return;
     };
@@ -749,8 +782,9 @@ fn defterm_select(w: HWND, s: &mut State) {
         }
     }
 }
-/// White content, a gray command bar under a hairline, and a hairline
-/// between the key list and the detail pane.
+/// The content colour, a gray command bar under a hairline, a hairline
+/// between the list and the detail pane, and the frames of the key list
+/// (around its header) and the fields.
 fn background(w: HWND, look: &Look, dc: HDC) {
     let mut client = RECT::default();
     // SAFETY: Query of the live window into a writable local.
@@ -777,61 +811,33 @@ fn background(w: HWND, look: &Look, dc: HDC) {
         &divider,
         look::sys(windows_sys::Win32::Graphics::Gdi::COLOR_3DLIGHT),
     );
-    // One frame around the column header and the key list.
     let palette = crate::theme::palette();
-    let mut header = RECT::default();
-    let mut list = RECT::default();
-    // SAFETY: Rectangles of live children, mapped into this client area.
-    unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
-        GetWindowRect(child(w, HEADER), &raw mut header);
-        GetWindowRect(crate::scroll::bar(child(w, LIST)), &raw mut list);
-        let mut corners = [
-            windows_sys::Win32::Foundation::POINT {
-                x: header.left - 1,
-                y: header.top - 1,
-            },
-            windows_sys::Win32::Foundation::POINT {
-                x: list.right + 1,
-                y: list.bottom + 1,
-            },
-        ];
-        windows_sys::Win32::Graphics::Gdi::MapWindowPoints(
-            ptr::null_mut(),
-            w,
-            corners.as_mut_ptr(),
-            2,
-        );
-        let frame = RECT {
-            left: corners[0].x,
-            top: corners[0].y,
-            right: corners[1].x,
-            bottom: corners[1].y,
-        };
-        crate::theme::outline(dc, &frame, palette.border, palette.well);
-    }
+    let ([left, top, width, height], _) = list_panes(look, &p);
+    let frame = RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    };
+    crate::theme::outline(dc, &frame, palette.border, palette.well);
     crate::theme::frames(w, dc);
 }
 fn color(look: &Look, dc: HDC, control: HWND) -> LRESULT {
-    use windows_sys::Win32::Graphics::Gdi::{SetBkColor, SetBkMode, SetTextColor, TRANSPARENT};
-    // SAFETY: The DC and child handle come from the control's color request.
-    unsafe {
-        let id = windows_sys::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(control);
-        let ink = match id {
-            NAME => look.instruction(),
-            SOURCE | HINT => look::ink(true),
-            _ => look::ink(false),
-        };
-        SetTextColor(dc, ink);
-        SetBkColor(dc, look::sys(COLOR_WINDOW));
-        if id != DOC {
-            SetBkMode(dc, i32::try_from(TRANSPARENT).unwrap_or(1));
-        }
-        look::brush(dc, COLOR_WINDOW) as LRESULT
-    }
+    // SAFETY: The control's ID query has no preconditions.
+    let id = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(control) };
+    let ink = match id {
+        NAME => look.instruction(),
+        SOURCE | HINT => look::ink(true),
+        _ => look::ink(false),
+    };
+    // Read-only documentation keeps an opaque background so it scrolls cleanly.
+    crate::theme::paint_control(dc, ink, look::sys(COLOR_WINDOW), id != DOC)
 }
 fn is_color(key: &str) -> bool {
-    v7_core::colors::KEYS.contains(&key) && key != "palette"
+    matches!(
+        v7_core::settings_editor::kind(key),
+        v7_core::settings_editor::Kind::Color
+    )
 }
 /// List cell text and flags for one row.
 fn row_text(row: &v7_core::settings_editor::Row) -> (String, usize) {
@@ -854,7 +860,7 @@ fn row_text(row: &v7_core::settings_editor::Row) -> (String, usize) {
     } else if count == 0 {
         flags |= PLACEHOLDER;
         String::from("Not set")
-    } else if repeatable(&row.key) && count > 1 {
+    } else if v7_core::settings_editor::repeatable(&row.key) && count > 1 {
         format!("{count} entries")
     } else {
         value
@@ -873,18 +879,29 @@ fn row_text(row: &v7_core::settings_editor::Row) -> (String, usize) {
         flags,
     )
 }
+/// Extension point for a category with its own editor (`Category::custom`):
+/// it would hide the key list and detail pane and show its controls here,
+/// returning true. The shell-profile editor plugs in for `Profiles`.
+fn custom_pane(_w: HWND, _s: &mut State) -> bool {
+    false
+}
+/// Refill the key list from the category and the filter.
 fn refresh(w: HWND, s: &mut State) {
     s.updating = true;
-    let filter = read(w, FILTER).to_lowercase();
+    if s.category.custom() && custom_pane(w, s) {
+        s.updating = false;
+        return;
+    }
+    let filter = look::text_of(w, FILTER).to_lowercase();
     s.visible.clear();
-    let list = child(w, LIST);
+    let list = look::child(w, LIST);
     // SAFETY: Redraw is suspended around synchronous edits of the live list.
     unsafe {
         let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
         SendMessageW(list, WM_SETREDRAW, 0, 0);
         SendMessageW(list, LB_RESETCONTENT, 0, 0);
         for (i, row) in s.model.rows.iter().enumerate() {
-            if !row.key.contains(&filter) {
+            if !shows(s.category, &row.key, &filter) {
                 continue;
             }
             let (label, flags) = row_text(row);
@@ -901,84 +918,88 @@ fn refresh(w: HWND, s: &mut State) {
             .selected
             .and_then(|selected| s.visible.iter().position(|i| *i == selected))
         {
-            SendMessageW(list, 0x0186, index, 0);
+            SendMessageW(list, LB_SETCURSEL, index, 0);
         }
         SendMessageW(list, LB_SETTOPINDEX, usize::try_from(top).unwrap_or(0), 0);
         SendMessageW(list, WM_SETREDRAW, 1, 0);
         InvalidateRect(list, ptr::null(), 1);
-        EnableWindow(child(w, APPLY), i32::from(s.model.dirty()));
+        // The tree's match counts follow the filter.
+        InvalidateRect(look::child(w, TREE_LIST), ptr::null(), 0);
+        EnableWindow(look::child(w, APPLY), i32::from(s.model.dirty()));
     }
     s.updating = false;
 }
 fn select(w: HWND, s: &mut State) {
-    // SAFETY: Selection and editor controls belong to this window and thread.
-    let index = unsafe { SendDlgItemMessageW(w, LIST, LB_GETCURSEL, 0, 0) };
+    let index = send(w, LIST, LB_GETCURSEL, 0, 0);
     s.selected = usize::try_from(index)
         .ok()
         .and_then(|i| s.visible.get(i))
         .copied();
     s.updating = true;
     let Some(row) = s.selected.and_then(|i| s.model.rows.get(i)) else {
-        text(w, NAME, "Settings");
-        text(w, SOURCE, "");
-        text(
+        look::set_text(w, NAME, s.category.label());
+        look::set_text(w, SOURCE, "");
+        look::set_text(
             w,
             DOC,
             "Select a setting to see what it does and change its value. Changes are staged until you choose Apply.",
         );
-        for id in DETAIL {
+        for id in [VALUE_LABEL, HINT, RESET] {
             show(w, id, false);
         }
+        edit::load(w, &mut s.editor, None, "");
         s.updating = false;
         status(w, s);
         layout(w, s);
         return;
     };
-    text(w, NAME, &row.key);
-    text(w, SOURCE, &source_line(row, &s.path));
-    text(w, DOC, &reflow(&row.documentation));
+    look::set_text(w, NAME, &row.key);
+    look::set_text(w, SOURCE, &source_line(row, &s.path));
+    look::set_text(w, DOC, &reflow(&row.documentation));
     let value = row
         .staged
         .as_ref()
         .map_or(row.value.as_str(), |v| v.as_deref().unwrap_or(""));
-    editor(w, &row.key, value);
+    let key = row.key.clone();
+    let value = String::from(value);
+    editor(w, s, &key, &value);
     s.updating = false;
     status(w, s);
     layout(w, s);
 }
-/// Show the one editor that fits the key, with its label and hint.
-fn editor(w: HWND, key: &str, value: &str) {
-    let options = v7_core::settings_editor::options(key);
-    let list = repeatable(key);
-    let kind = (!options.is_empty(), list, !list && options.is_empty());
-    show(w, CHOICE, kind.0);
-    show(w, ENTRIES, kind.1);
-    show(w, VALUE, kind.2);
-    show(w, SWATCH, is_color(key));
+/// Show the editor that fits the key, with its label and hint.
+fn editor(w: HWND, s: &mut State, key: &str, value: &str) {
     for id in [VALUE_LABEL, HINT, RESET] {
         show(w, id, true);
     }
-    text(
-        w,
-        VALUE_LABEL,
-        if list {
-            "&Entries, one per line:"
-        } else {
-            "&Value:"
-        },
-    );
-    let mut hint = expected(key);
-    if list {
-        hint.insert_str(0, "Each line is ");
-    } else if let Some(first) = hint.get(..1) {
-        hint = first.to_uppercase() + hint.get(1..).unwrap_or("");
+    look::set_text(w, VALUE_LABEL, edit::label(key));
+    edit::load(w, &mut s.editor, Some(key), value);
+    look::set_text(w, HINT, &hint(key, value));
+}
+fn hint(key: &str, value: &str) -> String {
+    use v7_core::settings_editor::Kind;
+    let kind = v7_core::settings_editor::kind(key);
+    let mut hint = match kind {
+        Kind::Choice | Kind::Toggle => String::new(),
+        Kind::List | Kind::Fonts => format!("Each entry is {}.", expected(key)),
+        _ => {
+            let expected = expected(key);
+            let mut text = expected
+                .get(..1)
+                .map_or_else(String::new, str::to_uppercase);
+            text.push_str(expected.get(1..).unwrap_or(""));
+            text.push('.');
+            text
+        }
+    };
+    if let Some(extra) = edit::hint_extra(key) {
+        if !hint.is_empty() {
+            hint.push(' ');
+        }
+        hint.push_str(extra);
     }
-    if options.is_empty() {
-        hint.push('.');
-    } else {
-        hint.clear();
-    }
-    if key == v7_core::window_theme::KEY && !options.iter().any(|(v, _)| *v == value) {
+    let offered = v7_core::settings_editor::options(key);
+    if key == v7_core::window_theme::KEY && !offered.iter().any(|(v, _)| *v == value) {
         hint = format!(
             "{}: dark when the terminal background is dark (now {}).",
             if value.is_empty() { "auto" } else { value },
@@ -989,27 +1010,7 @@ fn editor(w: HWND, key: &str, value: &str) {
             }
         );
     }
-    text(w, HINT, &hint);
-    text(
-        w,
-        if list { ENTRIES } else { VALUE },
-        &value.replace('\n', "\r\n"),
-    );
-    // SAFETY: Selection and editor controls belong to this window and thread.
-    unsafe {
-        SendDlgItemMessageW(w, CHOICE, CB_RESETCONTENT, 0, 0);
-        for (_, label) in &options {
-            SendDlgItemMessageW(w, CHOICE, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
-        }
-        // A value the list leaves out (`window-theme`'s default, `auto`)
-        // selects nothing; the hint says what it does.
-        let index = options
-            .iter()
-            .position(|(v, _)| *v == value)
-            .map_or(usize::MAX, |i| i);
-        SendDlgItemMessageW(w, CHOICE, CB_SETCURSEL, index, 0);
-        InvalidateRect(child(w, SWATCH), ptr::null(), 1);
-    }
+    hint
 }
 fn source_line(row: &v7_core::settings_editor::Row, path: &str) -> String {
     if row.staged.is_some() {
@@ -1026,23 +1027,30 @@ fn status(w: HWND, s: &State) {
     let has_status = !s.status.0.is_empty();
     show(w, STATUS, has_status);
     show(w, HINT, !has_status && s.selected.is_some());
-    text(w, STATUS, &s.status.0.replace('\t', " — "));
+    look::set_text(w, STATUS, &s.status.0.replace('\t', " — "));
 }
 fn set_status(w: HWND, s: &mut State, message: String, error: bool) {
     s.status = (message, error);
     status(w, s);
     // SAFETY: Repaint request for a live child.
     unsafe {
-        InvalidateRect(child(w, STATUS), ptr::null(), 1);
+        InvalidateRect(look::child(w, STATUS), ptr::null(), 1);
     }
 }
 fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
-    match id {
-        FILTER if notification == EN_CHANGE => refresh(w, s),
-        LIST if notification == LBN_SELCHANGE => select(w, s),
-        VALUE | ENTRIES | CHOICE if notification == EN_CHANGE || notification == CBN_SELCHANGE => {
-            stage(w, s, id);
+    if let Some(change) = edit::command(w, &mut s.editor, id, notification) {
+        if change == Change::Value {
+            stage(w, s);
         }
+        return;
+    }
+    match id {
+        FILTER if notification == EN_CHANGE => {
+            refresh(w, s);
+            deselect_hidden(w, s);
+        }
+        TREE_LIST if notification == LBN_SELCHANGE => category(w, s),
+        LIST if notification == LBN_SELCHANGE => select(w, s),
         RESET => {
             if let Some(row) = s.selected.and_then(|i| s.model.rows.get_mut(i)) {
                 row.staged = Some(None);
@@ -1050,24 +1058,7 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
             refresh(w, s);
             select(w, s);
         }
-        APPLY => {
-            let restart = s
-                .model
-                .rows
-                .iter()
-                .any(|r| r.key == "v7-conpty" && r.staged.is_some());
-            match apply(w, s) {
-                Ok(()) => {
-                    let mut message =
-                        String::from("Saved. The terminal is reloading the configuration.");
-                    if restart {
-                        message.push_str(" Restart Voyager7 to apply v7-conpty.");
-                    }
-                    set_status(w, s, message, false);
-                }
-                Err(error) => set_status(w, s, error, true),
-            }
-        }
+        APPLY => apply_command(w, s),
         DEFTERM if notification == CBN_SELCHANGE => defterm_select(w, s),
         RELOAD => reload_snapshot(w, s),
         OPEN => {
@@ -1082,31 +1073,62 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
         _ => {}
     }
 }
-fn stage(w: HWND, s: &mut State, id: i32) {
+/// A category picked in the tree: the list shows its keys.
+fn category(w: HWND, s: &mut State) {
+    let index = usize::try_from(send(w, TREE_LIST, LB_GETCURSEL, 0, 0)).unwrap_or(0);
+    let Some(category) = TREE.get(index).copied() else {
+        return;
+    };
+    s.category = category;
+    CATEGORY.store(u8::try_from(index).unwrap_or(0), Ordering::Relaxed);
+    cue(w, category);
+    refresh(w, s);
+    if s.selected.is_none() {
+        // The empty detail pane names the category.
+        select(w, s);
+    }
+    deselect_hidden(w, s);
+}
+/// The selected key left the list (category or filter): show the
+/// category's empty detail pane instead of an editor for a hidden key.
+fn deselect_hidden(w: HWND, s: &mut State) {
+    if s.selected
+        .is_some_and(|selected| !s.visible.contains(&selected))
+    {
+        send(w, LIST, LB_SETCURSEL, usize::MAX, 0);
+        select(w, s);
+    }
+}
+fn apply_command(w: HWND, s: &mut State) {
+    let restart = s
+        .model
+        .rows
+        .iter()
+        .any(|r| r.key == "v7-conpty" && r.staged.is_some());
+    match apply(w, s) {
+        Ok(()) => {
+            let mut message = String::from("Saved. The terminal is reloading the configuration.");
+            if restart {
+                message.push_str(" Restart Voyager7 to apply v7-conpty.");
+            }
+            set_status(w, s, message, false);
+        }
+        Err(error) => set_status(w, s, error, true),
+    }
+}
+/// Stage what the editor holds for the selected key.
+fn stage(w: HWND, s: &mut State) {
+    let Some(value) = edit::value(w, &s.editor) else {
+        return;
+    };
     if let Some(row) = s.selected.and_then(|i| s.model.rows.get_mut(i)) {
-        let value = if id == CHOICE {
-            // The drop-down shows labels; stage the chosen value.
-            // SAFETY: Selection query of the live combo box.
-            let index = unsafe { SendDlgItemMessageW(w, CHOICE, CB_GETCURSEL, 0, 0) };
-            let options = v7_core::settings_editor::options(&row.key);
-            let Some((value, _)) = usize::try_from(index).ok().and_then(|i| options.get(i)) else {
-                return;
-            };
-            String::from(*value)
-        } else {
-            read(w, id).replace("\r\n", "\n")
-        };
         row.stage(value);
-        text(w, SOURCE, &source_line(row, &s.path));
+        look::set_text(w, SOURCE, &source_line(row, &s.path));
     }
     if !s.status.0.is_empty() {
         set_status(w, s, String::new(), false);
     }
     refresh(w, s);
-    // SAFETY: Repaint request for a live child.
-    unsafe {
-        InvalidateRect(child(w, SWATCH), ptr::null(), 1);
-    }
 }
 fn reload(w: HWND) {
     // SAFETY: The owned Settings window has a live terminal owner on this thread.
@@ -1136,7 +1158,6 @@ fn apply(w: HWND, s: &mut State) -> Result<(), String> {
     let (model, path) = (s.loader)()?;
     s.model = model;
     s.path = path;
-    s.selected = None;
     refresh(w, s);
     select(w, s);
     reload(w);
@@ -1164,14 +1185,17 @@ pub(crate) fn dialog(window: HWND, message: &MSG) -> bool {
     }
 }
 
-fn draw(w: HWND, s: &State, item: &DRAWITEMSTRUCT) {
+fn draw(w: HWND, s: &mut State, item: &DRAWITEMSTRUCT) {
+    let look = s.look.clone();
+    if edit::draw(w, &mut s.editor, &look, item) {
+        return;
+    }
     match i32::try_from(item.CtlID).unwrap_or(0) {
         LIST => draw_row(s, item),
-        SWATCH => draw_swatch(w, s, item),
+        TREE_LIST => draw_category(w, s, item),
         LEGEND => {
-            let look = &s.look;
             look::fill(item.hDC, &item.rcItem, look::sys(COLOR_WINDOW));
-            let dot = dot_rect(look, &item.rcItem, item.rcItem.left);
+            let dot = dot_rect(&look, &item.rcItem, item.rcItem.left);
             look::indicator(item.hDC, &dot, true);
             let label = RECT {
                 left: dot.right + look.x(4),
@@ -1189,6 +1213,66 @@ fn draw(w: HWND, s: &State, item: &DRAWITEMSTRUCT) {
         }
         STATUS => draw_status(s, item),
         _ => {}
+    }
+}
+/// A category row: the selection with an accent bar at its left, "All
+/// settings" under a rule, and how many keys match while filtering.
+fn draw_category(w: HWND, s: &State, item: &DRAWITEMSTRUCT) {
+    if item.itemID == u32::MAX {
+        return;
+    }
+    let look = &s.look;
+    let p = crate::theme::palette();
+    let selected = item.itemState & ODS_SELECTED != 0;
+    let focused = item.itemState & ODS_FOCUS != 0;
+    let (back, ink) = look.selection(focused);
+    look::fill(item.hDC, &item.rcItem, if selected { back } else { p.well });
+    let category = TREE.get(item.itemID as usize).copied();
+    if category == Some(Category::All) {
+        look::rule(
+            item.hDC,
+            look,
+            item.rcItem.left + look.x(4),
+            item.rcItem.right - look.x(4),
+            item.rcItem.top,
+        );
+    }
+    if selected {
+        let bar = RECT {
+            right: item.rcItem.left + crate::app_ui::px(3),
+            top: item.rcItem.top + look.y(2),
+            bottom: item.rcItem.bottom - look.y(2),
+            ..item.rcItem
+        };
+        look::fill(item.hDC, &bar, p.accent);
+    }
+    let label = RECT {
+        left: item.rcItem.left + look.x(8),
+        right: item.rcItem.right - look.x(4),
+        ..item.rcItem
+    };
+    let text = category.map_or("", Category::label);
+    let ink = if selected { ink } else { p.text };
+    look::text(item.hDC, look.body, ink, &label, text, look::LINE);
+    let filter = look::text_of(w, FILTER).to_lowercase();
+    if let Some(category) = category
+        && !filter.is_empty()
+    {
+        let count = s
+            .model
+            .rows
+            .iter()
+            .filter(|row| shows(category, &row.key, &filter))
+            .count();
+        let format = look::LINE | windows_sys::Win32::Graphics::Gdi::DT_RIGHT;
+        let shown = format!("{count}");
+        look::text(item.hDC, look.body, p.muted, &label, &shown, format);
+    }
+    if focused && item.itemState & ODS_NOFOCUSRECT == 0 {
+        // SAFETY: The DC belongs to this draw request.
+        unsafe {
+            windows_sys::Win32::Graphics::Gdi::DrawFocusRect(item.hDC, &raw const item.rcItem);
+        }
     }
 }
 fn dot_rect(look: &Look, rect: &RECT, left: i32) -> RECT {
@@ -1211,7 +1295,7 @@ fn draw_row(s: &State, item: &DRAWITEMSTRUCT) {
     let back = if selected {
         look.selection(focused).0
     } else {
-        look::sys(COLOR_WINDOW)
+        crate::theme::palette().well
     };
     look::fill(item.hDC, &item.rcItem, back);
     let text = crate::grid::item_text(item.hwndItem, item.itemID);
@@ -1286,19 +1370,6 @@ fn draw_value(look: &Look, dc: HDC, mut cell: RECT, value: &str, flags: usize) {
     let gray = flags & PLACEHOLDER != 0;
     look::text(dc, look.body, look::ink(gray), &cell, value, look::LINE);
 }
-fn draw_swatch(w: HWND, s: &State, item: &DRAWITEMSTRUCT) {
-    look::fill(item.hDC, &item.rcItem, look::sys(COLOR_WINDOW));
-    let color = s
-        .selected
-        .and_then(|i| s.model.rows.get(i))
-        .filter(|r| is_color(&r.key))
-        .and_then(|_| v7_core::colors::rgb(&read(w, VALUE)));
-    if let Some(rgb) = color {
-        look::swatch(item.hDC, &item.rcItem, rgb);
-    } else {
-        look::frame(item.hDC, &item.rcItem);
-    }
-}
 /// Inline outcome: an error icon and red text, or an information icon.
 fn draw_status(s: &State, item: &DRAWITEMSTRUCT) {
     let look = &s.look;
@@ -1349,7 +1420,6 @@ fn reload_snapshot(w: HWND, s: &mut State) {
             Ok((model, path)) => {
                 s.model = model;
                 s.path = path;
-                s.selected = None;
                 refresh(w, s);
                 select(w, s);
                 reload(w);

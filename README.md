@@ -262,6 +262,23 @@ Under `light` or `dark`, a tab strip whose terminal background has the other
 brightness takes Windows' neutral title-bar colours instead. High Contrast
 always uses the system colours. A reload restyles open windows. Settings
 offers Windows theme, Dark and Light; the other values still work in the file.
+
+Settings (Ctrl+,) keeps the compact Key / Value / Source list with a filter and
+adds a category tree on its left (Appearance, Font, Window, Tabs, Splits,
+Keybinds, Profiles, Notifications, Clipboard, Mouse, Terminal, and All
+settings, which is every key). The tree only filters the list; the filter
+searches the chosen category (or every key under All settings), and while it
+has text each category shows how many keys match. The selected key gets a
+typed editor: a colour has a swatch, its hex value and Pick colour… (Windows'
+colour picker); a choice is a drop-down of its valid values; a boolean is a
+check box; a number or duration has a spin button (font size by a point,
+durations by a second, 50 ms below one second); a repeatable key (keybind,
+palette, font-feature, v7-profile-order) is an ordered list edited like
+Windows' Path dialog (New, Edit, Delete, Move Up, Move Down, the selected entry
+in a field below), and `font-family` adds a list of installed fonts,
+fixed-pitch first, with a preview. Reset to default, Apply, Reload
+configuration and Open configuration file work as before; the Default terminal
+choice stays in the command bar.
 Voyager7-only keys use `v7-`: `v7-bidi = implicit|off`,
 `v7-legacy-default-colors = true|false` (default true, exact PSReadLine pair
 compatibility for bundled ConPTY only), `v7-bidi-base = auto|ltr|rtl` and `v7-conpty = auto|bundled|system|scraper`

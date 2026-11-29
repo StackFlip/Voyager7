@@ -456,6 +456,7 @@ pub mod url;
 
 pub mod inspector_events;
 pub mod inspector_view;
+pub mod settings_category;
 pub mod settings_editor;
 
 pub mod tool_layout;

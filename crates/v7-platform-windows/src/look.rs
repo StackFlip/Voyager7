@@ -733,3 +733,41 @@ pub(crate) fn register(class: &windows_sys::Win32::UI::WindowsAndMessaging::WNDC
     // SAFETY: The class strings and procedure outlive registration (static data).
     unsafe { RegisterClassExW(&raw const extended) }
 }
+
+/// The child `id` of `w`.
+pub(crate) fn child(w: HWND, id: i32) -> HWND {
+    // SAFETY: Child lookup on a live parent has no preconditions.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetDlgItem(w, id) }
+}
+/// Set the text of the child `id` of `w`.
+pub(crate) fn set_text(w: HWND, id: i32, text: &str) {
+    // SAFETY: The live child copies this terminated string synchronously.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::SetDlgItemTextW(w, id, wide(text).as_ptr());
+    }
+}
+/// The text of the child `id` of `w`, at most the configuration size limit.
+pub(crate) fn text_of(w: HWND, id: i32) -> alloc::string::String {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW};
+    let control = child(w, id);
+    // SAFETY: Length query of a live child.
+    let length = unsafe { GetWindowTextLengthW(control) };
+    let capacity = usize::try_from(length)
+        .unwrap_or(0)
+        .min(v7_core::config::FILE_BYTES_MAX)
+        + 1;
+    let mut buffer = alloc::vec![0; capacity];
+    // SAFETY: The live control writes at most this buffer's length.
+    let count = unsafe {
+        GetWindowTextW(
+            control,
+            buffer.as_mut_ptr(),
+            i32::try_from(capacity).unwrap_or(0),
+        )
+    };
+    alloc::string::String::from_utf16_lossy(
+        buffer
+            .get(..usize::try_from(count).unwrap_or(0))
+            .unwrap_or_default(),
+    )
+}
