@@ -515,6 +515,7 @@ pub mod toast;
 pub mod command_finish;
 pub mod crash_report;
 pub mod desktop_notifications;
+pub mod dpi;
 pub mod resize_overlay;
 pub mod scrollback;
 pub mod scrollbar;
