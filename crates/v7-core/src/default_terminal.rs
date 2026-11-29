@@ -327,3 +327,102 @@ pub fn uninstall_restore(current: Choice, previous: Option<&Previous>) -> Option
         terminal: Some(ZERO.braced()),
     }))
 }
+
+/// Windows Terminal's other channels: (console, terminal, name).
+const CHANNELS: [(Guid, Guid, &str); 3] = [
+    (
+        guid(
+            0x06ec_847c,
+            0xc0a5,
+            0x46b8,
+            [0x92, 0xcb, 0x7c, 0x92, 0xf6, 0xe3, 0x5c, 0xd5],
+        ),
+        guid(
+            0x8663_3f1f,
+            0x6454,
+            0x40ec,
+            [0x89, 0xce, 0xda, 0x4e, 0xba, 0x97, 0x7e, 0xe2],
+        ),
+        "Windows Terminal Preview",
+    ),
+    (
+        guid(
+            0xa854_d02a,
+            0xf2fe,
+            0x44a5,
+            [0xbb, 0x24, 0xd0, 0x3f, 0x4c, 0xf8, 0x30, 0xd4],
+        ),
+        guid(
+            0x1706_609c,
+            0xa4ce,
+            0x4c0d,
+            [0xb7, 0xd2, 0xc1, 0x9b, 0xf6, 0x63, 0x98, 0xa5],
+        ),
+        "Windows Terminal Canary",
+    ),
+    (
+        guid(
+            0x1f9f_2bf5,
+            0x5bc3,
+            0x4f17,
+            [0xb0, 0xe6, 0x91, 0x24, 0x13, 0xf1, 0xf4, 0x51],
+        ),
+        guid(
+            0x051f_34ee,
+            0xc1fd,
+            0x4b19,
+            [0xaf, 0x75, 0x9b, 0xa5, 0x46, 0x48, 0x43, 0x4c],
+        ),
+        "Windows Terminal Dev",
+    ),
+];
+
+/// The name of a stored pair as it really is: a choice's label, another
+/// Windows Terminal channel, or `Other ({XXXXXXXX…}, {XXXXXXXX…})`.
+#[must_use]
+pub fn describe(console: Option<Guid>, terminal: Option<Guid>) -> String {
+    let choice = Choice::of(console, terminal);
+    if choice != Choice::Other {
+        return choice.label().into();
+    }
+    let (Some(console), Some(terminal)) = (console, terminal) else {
+        return choice.label().into();
+    };
+    if let Some((_, _, name)) = CHANNELS
+        .iter()
+        .find(|(c, t, _)| *c == console && *t == terminal)
+    {
+        return (*name).into();
+    }
+    format!(
+        "Other ({{{:08X}…}}, {{{:08X}…}})",
+        console.data1, terminal.data1
+    )
+}
+
+/// Voyager7 had been chosen here (its remembered values exist only then), and
+/// another app (Windows Terminal's Settings, Windows Settings) has changed the
+/// pair since.
+#[must_use]
+pub fn changed_elsewhere(current: Choice, remembered: bool) -> bool {
+    remembered && current != Choice::Voyager7
+}
+
+/// Which of Voyager7's per-user registrations the stored pair no longer uses.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Unused {
+    /// Voyager7's terminal class.
+    pub terminal: bool,
+    /// The bundled `OpenConsole` class and the handoff proxy.
+    pub console: bool,
+}
+/// Voyager7's class is used while either value names it; the bundled
+/// `OpenConsole` and proxy while the console value names the `OpenConsole` class and
+/// no package (Windows Terminal) serves it.
+#[must_use]
+pub fn unused(console: Option<Guid>, terminal: Option<Guid>, openconsole_packaged: bool) -> Unused {
+    Unused {
+        terminal: console != Some(VOYAGER7) && terminal != Some(VOYAGER7),
+        console: openconsole_packaged || console != Some(OPENCONSOLE),
+    }
+}

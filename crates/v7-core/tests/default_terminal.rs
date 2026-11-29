@@ -1,6 +1,6 @@
 use v7_core::default_terminal::{
-    CONHOST, Choice, Guid, Handoff, OPENCONSOLE, Previous, VOYAGER7, WINDOWS_TERMINAL, ZERO,
-    supported, uninstall_restore,
+    CONHOST, Choice, Guid, Handoff, OPENCONSOLE, Previous, Unused, VOYAGER7, WINDOWS_TERMINAL,
+    ZERO, changed_elsewhere, describe, supported, uninstall_restore, unused,
 };
 
 #[test]
@@ -178,4 +178,90 @@ fn previous_values_survive_a_round_trip_through_one_registry_string() {
         assert_eq!(Previous::decode(&previous.encode()), Some(previous));
     }
     assert_eq!(Previous::decode("garbage"), None);
+}
+
+#[test]
+fn the_current_pair_is_named_as_it_really_is() {
+    assert_eq!(describe(None, None), "Let Windows decide");
+    assert_eq!(describe(Some(ZERO), Some(ZERO)), "Let Windows decide");
+    assert_eq!(
+        describe(Some(CONHOST), Some(CONHOST)),
+        "Windows Console Host"
+    );
+    assert_eq!(describe(Some(OPENCONSOLE), Some(VOYAGER7)), "Voyager7");
+    assert_eq!(
+        describe(Some(OPENCONSOLE), Some(WINDOWS_TERMINAL)),
+        "Windows Terminal"
+    );
+    // Windows Terminal's other channels (CConsoleHandoff.h, CTerminalHandoff.h).
+    assert_eq!(
+        describe(
+            Guid::parse("{06EC847C-C0A5-46B8-92CB-7C92F6E35CD5}"),
+            Guid::parse("{86633F1F-6454-40EC-89CE-DA4EBA977EE2}")
+        ),
+        "Windows Terminal Preview"
+    );
+    assert_eq!(
+        describe(
+            Guid::parse("{A854D02A-F2FE-44A5-BB24-D03F4CF830D4}"),
+            Guid::parse("{1706609C-A4CE-4C0D-B7D2-C19BF66398A5}")
+        ),
+        "Windows Terminal Canary"
+    );
+    // An unknown pair shows its class ids, shortened to fit a drop-down.
+    assert_eq!(
+        describe(
+            Some(OPENCONSOLE),
+            Guid::parse("{12345678-9ABC-DEF0-1234-56789ABCDEF0}")
+        ),
+        "Other ({2EACA947…}, {12345678…})"
+    );
+}
+
+#[test]
+fn another_app_changed_it_only_when_voyager7_had_been_chosen() {
+    // The remembered values exist only while Voyager7 is the choice made here.
+    assert!(changed_elsewhere(Choice::Windows, true));
+    assert!(changed_elsewhere(Choice::WindowsTerminal, true));
+    assert!(changed_elsewhere(Choice::Other, true));
+    assert!(!changed_elsewhere(Choice::Voyager7, true));
+    assert!(!changed_elsewhere(Choice::Windows, false));
+    assert!(!changed_elsewhere(Choice::Voyager7, false));
+}
+
+#[test]
+fn registrations_go_once_nothing_refers_to_them() {
+    // Windows Terminal's Settings wrote zeros: nothing names either class.
+    assert_eq!(
+        unused(Some(ZERO), Some(ZERO), false),
+        Unused {
+            terminal: true,
+            console: true
+        }
+    );
+    // Windows Terminal's pair still hands consoles to OpenConsole's class: a
+    // per-user OpenConsole is what serves it when no package does.
+    assert_eq!(
+        unused(Some(OPENCONSOLE), Some(WINDOWS_TERMINAL), false),
+        Unused {
+            terminal: true,
+            console: false
+        }
+    );
+    // ...unless Windows Terminal's package serves it.
+    assert_eq!(
+        unused(Some(OPENCONSOLE), Some(WINDOWS_TERMINAL), true),
+        Unused {
+            terminal: true,
+            console: true
+        }
+    );
+    // Voyager7 still named (as one side of a pair Windows reads as default).
+    assert_eq!(
+        unused(Some(ZERO), Some(VOYAGER7), true),
+        Unused {
+            terminal: false,
+            console: true
+        }
+    );
 }
