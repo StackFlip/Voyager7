@@ -529,8 +529,12 @@ fn layout(w: HWND, s: &State) {
     let value = width - key - source;
     crate::grid::widths(w, HEADER, &[key, value.max(1), source]);
     detail_layout(w, s, &p, &mut positions);
-    footer_layout(look, &p, &mut positions, !s.defterm.is_empty());
+    let defterm = footer_layout(look, &p, &mut positions, &s.defterm);
     look::positions(w, &positions);
+    if !s.defterm.is_empty() {
+        show(w, DEFTERM_LABEL, defterm);
+        show(w, DEFTERM, defterm);
+    }
 }
 fn detail_layout(w: HWND, s: &State, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>) {
     let look = &s.look;
@@ -619,7 +623,13 @@ fn reflow(documentation: &str) -> String {
     }
     text
 }
-fn footer_layout(look: &Look, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>, defterm: bool) {
+/// Returns whether the default-terminal choice fits the command bar.
+fn footer_layout(
+    look: &Look,
+    p: &Panes,
+    positions: &mut Vec<(i32, [i32; 4])>,
+    defterm: &[v7_core::default_terminal::Choice],
+) -> bool {
     let field = look.y(FIELD);
     let y = p.footer + (look.y(FOOTER) - field) / 2;
     let button = |label: &str| (Look::width(look.body, label) + look.x(16)).max(look.x(50));
@@ -637,17 +647,22 @@ fn footer_layout(look: &Look, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>, d
         place(positions, id, [right, y, button(label), field]);
         right -= look.x(4);
     }
-    if defterm {
-        // Between the configuration buttons and Apply, when it fits.
-        let label = Look::width(look.body, "Default terminal:") + look.x(4);
-        let combo = look.x(100);
-        let x = x + look.x(8);
-        let fits = x + label + combo <= right - look.x(8);
-        let (label, combo) = if fits { (label, combo) } else { (0, 0) };
-        let text = y + (field - look.unit.1) / 2;
-        place(positions, DEFTERM_LABEL, [x, text, label, look.unit.1]);
-        place(positions, DEFTERM, [x + label, y, combo, look.y(120)]);
+    if defterm.is_empty() {
+        return false;
     }
+    // Between the configuration buttons and Apply, when it fits.
+    let label = Look::width(look.body, "Default terminal:") + look.x(3);
+    let combo = defterm
+        .iter()
+        .map(|c| Look::width(look.body, c.label()))
+        .max()
+        .unwrap_or(0)
+        + look.x(20);
+    let x = x + look.x(6);
+    let text = y + (field - look.unit.1) / 2;
+    place(positions, DEFTERM_LABEL, [x, text, label, look.unit.1]);
+    place(positions, DEFTERM, [x + label, y, combo, look.y(120)]);
+    x + label + combo <= right - look.x(6)
 }
 fn defterm_choices(w: HWND, s: &State) {
     let current = crate::defterm::current();
