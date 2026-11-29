@@ -21,6 +21,7 @@ mod screen;
 mod search;
 mod selection;
 mod settings;
+mod themes;
 use alloc::{format, string::String};
 use v7_platform_windows as platform;
 use v7_vt::{Options, Terminal};
@@ -152,6 +153,11 @@ fn interactive(
     }
     // `--shell` arrives as `options.command` through `surface_arguments`.
     let launch = first_launch(&settings, &options);
+    if let Some(colors) = &launch.colors
+        && terminal.set_colors(colors).is_err()
+    {
+        return 1;
+    }
     if launch.elsewhere() && handoff.is_none() && options.handoff.is_none() {
         // An elevated default profile opens in an Administrator window.
         launch.run_elevated(None, &settings.class, options.cwd.as_deref());
@@ -193,6 +199,7 @@ fn first_launch(settings: &settings::Settings, options: &instances::Options) -> 
     {
         launch.command = v7_core::profiles::launch_command(initial, &platform::shell());
         launch.profile = None;
+        launch.colors = None;
     }
     launch
 }

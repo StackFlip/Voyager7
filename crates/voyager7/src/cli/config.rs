@@ -145,7 +145,20 @@ pub fn load_using(
         config.entry("v7-bidi=off", "");
     }
     validate(&mut config);
+    // Ghostty reports a theme it cannot load (ADR 0015).
+    let (_, problems) = main_theme(args, &config);
+    for problem in problems {
+        config.diagnostic(problem);
+    }
     Ok(config)
+}
+/// The main configuration's theme for Windows' app mode now, and why it
+/// cannot be loaded.
+fn main_theme(args: &[String], config: &Config) -> (Option<Config>, Vec<String>) {
+    let explicit = value(args, "config-file").or_else(|| crate::themes::config_argument(args));
+    let folder = crate::themes::folder(explicit);
+    let cache = crate::themes::Cache::new();
+    crate::themes::main(config, &folder, platform::theme::system_dark(), &cache)
 }
 fn validate(config: &mut Config) {
     let mut keys = Vec::from(v7_core::interaction::KEYS);
@@ -167,7 +180,7 @@ fn validate(config: &mut Config) {
         "progress-style",
     ]);
     keys.extend_from_slice(v7_core::font_config::KEYS);
-    keys.extend_from_slice(&["command", "initial-command"]);
+    keys.extend_from_slice(&["command", "initial-command", v7_core::themes::KEY]);
     config.classify(&keys);
     let mut bindings = v7_core::bindings::Bindings::default();
     let mut font = v7_core::font_config::FontConfig::default();
@@ -203,6 +216,7 @@ fn validate(config: &mut Config) {
                 v7_core::profiles::ProfileConfig::default().set(k, &val)
             }
             k if v7_core::colors::KEYS.contains(&k) => colors.set(k, &val),
+            v7_core::themes::KEY => v7_core::themes::Theme::parse(&val).is_ok(),
             k if v7_core::interaction::KEYS.contains(&k) => interaction.set(k, &val),
             k if v7_core::notifications::KEYS.contains(&k) => notifications.set(k, &val),
             k if v7_core::splits::KEYS.contains(&k) => splits.set(k, &val),
@@ -285,6 +299,14 @@ fn show(args: &[String]) -> Result<(), String> {
     let mut entries = defaults_entries();
     entries.retain(|(k, _)| !v7_core::colors::KEYS.contains(&k.as_str()));
     let mut colors = v7_core::colors::Colors::default();
+    // The theme's colours first; the configuration's win (ADR 0015).
+    if let (Some(theme), _) = main_theme(args, &config) {
+        for (key, val) in &theme.entries {
+            if v7_core::colors::KEYS.contains(&key.as_str()) {
+                colors.set(key, val);
+            }
+        }
+    }
     for (key, val) in &config.entries {
         if v7_core::colors::KEYS.contains(&key.as_str()) {
             colors.set(key, val);

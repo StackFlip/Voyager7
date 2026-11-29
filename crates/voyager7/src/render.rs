@@ -28,6 +28,10 @@ pub struct Session<'a> {
     pub tab_color: Option<[u8; 3]>,
     /// A profile's shell integration, over the configuration's.
     pub integration: Option<&'a v7_core::shell_integration::Integration>,
+    /// A profile's own colours (ADR 0015), over the configuration's.
+    pub colors: Option<&'a v7_core::colors::Colors>,
+    /// The profile a Surface starts from: it re-reads its colours on reload.
+    pub profile: Option<&'a str>,
     pub conpty: &'a str,
     /// A console handed over (`--v7-handoff=`, ADR 0014, or the hook's
     /// `--v7-agent=`, ADR 0015), for the first surface created with this
@@ -51,6 +55,8 @@ impl<'a> Session<'a> {
             tab_icon: None,
             tab_color: None,
             integration: None,
+            colors: None,
+            profile: None,
             conpty: settings.conpty,
             handoff: None,
         }
@@ -115,6 +121,10 @@ fn prepare(
         initial_top = window.reserve_tab_bar(settings.tab_bar);
         configure_window(window, &settings.bindings, (width, height))?;
         crate::profiles::serve(window, &settings);
+        // A theme that cannot be found is said at once (ADR 0015).
+        if !settings.theme_problems.is_empty() {
+            reload_notice(window, &settings.theme_problems, false);
+        }
         if initial_top != 0 {
             if warp {
                 window.software_rendering();

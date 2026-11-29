@@ -599,6 +599,7 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         ("window-inherit-font-size", "true"),
         ("class", "Voyager7"),
         ("window-theme", "auto"),
+        ("theme", ""),
         ("quit-after-last-window-closed", "true"),
         ("window-show-tab-bar", "always"),
         ("font-family", ""),

@@ -23,6 +23,8 @@ pub struct Launch {
     /// The tab's icon and colour; none when profiles are off.
     pub icon: Option<v7_core::profiles::Icon>,
     pub tab_color: Option<[u8; 3]>,
+    /// The profile's own colours (ADR 0015); None: the configuration's.
+    pub colors: Option<v7_core::colors::Colors>,
 }
 impl Launch {
     #[must_use]
@@ -48,6 +50,7 @@ impl Launch {
             tab_color: profile
                 .tab_color
                 .filter(|_| settings.profile_config.enabled),
+            colors: settings.profile_colors(&profile.appearance),
         }
     }
     /// The default profile: what +, `new_tab`, `new_window` and `new_split`
@@ -76,6 +79,8 @@ impl Launch {
             integration: self.integration.as_ref(),
             tab_icon: self.icon.as_ref(),
             tab_color: self.tab_color,
+            colors: self.colors.as_ref(),
+            profile: self.profile.as_deref(),
             ..base
         }
     }
@@ -157,6 +162,7 @@ pub fn requested(settings: &Settings, options: &crate::instances::Options) -> La
         // An explicit command is not the profile's program.
         if options.profile.is_none() {
             launch.profile = None;
+            launch.colors = None;
         }
     }
     if options.cwd.is_some() {

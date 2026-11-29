@@ -7,7 +7,22 @@ impl Settings {
     pub fn load(arguments: &[String]) -> Result<Self, String> {
         let config = load_config(arguments, crate::platform::read_file)?;
         report(&config, arguments)?;
-        let mut settings = Self::from_config(config)?;
+        // The theme first: the configuration's own keys win over it (ADR 0015).
+        let themes_dir = crate::themes::folder(crate::themes::config_argument(arguments));
+        let dark = crate::platform::theme::system_dark();
+        let themes = crate::themes::Cache::new();
+        let (theme, problems) = crate::themes::main(&config, &themes_dir, dark, &themes);
+        let mut settings = Self::from_themed(theme, config)?;
+        for problem in problems {
+            settings.theme_problems.push_str(&problem);
+            settings.theme_problems.push('\n');
+        }
+        settings
+            .diagnostics
+            .push_str(&settings.theme_problems.clone());
+        settings.themes_dir = themes_dir;
+        settings.dark = dark;
+        settings.themes = themes;
         settings.profiles_dir = profiles_dir(arguments);
         if arguments.iter().any(|a| a == "--no-bidi") {
             settings.implicit = false;
@@ -33,12 +48,14 @@ impl Settings {
                     files.extend(self.profile_file(&key));
                 }
             }
-            v7_core::profiles::Profiles::resolve(
+            let mut profiles = v7_core::profiles::Profiles::resolve(
                 config,
                 &detected,
                 &files,
                 &crate::platform::shell(),
-            )
+            );
+            profiles.default_themes(self.colors_configured, major_version);
+            profiles
         })
     }
     /// The default profile, reading only its own file when the configuration
@@ -63,12 +80,13 @@ impl Settings {
                 || v7_core::profiles::same(key, fallback);
             if complete || !config.enabled {
                 let files: alloc::vec::Vec<_> = file.into_iter().collect();
-                let quick = v7_core::profiles::Profiles::resolve(
+                let mut quick = v7_core::profiles::Profiles::resolve(
                     config,
                     &shell,
                     &files,
                     &crate::platform::shell(),
                 );
+                quick.default_themes(self.colors_configured, major_version);
                 return quick.default_profile().cloned();
             }
         }
@@ -96,6 +114,15 @@ impl Settings {
         }
         Some(file)
     }
+}
+
+/// The major version in a program's file version resource (ADR 0015).
+fn major_version(path: &str) -> Option<u32> {
+    crate::platform::file_version(path)
+        .split('.')
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// Where profile files are: `profiles` beside the configuration file that

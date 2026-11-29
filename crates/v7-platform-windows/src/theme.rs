@@ -90,9 +90,37 @@ pub(crate) fn setting_changed(word: usize, long: LPARAM) {
             }
         }
     }
+    if immersive {
+        // Several windows see the same broadcast; count each change once.
+        let dark = system_dark();
+        if SYSTEM_DARK.swap(u8::from(dark), Ordering::Relaxed) != u8::from(dark) {
+            MODE_CHANGES.fetch_add(1, Ordering::Relaxed);
+            // The broadcast is sent, not posted: wake the app's loop so it
+            // can follow the new mode.
+            // SAFETY: A null-window message to this thread's own queue.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                    windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+                    0,
+                    0,
+                    0,
+                );
+            }
+        }
+    }
     if (immersive || word == SPI_SETHIGHCONTRAST) && resolve() {
         refresh_all();
     }
+}
+/// Windows' app mode as last seen: 0 light, 1 dark, 2 not read yet.
+static SYSTEM_DARK: AtomicU8 = AtomicU8::new(2);
+/// How many times Windows' app mode changed while Voyager7 ran.
+static MODE_CHANGES: AtomicU32 = AtomicU32::new(0);
+/// A counter that moves when Windows' app mode changes (a light/dark
+/// `theme` follows it, ADR 0015).
+#[must_use]
+pub fn mode_changes() -> u32 {
+    MODE_CHANGES.load(Ordering::Relaxed)
 }
 fn setting() -> WindowTheme {
     let index = usize::from(SETTING.load(Ordering::Relaxed));
@@ -120,7 +148,8 @@ pub(crate) fn dark() -> bool {
     DARK.load(Ordering::Relaxed) && !CONTRAST.load(Ordering::Relaxed)
 }
 /// Windows' app mode is dark (Windows 10 1809 and later; light before).
-fn system_dark() -> bool {
+#[must_use]
+pub fn system_dark() -> bool {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
     if crate::caption::build() < 17763 {
         return false;

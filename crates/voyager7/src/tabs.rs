@@ -49,6 +49,8 @@ struct Surface {
     search: crate::search::SurfaceSearch,
     /// Its profile's tab icon and colour (ADR 0013).
     tab_look: (Option<v7_core::profiles::Icon>, Option<[u8; 3]>),
+    /// The profile it started from: its colours on reload (ADR 0015).
+    profile: Option<String>,
 }
 impl Surface {
     /// A surface laid out at `size` (its pane), or the Presentation's grid
@@ -67,7 +69,7 @@ impl Surface {
         };
         let mut terminal = v7_vt::Terminal::new(cols, rows).map_err(|_| ())?;
         terminal
-            .set_colors(&scene.settings.colors)
+            .set_colors(session.colors.unwrap_or(&scene.settings.colors))
             .map_err(|_| ())?;
         if !v7_backend_conpty::ConPty::available() {
             terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
@@ -101,6 +103,7 @@ impl Surface {
             dirty: false,
             search: crate::search::SurfaceSearch::default(),
             tab_look: (session.tab_icon.cloned(), session.tab_color),
+            profile: session.profile.map(String::from),
         }
     }
     /// Fill `pane` with this surface's own cell size: resize its Backend
@@ -1024,9 +1027,13 @@ impl Tabs {
                 // An adjusted size survives; others follow the new font-size.
                 surface.font_size.reload(scene.settings.font.size);
                 surface.viewport = None;
+                let own = surface.profile.as_deref().and_then(|key| {
+                    let profile = scene.settings.profiles().find(key)?;
+                    scene.settings.profile_colors(&profile.appearance)
+                });
                 surface
                     .terminal
-                    .set_colors(&scene.settings.colors)
+                    .set_colors(own.as_ref().unwrap_or(&scene.settings.colors))
                     .map_err(|_| ())?;
                 surface.input.settings = scene.settings.interaction.clone();
                 surface.mouse.settings = scene.settings.interaction.clone();
@@ -1223,6 +1230,8 @@ pub(super) fn run(
     // A window carrying a dragged tab, the client point under the pointer
     // and, for a torn-off tab, where it came from.
     let mut drag: Option<tab_drag::Drag> = None;
+    // Windows' app mode as last followed (a light/dark `theme`, ADR 0015).
+    let mut mode = platform::theme::mode_changes();
     loop {
         let session = base.session(template);
         let mut reloaded = false;
@@ -1406,6 +1415,28 @@ pub(super) fn run(
                     w.changed = true;
                 }
             }
+            // Windows' app mode changed: a light/dark theme reloads the
+            // configuration with its other side, without a notice (Ghostty).
+            if mode != platform::theme::mode_changes() {
+                mode = platform::theme::mode_changes();
+                if follows_mode(&shared) {
+                    for w in &mut windows {
+                        let surface = w.tabs.surface_mut().ok_or(())?;
+                        if let Err(error) = w.scene.reload(
+                            &mut w.window,
+                            &mut surface.terminal,
+                            &mut surface.input,
+                            &mut surface.mouse,
+                            session,
+                        ) {
+                            platform::debug(&alloc::format!("Voyager7: theme: {error}\n"));
+                        }
+                        w.tabs.reload(&w.window, &w.scene, session)?;
+                        w.changed = true;
+                    }
+                    reload = true;
+                }
+            }
             if reload && let Some(settings) = windows.first().map(|w| w.scene.settings.clone()) {
                 quit_last = settings.quit_last;
                 for w in &mut windows {
@@ -1530,6 +1561,26 @@ fn creatable(settings: &crate::settings::Settings, action: v7_core::bindings::Ac
     }
 }
 
+/// Whether the configuration's or a profile's theme is a light/dark pair
+/// whose side differs from Windows' app mode now (ADR 0015).
+fn follows_mode(settings: &crate::settings::Settings) -> bool {
+    if platform::theme::system_dark() == settings.dark {
+        return false;
+    }
+    let conditional = |entries: &[(String, String)]| {
+        crate::themes::configured(entries).is_some_and(|t| t.conditional())
+    };
+    settings
+        .theme
+        .as_ref()
+        .is_some_and(v7_core::themes::Theme::conditional)
+        || settings
+            .profiles()
+            .list
+            .iter()
+            .any(|p| conditional(&p.appearance))
+}
+
 fn open_window(
     session: Session<'_>,
     shared: Option<alloc::rc::Rc<crate::settings::Settings>>,
@@ -1541,7 +1592,9 @@ fn open_window(
         alloc::rc::Rc::new(crate::settings::Settings::load(&platform::arguments()).map_err(|_| ())?)
     };
     let mut terminal = v7_vt::Terminal::new(80, 24).map_err(|_| ())?;
-    terminal.set_colors(&shared.colors).map_err(|_| ())?;
+    terminal
+        .set_colors(session.colors.unwrap_or(&shared.colors))
+        .map_err(|_| ())?;
     if !v7_backend_conpty::ConPty::available() {
         terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
     }
