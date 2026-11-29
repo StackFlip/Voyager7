@@ -1,0 +1,449 @@
+# Kitty graphics without Wuffs, and kitty shared memory on Windows (ADR 0016).
+# - Pixel conversion and src-over blending are plain Zig (Wuffs' arithmetic).
+# - zlib (o=z) goes through a new sys callback, GHOSTTY_SYS_OPT_DECODE_ZLIB = 64,
+#   so Voyager7 inflates with the miniz_oxide it already links. PNG already
+#   goes through GHOSTTY_SYS_OPT_DECODE_PNG.
+# - t=s on Windows opens a named file mapping read-only, as WezTerm does.
+# Together this keeps Wuffs (about 107 KB of x64 code) out of lib-vt.
+
+diff --git a/include/ghostty/vt/sys.h b/include/ghostty/vt/sys.h
+index c3abea7..28394d8 100644
+--- a/include/ghostty/vt/sys.h
++++ b/include/ghostty/vt/sys.h
+@@ -172,6 +172,31 @@ typedef bool (*GhosttySysDecodePngFn)(
+     size_t data_len,
+     GhosttySysImage* out);
+ 
++/**
++ * Voyager7 extension: a buffer filled in by GhosttySysDecodeZlibFn. The
++ * data is allocated with the callback's allocator; the library takes
++ * ownership on success and frees it with that allocator.
++ */
++typedef struct {
++    uint8_t* data;
++    size_t data_len;
++} GhosttySysBuffer;
++
++/**
++ * Voyager7 extension: inflate the complete zlib stream in @p data. The
++ * output must be at most @p limit bytes; @p size_hint is the expected
++ * size, or 0. Return false on any error, after freeing what was
++ * allocated.
++ */
++typedef bool (*GhosttySysDecodeZlibFn)(
++    void* userdata,
++    const GhosttyAllocator* allocator,
++    const uint8_t* data,
++    size_t data_len,
++    size_t limit,
++    size_t size_hint,
++    GhosttySysBuffer* out);
++
+ /**
+  * Callback type for secure random bytes.
+  *
+@@ -246,6 +271,16 @@ typedef enum GHOSTTY_ENUM_TYPED {
+      * Input type: GhosttySysRandomSecureFn (function pointer, or NULL)
+      */
+     GHOSTTY_SYS_OPT_RANDOM_SECURE = 3,
++
++    /**
++     * Voyager7 extension: set the zlib decode function for Kitty
++     * graphics images sent with `o=z`. When cleared (NULL value),
++     * compressed images are rejected. This build links no inflater of
++     * its own.
++     *
++     * Input type: GhosttySysDecodeZlibFn (function pointer, or NULL)
++     */
++    GHOSTTY_SYS_OPT_DECODE_ZLIB = 64,
+     GHOSTTY_SYS_OPT_MAX_VALUE = GHOSTTY_ENUM_MAX_VALUE,
+ } GhosttySysOption;
+ 
+diff --git a/src/build/GhosttyZig.zig b/src/build/GhosttyZig.zig
+index 9d98724..4dd7f7c 100644
+--- a/src/build/GhosttyZig.zig
++++ b/src/build/GhosttyZig.zig
+@@ -139,19 +139,9 @@ fn initVt(
+     // We need uucode for grapheme break support
+     vt.addImport("uucode", deps.uucode_mod);
+ 
+-    // We need wuffs for Kitty graphics pixel operations (format
+-    // conversion and alpha blending). Unlike pure Zig dependencies
+-    // its C code is compiled whenever the module is in the build
+-    // graph regardless of analysis, so only wire it in when Kitty
+-    // graphics is actually enabled.
+-    if (vt_options.kittyGraphics(cfg.target.result)) {
+-        if (b.lazyDependency("wuffs", .{
+-            .target = cfg.target,
+-            .optimize = cfg.optimize,
+-        })) |dep| {
+-            vt.addImport("wuffs", dep.module("wuffs"));
+-        }
+-    }
++    // Voyager7: Kitty graphics don't use Wuffs. Pixel conversion and
++    // blending are plain Zig, and the embedder inflates zlib and decodes
++    // PNG through sys callbacks (patches/ghostty/0010).
+ 
+     // If SIMD is enabled, add all our SIMD dependencies.
+     if (cfg.simd) {
+diff --git a/src/terminal/c/sys.zig b/src/terminal/c/sys.zig
+index fb8f84d..aec49c7 100644
+--- a/src/terminal/c/sys.zig
++++ b/src/terminal/c/sys.zig
+@@ -23,6 +23,23 @@ pub const DecodePngFn = *const fn (
+     *Image,
+ ) callconv(lib.calling_conv) bool;
+ 
++/// C: GhosttySysDecodeZlibFn (Voyager7)
++pub const DecodeZlibFn = *const fn (
++    ?*anyopaque,
++    *const CAllocator,
++    [*]const u8,
++    usize,
++    usize,
++    usize,
++    *Buffer,
++) callconv(lib.calling_conv) bool;
++
++/// C: GhosttySysBuffer (Voyager7)
++pub const Buffer = extern struct {
++    data: ?[*]u8,
++    data_len: usize,
++};
++
+ /// C: GhosttySysRandomSecureFn
+ pub const RandomSecureFn = *const fn (
+     ?*anyopaque,
+@@ -63,6 +80,8 @@ pub const Option = enum(c_int) {
+     decode_png = 1,
+     log = 2,
+     random_secure = 3,
++    /// Voyager7 extension, numbered clear of upstream options.
++    decode_zlib = 64,
+ 
+     pub fn InType(comptime self: Option) type {
+         return switch (self) {
+@@ -70,6 +89,7 @@ pub const Option = enum(c_int) {
+             .decode_png => ?DecodePngFn,
+             .log => ?LogFn,
+             .random_secure => ?RandomSecureFn,
++            .decode_zlib => ?DecodeZlibFn,
+         };
+     }
+ };
+@@ -81,6 +101,7 @@ const Global = struct {
+     decode_png: ?DecodePngFn = null,
+     log: ?LogFn = null,
+     random_secure: ?RandomSecureFn = null,
++    decode_zlib: ?DecodeZlibFn = null,
+ };
+ 
+ /// Global state for the C sys interface.
+@@ -117,6 +138,26 @@ fn decodePngWrapper(
+     };
+ }
+ 
++/// Zig-compatible wrapper for the C zlib callback, which allocates the
++/// output through the provided allocator so we can take ownership.
++fn decodeZlibWrapper(
++    alloc: std.mem.Allocator,
++    data: []const u8,
++    limit: usize,
++    size_hint: usize,
++) terminal_sys.DecodeError![]u8 {
++    const func = global.decode_zlib orelse return error.InvalidData;
++    const c_alloc = CAllocator.fromZig(&alloc);
++    var out: Buffer = std.mem.zeroes(Buffer);
++    if (!func(global.userdata, &c_alloc, lib.String.init(data).ptr, data.len, limit, size_hint, &out)) return error.InvalidData;
++    const result = out.data orelse return error.InvalidData;
++    if (out.data_len > limit) {
++        alloc.free(result[0..out.data_len]);
++        return error.InvalidData;
++    }
++    return result[0..out.data_len];
++}
++
+ /// Zig-compatible wrapper that calls through to the stored C callback.
+ fn randomSecureWrapper(buffer: []u8) terminal_sys.RandomSecureError!void {
+     const func = global.random_secure orelse return error.EntropyUnavailable;
+@@ -152,6 +193,10 @@ fn setTyped(
+             terminal_sys.decode_png = if (value != null) &decodePngWrapper else null;
+         },
+         .log => global.log = value,
++        .decode_zlib => {
++            global.decode_zlib = value;
++            terminal_sys.decode_zlib = if (value != null) &decodeZlibWrapper else null;
++        },
+         .random_secure => {
+             global.random_secure = value;
+             terminal_sys.random_secure = if (value != null) &randomSecureWrapper else null;
+diff --git a/src/terminal/kitty/graphics_image.zig b/src/terminal/kitty/graphics_image.zig
+index 281bb02..449e731 100644
+--- a/src/terminal/kitty/graphics_image.zig
++++ b/src/terminal/kitty/graphics_image.zig
+@@ -1,6 +1,5 @@
+ const std = @import("std");
+ const builtin = @import("builtin");
+-const wuffs = @import("wuffs");
+ const assert = @import("../../quirks.zig").inlineAssert;
+ const Allocator = std.mem.Allocator;
+ const ArenaAllocator = std.heap.ArenaAllocator;
+@@ -201,9 +200,14 @@ pub const LoadingImage = struct {
+         t: command.Transmission,
+         path: []const u8,
+     ) !void {
++        // Voyager7: on Windows the name is a named file mapping, as in
++        // WezTerm (OpenFileMappingW, MapViewOfFile, VirtualQuery).
++        if (comptime builtin.target.os.tag == .windows) {
++            return self.readFileMapping(alloc, t, path);
++        }
++
+         // android does not support POSIX shared memory.
+-        // windows is currently unsupported, does it support shm?
+-        if (comptime builtin.target.abi.isAndroid() or builtin.target.os.tag == .windows) {
++        if (comptime builtin.target.abi.isAndroid()) {
+             return error.UnsupportedMedium;
+         }
+ 
+@@ -280,6 +284,84 @@ pub const LoadingImage = struct {
+         try self.data.appendSlice(alloc, map[range.start..range.end]);
+     }
+ 
++    /// Windows shared memory: the client names a file mapping, usually
++    /// created with CreateFileMappingW on the paging file. It is opened
++    /// read-only and its committed size bounds the read. Windows has no
++    /// unlink: the mapping lives until its last handle closes, so the
++    /// client keeps its handle until it no longer needs the image.
++    fn readFileMapping(
++        self: *LoadingImage,
++        alloc: Allocator,
++        t: command.Transmission,
++        path: []const u8,
++    ) !void {
++        const w = struct {
++            const FILE_MAP_READ: u32 = 0x0004;
++            const MemoryBasicInformation = extern struct {
++                base_address: ?*anyopaque,
++                allocation_base: ?*anyopaque,
++                allocation_protect: u32,
++                partition_id: u16,
++                region_size: usize,
++                state: u32,
++                protect: u32,
++                type: u32,
++            };
++            extern "kernel32" fn OpenFileMappingW(
++                access: u32,
++                inherit: i32,
++                name: [*:0]const u16,
++            ) callconv(.winapi) ?*anyopaque;
++            extern "kernel32" fn MapViewOfFile(
++                mapping: *anyopaque,
++                access: u32,
++                offset_high: u32,
++                offset_low: u32,
++                bytes: usize,
++            ) callconv(.winapi) ?[*]const u8;
++            extern "kernel32" fn UnmapViewOfFile(base: *const anyopaque) callconv(.winapi) i32;
++            extern "kernel32" fn VirtualQuery(
++                address: *const anyopaque,
++                info: *MemoryBasicInformation,
++                length: usize,
++            ) callconv(.winapi) usize;
++            extern "kernel32" fn CloseHandle(handle: *anyopaque) callconv(.winapi) i32;
++        };
++
++        // Names are the client's to choose; reject only what can't be a
++        // kernel object name (empty, embedded NUL, backslash-free paths
++        // are fine, and so are the Global\ and Local\ prefixes).
++        if (path.len == 0 or path.len > 255 or
++            std.mem.indexOfScalar(u8, path, 0) != null)
++        {
++            log.warn("invalid shared memory name", .{});
++            return error.InvalidData;
++        }
++        var wide: [256:0]u16 = undefined;
++        const n = std.unicode.utf8ToUtf16Le(&wide, path) catch return error.InvalidData;
++        if (n >= wide.len) return error.InvalidData;
++        wide[n] = 0;
++
++        const mapping = w.OpenFileMappingW(w.FILE_MAP_READ, 0, wide[0..n :0].ptr) orelse {
++            log.warn("unable to open file mapping {s}", .{path});
++            return error.InvalidData;
++        };
++        defer _ = w.CloseHandle(mapping);
++        const view = w.MapViewOfFile(mapping, w.FILE_MAP_READ, 0, 0, 0) orelse {
++            log.warn("unable to map file mapping {s}", .{path});
++            return error.InvalidData;
++        };
++        defer _ = w.UnmapViewOfFile(view);
++
++        var info: w.MemoryBasicInformation = undefined;
++        if (w.VirtualQuery(view, &info, @sizeOf(w.MemoryBasicInformation)) == 0 or
++            info.region_size == 0) return error.InvalidData;
++
++        const range = try self.sharedMemoryRange(t, info.region_size);
++        assert(self.data.items.len == 0);
++        try self.data.appendSlice(alloc, view[range.start..range.end]);
++    }
++
+     const SharedMemoryRange = struct {
+         start: usize,
+         end: usize,
+@@ -663,14 +745,17 @@ pub const LoadingImage = struct {
+             ) catch break :hint null;
+             break :hint if (bytes <= max_size) bytes else null;
+         };
+-        const decompressed = wuffs.zlib.decode(
++        // Voyager7: the embedder inflates (sys.decode_zlib) instead of
++        // Wuffs, so the library links no second inflater.
++        const decode_zlib = sys.decode_zlib orelse return error.DecompressionFailed;
++        const decompressed = decode_zlib(
+             alloc,
+             self.data.items,
+             max_size,
+-            size_hint,
++            size_hint orelse 0,
+         ) catch |err| switch (err) {
+             error.OutOfMemory => return error.OutOfMemory,
+-            error.WuffsError, error.Overflow => return error.DecompressionFailed,
++            error.InvalidData => return error.DecompressionFailed,
+         };
+ 
+         self.data.deinit(alloc);
+diff --git a/src/terminal/kitty/graphics_pixel.zig b/src/terminal/kitty/graphics_pixel.zig
+index c0d732a..2fea683 100644
+--- a/src/terminal/kitty/graphics_pixel.zig
++++ b/src/terminal/kitty/graphics_pixel.zig
+@@ -6,7 +6,6 @@
+ 
+ const std = @import("std");
+ const Allocator = std.mem.Allocator;
+-const wuffs = @import("wuffs");
+ const command = @import("graphics_command.zig");
+ 
+ /// Convert pixel data in the given format to a freshly allocated RGBA
+@@ -20,22 +19,31 @@ pub fn rgbaFromFormat(
+     format: command.Transmission.Format,
+     data: []const u8,
+ ) Allocator.Error![]u8 {
+-    const result = switch (format) {
++    const bpp: usize = switch (format) {
+         .rgba => return try alloc.dupe(u8, data),
+-        .rgb => wuffs.swizzle.rgbToRgba(alloc, data),
+-        .gray => wuffs.swizzle.gToRgba(alloc, data),
+-        .gray_alpha => wuffs.swizzle.gaToRgba(alloc, data),
++        .rgb => 3,
++        .gray => 1,
++        .gray_alpha => 2,
+ 
+         // PNG is decoded to RGBA during image loading.
+         .png => unreachable,
+     };
+ 
+-    return result catch |err| switch (err) {
+-        error.OutOfMemory => error.OutOfMemory,
+-        // These are fixed, supported swizzles; wuffs cannot fail to
+-        // prepare them and nothing else in the conversion errors.
+-        error.WuffsError, error.Overflow => unreachable,
+-    };
++    // Voyager7: plain loops instead of Wuffs swizzlers, so the library
++    // does not link Wuffs. The bytes are the ones Wuffs produced: color
++    // channels copied, gray replicated, missing alpha opaque.
++    const pixels = data.len / bpp;
++    const result = try alloc.alloc(u8, pixels * 4);
++    for (0..pixels) |i| {
++        const s = data[i * bpp ..][0..bpp];
++        const d = result[i * 4 ..][0..4];
++        switch (bpp) {
++            3 => d.* = .{ s[0], s[1], s[2], 255 },
++            1 => d.* = .{ s[0], s[0], s[0], 255 },
++            else => d.* = .{ s[0], s[0], s[0], s[1] },
++        }
++    }
++    return result;
+ }
+ 
+ /// Fill an RGBA buffer with the given background color.
+@@ -118,10 +126,62 @@ pub fn composeCanvasRect(
+ fn composeRow(dst: []u8, src: []const u8, mode: command.CompositionMode) void {
+     switch (mode) {
+         .overwrite => @memcpy(dst, src),
+-        .alpha_blend => wuffs.swizzle.rgbaSrcOver(dst, src),
++        .alpha_blend => srcOver(dst, src),
+     }
+ }
+ 
++/// Composite straight-alpha RGBA `src` over straight-alpha RGBA `dst` in
++/// place, in 16-bit integer space. Voyager7 replaces Wuffs'
++/// RGBA_NONPREMUL src-over swizzler with the same arithmetic, so a
++/// transparent destination pixel takes the source pixel exactly.
++fn srcOver(dst: []u8, src: []const u8) void {
++    std.debug.assert(dst.len == src.len and dst.len % 4 == 0);
++    var i: usize = 0;
++    while (i + 4 <= dst.len) : (i += 4) {
++        const s = src[i..][0..4];
++        const d = dst[i..][0..4];
++        const sa: u64 = 0x101 * @as(u64, s[3]);
++        var da: u64 = 0x101 * @as(u64, d[3]);
++        const ia: u64 = 0xFFFF - sa;
++        var c: [3]u64 = undefined;
++        for (0..3) |k| {
++            const dc = (0x101 * @as(u64, d[k]) * da) / 0xFFFF;
++            c[k] = ((0x101 * @as(u64, s[k]) * sa) + (dc * ia)) / 0xFFFF;
++        }
++        da = sa + ((da * ia) / 0xFFFF);
++        if (da != 0) {
++            for (&c) |*v| v.* = (v.* * 0xFFFF) / da;
++        }
++        d.* = .{
++            @intCast(@min(c[0], 0xFFFF) >> 8),
++            @intCast(@min(c[1], 0xFFFF) >> 8),
++            @intCast(@min(c[2], 0xFFFF) >> 8),
++            @intCast(da >> 8),
++        };
++    }
++}
++
++test "srcOver matches the Wuffs swizzler" {
++    var dst = [_]u8{
++        0,  0,  0,  255,
++        10, 20, 30, 40,
++        10, 20, 30, 40,
++        0,  0,  0,  0,
++    };
++    srcOver(&dst, &.{
++        255, 255, 255, 128,
++        100, 110, 120, 255,
++        100, 110, 120, 0,
++        200, 100, 50,  128,
++    });
++    try std.testing.expectEqualSlices(u8, &.{
++        128, 128, 128, 255,
++        100, 110, 120, 255,
++        10,  20,  30,  40,
++        200, 100, 50,  128,
++    }, &dst);
++}
++
+ test "rgba conversion" {
+     const testing = std.testing;
+     const alloc = testing.allocator;
+diff --git a/src/terminal/sys.zig b/src/terminal/sys.zig
+index 3f6b501..6281736 100644
+--- a/src/terminal/sys.zig
++++ b/src/terminal/sys.zig
+@@ -21,6 +21,13 @@ pub var decode_png: ?DecodePngFn = png: {
+ };
+ 
+ pub const DecodeError = Allocator.Error || error{InvalidData};
++
++/// Voyager7: inflate a complete zlib (RFC 1950) stream for the Kitty
++/// Graphics `o=z` option. The result is allocated with `alloc` and is at
++/// most `limit` bytes; `size_hint` is the expected size, or 0. If null,
++/// compressed images are rejected.
++pub var decode_zlib: ?DecodeZlibFn = null;
++pub const DecodeZlibFn = *const fn (Allocator, []const u8, usize, usize) DecodeError![]u8;
+ pub const DecodePngFn = *const fn (Allocator, []const u8) DecodeError!Image;
+ 
+ /// The result of decoding an image. The caller owns the returned data
