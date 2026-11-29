@@ -32,6 +32,11 @@ pub struct Session<'a> {
     pub colors: Option<&'a v7_core::colors::Colors>,
     /// The profile a Surface starts from: it re-reads its colours on reload.
     pub profile: Option<&'a str>,
+    /// A profile's own `cursor-style` and `cursor-style-blink`.
+    pub cursor: Option<&'a v7_core::cursor_config::CursorConfig>,
+    /// A profile's own `env` over the configuration's.
+    pub env: Option<&'a v7_core::env::Env>,
+
     pub conpty: &'a str,
     /// A console handed over (`--v7-handoff=`, ADR 0014, or the hook's
     /// `--v7-agent=`, ADR 0015), for the first surface created with this
@@ -57,6 +62,8 @@ impl<'a> Session<'a> {
             integration: None,
             colors: None,
             profile: None,
+            cursor: None,
+            env: None,
             conpty: settings.conpty,
             handoff: None,
         }
@@ -513,6 +520,26 @@ impl Presentation {
         }
         inspector.cell(c, &report, (cell.foreground, cell.background))
     }
+    /// A new surface's terminal: scrollback limits for a shell, the
+    /// configured or profile cursor, and kitty images.
+    fn configure_terminal(
+        &self,
+        terminal: &mut v7_vt::Terminal,
+        session: Session<'_>,
+        handoff: bool,
+    ) -> Result<(), ()> {
+        if session.shell.is_some() || handoff {
+            let limits = self.settings.scrollback;
+            terminal
+                .set_scrollback_limits(limits.bytes, limits.lines)
+                .map_err(|_| ())?;
+        }
+        let cursor = session.cursor.unwrap_or(&self.settings.cursor);
+        terminal
+            .set_default_cursor(cursor.style.ffi(), cursor.default_blink())
+            .map_err(|_| ())?;
+        configure_images(terminal, &self.settings)
+    }
     fn surface_input(
         &self,
         window: &platform::Window,
@@ -531,11 +558,7 @@ impl Presentation {
         } else {
             session
         };
-        if session.shell.is_some() || handoff.is_some() {
-            let limits = v7_vt::Options::parse("scrollback-max-bytes 10000000").map_err(|_| ())?;
-            terminal.configure(&limits).map_err(|_| ())?;
-        }
-        configure_images(terminal, &self.settings)?;
+        self.configure_terminal(terminal, session, handoff.is_some())?;
         let integration = session.integration.unwrap_or(&self.settings.integration);
         let plan = session
             .shell
@@ -551,24 +574,29 @@ impl Presentation {
                 }
             }),
             || {
-                platform::ipc::in_directory(session.directory.or(session.cwd), || {
-                    crate::backend::SurfaceInput::new(
-                        window,
-                        terminal,
-                        cols,
-                        rows,
-                        if session.conpty == "scraper" || !v7_backend_conpty::ConPty::available() {
-                            session.shell
-                        } else {
-                            plan.as_ref().map(|p| p.0.as_str())
-                        },
-                        session.conpty,
-                        &self.settings,
-                        handoff.as_ref(),
-                    )
+                platform::environment::with(session.env.unwrap_or(&self.settings.env), || {
+                    platform::ipc::in_directory(session.directory.or(session.cwd), || {
+                        crate::backend::SurfaceInput::new(
+                            window,
+                            terminal,
+                            cols,
+                            rows,
+                            if session.conpty == "scraper"
+                                || !v7_backend_conpty::ConPty::available()
+                            {
+                                session.shell
+                            } else {
+                                plan.as_ref().map(|p| p.0.as_str())
+                            },
+                            session.conpty,
+                            &self.settings,
+                            handoff.as_ref(),
+                        )
+                    })
                 })
             },
         )
+        .map_err(|_| ())?
         .map_err(|_| ())?
         .map_err(|_| ())??;
         install_clipboard(

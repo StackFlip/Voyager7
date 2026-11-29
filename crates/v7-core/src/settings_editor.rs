@@ -97,6 +97,8 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "window-show-tab-bar" => &["auto", "always", "never"],
         "v7-conpty" => &["auto", "bundled", "system", "scraper"],
         "v7-nostalgia-font" => &["anakron", "terminal"],
+        "cursor-style" => &["block", "bar", "underline", "block_hollow"],
+        "cursor-style-blink" => &["", "true", "false"],
         "mouse-shift-capture" => &["false", "true", "always", "never"],
         "copy-on-select" => &["none", "clipboard", "primary", "both", "true", "false"],
         "clipboard-read" | "clipboard-write" => &["allow", "deny", "ask"],
@@ -149,6 +151,7 @@ pub fn repeatable(key: &str) -> bool {
         "font-family",
         "font-feature",
         "v7-profile-order",
+        crate::env::KEY,
     ]
     .contains(&key)
 }
@@ -159,6 +162,13 @@ pub fn repeatable(key: &str) -> bool {
 pub fn options(key: &str) -> Vec<(&'static str, &'static str)> {
     if key == crate::window_theme::KEY {
         return crate::window_theme::CHOICES.to_vec();
+    }
+    if key == "cursor-style-blink" {
+        return alloc::vec![
+            ("", "default (blinks)"),
+            ("true", "true"),
+            ("false", "false")
+        ];
     }
     choices(key).iter().map(|value| (*value, *value)).collect()
 }
@@ -398,6 +408,9 @@ pub fn expected(key: &str) -> String {
         "keybind" => "trigger=action, such as ctrl+shift+c=copy_to_clipboard",
         "mouse-scroll-multiplier" => "a number, or discrete:N,precision:N",
         "clipboard-write-limit-bytes" => "a number of bytes",
+        "scrollback-limit" | "scrollback-limit-bytes" => "a number of bytes, or unlimited",
+        "scrollback-limit-lines" => "a number of lines, or unlimited",
+        "env" => "NAME=VALUE, one per line; NAME= removes it",
         "selection-word-chars" => "the characters that end a word",
         "app-notifications" => {
             "true, false, or a comma list of clipboard-copy and config-reload, each optionally prefixed with no-"
@@ -486,6 +499,12 @@ pub fn valid(key: &str, text: &str) -> bool {
             bindings.set(value)
         } else if crate::profiles::KEYS.contains(&key) {
             crate::profiles::ProfileConfig::default().set(key, value)
+        } else if crate::scrollback::KEYS.contains(&key) {
+            crate::scrollback::Scrollback::default().set(key, value)
+        } else if crate::cursor_config::KEYS.contains(&key) {
+            crate::cursor_config::CursorConfig::default().set(key, value)
+        } else if key == crate::env::KEY {
+            crate::env::Env::default().set(value)
         } else {
             value.is_empty() || choices(key).contains(value)
         }
@@ -707,6 +726,11 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         ("v7-profile-detect", "true"),
         ("v7-default-profile", ""),
         ("v7-profile-order", ""),
+        ("scrollback-limit-bytes", "50000000"),
+        ("scrollback-limit-lines", "unlimited"),
+        ("cursor-style", "block"),
+        ("cursor-style-blink", ""),
+        (crate::env::KEY, ""),
     ] {
         entries.push((k.into(), v.into()));
     }

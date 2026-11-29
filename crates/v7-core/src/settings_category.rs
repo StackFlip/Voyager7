@@ -83,6 +83,8 @@ pub const TABLE: [(Category, &[&str]); 10] = [
             "palette",
             "cursor-color",
             "cursor-text",
+            "cursor-style",
+            "cursor-style-blink",
             "selection-foreground",
             "selection-background",
             "search-foreground",

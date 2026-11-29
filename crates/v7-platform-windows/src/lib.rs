@@ -43,6 +43,8 @@ pub mod desktop;
 #[cfg(windows)]
 pub mod diagnostics;
 #[cfg(windows)]
+pub mod environment;
+#[cfg(windows)]
 pub mod profiles;
 /// Exercise allocator, memory and independent native window ownership.
 /// # Panics

@@ -441,6 +441,8 @@ pub mod bindings;
 pub mod config;
 pub mod config_edit;
 pub mod config_template;
+pub mod cursor_config;
+pub mod env;
 pub mod inspector;
 pub mod interaction;
 
@@ -509,6 +511,7 @@ pub mod toast;
 pub mod command_finish;
 pub mod desktop_notifications;
 pub mod resize_overlay;
+pub mod scrollback;
 pub mod split_tree;
 pub mod splits;
 pub mod taskbar_tabs;

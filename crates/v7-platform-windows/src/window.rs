@@ -1888,6 +1888,7 @@ unsafe fn window_message(
         }
         if message == 0x001a {
             crate::theme::setting_changed(word, long);
+            crate::environment::setting_changed(long);
         }
         if message == crate::theme::changed_message() {
             // The tab strip takes the new theme at its next update.
