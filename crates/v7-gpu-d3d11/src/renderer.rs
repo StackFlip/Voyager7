@@ -39,7 +39,7 @@ struct Layer {
     /// The image quads among the instances: index and texture key, in order.
     images: Vec<(u32, u64)>,
 }
-/// One kitty image's texture (ADR 0016), shared by every layer.
+/// One kitty image's texture (ADR 0017), shared by every layer.
 #[derive(Debug)]
 struct Image {
     key: u64,

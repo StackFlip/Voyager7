@@ -30,7 +30,7 @@ pub struct Instance {
     pub uv: [f32; 4],
     pub color: [f32; 4],
 }
-/// The alpha that marks an image quad (ADR 0016). The pixel shader samples
+/// The alpha that marks an image quad (ADR 0017). The pixel shader samples
 /// any negative alpha from its colour texture, which is the image's own
 /// texture for that one draw.
 pub const IMAGE_ALPHA: f32 = -2.0;

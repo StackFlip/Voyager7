@@ -259,7 +259,7 @@ impl Renderer {
     }
     /// Whether image `key`'s texture is on the device. After a lost device it
     /// is not, and the caller uploads it again from terminal storage: the
-    /// Renderer keeps no CPU copy of any image (ADR 0016).
+    /// Renderer keeps no CPU copy of any image (ADR 0017).
     #[must_use]
     pub fn has_image(&self, key: u64) -> bool {
         self.state

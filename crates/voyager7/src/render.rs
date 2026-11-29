@@ -614,7 +614,7 @@ impl Presentation {
         visibility: (bool, bool),
     ) -> Result<u64, ()> {
         let mut builds = 0;
-        // Kitty images are measured in cells of this size (ADR 0016).
+        // Kitty images are measured in cells of this size (ADR 0017).
         let changed = cell_pixels(terminal, self.geometry)? || changed;
         let resized = self.resize(size, terminal, session)?;
         if resized {
@@ -1200,7 +1200,7 @@ fn cell_pixels(terminal: &mut v7_vt::Terminal, geometry: Geometry) -> Result<boo
 
 /// Upload, from terminal storage, every texture the screen's images need
 /// and the device lacks; whether any was uploaded. Pixels are read only
-/// here, so the Renderer keeps no copy (ADR 0016).
+/// here, so the Renderer keeps no copy (ADR 0017).
 fn sync_images(renderer: &mut Renderer, screen: &Screen, terminal: &v7_vt::Terminal) -> bool {
     if screen.images.is_empty() {
         return false;
@@ -1238,7 +1238,7 @@ fn sync_images(renderer: &mut Renderer, screen: &Screen, terminal: &v7_vt::Termi
     uploaded
 }
 
-/// `image-storage-limit` and the kitty media (ADR 0016): temporary files
+/// `image-storage-limit` and the kitty media (ADR 0017): temporary files
 /// must be in the user's temporary directory, as `GetTempPathW` finds it.
 fn configure_images(
     terminal: &mut v7_vt::Terminal,
@@ -1593,7 +1593,7 @@ impl Frame {
                 / f32::from(u16::try_from(self.height).unwrap_or(u16::MAX)),
         ]
     }
-    /// The kitty images of one layer, clipped to the grid (ADR 0016).
+    /// The kitty images of one layer, clipped to the grid (ADR 0017).
     fn image_quads(&mut self, screen: &Screen, geometry: Geometry, layer: v7_vt::render::Layer) {
         let grid = geometry.grid_rect();
         let clip = [grid.left.0, grid.top.0, grid.right.0, grid.bottom.0];
@@ -1873,7 +1873,7 @@ impl Frame {
             screen.background,
         );
         // Kitty images go where Ghostty draws them: below the backgrounds,
-        // between backgrounds and text, and above the text (ADR 0016).
+        // between backgrounds and text, and above the text (ADR 0017).
         self.image_quads(screen, geometry, v7_vt::render::Layer::BelowBackground);
         // All backgrounds precede glyphs, preserving overhang across row boundaries.
         for backgrounds in [true, false] {

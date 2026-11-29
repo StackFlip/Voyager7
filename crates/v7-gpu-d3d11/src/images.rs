@@ -1,4 +1,4 @@
-//! Kitty image quads and texture pixels (ADR 0016), free of Direct3D so the
+//! Kitty image quads and texture pixels (ADR 0017), free of Direct3D so the
 //! arithmetic is tested on every host.
 use alloc::vec::Vec;
 

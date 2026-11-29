@@ -1,4 +1,4 @@
-//! Kitty graphics (ADR 0016): the storage budget and media, the cell size
+//! Kitty graphics (ADR 0017): the storage budget and media, the cell size
 //! images are measured in, image pixels, and the PNG and zlib decoders that
 //! libghostty-vt calls back into.
 use crate::{Error, Terminal, check, ffi};

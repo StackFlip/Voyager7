@@ -65,8 +65,8 @@ closes it immediately loses the race and gets `EINVAL`.
 Ghostty's key `image-storage-limit` (bytes per screen, default 320,000,000,
 maximum 4,294,967,295) sets libghostty's storage limit. `0` turns the protocol
 off: commands are ignored and a query gets no reply, which is how kitty says
-"unsupported". Over the limit, libghostty evicts the oldest unplaced images
-first, as kitty does.
+"unsupported". Over the limit, libghostty evicts images that have no
+placement before placed ones, oldest first within each group.
 
 ## Drawing
 
@@ -88,13 +88,16 @@ first, as kitty does.
   device's texture limit are reduced by an integer factor before upload.
 - A layer with images is drawn in full on WARP (no damage bands), because
   damage tracks instances, not texture contents.
-- After a lost device the textures are gone. The Presentation uploads
-  missing ones from terminal storage on its next present, so no CPU copy of
-  any image is kept in the Renderer.
+- After a lost device the textures are gone. The next present recreates the
+  device and uploads the missing ones from terminal storage before it
+  paints, so no CPU copy of any image is kept in the Renderer.
 - libghostty sizes images in cells from the cell size in pixels that
   `ghostty_terminal_resize` receives. Voyager7 passes its real cell size (it
   passed 8x16 before) and updates it when the font size or DPI changes. The
-  same size answers `CSI 14 t` / `CSI 16 t`.
+  same size answers `CSI 14 t` / `CSI 16 t` / `CSI 18 t` through libghostty's
+  size callback, which Voyager7 did not install before. Programs ask
+  `CSI 16 t` for the cell size. The replies are withheld on inbox conhost,
+  which types late replies into the shell (as for DCS replies).
 - Animation: libghostty keeps the frames and Voyager7 drives
   `ghostty_kitty_graphics_animation_tick` from the frame loop, with a timer
   for the next frame.
@@ -104,7 +107,23 @@ first, as kitty does.
 Kitty graphics are APC strings (`ESC _ G ... ESC \`). Only a backend that
 passes them to us unchanged can show images. Measured on 2026-11-29:
 
-(Filled in from build/fixes/kitty-graphics; see README Known limits.)
+| Backend | APC | `a=q` | Images |
+|---|---|---|---|
+| Win10 22H2, bundled OpenConsole 1.25 (default) | passed through | `OK` for `t=d`, `f`, `t`, `s` | drawn |
+| Win10 22H2, inbox conhost (`v7-conpty = system`) | painted as text | none (conhost answers DA1 itself) | none |
+| Win7 SP1, hook (x64 programs writing VT) | streamed | `OK` for `t=d`, `f`, `t`, `s` | drawn |
+| Win7 SP1, Scraper only (WOW64, MSYS, `v7-win7-vt = false`) | lost | none | none |
+
+Evidence: `build/fixes/kitty-graphics/` (`backends/`, `demo/`, `reflow/`,
+`programs/yazi-win10/`, `gpu-loss/`). On both drawing backends, images survive
+a window resize (they move with their text, as the console host reflows or
+repaints), scroll into scrollback and back, and Yazi's preview appears,
+disappears and returns as one browses (Win10).
+
+The console host does not know that an image moved the cursor. On Win7 the
+next text can start where the console's cursor is, as many rows higher as the
+image moved the cursor down. `C=1` avoids it, and programs that position
+their own text, such as Yazi, are not affected.
 
 Where APC does not reach us, the query (`a=q`) doesn't either, so the program
 sees no reply and treats the protocol as unsupported. Where it does reach us,

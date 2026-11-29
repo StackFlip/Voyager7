@@ -21,7 +21,7 @@ pub struct Screen {
     pub alternate: bool,
     pub dirty: Vec<bool>,
     pub cursor: v7_vt::render::Cursor,
-    /// Kitty images to draw, in drawing order (ADR 0016).
+    /// Kitty images to draw, in drawing order (ADR 0017).
     pub images: Vec<v7_vt::render::Placement>,
     /// The last update changed `images`.
     pub images_changed: bool,

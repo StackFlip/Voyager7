@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
-//! Kitty graphics through libghostty-vt with Voyager7's decoders (ADR 0016):
+//! Kitty graphics through libghostty-vt with Voyager7's decoders (ADR 0017):
 //! queries, formats, compression, placement, scaling, cropping, layers,
 //! deletion, Unicode placeholders, scrolling, the alternate screen and media.
 use v7_vt::{

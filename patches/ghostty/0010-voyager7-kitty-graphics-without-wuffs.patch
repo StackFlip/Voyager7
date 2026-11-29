@@ -1,4 +1,4 @@
-# Kitty graphics without Wuffs, and kitty shared memory on Windows (ADR 0016).
+# Kitty graphics without Wuffs, and kitty shared memory on Windows (ADR 0017).
 # - Pixel conversion and src-over blending are plain Zig (Wuffs' arithmetic).
 # - zlib (o=z) goes through a new sys callback, GHOSTTY_SYS_OPT_DECODE_ZLIB = 64,
 #   so Voyager7 inflates with the miniz_oxide it already links. PNG already

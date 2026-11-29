@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write kitty graphics fixtures (ADR 0016).
+"""Write kitty graphics fixtures (ADR 0017).
 
   tests/kitty/graphics.vt          offscreen render fixture (--replay ... --render)
   tests/visual/kitty-graphics.ans  the same scene for `demo.bat kitty-graphics`
@@ -74,7 +74,7 @@ def at(row, col):
 
 
 def scene():
-    s = [f'{ESC}[2J{ESC}[H{ESC}[1mVoyager7 kitty graphics{ESC}[0m (ADR 0016)']
+    s = [f'{ESC}[2J{ESC}[H{ESC}[1mVoyager7 kitty graphics{ESC}[0m (ADR 0017)']
     # 1. Default z=0: above the text.
     s.append(at(3, 1) + 'z=0 above text:')
     s.append(at(3, 18) + 'HIDDEN-UNDER-IMAGE')

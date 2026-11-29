@@ -1,5 +1,5 @@
 //! PNG to straight-alpha RGBA8 for kitty graphics (`f=100`). Own decoder on
-//! the `miniz_oxide` inflater the binary already links (ADR 0016).
+//! the `miniz_oxide` inflater the binary already links (ADR 0017).
 //!
 //! Every colour type and bit depth of PNG 1.2, `PLTE` and `tRNS`, the five
 //! filters and Adam7. Other ancillary chunks (gamma, colour profiles, text,

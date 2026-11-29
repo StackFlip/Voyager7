@@ -173,7 +173,7 @@ impl Terminal {
         }
         events(raw)?;
         graphics::install_decoders();
-        // Ghostty's defaults: images on, every medium readable (ADR 0016).
+        // Ghostty's defaults: images on, every medium readable (ADR 0017).
         terminal.set_image_storage_limit(graphics::STORAGE_LIMIT)?;
         terminal.set_image_media(graphics::Media {
             file: true,

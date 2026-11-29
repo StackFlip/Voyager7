@@ -182,7 +182,7 @@ Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](do
 
 Programs can show images with the
 [kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), as in
-Ghostty ([ADR 0016](docs/adr/0016-kitty-graphics.md)): PNG, RGB and RGBA, zlib
+Ghostty ([ADR 0017](docs/adr/0017-kitty-graphics.md)): PNG, RGB and RGBA, zlib
 compression, placement at a cell or relative to another image, scaling to cells,
 cropping, z-order below the cell backgrounds, below the text or above it, Unicode
 placeholders (U+10EEEE), deletes, and animation. Images scroll

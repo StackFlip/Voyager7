@@ -473,7 +473,7 @@ fn present_one(
     }
     let mut wake = surface.search.pass(&mut surface.terminal);
     // Kitty animations: libghostty keeps the frames and this plays them, one
-    // wake per due frame, never faster than ANIMATION_FRAME_MS (ADR 0016).
+    // wake per due frame, never faster than ANIMATION_FRAME_MS (ADR 0017).
     let now = platform::fonts::milliseconds();
     if let Some(next) = surface.terminal.animate(now) {
         dirty = true;

@@ -24,7 +24,7 @@ unicode-* tables) are accepted with it and reviewed on each cosmic-text bump.
 
 | Crate | Pulled in by | Why |
 |---|---|---|
-| png | golden tests | Decode and encode golden images; reference decoder for `v7-vt`'s own PNG decoder (ADR 0016). |
+| png | golden tests | Decode and encode golden images; reference decoder for `v7-vt`'s own PNG decoder (ADR 0017). |
 | A snapshot helper (to be chosen when seam 5 lands) | golden tests | Diff and review golden text output. |
 
 ## Not Rust
@@ -38,6 +38,6 @@ unicode-* tables) are accepted with it and reviewed on each cosmic-text bump.
 inflate the bounded MIT documentation and temporary animation data, and by
 `v7-backend-conpty` to inflate the packaged exe's own copy of the hook DLL
 (`hook_overlay.rs`), and by `v7-vt` to inflate kitty graphics images (`o=z`)
-and PNG data for its own PNG decoder (ADR 0016). No runtime compression or extra system DLL is involved.
+and PNG data for its own PNG decoder (ADR 0017). No runtime compression or extra system DLL is involved.
 The CLI also uses the already-allowlisted `ttf-parser =0.25.1` to distinguish
 color-capable font containers for `show-face --presentation`.

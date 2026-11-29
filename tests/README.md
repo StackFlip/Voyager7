@@ -9,6 +9,18 @@ Run the [visual suite](visual/README.md) through `tests\visual\demo.bat`
 non-interactive suite. The instructions describe every demo and expected output.
 Static fixtures are UTF-8 without BOM, with CRLF; runners preserve their bytes.
 
+## Kitty protocol probes
+
+`tests/kitty/kgtool.c` is a no-CRT Windows tool (Windows 7 and 10) that checks
+the kitty keyboard protocol end to end (`kgtool kbd LOG`), asks the terminal
+which kitty graphics media it reads (`kgtool gquery LOG`), and sends an image
+directly, as a file, as a temporary file or by shared memory
+(`kgtool show d|f|t|s FMT W H FILE`). Build it with
+`nix develop -c bash tests/kitty/build.sh`. `tests/kitty/make-fixtures.py`
+regenerates `tests/kitty/graphics.vt` (render it with
+`voyager7 --replay tests\kitty\graphics.vt --render out.bmp --cols 80 --rows 24`)
+and the `kitty-graphics` and `kitty-animation` visual demos. See ADR 0017.
+
 ## VT corpus harness
 
 From the repository root, initialize the pinned submodule and build both
