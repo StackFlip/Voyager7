@@ -183,7 +183,15 @@ on first draw, kept for the process; a missing icon draws Voyager7's.
 - **Palette**: "New Tab…" and "Split…" list the profiles; Backspace on an
   empty search or Esc goes back.
 - **Context menu**: the Tab and Split submenus end with one row per profile.
-- **Tabs** show their profile's icon and tab colour.
+- **Tabs** show their profile's icon. A tab colour fills the whole tab, as
+  in Windows Terminal (owner decision 2026-11-29, replacing a stripe along
+  the top): the active tab in the colour; an inactive tab in a darker shade,
+  35% toward a gray of the same lightness and then darkened to 68%; a hovered
+  one halfway between (`v7_core::tab_strip::tab_fill`). The title and close
+  button are black or white, whichever has the higher WCAG contrast with the
+  fill (`readable_on`). Profile icons keep their own colours. On Windows 7
+  the fill takes each chrome's tab shape (the selected tab, the plate, the
+  Classic bevel), opaque on Aero glass, without the glass text glow.
 - **Settings**: the Profiles category has its own editor. It lists every
   profile with its icon (the default marked, hidden ones gray) and edits the
   selected one's name, command line, starting directory (with "Use parent

@@ -158,3 +158,110 @@ impl Motion {
         self.value != target
     }
 }
+
+/// A coloured tab's state, for [`tab_fill`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabState {
+    Active,
+    Hover,
+    Inactive,
+}
+/// The fill of a tab with a colour (`v7-profile-tab-color`), as Windows
+/// Terminal fills the whole tab: the active tab in the colour, an inactive
+/// one in a darker, less saturated shade, a hovered one between the two.
+#[must_use]
+pub fn tab_fill(color: [u8; 3], state: TabState) -> [u8; 3] {
+    // A gray of about the same perceived lightness (close to CIE L*).
+    let gray = libm::cbrtf(relative_luminance(color)) * 255.0;
+    let shade = |c: u8, t: f32| {
+        let c = f32::from(c);
+        let inactive = (c + (gray - c) * 0.35) * 0.68;
+        channel(c + (inactive - c) * t)
+    };
+    let t = match state {
+        TabState::Active => return color,
+        TabState::Hover => 0.5,
+        TabState::Inactive => 1.0,
+    };
+    color.map(|c| shade(c, t))
+}
+/// A 0..255 channel value as a byte, rounded and clamped.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Clamped to 0..=255.
+fn channel(value: f32) -> u8 {
+    libm::roundf(value.clamp(0.0, 255.0)) as u8
+}
+/// WCAG 2 relative luminance of an sRGB colour.
+#[must_use]
+pub fn relative_luminance(rgb: [u8; 3]) -> f32 {
+    let [r, g, b] = rgb.map(|c| {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            libm::powf((c + 0.055) / 1.055, 2.4)
+        }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+/// WCAG 2 contrast ratio of two colours (1 to 21).
+#[must_use]
+pub fn contrast(a: [u8; 3], b: [u8; 3]) -> f32 {
+    let (a, b) = (relative_luminance(a), relative_luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+/// Black or white, whichever contrasts more with `fill` (Windows Terminal's
+/// choice for a coloured tab's title, icon and close button).
+#[must_use]
+pub fn readable_on(fill: [u8; 3]) -> [u8; 3] {
+    if contrast(fill, [0; 3]) >= contrast(fill, [255; 3]) {
+        [0; 3]
+    } else {
+        [255; 3]
+    }
+}
+
+#[cfg(test)]
+mod colour_tests {
+    use super::*;
+
+    #[test]
+    fn coloured_tab_text_is_black_or_white_by_contrast() {
+        assert_eq!(readable_on([255, 235, 59]), [0; 3]); // yellow
+        assert_eq!(readable_on([45, 108, 223]), [255; 3]); // WT blue
+        assert_eq!(readable_on([16, 16, 64]), [255; 3]);
+        assert_eq!(readable_on([240, 240, 240]), [0; 3]);
+        // The better of black and white always reaches at least sqrt(21) : 1.
+        for r in (0..=255_u8).step_by(17) {
+            for g in (0..=255_u8).step_by(17) {
+                for b in (0..=255_u8).step_by(17) {
+                    for state in [TabState::Active, TabState::Hover, TabState::Inactive] {
+                        let fill = tab_fill([r, g, b], state);
+                        assert!(contrast(fill, readable_on(fill)) >= 4.5, "{fill:?}");
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn inactive_is_darker_and_hover_lies_between() {
+        for color in [
+            [45, 108, 223],
+            [208, 64, 64],
+            [255, 235, 59],
+            [240, 240, 240],
+        ] {
+            let active = relative_luminance(tab_fill(color, TabState::Active));
+            let hover = relative_luminance(tab_fill(color, TabState::Hover));
+            let inactive = relative_luminance(tab_fill(color, TabState::Inactive));
+            assert!(inactive < hover && hover < active, "{color:?}");
+            // Clearly apart from the active tab.
+            assert!(
+                contrast(
+                    tab_fill(color, TabState::Active),
+                    tab_fill(color, TabState::Inactive)
+                ) > 1.5
+            );
+        }
+        assert_eq!(tab_fill([45, 108, 223], TabState::Active), [45, 108, 223]);
+    }
+}

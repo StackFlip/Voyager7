@@ -518,9 +518,10 @@ impl Look {
         let a = self.edge[3].max(1e-3);
         [self.edge[0], self.edge[1], self.edge[2]].map(|c| libm::roundf(c / a * 255.0) as u8)
     }
-    /// Selected tab: terminal-coloured, opening into the terminal below.
+    /// An inactive tab filled with its colour's shade: the plate's shape
+    /// and inner highlight, opaque, so it reads the same on glass.
     #[inline(never)] // One shared body; inlining every call site costs size.
-    fn selected(self, out: &mut Vec<Instance>, clip: Rect, rect: Rect) {
+    fn tinted(self, out: &mut Vec<Instance>, clip: Rect, rect: Rect, fill: [u8; 3]) {
         let s = Shape {
             rect,
             top: self.radius,
@@ -528,7 +529,31 @@ impl Look {
             open: true,
         };
         let one = pixels(self.s).max(1.0);
-        let base = self.terminal;
+        let border = mix(fill, [0; 3], 0.45);
+        shape(
+            out,
+            clip,
+            s,
+            &[
+                (0.0, &|_| pm(border, 1.0)),
+                (one, &|v| pm(mix(fill, WHITE, lerp(0.35, 0.10, v)), 1.0)),
+                (one * 2.0, &|v| {
+                    pm(mix(fill, WHITE, 0.14 * (1.0 - v * 1.6).max(0.0)), 1.0)
+                }),
+            ],
+        );
+    }
+    /// Selected tab: terminal-coloured (or its tab colour), opening into the
+    /// terminal below.
+    #[inline(never)] // One shared body; inlining every call site costs size.
+    fn selected(self, out: &mut Vec<Instance>, clip: Rect, rect: Rect, base: [u8; 3]) {
+        let s = Shape {
+            rect,
+            top: self.radius,
+            bottom: 0.0,
+            open: true,
+        };
+        let one = pixels(self.s).max(1.0);
         let edge = self.edge;
         shape(
             out,
@@ -1169,20 +1194,23 @@ fn tab(w: &mut Widget, look: Look, i: usize) {
         rect.width,
         floor - one - rect.y - pixels(2.0 * s),
     );
+    // A coloured tab is filled in every state (ADR 0013, as WT).
+    let tint = w.tab_fill(i, active, hot);
     let out = &mut w.instances;
     let body = Rect::new(rect.x, rect.y, rect.width, floor - rect.y);
-    match (look.classic(), active) {
-        (true, true) => look.bevel(out, clip, body, true, false, look.terminal),
-        (true, false) => look.bevel(
+    match (look.classic(), active, tint) {
+        (true, true, _) => look.bevel(out, clip, body, true, false, tint.unwrap_or(look.terminal)),
+        (true, false, _) => look.bevel(
             out,
             clip,
             Rect::new(plate.x, plate.y, plate.width, plate.height),
             true,
             false,
-            look.palette.face,
+            tint.unwrap_or(look.palette.face),
         ),
-        (false, true) => look.selected(out, clip, body),
-        (false, false) => look.plate(out, clip, plate, hot, false),
+        (false, true, _) => look.selected(out, clip, body, tint.unwrap_or(look.terminal)),
+        (false, false, Some(fill)) => look.tinted(out, clip, plate, fill),
+        (false, false, None) => look.plate(out, clip, plate, hot, false),
     }
     if let Some((mark, line)) = w.mark(i, rect, plate.y + plate.height) {
         let out = &mut w.instances;
@@ -1203,11 +1231,14 @@ fn tab(w: &mut Widget, look: Look, i: usize) {
         return;
     };
     let out = &mut w.instances;
-    let foreground = if active {
-        look.terminal_text
-    } else {
-        look.text
-    };
+    let foreground = tint.map_or(
+        if active {
+            look.terminal_text
+        } else {
+            look.text
+        },
+        v7_core::tab_strip::readable_on,
+    );
     let text_clip = intersect(
         clip,
         Rect::new(
@@ -1217,7 +1248,7 @@ fn tab(w: &mut Widget, look: Look, i: usize) {
             rect.height,
         ),
     );
-    let halo = look.glass() && !active;
+    let halo = look.glass() && !active && tint.is_none();
     for glyph in &entry.glyphs {
         let mask = glyph.rect;
         // Colour artwork (emoji) is drawn as it is: no glass halo, no tint.
@@ -1264,6 +1295,8 @@ fn tab(w: &mut Widget, look: Look, i: usize) {
         }
         let (color, alpha) = if over && !look.classic() {
             (WHITE, 1.0)
+        } else if tint.is_some() {
+            (foreground, 0.9)
         } else if active && !look.classic() {
             (foreground, 0.8)
         } else if active {
@@ -1281,13 +1314,13 @@ fn tab(w: &mut Widget, look: Look, i: usize) {
             clip,
             Glyph::Close,
             (centre.0 + shift, centre.1 + shift),
-            if active && look.classic() && !over {
+            if active && look.classic() && !over && tint.is_none() {
                 look.terminal_text
             } else {
                 color
             },
             alpha,
-            !active && !over,
+            !active && !over && tint.is_none(),
         );
     }
 }

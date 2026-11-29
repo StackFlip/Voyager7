@@ -905,13 +905,15 @@ impl Widget {
         let clip = self.layout.viewport;
         let active = self.model.get(i).is_some_and(|t| t.2);
         let hot = self.hover == Hit::Tab(i) || self.hover == Hit::Close(i);
-        if active || hot {
+        // A coloured tab is filled in every state (ADR 0013, as WT).
+        let fill = self.tab_fill(i, active, hot);
+        if active || hot || fill.is_some() {
             let radius = self.layout.unit * 0.75;
-            let color = if active {
+            let color = fill.unwrap_or(if active {
                 self.theme.active
             } else {
                 self.theme.hover
-            };
+            });
             rounded_top(&mut self.instances, clip, rect, radius, color);
             if active {
                 let radius = self.layout.unit * 7.0 / 12.0;
@@ -945,6 +947,7 @@ impl Widget {
                     self.model.get(n).is_some_and(|t| t.2)
                         || self.hover == Hit::Tab(n)
                         || self.hover == Hit::Close(n)
+                        || self.tab_color(n).is_some()
                 });
             if !adjacent {
                 quad(
@@ -961,13 +964,16 @@ impl Widget {
                 );
             }
         }
-        let foreground = if active {
-            self.theme.active_foreground
-        } else if hot {
-            self.theme.hover_foreground
-        } else {
-            self.theme.foreground
-        };
+        let foreground = fill.map_or(
+            if active {
+                self.theme.active_foreground
+            } else if hot {
+                self.theme.hover_foreground
+            } else {
+                self.theme.foreground
+            },
+            v7_core::tab_strip::readable_on,
+        );
         if let Some((mark, line)) = self.mark(i, rect, rect.y + rect.height) {
             let ((x, width), (fill_x, fill_width)) = mark_spans(line.x, line.width, mark);
             let track = core::array::from_fn(|c| {
@@ -1026,7 +1032,9 @@ impl Widget {
                         rect.height * 0.9,
                     ),
                     self.layout.unit * 7.0 / 12.0,
-                    self.theme.hover,
+                    fill.map_or(self.theme.hover, |fill| {
+                        profiles::blend(fill, foreground, 0.22)
+                    }),
                 );
             }
             icon(

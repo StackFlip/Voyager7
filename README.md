@@ -472,7 +472,10 @@ profile for a new tab, Shift+click for a new window, Alt+click for a split
 (Shift+Enter and Alt+Enter from the keyboard). Ctrl+Shift+1
 to 9 open the first nine, and Ctrl+Shift+Space opens the ▾ list. The palette's **New Tab…** and **Split…** list them
 too, and so do the Tab and Split submenus of the terminal's right-click menu.
-Each tab shows its profile's icon.
+Each tab shows its profile's icon. A profile with `v7-profile-tab-color` fills
+its whole tab, as Windows Terminal does: the active tab in the colour, other
+tabs in a darker, muted shade (lighter while hovered), with black or white
+text, whichever contrasts more.
 
 Voyager7 finds Command Prompt, Windows PowerShell, PowerShell 7 (MSI, Store,
 scoop and dotnet installs), Git Bash, Nushell, MSYS2, Cygwin and your WSL

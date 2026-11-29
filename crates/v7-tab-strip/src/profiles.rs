@@ -62,23 +62,29 @@ impl Widget {
                 icon.size as f32 + pixels(self.layout.unit / 3.0)
             })
     }
-    /// Tab `i`'s icon, left in `rect` and centred on `middle`, then its
-    /// colour as a stripe along the top of `rect`.
+    /// Tab `i`'s colour (`v7-profile-tab-color`), if it has one.
+    pub(crate) fn tab_color(&self, i: usize) -> Option<[u8; 3]> {
+        self.profiles.get(i).and_then(|p| p.color)
+    }
+    /// What fills tab `i`: its colour's shade for its state (ADR 0013).
+    pub(crate) fn tab_fill(&self, i: usize, active: bool, hot: bool) -> Option<[u8; 3]> {
+        use v7_core::tab_strip::{TabState, tab_fill};
+        let state = if active {
+            TabState::Active
+        } else if hot {
+            TabState::Hover
+        } else {
+            TabState::Inactive
+        };
+        self.tab_color(i).map(|c| tab_fill(c, state))
+    }
+    /// Tab `i`'s icon, left in `rect` and centred on `middle`. Its colour
+    /// fills the tab; the strip draws that with the tab's own shape.
     pub(crate) fn draw_profile(&mut self, i: usize, rect: Rect, middle: f32, clip: Rect) {
         let Some(profile) = self.profiles.get(i).cloned() else {
             return;
         };
         let unit = self.layout.unit;
-        if let Some(color) = profile.color {
-            let inset = pixels(unit * 0.75);
-            let stripe = Rect::new(
-                rect.x + inset,
-                rect.y,
-                (rect.width - 2.0 * inset).max(0.0),
-                pixels(unit / 6.0).max(2.0),
-            );
-            solid(&mut self.instances, clip, stripe, color);
-        }
         if let Some(icon) = &profile.icon {
             let size = icon.size as f32;
             let x = libm::floorf(rect.x + unit * 0.5);
@@ -120,25 +126,16 @@ impl Widget {
     }
 }
 
+/// `a` moved `t` of the way to `b`.
+pub(crate) fn blend(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    core::array::from_fn(|i| {
+        let (a, b) = (f32::from(a[i]), f32::from(b[i]));
+        libm::roundf(a + (b - a) * t) as u8
+    })
+}
 /// The ▾ slot's width for `unit`: the "+" slot's.
 pub(crate) fn dropdown_width(dropdown: bool, unit: f32) -> f32 {
     if dropdown { pixels(unit * 2.4) } else { 0.0 }
-}
-fn solid(out: &mut Vec<Instance>, clip: Rect, rect: Rect, color: [u8; 3]) {
-    let r = intersect(clip, rect);
-    if r.width <= 0.0 || r.height <= 0.0 {
-        return;
-    }
-    out.push(Instance {
-        rect: [r.x, r.y, r.right(), r.y + r.height],
-        uv: [0.5 / 2048.0; 4],
-        color: [
-            f32::from(color[0]) / 255.0,
-            f32::from(color[1]) / 255.0,
-            f32::from(color[2]) / 255.0,
-            1.0,
-        ],
-    });
 }
 /// An icon at `at`, one premultiplied quad per run of equal pixels.
 fn paint_icon(out: &mut Vec<Instance>, clip: Rect, at: (f32, f32), icon: &IconPixels) {
