@@ -819,3 +819,101 @@ impl SplitTree {
         }
     }
 }
+
+/// One node of a tree in pre-order (a split, then its first subtree, then
+/// its second): what saved window state keeps of a tab's layout. Leaves
+/// are numbered left to right in place of surface ids.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Leaf,
+    Split { layout: Layout, ratio: f32 },
+}
+impl SplitTree {
+    /// The tree's shape and its leaves in the same order.
+    #[must_use]
+    pub fn shape(&self) -> (Vec<Shape>, Vec<u64>) {
+        let mut shape = Vec::with_capacity(self.nodes.len());
+        let mut leaves = Vec::with_capacity(SPLITS_MAX);
+        for handle in self.preorder() {
+            match self.node(handle) {
+                Some(Node::Leaf(id)) => {
+                    shape.push(Shape::Leaf);
+                    leaves.push(id);
+                }
+                Some(Node::Split { layout, ratio, .. }) => {
+                    shape.push(Shape::Split { layout, ratio });
+                }
+                None => {}
+            }
+        }
+        (shape, leaves)
+    }
+    /// A tree of `shape` with `ids` for its leaves, in order; None for a
+    /// shape that is not one tree, holds more than `SPLITS_MAX` leaves, or
+    /// does not match the ids. Ratios are kept inside 0.1..=0.9.
+    #[must_use]
+    pub fn from_shape(shape: &[Shape], ids: &[u64]) -> Option<Self> {
+        if shape.is_empty() || shape.len() > NODES_MAX {
+            return None;
+        }
+        // Subtree sizes, from the end: a leaf is one node, a split one more
+        // than its two subtrees (which sit on top of the stack, first on top).
+        let mut sizes = alloc::vec![0_usize; shape.len()];
+        let mut stack: Vec<usize> = Vec::with_capacity(shape.len());
+        for (index, node) in shape.iter().enumerate().rev() {
+            let size = match node {
+                Shape::Leaf => 1,
+                Shape::Split { .. } => {
+                    let first = stack.pop()?;
+                    let second = stack.pop()?;
+                    1 + first + second
+                }
+            };
+            *sizes.get_mut(index)? = size;
+            stack.push(size);
+        }
+        if stack.len() != 1 || stack.first() != Some(&shape.len()) {
+            return None;
+        }
+        let mut nodes = Vec::with_capacity(NODES_MAX);
+        let mut next = ids.iter();
+        for (index, node) in shape.iter().enumerate() {
+            nodes.push(match *node {
+                Shape::Leaf => Node::Leaf(*next.next()?),
+                Shape::Split { layout, ratio } => {
+                    let first = index + 1;
+                    let second = first + *sizes.get(first)?;
+                    Node::Split {
+                        layout,
+                        ratio: if ratio.is_finite() {
+                            ratio.clamp(0.1, 0.9)
+                        } else {
+                            0.5
+                        },
+                        left: u16::try_from(first).ok()?,
+                        right: u16::try_from(second).ok()?,
+                    }
+                }
+            });
+        }
+        if next.next().is_some() {
+            return None;
+        }
+        let tree = Self {
+            nodes,
+            zoomed: None,
+            generation: 0,
+        };
+        if tree.count() > SPLITS_MAX {
+            return None;
+        }
+        // Distinct ids, as every leaf is one surface.
+        let leaves = tree.leaves();
+        for (i, id) in leaves.iter().enumerate() {
+            if leaves.get(i + 1..)?.contains(id) {
+                return None;
+            }
+        }
+        Some(tree)
+    }
+}

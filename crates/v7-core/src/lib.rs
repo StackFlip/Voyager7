@@ -509,6 +509,7 @@ pub mod toast;
 pub mod command_finish;
 pub mod desktop_notifications;
 pub mod resize_overlay;
+pub mod session;
 pub mod split_tree;
 pub mod splits;
 pub mod taskbar_tabs;
