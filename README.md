@@ -385,6 +385,14 @@ Color settings `background`, `foreground`, `palette`, `cursor-color`, `cursor-te
 
 The CLI recognizes all pinned Ghostty `+action` names. Use `+help` or
 `+action --help`; pending features exit with a clear unsupported diagnostic.
+`voyager7 +ssh user@host` runs ssh (Windows 10's OpenSSH from PATH, or
+`--ssh=<path>`, such as Git for Windows' or a portable Win32-OpenSSH on
+Windows 7), forwards `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`,
+and installs Ghostty's `xterm-ghostty` terminfo on the first connection to each
+host, as `ghostty +ssh` does; `TERM` is `xterm-256color` where that fails.
+`+ssh-cache` lists and edits the hosts already set up
+(`%LOCALAPPDATA%\Voyager7\ssh_cache`). With `shell-integration-features =
+ssh-env,ssh-terminfo`, PowerShell's `ssh` goes through `+ssh`.
 `+show-config` now prints to stdout with `--default`, `--changes-only` and
 `--docs`. The temporary `+boo` animation and generated documentation contain
 MIT data from Ghostty; see [licenses](licenses/README.md) and

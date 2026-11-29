@@ -32,8 +32,8 @@ and the MIT notice next to the data.
 | `+list-themes` | Implemented; Ghostty's preview and flags in any Windows console (ADR 0016) |
 | `+list-colors` | Implemented; generated pinned X11 names, plain output |
 | `+list-actions` | Implemented; copy_to_clipboard and paste_from_clipboard |
-| `+ssh` | Pending |
-| `+ssh-cache` | Pending |
+| `+ssh` | Implemented; Ghostty's flags and flow, xterm-ghostty terminfo (below) |
+| `+ssh-cache` | Implemented; Ghostty's file format, queries, messages and exit codes |
 | `+edit-config` | Implemented; create APPDATA/Voyager7/config, EDITOR or Notepad |
 | `+show-config` | Implemented; default, changes-only, docs, no-pager |
 | `+explain-config` | Implemented; positional, option, keybind, no-pager; own v7-bidi docs |
@@ -103,3 +103,74 @@ Step 6 Part A replaces the fixed copy/paste inventories: `+list-keybinds` report
 the application's effective table (`--default` skips files), and `+list-actions`
 reports all seven implemented/reserved dispatch actions. See the
 [Part A inventory](../step6a-2026-11-07.md).
+
+## `+ssh` and `+ssh-cache`
+
+`+ssh` follows pinned `src/cli/ssh.zig`: `--forward-env`, `--terminfo`,
+`--cache`, `--ssh` and `--verbose` come first, and `--` or the first other
+argument starts ssh's arguments, which pass through unchanged. It sends
+`COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION` with `SendEnv`, runs
+`ssh -G` to name the destination (`user@host`, `:port` when not 22), and on
+the first connection pipes the terminfo entry into
+`command -v tic … && mkdir -p ~/.terminfo && tic -x -` on the remote host. It
+sets `TERM` in ssh's own environment, not with `SetEnv`. Messages, warnings
+and exit statuses are upstream's (2 for usage errors, 1 when ssh cannot start,
+otherwise ssh's status), and a destination is cached only after the session
+exits 0. The flow lives in `v7_core::ssh` behind a `Host` trait and the cache
+rules in `v7_core::ssh_cache` behind a `Store` trait, so both are tested on
+Linux against upstream's own test cases.
+
+**TERM is `xterm-ghostty`, falling back to `xterm-256color`.** Voyager7's VT is
+libghostty-vt: the parser, modes, replies (DA, XTVERSION, DECRQM, kitty
+keyboard and graphics) and capabilities that Ghostty's terminfo entry
+describes are the same code, so that entry is the accurate description of what
+remote programs talk to. A Voyager7-named entry would describe the same thing
+under a name no program, distribution or ncurses release knows. The entry is
+not copied or retyped: `scripts/gen-ghostty-cli.py` runs the pinned
+`src/terminfo/ghostty.zig` under Zig (`scripts/ghostty-terminfo.zig`), so
+`data/xterm-ghostty.z` is byte for byte what Ghostty installs and the cache
+records Ghostty's content-derived version (`cli/terminfo.rs`). A host Ghostty
+set up therefore counts as set up here, and re-pinning Ghostty changes the
+version, which reinstalls on the next connection, as upstream does. Where the
+install cannot happen (`--terminfo=false`, no `tic`, no write access), TERM is
+`xterm-256color`, which every host knows. Identity stays separate from
+capability: `TERM_PROGRAM=Voyager7` says which terminal this is. One
+capability depends on the Windows path rather than the VT, and programs probe
+it rather than assume it: the kitty keyboard protocol (`fullkbd`) is not
+offered on the Windows 7 hook or inbox ConPTY, where encoded keys cannot reach
+the program, so they keep legacy keys there.
+
+The cache is `%LOCALAPPDATA%\Voyager7\ssh_cache` (Ghostty's
+`$XDG_STATE_HOME/ghostty/ssh_cache`), one `destination|unix seconds|version`
+line each, newest line winning, at most 512 KiB, replaced atomically. Keys,
+`[ipv6]:port` brackets, queries (`user@host` exact, bare `host` any user and
+port, `host:port` any user), the listing (`2026-05-05T22:49:33Z (2w ago)`),
+`--prune` durations and every message match `src/cli/ssh_cache.zig`. Windows
+has no file locks here, as upstream on Windows.
+
+Windows-specific behaviour:
+
+- `voyager7.exe` is a GUI program, so `+ssh` joins its parent's console
+  (keeping redirected handles) before starting ssh, and outlives Ctrl+C so it
+  can report ssh's status; `voyager7.com` waits as for every action. Without a
+  parent console, children get no console window.
+- `ssh` is looked up as `ssh`, `ssh.com` or `ssh.exe` in each PATH folder only,
+  not in the current folder or Voyager7's own; `--ssh=<path>` takes a path,
+  with or without `.exe`. Windows 10's `System32\OpenSSH`, Git for Windows'
+  `usr\bin\ssh.exe` and a portable Win32-OpenSSH on Windows 7 all work, and
+  arguments are quoted with the CRT rules that all three parse.
+- The install connection uses `-o ControlMaster=no -o ControlPath=none`
+  instead of upstream's private short-lived master, which Win32-OpenSSH cannot
+  create. Both keep the install out of a multiplexed connection from the
+  user's ssh config. `ssh -G` output may end lines in CRLF.
+- `-h` before ssh's arguments prints help, as for every action above;
+  upstream would run `ssh -h`. As upstream, a second `+word` anywhere is a
+  second action and an error.
+
+Shell integration: Ghostty's `ssh-env` and `ssh-terminfo` features (off by
+default) make the shell's `ssh` run `ghostty +ssh` with `--forward-env=false`
+or `--terminfo=false` for a missing feature. Voyager7 does the same in its
+PowerShell hook (Windows PowerShell 2.0 and later, pwsh), calling the
+`voyager7.com` beside the running `voyager7.exe` so PowerShell waits for it.
+cmd's integration is only its `PROMPT`; it has no functions and the command
+line is never rewritten, so cmd users run `voyager7 +ssh` or a `doskey` macro.
