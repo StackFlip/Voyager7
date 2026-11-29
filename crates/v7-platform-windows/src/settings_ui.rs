@@ -830,7 +830,7 @@ fn footer_layout(
         .map(|(c, _)| Look::width(look.body, c.label()))
         .max()
         .unwrap_or(0)
-        + look.x(20)
+        + look.x(28)
         + crate::app_ui::px(20);
     let x = x + look.x(6);
     let text = y + (field - look.unit.1) / 2;
