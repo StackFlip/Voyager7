@@ -234,7 +234,7 @@ impl Drop for Server {
 /// # Errors
 /// Returns pipe access, timeout, size or protocol failures.
 pub fn send(class: &str, args: &[String]) -> Result<bool, u32> {
-    exchange(class, |_| Ok(args.to_vec()), |_| {})
+    exchange(class, &mut |_| Ok(args.to_vec()), &mut |_| {})
 }
 /// Send `args` plus a received console whose handles are duplicated into the
 /// running instance (`--v7-handoff=`, ADR 0014). This process keeps its own
@@ -277,7 +277,7 @@ pub fn send_handoff(
     let made = core::cell::Cell::new([0_u64; 6]);
     exchange(
         class,
-        |process| {
+        &mut |process| {
             for (slot, &handle) in remote.iter_mut().zip(&local) {
                 let mut copy = ptr::null_mut();
                 // SAFETY: Our handle is live; the copy belongs to `process`.
@@ -315,7 +315,7 @@ pub fn send_handoff(
             );
             Ok(request)
         },
-        |process| close_remote(process, &made.get()),
+        &mut |process| close_remote(process, &made.get()),
     )
 }
 /// Connect, authenticate the server, build the request (given the server
@@ -324,8 +324,8 @@ pub fn send_handoff(
 #[allow(clippy::too_many_lines)] // CLI connection authentication and bounded request/ack exchange.
 fn exchange(
     class: &str,
-    build: impl FnOnce(HANDLE) -> Result<Vec<String>, u32>,
-    undo: impl FnOnce(HANDLE),
+    build: &mut dyn FnMut(HANDLE) -> Result<Vec<String>, u32>,
+    undo: &mut dyn FnMut(HANDLE),
 ) -> Result<bool, u32> {
     let (name, _) = endpoint(class)?;
     let name = wide(&name);

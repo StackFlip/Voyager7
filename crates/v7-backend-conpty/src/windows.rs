@@ -280,6 +280,7 @@ impl ConPty {
     /// The handles become this Backend's; the console is resized to the grid.
     /// # Errors
     /// Returns invalid handles, thread creation or resize failures.
+    #[inline(never)] // Rare path: one copy, not one per surface-creation site.
     pub fn adopt(
         handoff: &v7_core::default_terminal::Handoff,
         cols: u16,
