@@ -280,57 +280,50 @@ in a field below), and `font-family` adds a list of installed fonts,
 fixed-pitch first, with a preview. Reset to default, Apply, Reload
 configuration and Open configuration file work as before; the Default terminal
 choice stays in the command bar.
-Voyager7-only keys use `v7-`: `v7-bidi = implicit|off`,
-`v7-legacy-default-colors = true|false` (default true, exact PSReadLine pair
-compatibility for bundled ConPTY only), `v7-bidi-base = auto|ltr|rtl` and `v7-conpty = auto|bundled|system|scraper`
-(defaults: implicit, auto, auto). CLI forms include `--v7-bidi=off`.
-`v7-win7-vt = true|false` defaults to true. It interprets VT escape sequences
-from hooked Windows 7 console output. Set it to false for scraper-only output:
-the hook never takes VT ownership, even when an application enables VT, and the
-console's native cells are shown, including any escape characters printed
-(as plain Win7 conhost does). Input, resize, title and directory tracking still
-go through the hook. Use it to tell VT-path bugs from scraper bugs, or as an
-escape hatch. A reload applies to new tabs. ConPTY and the Windows 10 scraper
-are unaffected. The scraper also displays native cells for WOW64 processes.
-`v7-nostalgia = true|false` defaults to false. True is nostalgia mode: the
-terminal is drawn with a real bitmap font, like the classic Windows console.
-Each font pixel becomes a square block of whole device pixels, so cells are 8x12
-times a whole number chosen from `font-size` and the display DPI (12 pt is 8x12
-at 100% and 125%, 16x24 at 150% and 200%; 18 pt at 100% is 16x24). Selection,
-cursor, reflow and mouse cells follow that grid. `v7-nostalgia-font =
-anakron|terminal` picks the font: `anakron` (default) is
-[ANAKRON](https://github.com/molarmanful/ANAKRON) 8x12, a sidecar file
-(`fonts/anakron-8x12.v7bf.z`, SIL OFL 1.1, notice in `fonts/ANAKRON-OFL.txt`)
-read only when nostalgia turns on; `terminal` is the Windows "Terminal" raster
-font that conhost uses, read from Windows at start-up. If the chosen one is
-unavailable (the ANAKRON file missing or corrupt, or no exact Terminal 8x12
-raster strike), the other one draws, with a note in the debug log and
-Inspector; with neither, nostalgia stays off. The standalone executable has no
-`fonts` folder, so it draws nostalgia with Terminal. Characters the bitmap font lacks come from the normal fonts,
-thresholded on the same pixel grid; Arabic keeps full resolution from 2x;
-colour emoji are unchanged. Window chrome is unchanged. For conhost's colours
-too, add `background = 000000` and `foreground = c0c0c0`. Reload applies it.
-`v7-taskbar-progress = true|false` defaults to true. It mirrors program
-progress on the taskbar button (Windows 7 and later): the active tab, else the
-most urgent background tab (error, then running, then paused).
-`v7-title-progress = true|false` defaults to true. It reads ConEmu's title
-progress: a title that starts or ends with `[N%]` or `{N%}` (N a whole number
-from 0 to 100, set apart from the rest of the title by a space) shows as that
-percentage, so both `[35%] copying` and `copying [35%]` work. An OSC 9;4
-report wins over the title. Both are off when Ghostty's `progress-style` is false.
-`v7-taskbar-tabs = true|false` defaults to true. Like ConEmu, each tab gets its
-own taskbar thumbnail (Windows 7 and later, with Aero or any later Windows):
-hovering the Voyager7 taskbar button shows one thumbnail per tab, in tab order
-and titled like the tab. Clicking a thumbnail switches to that tab, hovering one
-previews the window with that tab shown, and its close button closes the tab.
-A background tab's thumbnail draws its cursor hollow, like an unfocused window.
-A window with one tab keeps Windows' usual whole-window thumbnail and preview;
-the per-tab thumbnails appear with the second tab and go when one tab is left.
-Each thumbnail shows its tab's progress and the window's button keeps the
-combined progress (with one tab, only the button's). Each window keeps its own
-set. The Windows 7 Basic and Classic themes keep the single button; `false`
-does too. Reload applies it.
-Unprefixed extension names are unknown keys; there are no legacy aliases.
+Voyager7-only options start with `v7-` (unprefixed extension names are unknown
+keys; CLI forms like `--v7-bidi=off` also work). Run `voyager7 +explain-config
+<key>` for any option's description:
+
+- `v7-tab-animations` (`true` | `false`, default `true`): animate tab opening,
+  scrolling and reordering. Windows reduced motion also disables them.
+- `v7-taskbar-progress` (`true` | `false`, default `true`): show program
+  progress on the Windows taskbar button, following the active tab or the most
+  urgent background tab. Disabled when `progress-style` is `false`.
+- `v7-title-progress` (`true` | `false`, default `true`): show progress bars
+  when a program puts a percentage in the window title, such as `[35%]` or
+  `{35%}`. Disabled when `progress-style` is `false`.
+- `v7-taskbar-tabs` (`true` | `false`, default `true`): show a separate Windows
+  taskbar thumbnail for each tab when a window has two or more tabs. Requires
+  Windows desktop composition (Aero on Windows 7).
+- `v7-nostalgia` (`true` | `false`, default `false`): draw terminal text with a
+  crisp bitmap font scaled in whole pixels, like the classic Windows console.
+  Missing characters fall back to normal fonts. For conhost's colors too, set
+  `background = 000000` and `foreground = c0c0c0`.
+- `v7-nostalgia-font` (`anakron` | `terminal`, default `anakron`): pick the
+  bitmap font for `v7-nostalgia`: the bundled
+  [ANAKRON](https://github.com/molarmanful/ANAKRON) 8x12 font
+  (`fonts/anakron-8x12.v7bf.z`, SIL OFL 1.1) or Windows' classic Terminal
+  raster font. Falls back to the other if one is unavailable.
+- `v7-bidi` (`implicit` | `off`, default `implicit`): reorder right-to-left
+  text (such as Arabic and Hebrew) automatically, or use `off` for logical
+  order.
+- `v7-bidi-base` (`auto` | `ltr` | `rtl`, default `auto`): base reading
+  direction for bidirectional text when `v7-bidi` is `implicit`.
+- `v7-conpty` (`auto` | `bundled` | `system` | `scraper`, default `auto`):
+  choose the backend that runs console programs. On Windows 10+, `auto` and
+  `bundled` prefer bundled ConPTY before Windows ConPTY, `system` uses Windows
+  ConPTY only, and `scraper` forces the Windows 7 Scraper. Restart to apply.
+- `v7-win7-vt` (`true` | `false`, default `true`): interpret ANSI/VT color and
+  formatting codes on Windows 7. Set to `false` to read only the plain console
+  buffer (for troubleshooting). Applies to new tabs; ignored on Windows 10+.
+- `v7-legacy-default-colors` (`true` | `false`, default `true`): fix default
+  text and background colors for older PowerShell (PSReadLine) prompts on
+  bundled ConPTY.
+- `v7-profiles`, `v7-profile-detect`, `v7-default-profile`, `v7-profile-order`,
+  and the profile-file keys `v7-profile-name`, `v7-profile-icon`,
+  `v7-profile-tab-color`, `v7-profile-elevate`, `v7-profile-hidden`: see
+  [Shell profiles](#shell-profiles) below.
+
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
 report and exits. See [ADR 0009](docs/adr/0009-config-superset-of-ghostty.md) for
 implemented selection, mouse and clipboard settings and Voyager7 extensions.
