@@ -955,19 +955,7 @@ pub fn dialog(window: HWND, message: &MSG) -> bool {
     }
 }
 fn command_id(action: Action) -> Option<usize> {
-    if let Some(id) = crate::menu_ui::profile_command(action) {
-        return Some(id);
-    }
-    app_menu::ITEMS
-        .iter()
-        .position(|i| i.is_some_and(|(a, _)| a == action))
-        .map(|i| BASE + i)
-        .or_else(|| {
-            app_menu::EXTRA
-                .iter()
-                .position(|(a, _)| *a == action)
-                .map(|i| EXTRA_BASE + i)
-        })
+    v7_core::command_ids::command(action)
 }
 
 const WEBSITE: &str = "https://github.com/MrPancakes39/Voyager7";

@@ -70,18 +70,9 @@ use windows_sys::Win32::{
     },
 };
 
-/// First menu command; `app_menu::ITEMS[i]` is `BASE + i`.
-pub const BASE: usize = 0x4000;
-/// First palette command; `app_menu::EXTRA[i]` is `EXTRA_BASE + i`.
-pub const EXTRA_BASE: usize = BASE + 0x40;
-/// The context menu's "Application Menu…" command, after the palette's.
-pub const CONTEXT_APP_MENU: usize = EXTRA_BASE + app_menu::EXTRA_MAX;
-/// The context menu's "Notify on Next Command Finish" toggle.
-pub const CONTEXT_NOTIFY_NEXT: usize = CONTEXT_APP_MENU + 1;
-/// First profile command: `v7_new_tab_profile:N` is `PROFILE_BASE + N - 1`,
-/// then the split and window ranges (ADR 0013).
-pub const PROFILE_BASE: usize = CONTEXT_NOTIFY_NEXT + 1;
-const PROFILE_RANGE: usize = v7_core::profiles::PROFILES_MAX;
+pub use v7_core::command_ids::{
+    BASE, CONTEXT_APP_MENU, CONTEXT_NOTIFY_NEXT, EXTRA_BASE, profile_action, profile_command,
+};
 
 /// Where a popup opens and what it shows.
 #[derive(Clone, Copy, Debug)]
@@ -93,33 +84,6 @@ pub enum Popup {
     Context(bool),
     /// The ▾ new-tab dropdown, its top left at this screen point.
     Profiles(i32, i32),
-}
-
-/// The command id of a profile action.
-#[must_use]
-pub fn profile_command(action: Action) -> Option<usize> {
-    let (range, n) = match action {
-        Action::NewTabProfile(n) => (0, n),
-        Action::NewSplitProfile(n) => (1, n),
-        Action::NewWindowProfile(n) => (2, n),
-        _ => return None,
-    };
-    let n = usize::from(n);
-    (1..=PROFILE_RANGE)
-        .contains(&n)
-        .then(|| PROFILE_BASE + range * PROFILE_RANGE + n - 1)
-}
-/// The profile action of a command id.
-#[must_use]
-pub fn profile_action(id: usize) -> Option<Action> {
-    let offset = id.checked_sub(PROFILE_BASE)?;
-    let n = u16::try_from(offset % PROFILE_RANGE + 1).ok()?;
-    match offset / PROFILE_RANGE {
-        0 => Some(Action::NewTabProfile(n)),
-        1 => Some(Action::NewSplitProfile(n)),
-        2 => Some(Action::NewWindowProfile(n)),
-        _ => None,
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -630,20 +594,7 @@ fn command(action: Action) -> Option<usize> {
     if action == Action::NotifyOnNextCommandFinish {
         return Some(CONTEXT_NOTIFY_NEXT);
     }
-    if let Some(id) = profile_command(action) {
-        return Some(id);
-    }
-    let row = |i: &Option<(Action, &str)>| i.is_some_and(|(a, _)| a == action);
-    app_menu::ITEMS
-        .iter()
-        .position(row)
-        .map(|i| BASE + i)
-        .or_else(|| {
-            app_menu::EXTRA
-                .iter()
-                .position(|(a, _)| *a == action)
-                .map(|i| EXTRA_BASE + i)
-        })
+    v7_core::command_ids::command(action)
 }
 /// Insert one owner-drawn item; `opens` makes it open a submenu.
 /// # Safety

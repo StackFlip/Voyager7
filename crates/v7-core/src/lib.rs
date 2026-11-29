@@ -470,6 +470,7 @@ pub mod caption;
 pub mod caret;
 
 pub mod app_menu;
+pub mod command_ids;
 /// Find bar text (`start_search`).
 pub mod find;
 

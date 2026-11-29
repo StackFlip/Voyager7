@@ -1932,7 +1932,7 @@ unsafe fn window_message(
                 0
             }
             0x0111
-                if (0x4000..0x4100).contains(&word)
+                if v7_core::command_ids::routed(word)
                     || (0x2000..=0x2080).contains(&(word & 0xffff))
                     || word == 0x3000
                     || word == TAB_TITLE_COMMAND =>
