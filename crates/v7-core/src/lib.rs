@@ -487,6 +487,8 @@ pub mod column_resize;
 
 pub mod app_state;
 
+pub mod default_terminal;
+
 pub mod launch;
 
 pub mod notifications;
