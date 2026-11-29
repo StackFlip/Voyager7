@@ -355,6 +355,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "v7-backend-scraper",
  "v7-core",
+ "v7-defterm",
  "v7-hook",
  "v7-platform-windows",
  "v7-vt",
@@ -374,6 +375,14 @@ name = "v7-core"
 version = "0.0.0"
 dependencies = [
  "libm",
+]
+
+[[package]]
+name = "v7-defterm"
+version = "0.0.0"
+dependencies = [
+ "v7-hook",
+ "windows-sys",
 ]
 
 [[package]]
@@ -399,7 +408,9 @@ version = "0.0.0"
 dependencies = [
  "libm",
  "v7-core",
+ "v7-defterm",
  "v7-gpu-d3d11",
+ "v7-hook",
  "v7-tab-strip",
  "v7-text",
  "windows-sys",

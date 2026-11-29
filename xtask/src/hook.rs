@@ -26,8 +26,33 @@ pub fn build() -> TaskResult {
         "target/x86_64-pc-windows-gnu/release/examples/v7_hook_dll.dll",
         dll,
     )?;
+    kernel32_only(dll)?;
+    // The default-terminal hook Explorer loads (ADR 0015), and its VM test host.
+    run(Command::new("cargo").args([
+        "build",
+        "--release",
+        "--target",
+        TARGET,
+        "-p",
+        "v7-defterm",
+        "--features",
+        "dll",
+        "--example",
+        "v7_defterm_dll",
+        "--example",
+        "v7dt_host",
+    ]))?;
+    let defterm = "build/h8/v7-defterm.dll";
+    fs::copy(
+        "target/x86_64-pc-windows-gnu/release/examples/v7_defterm_dll.dll",
+        defterm,
+    )?;
+    kernel32_only(defterm)
+}
+
+/// Check the Win7 allowlist and the stricter hook boundary: kernel32 only.
+fn kernel32_only(dll: &str) -> TaskResult {
     check_imports(&[dll.into()])?;
-    // Enforce the stricter hook boundary in addition to the general Win7 allowlist.
     let output = Command::new("llvm-readobj")
         .args(["--coff-imports", dll])
         .output()?;

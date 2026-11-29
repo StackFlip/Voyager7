@@ -92,6 +92,93 @@ pub unsafe fn load(process: HANDLE, process_id: u32, path: &[u16]) -> Result<Loa
     result.map(|()| Loaded::AwaitingAcknowledgment)
 }
 
+/// Load an absolute UTF-16 DLL path (NUL-terminated) into a running,
+/// same-session x64 process with a remote `LoadLibraryW` thread, and return
+/// the module's base address there (`file` is the DLL's file name). `None`:
+/// a WOW64 process, which is never loaded into. The default-terminal watcher
+/// uses this for Explorer (ADR 0015); `DllMain` of such a DLL must do nothing.
+/// # Safety
+/// `process` must be a live process handle with create-thread, VM and query
+/// rights, and `process_id` its id.
+/// # Errors
+/// Returns OS/PE/timeout errors. On timeout the path's remote copy is kept
+/// because the loader thread may still read it.
+pub unsafe fn load_running(
+    process: HANDLE,
+    process_id: u32,
+    path: &[u16],
+    file: &str,
+) -> Result<Option<usize>, Error> {
+    validate_path(path)?;
+    let mut wow = 0;
+    // SAFETY: Caller supplies a query-capable live process handle.
+    if unsafe { IsWow64Process(process, &raw mut wow) } == 0 {
+        return Err(os_error());
+    }
+    if wow != 0 {
+        return Ok(None);
+    }
+    // SAFETY: Snapshot and checked reads of the caller's target.
+    let address =
+        unsafe { remote_export(process, process_id, "kernel32.dll", b"LoadLibraryW", 0)? };
+    // SAFETY: The path is readable for its length; the copy is owned here.
+    let allocation = unsafe {
+        remote_copy(
+            process,
+            path.as_ptr().cast(),
+            size_of_val(path),
+            PAGE_READWRITE,
+        )?
+    };
+    // SAFETY: LoadLibraryW has the thread entry ABI; its argument is the copy.
+    let result = unsafe { run_thread(process, address, allocation) };
+    if result != Err(Error::Timeout) {
+        // SAFETY: The finished loader thread no longer reads the path.
+        unsafe {
+            VirtualFreeEx(process, allocation, 0, MEM_RELEASE);
+        }
+    }
+    result?;
+    // SAFETY: Snapshot of the same target.
+    unsafe { module(process_id, file) }.map(Some)
+}
+
+/// The base address of the module named `file` in a process, if loaded.
+/// # Safety
+/// `process_id` names a process the caller may snapshot.
+#[must_use]
+pub unsafe fn module_base(process_id: u32, file: &str) -> Option<usize> {
+    // SAFETY: Forwarded caller contract.
+    unsafe { module(process_id, file) }.ok()
+}
+
+/// Run the function at `address` in the process on a new thread, with a copy
+/// of `data` as its argument (or none), and return the thread's exit code.
+/// # Safety
+/// `address` must be a thread entry point (`extern "system" fn(*mut c_void)
+/// -> u32`) in that process, and `process` a handle with thread and VM rights.
+/// # Errors
+/// Returns OS errors, or `Timeout` when the thread runs over 10 s (its copy of
+/// `data` is then kept).
+pub unsafe fn call(process: HANDLE, address: usize, data: &[u8]) -> Result<u32, Error> {
+    if data.is_empty() {
+        // SAFETY: Forwarded caller contract.
+        return unsafe { run_thread_code(process, address, null_mut()) };
+    }
+    // SAFETY: The data is readable for its length; the copy is owned here.
+    let allocation =
+        unsafe { remote_copy(process, data.as_ptr().cast(), data.len(), PAGE_READWRITE)? };
+    // SAFETY: Forwarded caller contract; the argument is the copy.
+    let result = unsafe { run_thread_code(process, address, allocation) };
+    if result != Err(Error::Timeout) {
+        // SAFETY: The finished thread no longer reads the copy.
+        unsafe {
+            VirtualFreeEx(process, allocation, 0, MEM_RELEASE);
+        }
+    }
+    result
+}
+
 fn validate_path(path: &[u16]) -> Result<(), Error> {
     if path.last() != Some(&0) || path.len() > 32768 || path.len() < 4 {
         return Err(Error::InvalidPath);
@@ -169,6 +256,16 @@ unsafe fn remote_copy(
 }
 
 unsafe fn run_thread(process: HANDLE, address: usize, parameter: *mut c_void) -> Result<(), Error> {
+    // SAFETY: Forwarded caller contract.
+    unsafe { run_thread_code(process, address, parameter) }.map(|_| ())
+}
+
+/// As `run_thread`, returning the thread's exit code.
+unsafe fn run_thread_code(
+    process: HANDLE,
+    address: usize,
+    parameter: *mut c_void,
+) -> Result<u32, Error> {
     // SAFETY: Caller validated an x64 ThreadProc in the target address space.
     let entry = unsafe {
         core::mem::transmute::<usize, unsafe extern "system" fn(*mut c_void) -> u32>(address)
@@ -181,9 +278,15 @@ unsafe fn run_thread(process: HANDLE, address: usize, parameter: *mut c_void) ->
     }
     // SAFETY: thread is an owned live kernel handle.
     let wait = unsafe { WaitForSingleObject(thread, 10000) };
+    let mut code = 0;
     // WAIT_FAILED also leaves completion unknown; retain remote allocations.
-    let result = if wait == WAIT_OBJECT_0 {
-        Ok(())
+    // SAFETY: A finished thread's exit code into a local.
+    let result = if wait == WAIT_OBJECT_0
+        && unsafe {
+            windows_sys::Win32::System::Threading::GetExitCodeThread(thread, &raw mut code)
+        } != 0
+    {
+        Ok(code)
     } else {
         Err(Error::Timeout)
     };

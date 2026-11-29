@@ -125,19 +125,21 @@ fn lint() -> TaskResult {
         "-D",
         "warnings",
     ]))?;
-    run(Command::new("cargo").args([
-        "clippy",
-        "-p",
-        "v7-hook",
-        "--features",
-        "dll",
-        "--examples",
-        "--target",
-        TARGET,
-        "--",
-        "-D",
-        "warnings",
-    ]))?;
+    for package in ["v7-hook", "v7-defterm"] {
+        run(Command::new("cargo").args([
+            "clippy",
+            "-p",
+            package,
+            "--features",
+            "dll",
+            "--examples",
+            "--target",
+            TARGET,
+            "--",
+            "-D",
+            "warnings",
+        ]))?;
+    }
     // Windows-only entry points cannot be linked as a host binary or test harness.
     run(Command::new("cargo").args([
         "clippy",

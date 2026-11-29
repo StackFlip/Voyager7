@@ -1,0 +1,39 @@
+[package]
+name = "v7-defterm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The portable part (decision, command lines, configuration block) is a plain
+# rlib; the hook DLL that Explorer loads (ADR 0015) is the `v7_defterm_dll`
+# example, built by `cargo xtask build-hook`.
+[lib]
+crate-type = ["rlib"]
+
+[features]
+dll = []
+
+[[example]]
+name = "v7_defterm_dll"
+crate-type = ["cdylib"]
+path = "src/dll.rs"
+required-features = ["dll"]
+test = false
+bench = false
+
+# A stand-in for Explorer in VM tests: a windowless program that starts one
+# console program the way Explorer does (ADR 0015 testing).
+[[example]]
+name = "v7dt_host"
+path = "src/host.rs"
+required-features = ["dll"]
+test = false
+bench = false
+
+[target.'cfg(windows)'.dependencies]
+v7-hook = { path = "../v7-hook" }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_Memory", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_Debug", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_SystemServices", "Win32_Globalization", "Win32_System_Registry", "Win32_System_Environment", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
