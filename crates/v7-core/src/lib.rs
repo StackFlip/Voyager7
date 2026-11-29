@@ -441,6 +441,7 @@ pub mod bindings;
 pub mod config;
 pub mod config_edit;
 pub mod config_template;
+pub mod confirm_close;
 pub mod inspector;
 pub mod interaction;
 

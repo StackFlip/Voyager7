@@ -10,6 +10,8 @@ use alloc::borrow::ToOwned;
 use v7_core::font_size::FontSize;
 use v7_core::manual_title::{Program, TabTitles, TitleTarget};
 use v7_core::split_tree::{Metrics, Panes, Rect, SplitTree};
+#[path = "closing.rs"]
+mod closing;
 #[path = "tab_drag.rs"]
 mod tab_drag;
 #[path = "tab_splits.rs"]
@@ -1086,6 +1088,9 @@ struct LiveWindow {
     events: platform::Events,
     /// Draws tab thumbnails while Windows asks for them.
     offscreen: super::thumbnails::Offscreen,
+    /// A close waiting for its confirmation (`closing`), with the tab that
+    /// was active when it was asked.
+    pending_close: core::cell::Cell<Option<(v7_core::bindings::Action, Option<u64>)>>,
 }
 impl LiveWindow {
     fn new(
@@ -1119,6 +1124,7 @@ impl LiveWindow {
             changed: false,
             events: platform::Events::default(),
             offscreen: super::thumbnails::Offscreen::default(),
+            pending_close: core::cell::Cell::new(None),
         })
     }
     fn present(&mut self, session: Session<'_>) -> Result<(), ()> {
@@ -1360,11 +1366,24 @@ pub(super) fn run(
                         tab_drag::copy_in_place(w, source, at, session);
                     }
                     match action {
-                        Some(Action::Quit) => return Ok(()),
-                        Some(Action::CloseWindow) => {
-                            windows.remove(index);
+                        // `confirm-close-surface` may ask first; the answer
+                        // comes back through `closing::answered`.
+                        Some(Action::Quit) => {
+                            if !closing::ask_all(&windows, index, Action::Quit) {
+                                return Ok(());
+                            }
                         }
-                        Some(Action::CloseAllWindows) => windows.clear(),
+                        Some(Action::CloseWindow) => {
+                            if !closing::ask(w, Action::CloseWindow) {
+                                windows.remove(index);
+                            }
+                        }
+                        Some(Action::CloseAllWindows) => {
+                            if !closing::ask_all(&windows, index, Action::CloseAllWindows) {
+                                windows.clear();
+                            }
+                        }
+                        Some(close) if closing::ask(w, close) => {}
                         Some(Action::GotoWindow(next)) => {
                             if let Some(other) =
                                 v7_core::surface_actions::window_target(next, index, windows.len())
@@ -1464,6 +1483,9 @@ pub(super) fn run(
                 }
                 shared = settings;
                 reloaded = true;
+            }
+            if answer_closes(&mut windows, session)? {
+                return Ok(());
             }
             if let Some(window) = moved {
                 windows.push(window);
@@ -1566,6 +1588,36 @@ pub(super) fn run(
             base = crate::profiles::Launch::default_for(&shared);
         }
     }
+}
+
+/// Run the closes whose confirmation was answered Close since the last
+/// message; true to quit.
+fn answer_closes(windows: &mut Vec<LiveWindow>, session: Session<'_>) -> Result<bool, ()> {
+    use v7_core::bindings::Action;
+    let mut index = windows.len();
+    while index > 0 {
+        index -= 1;
+        let Some(action) = windows.get(index).and_then(closing::answered) else {
+            continue;
+        };
+        match action {
+            Action::Quit => return Ok(true),
+            Action::CloseAllWindows => {
+                windows.clear();
+                break;
+            }
+            Action::CloseWindow => {
+                windows.remove(index);
+            }
+            _ => {
+                let w = windows.get_mut(index).ok_or(())?;
+                w.changed |= w
+                    .tabs
+                    .action(action, &w.window, &mut w.scene, session, true)?;
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Whether a creating action has a profile to start: `v7_new_tab_profile:N`
@@ -1691,6 +1743,7 @@ fn adopt_window(
         changed: true,
         events: platform::Events::default(),
         offscreen: super::thumbnails::Offscreen::default(),
+        pending_close: core::cell::Cell::new(None),
     })
 }
 

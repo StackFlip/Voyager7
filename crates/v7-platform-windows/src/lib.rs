@@ -210,6 +210,12 @@ mod app_ui;
 mod title_ui;
 
 #[cfg(windows)]
+mod confirm_ui;
+
+#[cfg(windows)]
+pub mod processes;
+
+#[cfg(windows)]
 mod menu_ui;
 
 #[cfg(windows)]

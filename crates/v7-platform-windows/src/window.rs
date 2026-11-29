@@ -229,6 +229,8 @@ pub struct Window {
     /// The open title prompt, and where its answer lands.
     title_prompt: HWND,
     title_reply: crate::title_ui::Reply,
+    /// The close confirmation and its answer (`confirm_ui`).
+    pub(crate) confirm: crate::confirm_ui::Confirm,
     menu_bindings: core::cell::RefCell<v7_core::bindings::Bindings>,
     /// Where menus get the profiles (`profile_source`).
     profile_source: core::cell::RefCell<Option<ProfileSource>>,
@@ -873,6 +875,7 @@ impl Window {
                 palette: ptr::null_mut(),
                 title_prompt: ptr::null_mut(),
                 title_reply: alloc::rc::Rc::default(),
+                confirm: crate::confirm_ui::Confirm::default(),
                 menu_bindings: core::cell::RefCell::default(),
                 profile_source: core::cell::RefCell::default(),
                 mouse: None,
@@ -1657,6 +1660,7 @@ impl Window {
             || crate::app_ui::dialog(crate::app_ui::about(), message)
             || crate::settings_ui::dialog(self.settings, message)
             || crate::title_ui::dialog(self.title_prompt, message)
+            || crate::confirm_ui::dialog(self.confirm.window.get(), message)
             || crate::inspector_ui::dialog(self.inspector, message)
     }
     /// The action a menu, a notice or a tab thumbnail chose during dispatch.
@@ -1951,6 +1955,18 @@ unsafe fn window_message(
                     .config_command
                     .store(u32::try_from(word & 0xffff).unwrap_or(0), Ordering::Relaxed);
                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(window);
+                0
+            }
+            // WM_CLOSE (the close box, Alt+F4, the taskbar) is Close Window,
+            // which confirm-close-surface may ask about first.
+            0x0010 if !state.smoke.load(Ordering::Relaxed) => {
+                state.config_command.store(
+                    v7_core::command_ids::command(v7_core::bindings::Action::CloseWindow)
+                        .and_then(|id| u32::try_from(id).ok())
+                        .unwrap_or(0),
+                    Ordering::Relaxed,
+                );
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(window, WM_WAKE, 0, 0);
                 0
             }
             WM_PAINT => paint_damage(state, window),
