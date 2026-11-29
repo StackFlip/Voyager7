@@ -1,11 +1,12 @@
 use v7_vt::Terminal;
 
 #[test]
-fn advertises_text_terminal_without_image_protocols() {
+fn advertises_kitty_graphics_and_no_sixel() {
     let mut terminal = Terminal::new(80, 24).unwrap();
     let mut replies = [0; 256];
 
-    // Yazi's graphics detection uses XTVERSION, Kitty APC and DA1.
+    // Yazi's graphics detection uses XTVERSION, Kitty APC and DA1. Kitty
+    // graphics answer (ADR 0016); DA1 still lists no sixel (feature 4).
     terminal.write(b"\x1b[>q\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c");
     let len = terminal.replies(&mut replies).unwrap();
     assert_eq!(
@@ -13,7 +14,7 @@ fn advertises_text_terminal_without_image_protocols() {
         concat!(
             "\x1bP>|Voyager7 ",
             env!("CARGO_PKG_VERSION"),
-            "\x1b\\\x1b[?62;22c"
+            "\x1b\\\x1b_Gi=31;OK\x1b\\\x1b[?62;22c"
         )
         .as_bytes(),
     );

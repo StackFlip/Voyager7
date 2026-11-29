@@ -13,6 +13,8 @@ v7-platform-windows = { path = "../v7-platform-windows" }
 
 [dev-dependencies]
 v7-backend-conpty = { path = "../v7-backend-conpty" }
+png = "0.18"
 
 [dependencies]
 v7-core = { path = "../v7-core" }
+miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }

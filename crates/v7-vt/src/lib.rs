@@ -6,7 +6,9 @@ mod allocator;
 pub use allocator::allocation_bytes;
 mod dump;
 mod ffi;
+pub mod graphics;
 mod options;
+mod png;
 pub mod render;
 pub mod rendition;
 mod win32_mode;
@@ -42,6 +44,8 @@ pub struct Terminal {
     win32_mode: win32_mode::Mode,
     selection_pins: [*mut c_void; 2],
     resize_reflow: bool,
+    /// The cell size in pixels kitty images are measured in.
+    cell_pixels: (u32, u32),
     _allocator: alloc::boxed::Box<ffi::Allocator>,
     replies: alloc::boxed::Box<Replies>,
 }
@@ -136,6 +140,7 @@ impl Terminal {
             win32_mode: win32_mode::Mode::default(),
             selection_pins: [ptr::null_mut(); 2],
             resize_reflow: true,
+            cell_pixels: (8, 16),
             _allocator: allocator,
             replies: alloc::boxed::Box::new(Replies {
                 bytes: alloc::vec![0; 8192],
@@ -147,6 +152,7 @@ impl Terminal {
                 title_serial: 0,
                 column_resize: None,
                 withheld: Withheld::default(),
+                cell_pixels: (8, 16),
                 progress: alloc::vec::Vec::with_capacity(PROGRESS_QUEUE),
                 marks: alloc::vec::Vec::with_capacity(MARK_QUEUE),
                 awaiting_input: false,
@@ -166,6 +172,14 @@ impl Terminal {
             ))?;
         }
         events(raw)?;
+        graphics::install_decoders();
+        // Ghostty's defaults: images on, every medium readable (ADR 0016).
+        terminal.set_image_storage_limit(graphics::STORAGE_LIMIT)?;
+        terminal.set_image_media(graphics::Media {
+            file: true,
+            temporary_directory: None,
+            shared_memory: true,
+        })?;
         terminal.set_colors(&v7_core::colors::Colors::default())?;
         terminal.init_selection_pins()?;
         Ok(terminal)
@@ -222,6 +236,12 @@ impl Terminal {
     /// land in the shell.
     pub fn set_dcs_replies(&mut self, enabled: bool) {
         self.replies.withheld.dcs = !enabled;
+    }
+    /// Answer or ignore XTWINOPS size queries (`CSI 14/16/18 t`, on by
+    /// default as in Ghostty). Inbox `ConPTY` types a reply that arrives after
+    /// it answered DA1 itself into the shell, as for DCS replies.
+    pub fn set_size_reports(&mut self, enabled: bool) {
+        self.replies.withheld.size = !enabled;
     }
     /// Pending response bytes; clipboard transactions may explicitly grow storage.
     #[must_use]
@@ -337,8 +357,13 @@ impl Terminal {
         if restore_wrap {
             self.write(b"\x1b[?7l");
         }
-        // SAFETY: The handle is live and uniquely borrowed; cell dimensions are fixed for replay.
-        let result = unsafe { check(ffi::ghostty_terminal_resize(self.raw, cols, rows, 8, 16)) };
+        let (width, height) = self.cell_pixels;
+        // SAFETY: The handle is live and uniquely borrowed.
+        let result = unsafe {
+            check(ffi::ghostty_terminal_resize(
+                self.raw, cols, rows, width, height,
+            ))
+        };
         if restore_wrap {
             self.write(b"\x1b[?7h");
         }
@@ -405,6 +430,10 @@ pub mod paste;
 
 /// Replies a transport cannot deliver, so the terminal must not send them.
 #[derive(Debug, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Independent per-reply switches, set by different backends."
+)]
 struct Withheld {
     /// The `CSI ? flags u` kitty keyboard reply.
     kitty_keyboard: bool,
@@ -412,6 +441,8 @@ struct Withheld {
     win32_input: bool,
     /// Every DCS reply (`ESC P`), such as XTVERSION.
     dcs: bool,
+    /// XTWINOPS size reports (`CSI 14/16/18 t`) and mode 2048.
+    size: bool,
 }
 #[derive(Debug)]
 struct Replies {
@@ -423,6 +454,8 @@ struct Replies {
     title_serial: u64,
     column_resize: Option<ColumnResize>,
     withheld: Withheld,
+    /// The cell size in pixels size reports give (`Terminal::set_cell_pixels`).
+    cell_pixels: (u32, u32),
     /// OSC 9;4 reports since the host last drained them, oldest first.
     progress: alloc::vec::Vec<v7_core::progress::Report>,
     /// OSC 133 steps since the host last drained them, oldest first.
@@ -623,6 +656,14 @@ fn events(raw: *mut c_void) -> Result<(), Error> {
             semantic_prompt as *const c_void,
         ))?;
     }
+    // SAFETY: Option 6 is the public XTWINOPS size callback, using boxed Replies.
+    unsafe {
+        check(ffi::ghostty_terminal_set(
+            raw,
+            6,
+            size_report as *const c_void,
+        ))?;
+    }
     // SAFETY: Option 41 is the public render-hold callback, using boxed Replies.
     unsafe {
         check(ffi::ghostty_terminal_set(
@@ -679,6 +720,43 @@ impl Terminal {
             apply(report);
         }
     }
+}
+
+/// `GhosttySizeReportSize`.
+#[repr(C)]
+struct SizeReport {
+    rows: u16,
+    columns: u16,
+    cell_width: u32,
+    cell_height: u32,
+}
+unsafe extern "C" fn size_report(
+    terminal: *mut c_void,
+    userdata: *mut c_void,
+    out: *mut SizeReport,
+) -> bool {
+    // SAFETY: The terminal owns boxed Replies; `out` is writable for this
+    // synchronous callback, and the size getters only read the terminal.
+    unsafe {
+        let replies = &*userdata.cast::<Replies>();
+        if replies.withheld.size {
+            return false;
+        }
+        let (mut columns, mut rows) = (0_u16, 0_u16);
+        if ffi::ghostty_terminal_get(terminal, 1, ptr::from_mut(&mut columns).cast()) != 0
+            || ffi::ghostty_terminal_get(terminal, 2, ptr::from_mut(&mut rows).cast()) != 0
+        {
+            return false;
+        }
+        let (cell_width, cell_height) = replies.cell_pixels;
+        *out = SizeReport {
+            rows,
+            columns,
+            cell_width,
+            cell_height,
+        };
+    }
+    true
 }
 
 unsafe extern "C" fn title_changed(_terminal: *mut c_void, userdata: *mut c_void) {

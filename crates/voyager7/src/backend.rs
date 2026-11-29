@@ -227,6 +227,7 @@ impl SurfaceInput {
                 // the console input after answering DA1 itself, so it reaches
                 // the shell as text once the client stops reading.
                 terminal.set_dcs_replies(!backend.is_inbox());
+                terminal.set_size_reports(!backend.is_inbox());
             }
             backend.set_legacy_default_colors(settings.legacy_default_colors);
         }

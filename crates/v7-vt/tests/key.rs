@@ -547,7 +547,10 @@ fn kitty_keyboard_withheld_while_win32_input_mode() {
         .replies(&mut bytes)
         .unwrap_or_else(|_| unreachable!());
     let reply = bytes.get(..len).unwrap_or_else(|| unreachable!());
-    assert!(reply.starts_with(b"\x1b[?") && reply.ends_with(b"c"), "{reply:?}");
+    assert!(
+        reply.starts_with(b"\x1b[?") && reply.ends_with(b"c"),
+        "{reply:?}"
+    );
     assert!(!reply.contains(&b'u'), "{reply:?}");
     let mut encoder = Encoder::new().unwrap_or_else(|_| unreachable!());
     encoder.sync_terminal(&terminal);
