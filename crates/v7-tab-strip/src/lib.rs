@@ -93,6 +93,8 @@ struct Drag {
     offset: f32,
     started: bool,
     slot: usize,
+    /// Ctrl: the drop copies the tab, so the original stays in its slot.
+    copy: bool,
 }
 #[derive(Debug)]
 pub struct Widget {
@@ -125,6 +127,9 @@ pub struct Widget {
     drag: Option<Drag>,
     /// The pointer x of a tab dragged in from another window.
     incoming: Option<f32>,
+    /// The new-tab button's x: after the resting slots, sliding when their
+    /// count changes, never chasing a dragged tab.
+    plus: Motion,
 }
 impl Widget {
     #[must_use]
@@ -155,6 +160,7 @@ impl Widget {
             scroll_target: 0.0,
             drag: None,
             incoming: None,
+            plus: Motion::new(0.0),
         }
     }
     /// Returns whether text atlas contents changed. Stable IDs retain motion.
@@ -177,8 +183,11 @@ impl Widget {
             self.model != model || self.layout.unit != unit || self.layout.row.width != row.width;
         self.dirty |= changed || self.layout.row != row;
         // An incoming tab lays out one more slot, so the gap fits.
-        let count = model.len() + usize::from(self.incoming.is_some());
+        let count = model.len()
+            + usize::from(self.incoming.is_some())
+            + usize::from(self.copy_slot().is_some());
         self.layout = Layout::new(row, unit, count.min(64) as u16);
+        let first = self.tabs.is_empty();
         if changed {
             let mut previous = core::mem::take(&mut self.tabs);
             let initial = previous.is_empty();
@@ -215,6 +224,9 @@ impl Widget {
             self.text(engine);
         }
         self.scroll_target = self.layout.scroll(self.scroll_target);
+        if first {
+            self.plus = Motion::new(self.plus_target());
+        }
         changed
     }
     /// Replace the progress marks; returns whether they changed.
@@ -230,9 +242,9 @@ impl Widget {
     /// The slot that stands open: an own drag's, else an incoming tab's.
     #[must_use]
     pub fn gap(&self) -> Option<usize> {
-        self.drag
-            .filter(|d| d.started)
+        self.moving()
             .map(|d| d.slot)
+            .or_else(|| self.copy_slot())
             .or_else(|| self.incoming.map(|x| self.slot_at(x)))
     }
     pub fn set_marks(&mut self, marks: &[Option<Mark>]) -> bool {
@@ -310,16 +322,8 @@ impl Widget {
     /// "+ ▾" control) extends this slot to the right.
     #[must_use]
     pub fn new_tab_bounds(&self) -> Rect {
-        let last = self.tabs.last().map_or(self.layout.viewport.x, |t| {
-            t.x.value + t.width.value + self.layout.gap
-        });
-        // An open slot past the last tab keeps the button after it.
-        let open = self.gap().map_or(0.0, |gap| {
-            self.layout.tab(gap as u16, 0.0).x + self.layout.pitch()
-        });
-        let right = last.max(open) - self.scroll.value;
         Rect::new(
-            right,
+            self.plus.value - self.scroll.value,
             self.layout.row.y,
             self.layout.button,
             self.layout.row.height,
@@ -362,17 +366,109 @@ impl Widget {
                 offset: x - tab.x.value + self.scroll.value,
                 started: false,
                 slot: index,
+                copy: false,
             });
         }
     }
+    /// A copy drag of tab `index` picked up again with the pointer at `x`,
+    /// `y` (from a torn-off window put back): grabbed by the tab's middle.
+    pub fn resume(&mut self, index: usize, x: f32, y: f32) {
+        let Some(rect) = self.tab_bounds(index) else {
+            return;
+        };
+        let row = self.layout.row;
+        self.press(index, rect.x + rect.width * 0.5, row.y + row.height * 0.5);
+        if let Some(drag) = &mut self.drag {
+            drag.started = true;
+            drag.copy = true;
+        }
+        self.pointer(x, y);
+    }
+    /// Ctrl went down or up during a drag: copy or move, live.
+    pub fn set_copy(&mut self, copy: bool) {
+        if let Some(drag) = self.drag.as_mut().filter(|d| d.copy != copy) {
+            drag.copy = copy;
+            self.dirty = true;
+        }
+    }
+    /// A started drag that moves its tab.
+    fn moving(&self) -> Option<Drag> {
+        self.drag.filter(|d| d.started && !d.copy)
+    }
+    /// The tab a started move drag carries along.
+    pub(crate) fn moving_source(&self) -> Option<usize> {
+        self.moving().map(|d| d.source)
+    }
+    /// A started copy drag with the pointer in the row: the slot its copy takes
+    /// among all the tabs.
+    fn copy_slot(&self) -> Option<usize> {
+        let d = self.drag.filter(|d| d.started && d.copy)?;
+        self.layout
+            .row
+            .contains(d.pointer.0, d.pointer.1)
+            .then(|| self.slot_at(d.pointer.0))
+    }
     /// Reordering only commits inside this host. Esc/capture loss cancels it.
-    /// The dragged tab and its slot among the others, for a drop inside the
-    /// row; the host moves or copies it there.
-    pub fn release(&mut self) -> Option<(usize, usize)> {
+    /// The dragged tab, its slot (among the others for a move, among all the
+    /// tabs for a copy) and whether it is a copy, for a drop inside the row.
+    pub fn release(&mut self) -> Option<(usize, usize, bool)> {
+        let copy = self.copy_slot();
         let drag = self.drag.take()?;
         self.dirty = true;
-        (drag.started && self.layout.row.contains(drag.pointer.0, drag.pointer.1))
-            .then_some((drag.source, drag.slot))
+        if drag.copy {
+            return copy.map(|slot| (drag.source, slot, true));
+        }
+        (drag.started && self.layout.row.contains(drag.pointer.0, drag.pointer.1)).then_some((
+            drag.source,
+            drag.slot,
+            false,
+        ))
+    }
+    /// The tab a copy drag shows under the pointer, inside the row.
+    pub(crate) fn ghost(&self) -> Option<usize> {
+        self.copy_slot()?;
+        self.drag.map(|d| d.source)
+    }
+    /// Draw with the copy drag's tab moved under the pointer, then its badge:
+    /// a "+" plate like the one on Windows' drag-copy cursor.
+    pub(crate) fn with_ghost(&mut self, draw: impl FnOnce(&mut Self)) {
+        let Some(d) = self.drag else {
+            return;
+        };
+        let x = d.pointer.0 + self.scroll.value - d.offset;
+        let Some(saved) = self
+            .tabs
+            .get_mut(d.source)
+            .map(|t| core::mem::replace(&mut t.x.value, x))
+        else {
+            return;
+        };
+        draw(self);
+        let rect = self.tab_bounds(d.source);
+        if let Some(tab) = self.tabs.get_mut(d.source) {
+            tab.x.value = saved;
+        }
+        if let Some(rect) = rect {
+            let side = v7_core::tab_strip::pixels(self.layout.unit * 1.4);
+            let badge = Rect::new(
+                rect.right() - side - v7_core::tab_strip::pixels(self.layout.unit * 0.25),
+                rect.y + libm::roundf((rect.height - side) * 0.5),
+                side,
+                side,
+            );
+            let clip = self.layout.row;
+            quad(&mut self.instances, clip, badge, [0, 0, 0], None);
+            let inner = Rect::new(badge.x + 1.0, badge.y + 1.0, side - 2.0, side - 2.0);
+            quad(&mut self.instances, clip, inner, [255, 255, 255], None);
+            icon(
+                &mut self.instances,
+                clip,
+                inner,
+                '+',
+                [0, 0, 0],
+                self.layout.unit,
+            );
+        }
     }
     pub fn cancel(&mut self) {
         self.drag = None;
@@ -392,6 +488,14 @@ impl Widget {
             || x < 0.0
             || x > width)
             .then_some((d.source, (self.layout.viewport.x + d.offset, d.press.1)))
+    }
+    /// Where the new-tab button rests: after every laid-out slot (Windows
+    /// Terminal and Chrome keep it there while a tab is dragged).
+    fn plus_target(&self) -> f32 {
+        let slots = self.tabs.len()
+            + usize::from(self.incoming.is_some())
+            + usize::from(self.copy_slot().is_some());
+        self.layout.viewport.x + slots as f32 * self.layout.pitch()
     }
     /// The insertion index for a tab dropped at `x` from elsewhere.
     #[must_use]
@@ -432,11 +536,13 @@ impl Widget {
     pub fn frame(&mut self, dt: f32, animations: bool) -> bool {
         self.instances.clear();
         let mut moving = self.scroll.step(self.scroll_target, dt, animations);
+        moving |= self.plus.step(self.plus_target(), dt, animations);
         let mut position = self.layout.viewport.x;
-        let drag = self.drag.filter(|d| d.started);
+        let drag = self.moving();
         let incoming = self
             .incoming
             .map(|x| self.slot_at(x))
+            .or_else(|| self.copy_slot())
             .filter(|_| drag.is_none());
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             let slot = incoming.map_or(i, |gap| i + usize::from(i >= gap));
@@ -590,23 +696,22 @@ impl Widget {
         }
         let active = self.model.iter().position(|t| t.2);
         for i in 0..self.tabs.len() {
-            if Some(i) != active && self.drag.is_none_or(|d| !d.started || d.source != i) {
+            if Some(i) != active && self.moving().is_none_or(|d| d.source != i) {
                 self.draw_tab(i);
             }
         }
         if let Some(i) = active {
             self.draw_tab(i);
         }
-        if let Some(d) = self.drag.filter(|d| d.started)
+        if let Some(d) = self.moving()
             && Some(d.source) != active
         {
             self.draw_tab(d.source);
         }
-        let right = self
-            .tabs
-            .last()
-            .map_or(clip.x, |t| t.x.value + t.width.value + self.layout.gap)
-            - self.scroll.value;
+        if let Some(ghost) = self.ghost() {
+            self.with_ghost(|w| w.draw_tab(ghost));
+        }
+        let right = self.new_tab_bounds().x;
         self.new_tab(right);
         if self.layout.maximum_scroll > 0.0 {
             for (n, enabled) in [

@@ -41,7 +41,7 @@ fn dragging_reorders_only_after_threshold_and_inside_strip() {
     widget.pointer(500.0, 16.0);
     assert!(widget.frame(0.016, true));
     assert_eq!(widget.tab_bounds(0).map(|r| r.x), Some(480.0));
-    assert_eq!(widget.release(), Some((0, 2)));
+    assert_eq!(widget.release(), Some((0, 2, false)));
     widget.press(0, 20.0, 16.0);
     widget.pointer(500.0, 80.0);
     assert_eq!(widget.release(), None);
@@ -135,6 +135,109 @@ fn a_dropped_tab_takes_the_slot_by_the_midpoint_rule() {
     assert_eq!(widget.slot_at(first + width * 0.5 + 1.0), 1);
     assert_eq!(widget.slot_at(first + pitch * 2.0 + width * 0.5 + 1.0), 3);
     assert_eq!(widget.slot_at(5000.0), 5);
+}
+#[test]
+fn the_new_tab_button_stays_after_the_resting_tabs_while_one_is_dragged() {
+    let mut widget = widget(3);
+    let first = widget.tab_bounds(0).map_or(0.0, |r| r.x);
+    let pitch = widget.layout.pitch();
+    let rest = first + 3.0 * pitch;
+    assert_eq!(widget.new_tab_bounds().x, rest);
+    // The last tab dragged right, past the button: the button stays put.
+    let last = widget.tab_bounds(2).map_or(0.0, |r| r.x);
+    widget.press(2, last + 20.0, 16.0);
+    widget.pointer(last + 300.0, 16.0);
+    widget.frame(0.016, true);
+    assert_eq!(widget.new_tab_bounds().x, rest);
+    // Dragged left past the others: still put.
+    widget.pointer(first + 5.0, 16.0);
+    widget.frame(0.016, true);
+    assert_eq!(widget.new_tab_bounds().x, rest);
+}
+#[test]
+fn the_new_tab_button_slides_when_a_tab_leaves() {
+    let mut engine = Engine::new(
+        &[include_bytes!("../../v7-text/tests/fonts/Latin.ttf")],
+        Limits::default(),
+    )
+    .unwrap_or_else(|_| unreachable!());
+    let mut widget = widget(3);
+    let first = widget.tab_bounds(0).map_or(0.0, |r| r.x);
+    let pitch = widget.layout.pitch();
+    let mut model = widget.model.clone();
+    model.pop();
+    widget.update(&model, Rect::new(0.0, 0.0, 800.0, 32.0), 12.0, &mut engine);
+    widget.frame(0.016, true);
+    let x = widget.new_tab_bounds().x;
+    // Animated: on its way from three slots to two, not jumped.
+    assert!(x < first + 3.0 * pitch && x > first + 2.0 * pitch, "{x}");
+    for _ in 0..60 {
+        widget.frame(0.016, true);
+    }
+    assert_eq!(widget.new_tab_bounds().x, first + 2.0 * pitch);
+}
+#[test]
+fn a_copy_drag_keeps_the_original_and_opens_the_copys_slot_live() {
+    let mut engine = Engine::new(
+        &[include_bytes!("../../v7-text/tests/fonts/Latin.ttf")],
+        Limits::default(),
+    )
+    .unwrap_or_else(|_| unreachable!());
+    let mut widget = widget(3);
+    let model = widget.model.clone();
+    let row = Rect::new(0.0, 0.0, 800.0, 32.0);
+    let first = widget.tab_bounds(0).map_or(0.0, |r| r.x);
+    let pitch = widget.layout.pitch();
+    let width = widget.layout.width;
+    // Tab 0 dragged to the right half of tab 1: a move would take slot 1.
+    widget.press(0, first + 20.0, 16.0);
+    widget.pointer(first + pitch + width * 0.75, 16.0);
+    assert_eq!(widget.gap(), Some(1));
+    // Ctrl: a copy. The original stays at slot 0; the copy's slot is 2 of 4.
+    widget.set_copy(true);
+    assert!(widget.dirty);
+    widget.update(&model, row, 12.0, &mut engine);
+    widget.frame(0.016, false);
+    let pitch = widget.layout.pitch();
+    assert_eq!(widget.gap(), Some(2));
+    assert_eq!(widget.tab_bounds(0).map(|r| r.x), Some(first));
+    assert_eq!(widget.tab_bounds(1).map(|r| r.x), Some(first + pitch));
+    assert_eq!(widget.tab_bounds(2).map(|r| r.x), Some(first + 3.0 * pitch));
+    // Ctrl up again: back to a move, live.
+    widget.set_copy(false);
+    widget.update(&model, row, 12.0, &mut engine);
+    widget.frame(0.016, false);
+    assert_eq!(widget.gap(), Some(1));
+    widget.set_copy(true);
+    widget.update(&model, row, 12.0, &mut engine);
+    widget.frame(0.016, false);
+    assert_eq!(widget.release(), Some((0, 2, true)));
+    // A copy outside the row opens nothing; the strip rests.
+    widget.press(0, first + 20.0, 16.0);
+    widget.set_copy(true);
+    widget.pointer(first + 20.0, 200.0);
+    assert_eq!(widget.gap(), None);
+    assert_eq!(widget.release(), None);
+}
+#[test]
+fn a_resumed_copy_drag_is_started_from_the_tab_middle() {
+    let mut widget = widget(3);
+    let mid = widget.tab_bounds(1).map_or(0.0, |r| r.x + r.width * 0.5);
+    widget.resume(1, 400.0, 300.0);
+    assert!(widget.pressed());
+    // Outside the row the strip rests; the grab is the tab's middle.
+    assert_eq!(widget.gap(), None);
+    let first = widget.tab_bounds(0).map_or(0.0, |r| r.x);
+    assert_eq!(
+        widget.leaving(800.0),
+        Some((
+            1,
+            (
+                first + mid - widget.tab_bounds(1).map_or(0.0, |r| r.x),
+                16.0
+            )
+        ))
+    );
 }
 #[test]
 fn scrolling_and_reorder_eventually_stop_requesting_frames() {

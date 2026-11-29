@@ -845,17 +845,20 @@ pub(crate) fn draw(w: &mut Widget) {
         }
     }
     for i in 0..w.tabs.len() {
-        if Some(i) != active && w.drag.is_none_or(|d| !d.started || d.source != i) {
+        if Some(i) != active && w.moving_source() != Some(i) {
             tab(w, look, i);
         }
     }
     if let Some(i) = active {
         tab(w, look, i);
     }
-    if let Some(d) = w.drag.filter(|d| d.started)
-        && Some(d.source) != active
+    if let Some(source) = w.moving_source()
+        && Some(source) != active
     {
-        tab(w, look, d.source);
+        tab(w, look, source);
+    }
+    if let Some(ghost) = w.ghost() {
+        w.with_ghost(|w| tab(w, look, ghost));
     }
     let clip = viewport;
     let tab_top = w.layout.tab(0, 0.0).y;

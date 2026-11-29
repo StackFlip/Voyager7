@@ -706,12 +706,13 @@ impl Strip {
             },
             0x0202 => {
                 // Ctrl drops a copy (File Pilot's "Copy tab"), else a move.
+                widget.set_copy(message.wParam & 8 != 0);
                 let action = match widget.release() {
-                    Some((source, slot)) if message.wParam & 8 != 0 => {
-                        self.copy = Some((source, slot + usize::from(slot >= source)));
+                    Some((source, slot, true)) => {
+                        self.copy = Some((source, slot));
                         None
                     }
-                    Some((source, slot)) if slot != source => Some(Action::MoveTab(
+                    Some((source, slot, false)) if slot != source => Some(Action::MoveTab(
                         i16::try_from(slot).unwrap_or(0) - i16::try_from(source).unwrap_or(0),
                     )),
                     _ => None,
