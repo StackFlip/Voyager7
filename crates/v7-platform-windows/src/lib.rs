@@ -152,6 +152,8 @@ mod caption;
 #[cfg(windows)]
 mod glass;
 #[cfg(windows)]
+mod strip_fonts;
+#[cfg(windows)]
 mod tab_strip;
 
 #[cfg(windows)]

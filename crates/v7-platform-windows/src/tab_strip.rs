@@ -6,7 +6,7 @@
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss
 )]
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 use core::ptr;
 use v7_core::{bindings::Action, tab_strip::Rect};
 use v7_tab_strip::{Hit, Model, Theme, Widget};
@@ -27,13 +27,6 @@ enum Graphics {
     #[default]
     Hardware,
     Software,
-}
-/// The strip's engine starts with Segoe UI alone; a symbol face is mapped at most once.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum Symbols {
-    #[default]
-    Pending,
-    Tried,
 }
 #[derive(Debug, Default)]
 #[allow(clippy::struct_excessive_bools)] // Independent host states, one flag each.
@@ -58,8 +51,8 @@ pub(crate) struct Strip {
     caption_glyphs: Option<crate::caption::Glyphs>,
     caption_label: Option<crate::caption::Label>,
     caption_font_tried: bool,
-    /// Whether Segoe UI Symbol joined the engine yet, for titles Segoe UI can't draw.
-    symbols: Symbols,
+    /// The engine's faces beyond Segoe UI, mapped when a title needs them.
+    fonts: Option<crate::strip_fonts::Fonts>,
     glass_surface: Option<crate::glass::Surface>,
     glass_bitmap: Vec<u8>,
     /// Windows 7 application button state: hovered, pressed.
@@ -279,13 +272,9 @@ impl Strip {
         }
         if self.widget.is_none() {
             crate::grid::load_common_controls();
-            let font = crate::read_file(&alloc::format!(
-                "{}\\Fonts\\segoeui.ttf",
-                crate::fonts::environment("WINDIR")
-            ))?;
-            self.engine = Some(
-                v7_text::Engine::new(&[&font], v7_text::Limits::default()).map_err(|_| 8_u32)?,
-            );
+            let (fonts, engine) = crate::strip_fonts::Fonts::load()?;
+            self.fonts = Some(fonts);
+            self.engine = Some(engine);
             self.widget = Some(Widget::new(Theme::terminal(colors)));
             self.handle = strip_surface(owner);
             if legacy {
@@ -386,19 +375,10 @@ impl Strip {
             row.width = (row.width - row.x).max(0.0);
         }
         let engine = self.engine.as_mut().ok_or(8_u32)?;
-        if self.symbols == Symbols::Pending
-            && widget.model.as_slice() != tabs
-            && v7_tab_strip::needs_symbols(engine, tabs)
+        if widget.model.as_slice() != tabs
+            && let Some(fonts) = &mut self.fonts
         {
-            // Mapped once, only when a title needs it: ✳ and similar symbols are in
-            // Segoe UI Symbol on Windows 7 and later, never in Segoe UI.
-            self.symbols = Symbols::Tried;
-            if let Ok(data) = crate::fonts::map(&alloc::format!(
-                "{}\\Fonts\\seguisym.ttf",
-                crate::fonts::environment("WINDIR")
-            )) {
-                let _ = engine.add_font(data);
-            }
+            fonts.prepare(engine, tabs);
         }
         widget.set_incoming(self.incoming.map(|x| x as f32));
         let mut atlas_changed = widget.update(tabs, row, unit, engine);
@@ -472,7 +452,7 @@ impl Strip {
             self.renderer
                 .as_mut()
                 .ok_or(8_u32)?
-                .configure(&widget.atlas, &vec![0; 256 * 256 * 4], &[])
+                .configure(&widget.atlas, &widget.colors, &[])
                 .map_err(|_| 8_u32)?;
         }
         self.diagnostics(owner, tabs);
