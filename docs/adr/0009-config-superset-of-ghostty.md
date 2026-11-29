@@ -27,6 +27,24 @@ are preserved in order. Comments occupy whole lines, so `#RRGGBB` is a value.
 CLI `--key=value` uses the same keys. The documented space-separated bidi CLI
 forms are `--v7-bidi VALUE` and `--v7-bidi-base VALUE`. The developer override `--no-bidi` remains unchanged.
 
+`window-theme` is implemented with Ghostty's values, default and `auto` rule
+(dark unless the configured background's perceived luminance is above one
+half) for Voyager7's own windows: Settings, the Inspector, About, the command
+palette, menus, prompts, notices and title bars (`v7_core::window_theme`,
+owner decision 2026-11-29: "it's the app UI theme, so reuse Ghostty's key").
+`system` follows Windows' app mode (`AppsUseLightTheme`, live on
+`WM_SETTINGCHANGE` "ImmersiveColorSet"; Windows 10 1809 and later, light
+before). `ghostty` behaves as `auto`: Ghostty's terminal-coloured header bar
+is Linux-only, and the Windows 10 tab strip already takes the terminal
+colours; under `light` or `dark` a strip whose terminal background has the
+other brightness takes neutral title-bar colours. Dark is drawn by Voyager7
+on every Windows version (custom-drawn buttons, check boxes and headers,
+painted drop-down and spin faces, field frames and its own scroll bars),
+because Windows 7 has no dark control theme; Windows 10 1809+ adds dark DWM
+title bars and dark native menus. The native Windows 7 caption is unchanged.
+High Contrast overrides the theme. Settings offers three of the values
+(Windows theme, Dark, Light); all five parse.
+
 Diagnostics go to the existing stderr/debug output. `voyager7 +show-config PATH`
 writes the loaded entries and diagnostics into a reviewable UTF-8 file and exits.
 This alpha report is an input replay, not a full dump of effective defaults.

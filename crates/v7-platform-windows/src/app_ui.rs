@@ -27,8 +27,8 @@ use windows_sys::Win32::{
         BeginPaint, COLOR_BTNFACE, COLOR_BTNSHADOW, COLOR_GRAYTEXT, COLOR_HIGHLIGHT,
         COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, ClientToScreen, CreateSolidBrush,
         DT_CENTER, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteObject, EndPaint, GetStockObject,
-        GetSysColorBrush, HBRUSH, HDC, HFONT, InvalidateRect, NULL_BRUSH, PAINTSTRUCT, SetBkColor,
-        SetBkMode, SetTextColor, TRANSPARENT,
+        HBRUSH, HDC, HFONT, InvalidateRect, NULL_BRUSH, PAINTSTRUCT, SetBkColor, SetBkMode,
+        SetTextColor, TRANSPARENT,
     },
     UI::{
         Controls::{
@@ -87,15 +87,19 @@ pub(crate) fn px(value: i32) -> i32 {
 pub(crate) fn scale() -> f32 {
     dpi() as f32 / 96.0
 }
-/// Dark terminal colors, when a Windows 10+ surface should follow them.
+/// Background and text of a surface floating over the terminal while the
+/// app UI theme (`window-theme`) is dark: the terminal's own colours when
+/// they are dark, else a neutral dark. None in light mode.
 #[inline(never)]
 pub(crate) fn dark(ink: Ink) -> Option<(COLORREF, COLORREF)> {
-    let (back, fore) = ink?;
-    let [r, g, b] = back.map(u32::from);
-    (!crate::caption::legacy()
-        && !crate::caption::high_contrast()
-        && (r * 299 + g * 587 + b * 114) / 1000 < 128)
-        .then(|| (look::rgb(back), look::rgb(fore)))
+    if !crate::theme::dark() {
+        return None;
+    }
+    let (back, fore) = match ink {
+        Some((back, fore)) if !v7_core::window_theme::light_background(back) => (back, fore),
+        _ => ([32, 32, 32], [230, 230, 230]),
+    };
+    Some((look::rgb(back), look::rgb(fore)))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -122,6 +126,11 @@ pub(crate) struct Scheme {
     pub(crate) accent: COLORREF,
 }
 pub(crate) fn kind(owner: HWND, contrast: bool) -> Kind {
+    // Dark is the flat modern look on every Windows (Windows 7 has no dark
+    // visual style to follow).
+    if !contrast && crate::theme::dark() {
+        return Kind::Modern;
+    }
     if contrast
         || (crate::caption::legacy()
             && crate::glass::chrome(owner) == v7_tab_strip::Chrome::Classic)
@@ -163,8 +172,14 @@ pub(crate) fn scheme(kind: Kind, ink: Ink) -> Scheme {
             accent: sys(COLOR_HIGHLIGHT),
         },
         Kind::Modern => {
-            let (back, fore) = ink.unwrap_or(([30, 30, 30], [204, 204, 204]));
-            let (back, fore) = (look::rgb(back), look::rgb(fore));
+            // Dark: the terminal's dark colours or a neutral dark; light: the
+            // terminal's light colours or Windows' light surface.
+            let (back, fore) = dark(ink).unwrap_or_else(|| match ink {
+                Some((back, fore)) if v7_core::window_theme::light_background(back) => {
+                    (look::rgb(back), look::rgb(fore))
+                }
+                _ => (look::rgb([249, 249, 249]), look::rgb([0, 0, 0])),
+            });
             let mix = |percent| look::blend(fore, back, percent);
             Scheme {
                 kind,
@@ -188,6 +203,8 @@ const ROWS: usize = 8;
 struct Tool {
     look: Look,
     palette: bool,
+    /// The terminal colours the surface was opened over (theme changes).
+    ink: Ink,
     bindings: Bindings,
     selection: bool,
     edit: HWND,
@@ -287,6 +304,7 @@ pub fn open(
         let state = Box::new(Tool {
             look,
             palette,
+            ink,
             bindings: bindings.clone(),
             selection,
             edit: ptr::null_mut(),
@@ -377,6 +395,7 @@ pub fn open(
         if palette {
             crate::card::prepare(window, (*raw).frame.is_some(), system, scheme.border);
         } else {
+            crate::theme::frame(window);
             ABOUT.store(window, Ordering::Relaxed);
         }
         // The palette's WM_WINDOWPOSCHANGING shows its card first; the
@@ -1019,13 +1038,14 @@ fn create_about(window: HWND, state: &mut Tool) {
     {
         let top = y + px(36) * row as i32 + (px(36) - line - 2) / 2;
         let markup = alloc::format!("<a href=\"{url}\">{text}</a>");
-        place(
+        let anchor = place(
             "SysLink",
             &markup,
             WS_TABSTOP | 2,
             id,
             [px(34), top, Look::width(body, text) + px(6), line + 2],
         );
+        link_colors(anchor);
     }
     y += px(72 + 14);
     place(
@@ -1084,33 +1104,7 @@ fn paint_about(state: &Tool, window: HWND, dc: HDC) {
         );
     }
     let k = scale();
-    let (badge_fill, badge_edge, card_fill, card_edge) = match state.scheme.kind {
-        Kind::System => (
-            [sys(COLOR_BTNFACE); 2],
-            sys(COLOR_WINDOWTEXT),
-            [paper; 2],
-            sys(if state.look.contrast {
-                COLOR_WINDOWTEXT
-            } else {
-                COLOR_BTNSHADOW
-            }),
-        ),
-        Kind::Aero => (
-            [look::rgb([250, 252, 255]), look::rgb([215, 232, 252])],
-            look::rgb([132, 172, 221]),
-            [paper, look::blend(sys(COLOR_BTNFACE), paper, 50)],
-            look::rgb([204, 210, 218]),
-        ),
-        Kind::Modern => {
-            let tint = look::blend(sys(COLOR_HIGHLIGHT), paper, 12);
-            (
-                [tint; 2],
-                tint,
-                [look::blend(sys(COLOR_BTNFACE), paper, 40); 2],
-                look::blend(sys(COLOR_BTNSHADOW), paper, 45),
-            )
-        }
-    };
+    let (badge_fill, badge_edge, card_fill, card_edge) = card_colors(state);
     let radius = if state.scheme.kind == Kind::Aero {
         3.0
     } else {
@@ -1160,6 +1154,59 @@ fn paint_about(state: &Tool, window: HWND, dc: HDC) {
         );
     }
 }
+/// The version badge's and the links card's fill (top, bottom) and edge.
+fn card_colors(state: &Tool) -> ([COLORREF; 2], COLORREF, [COLORREF; 2], COLORREF) {
+    let sys = look::sys;
+    let paper = sys(COLOR_WINDOW);
+    match state.scheme.kind {
+        Kind::System => (
+            [sys(COLOR_BTNFACE); 2],
+            sys(COLOR_WINDOWTEXT),
+            [paper; 2],
+            sys(if state.look.contrast {
+                COLOR_WINDOWTEXT
+            } else {
+                COLOR_BTNSHADOW
+            }),
+        ),
+        Kind::Aero => (
+            [look::rgb([250, 252, 255]), look::rgb([215, 232, 252])],
+            look::rgb([132, 172, 221]),
+            [paper, look::blend(sys(COLOR_BTNFACE), paper, 50)],
+            look::rgb([204, 210, 218]),
+        ),
+        Kind::Modern => {
+            let tint = look::blend(sys(COLOR_HIGHLIGHT), paper, 12);
+            (
+                [tint; 2],
+                tint,
+                [look::blend(sys(COLOR_BTNFACE), paper, 40); 2],
+                look::blend(sys(COLOR_BTNSHADOW), paper, 45),
+            )
+        }
+    }
+}
+/// In dark mode the links take the theme's link colour (`LIS_DEFAULTCOLORS`:
+/// the text colour `WM_CTLCOLORSTATIC` sets) instead of the system blue.
+fn link_colors(anchor: HWND) {
+    use windows_sys::Win32::UI::Controls::{LIF_ITEMINDEX, LIF_STATE, LIS_DEFAULTCOLORS, LITEM};
+    let item = LITEM {
+        mask: LIF_ITEMINDEX | LIF_STATE,
+        iLink: 0,
+        state: if crate::theme::dark() {
+            LIS_DEFAULTCOLORS
+        } else {
+            0
+        },
+        stateMask: LIS_DEFAULTCOLORS,
+        // SAFETY: The identifier and URL buffers are plain arrays.
+        ..unsafe { core::mem::zeroed() }
+    };
+    // SAFETY: The link copies the item during the synchronous call.
+    unsafe {
+        SendMessageW(anchor, 0x0702, 0, (&raw const item) as isize); // LM_SETITEM
+    }
+}
 /// The badge's text color.
 fn badge_ink(state: &Tool) -> COLORREF {
     match state.scheme.kind {
@@ -1207,6 +1254,23 @@ unsafe extern "system" fn procedure(
             return 0;
         }
         let state = &mut *data;
+        if message == crate::theme::changed_message() {
+            let owner = GetWindow(window, GW_OWNER);
+            state.look.contrast = crate::caption::high_contrast();
+            state.scheme = scheme(kind(owner, state.look.contrast), state.ink);
+            for brush in state.brushes {
+                DeleteObject(brush);
+            }
+            state.brushes = [
+                CreateSolidBrush(state.scheme.surface),
+                CreateSolidBrush(state.scheme.field),
+            ];
+            if !state.palette {
+                link_colors(GetDlgItem(window, 23));
+                link_colors(GetDlgItem(window, 25));
+            }
+            return 0;
+        }
         match message {
             WM_CREATE => {
                 if state.palette {
@@ -1340,13 +1404,21 @@ unsafe extern "system" fn procedure(
                     match id {
                         21 => look::sys(COLOR_WINDOWTEXT),
                         26 => badge_ink(state),
+                        // The links (LIS_DEFAULTCOLORS): the theme's link colour.
+                        23 | 25 => crate::theme::palette().link,
                         _ => look::sys(COLOR_GRAYTEXT),
                     },
                 );
                 SetBkMode(dc, TRANSPARENT as i32);
+                if matches!(id, 23 | 25) && crate::theme::dark() {
+                    // LIS_DEFAULTCOLORS links paint their own background.
+                    let fill = card_colors(state).2[0];
+                    SetBkColor(dc, fill);
+                    return crate::theme::brush(dc, fill) as LRESULT;
+                }
                 if matches!(id, 21 | 22 | 24) {
                     SetBkColor(dc, look::sys(COLOR_WINDOW));
-                    return GetSysColorBrush(COLOR_WINDOW) as LRESULT;
+                    return look::brush(dc, COLOR_WINDOW) as LRESULT;
                 }
                 GetStockObject(NULL_BRUSH) as LRESULT
             }
@@ -1359,6 +1431,9 @@ unsafe extern "system" fn procedure(
                 0
             }
             WM_NOTIFY => {
+                if let Some(result) = crate::theme::custom_draw(long) {
+                    return result;
+                }
                 let link = &*(long as *const NMLINK);
                 if matches!(link.hdr.code, NM_CLICK | NM_RETURN)
                     && matches!(link.hdr.idFrom, 23 | 25)

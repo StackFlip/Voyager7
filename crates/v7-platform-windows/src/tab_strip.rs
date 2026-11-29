@@ -957,6 +957,33 @@ fn app_focus(owner: HWND) -> bool {
 }
 fn system_theme(colors: &v7_core::colors::Colors) -> Theme {
     let mut theme = Theme::terminal(colors);
+    // The strip takes the terminal's colours (as Ghostty's `ghostty` window
+    // theme does) unless `window-theme` asks for the other brightness: then
+    // Windows' own neutral light or dark title-bar colours.
+    let dark = crate::theme::dark();
+    if !crate::caption::legacy()
+        && dark == v7_core::window_theme::light_background(colors.background)
+    {
+        theme = if dark {
+            Theme {
+                background: [32, 32, 32],
+                foreground: [255, 255, 255],
+                active: [45, 45, 45],
+                active_foreground: [255, 255, 255],
+                hover: [40, 40, 40],
+                hover_foreground: [255, 255, 255],
+            }
+        } else {
+            Theme {
+                background: [238, 238, 238],
+                foreground: [0, 0, 0],
+                active: [250, 250, 250],
+                active_foreground: [0, 0, 0],
+                hover: [228, 228, 228],
+                hover_foreground: [0, 0, 0],
+            }
+        };
+    }
     // SAFETY: HIGHCONTRASTW has the expected size; system colors are scalar values.
     unsafe {
         let mut contrast = HIGHCONTRASTW {

@@ -3,6 +3,9 @@ extern crate alloc;
 mod settings;
 mod platform {
     pub fn debug(_: &str) {}
+    pub mod theme {
+        pub fn configure(_: v7_core::window_theme::WindowTheme, _: [u8; 3]) {}
+    }
     pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), u32> {
         std::fs::write(path, bytes).map_err(|_| 1_u32)
     }

@@ -24,9 +24,8 @@ use v7_core::{manual_title, tool_layout};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
     Graphics::Gdi::{
-        COLOR_BTNFACE, COLOR_WINDOW, GetMonitorInfoW, GetSysColorBrush, HDC,
-        MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, SetBkColor, SetBkMode,
-        SetTextColor, TRANSPARENT,
+        COLOR_BTNFACE, COLOR_WINDOW, GetMonitorInfoW, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+        MonitorFromWindow, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
     },
     System::LibraryLoader::GetModuleHandleW,
     UI::{
@@ -39,8 +38,8 @@ use windows_sys::Win32::{
             IsChild, IsDialogMessageW, IsWindow, LoadCursorW, MSG, SW_SHOW, SendMessageW,
             SetForegroundWindow, SetWindowLongPtrW, WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC,
             WM_ERASEBKGND, WM_KEYDOWN, WM_NCCREATE, WM_NCDESTROY, WNDCLASSW, WS_CAPTION,
-            WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_EX_DLGMODALFRAME, WS_POPUP,
-            WS_SYSMENU, WS_TABSTOP,
+            WS_CLIPCHILDREN, WS_EX_CONTROLPARENT, WS_EX_DLGMODALFRAME, WS_POPUP, WS_SYSMENU,
+            WS_TABSTOP,
         },
     },
 };
@@ -143,6 +142,7 @@ pub(crate) fn open(owner: HWND, heading: &str, initial: &str, reply: &Reply) -> 
             return window;
         }
         state.window_owns.set(true);
+        crate::theme::frame(window);
         let state = &*Box::into_raw(state);
         controls(window, state, heading, initial);
         // Window-modal: the owner takes no input until the answer.
@@ -209,9 +209,10 @@ fn controls(window: HWND, state: &State, heading: &str, initial: &str) {
         "EDIT",
         initial,
         WS_TABSTOP | ES_AUTOHSCROLL as u32,
-        WS_EX_CLIENTEDGE,
+        0,
         FIELD,
     );
+    crate::theme::field(field);
     let limit = manual_title::TITLE_MAX;
     // SAFETY: The field is a live child of this window.
     unsafe {
@@ -304,6 +305,7 @@ fn background(window: HWND, state: &State, dc: HDC) {
     };
     look::fill(dc, &footer, look::sys(COLOR_BTNFACE));
     look::rule(dc, &state.look, 0, client.right, state.layout.footer);
+    crate::theme::frames(window, dc);
 }
 fn color(state: &State, dc: HDC, control: HWND) -> LRESULT {
     // SAFETY: The DC and child come from the control's colour request.
@@ -316,7 +318,7 @@ fn color(state: &State, dc: HDC, control: HWND) -> LRESULT {
         SetTextColor(dc, ink);
         SetBkColor(dc, look::sys(COLOR_WINDOW));
         SetBkMode(dc, i32::try_from(TRANSPARENT).unwrap_or(1));
-        GetSysColorBrush(COLOR_WINDOW) as LRESULT
+        look::brush(dc, COLOR_WINDOW) as LRESULT
     }
 }
 unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -360,6 +362,15 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 1
             }
             WM_CTLCOLORSTATIC => color(state, wp as HDC, lp as HWND),
+            0x0133 => crate::theme::field_color(wp as HDC, false), // WM_CTLCOLOREDIT
+            0x004e => {
+                crate::theme::custom_draw(lp).unwrap_or_else(|| DefWindowProcW(w, msg, wp, lp))
+            }
+            WM_COMMAND if matches!(wp >> 16, 0x0100 | 0x0200) => {
+                // EN_SETFOCUS, EN_KILLFOCUS: the field's frame shows focus.
+                crate::theme::focus_moved(lp as HWND);
+                0
+            }
             _ => DefWindowProcW(w, msg, wp, lp),
         }
     }

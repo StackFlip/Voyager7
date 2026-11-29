@@ -507,3 +507,4 @@ pub mod split_tree;
 pub mod splits;
 pub mod taskbar_tabs;
 pub mod trace_log;
+pub mod window_theme;

@@ -131,6 +131,7 @@ fn defaults_cover_exactly_the_implemented_inventory() {
         "window-inherit-font-size",
         "quit-after-last-window-closed",
         "window-show-tab-bar",
+        "window-theme",
         "app-notifications",
         "progress-style",
         "command",
@@ -240,4 +241,25 @@ fn source_labels_and_expectations_are_human() {
     assert_eq!(source_label("C:\\a\\config; C:\\a\\theme"), "config, theme");
     assert_eq!(expected("v7-bidi"), "one of: implicit, off");
     assert!(invalid("palette", &"x".repeat(100)).contains(&format!("\"{}…\"", "x".repeat(64))));
+}
+
+#[test]
+fn window_theme_offers_three_labelled_choices_and_accepts_all() {
+    let options = v7_core::settings_editor::options("window-theme");
+    assert_eq!(
+        options,
+        [
+            ("system", "Windows theme"),
+            ("dark", "Dark"),
+            ("light", "Light")
+        ]
+    );
+    for value in ["auto", "system", "light", "dark", "ghostty", ""] {
+        assert!(valid("window-theme", value), "{value}");
+    }
+    assert!(!valid("window-theme", "windows"));
+    assert_eq!(
+        v7_core::settings_editor::options("v7-bidi"),
+        [("implicit", "implicit"), ("off", "off")]
+    );
 }

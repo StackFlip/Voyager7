@@ -261,11 +261,13 @@ impl Skin {
         let font = status_font();
         let (line, char_width) = font_metrics(font);
         let contrast = crate::caption::high_contrast();
-        // High Contrast draws in system colours, as Windows' own tooltips do.
+        // High Contrast draws in system colours, as Windows' own tooltips do;
+        // a dark app theme (`window-theme`) draws the tooltip in its dark
+        // colours (`look::sys`), since the light visual style would not.
         let wants_theme = match force {
             Some(Force::Theme { .. }) => true,
             Some(Force::System(_)) => false,
-            None => !contrast,
+            None => !contrast && !crate::theme::dark(),
         };
         let theme = if wants_theme {
             open_tooltip(owner)

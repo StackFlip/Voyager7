@@ -14,8 +14,8 @@ use v7_core::inspector_view as sheet;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
     Graphics::Gdi::{
-        COLOR_BTNFACE, COLOR_WINDOW, DrawFocusRect, GetSysColorBrush, HDC, InvalidateRect,
-        SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+        COLOR_BTNFACE, COLOR_WINDOW, DrawFocusRect, HDC, InvalidateRect, SetBkColor, SetBkMode,
+        SetTextColor, TRANSPARENT,
     },
     UI::{
         Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED},
@@ -32,7 +32,7 @@ use windows_sys::Win32::{
             ShowWindow, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC,
             WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MEASUREITEM, WM_NCCREATE,
             WM_NCDESTROY, WM_NOTIFY, WM_SETREDRAW, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW,
-            WS_CLIPCHILDREN, WS_EX_CONTROLPARENT, WS_TABSTOP, WS_VSCROLL,
+            WS_CLIPCHILDREN, WS_EX_CONTROLPARENT, WS_TABSTOP,
         },
     },
 };
@@ -174,6 +174,7 @@ pub(crate) fn toggle(owner: HWND, previous: HWND) -> Result<HWND, String> {
         if w.is_null() {
             return Err("Cannot create Terminal Inspector".into());
         }
+        crate::theme::frame(w);
         crate::look::show_painted(w, SW_SHOW);
         SetTimer(w, 3, 100, None);
         checked(owner, true);
@@ -197,8 +198,10 @@ fn controls_create(w: HWND, look: &Look) {
     look::control(w, look.body, "BUTTON", "&Pause capture", check, 0, PAUSE);
     look::control(w, look.body, "BUTTON", "C&lear", WS_TABSTOP, 0, CLEAR);
     crate::grid::header(w, look, HEADER);
-    let content = list | WS_VSCROLL | LBS_OWNERDRAWVARIABLE as u32;
-    look::control(w, look.body, "LISTBOX", "", content, 0, CONTENT);
+    // Voyager7's own scroll bar, in the app UI theme on every Windows.
+    let content = list | LBS_OWNERDRAWVARIABLE as u32;
+    let content = look::control(w, look.body, "LISTBOX", "", content, 0, CONTENT);
+    crate::scroll::attach(content);
     for (name, _) in PANELS {
         // SAFETY: The list copies each string during the synchronous send.
         unsafe {
@@ -305,6 +308,11 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             return 0;
         }
         let look = &(*data).look;
+        if msg == WM_NOTIFY
+            && let Some(result) = crate::theme::custom_draw(lp)
+        {
+            return result;
+        }
         match msg {
             WM_ERASEBKGND => {
                 background(w, look, wp as HDC);
@@ -476,7 +484,7 @@ fn color(look: &Look, dc: HDC, control: HWND) -> LRESULT {
         SetTextColor(dc, text);
         SetBkColor(dc, look::sys(back));
         SetBkMode(dc, i32::try_from(TRANSPARENT).unwrap_or(1));
-        GetSysColorBrush(back) as LRESULT
+        look::brush(dc, back) as LRESULT
     }
 }
 fn row_height(look: &Look, kind: char) -> i32 {

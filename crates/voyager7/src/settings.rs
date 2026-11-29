@@ -15,6 +15,9 @@ impl Settings {
         if !settings.diagnostics.is_empty() {
             crate::platform::debug(&settings.diagnostics);
         }
+        // Voyager7's own windows follow `window-theme` from the first one on;
+        // a reload restyles the open ones.
+        crate::platform::theme::configure(settings.window_theme, settings.colors.background);
         Ok(settings)
     }
     /// Every profile, detected and configured (ADR 0013). Installed shells

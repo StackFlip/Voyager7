@@ -176,31 +176,37 @@ impl Look {
             (size.cx, size.cy)
         }
     }
-    /// Main-instruction color; plain window text under high contrast.
+    /// Main-instruction color (the theme's heading colour); plain window
+    /// text under high contrast.
     pub(crate) fn instruction(&self) -> COLORREF {
         if self.contrast {
             sys(COLOR_WINDOWTEXT)
         } else {
-            INSTRUCTION
+            crate::theme::palette().heading
         }
     }
     pub(crate) fn error(&self) -> COLORREF {
         if self.contrast {
             sys(COLOR_WINDOWTEXT)
         } else {
-            ERROR_TEXT
+            crate::theme::palette().error
         }
     }
     /// Background and text of a selected row: a soft tint of the highlight
-    /// color, or the system highlight itself under high contrast.
+    /// color (the theme's selection), or the system highlight itself under
+    /// high contrast.
     pub(crate) fn selection(&self, focused: bool) -> (COLORREF, COLORREF) {
         if self.contrast {
             return (sys(COLOR_HIGHLIGHT), sys(COLOR_HIGHLIGHTTEXT));
         }
-        let tint = if focused { 22 } else { 10 };
+        let palette = crate::theme::palette();
         (
-            blend(sys(COLOR_HIGHLIGHT), sys(COLOR_WINDOW), tint),
-            sys(COLOR_WINDOWTEXT),
+            if focused {
+                palette.selection
+            } else {
+                palette.selection_idle
+            },
+            palette.text,
         )
     }
 }
@@ -276,9 +282,27 @@ fn high_contrast() -> bool {
 pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
+/// A system colour as the app UI theme shows it: Windows' own in light mode
+/// and under High Contrast, the dark palette's counterpart in dark mode.
 pub(crate) fn sys(index: windows_sys::Win32::Graphics::Gdi::SYS_COLOR_INDEX) -> COLORREF {
+    if crate::theme::dark()
+        && let Some(color) = crate::theme::dark_system(index)
+    {
+        return color;
+    }
+    system(index)
+}
+/// Windows' own system colour, whatever the theme.
+pub(crate) fn system(index: windows_sys::Win32::Graphics::Gdi::SYS_COLOR_INDEX) -> COLORREF {
     // SAFETY: Reading a system color has no preconditions.
     unsafe { GetSysColor(index) }
+}
+/// A brush of the themed system colour `index` (`sys`), for `WM_CTLCOLOR*`.
+pub(crate) fn brush(
+    dc: HDC,
+    index: windows_sys::Win32::Graphics::Gdi::SYS_COLOR_INDEX,
+) -> windows_sys::Win32::Graphics::Gdi::HBRUSH {
+    crate::theme::brush(dc, sys(index))
 }
 /// Mix `percent` of `color` into `base`, per channel.
 pub(crate) fn blend(color: COLORREF, base: COLORREF, percent: u32) -> COLORREF {
@@ -442,16 +466,35 @@ pub(crate) fn positions(w: HWND, rects: &[(i32, [i32; 4])]) {
         BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GetDlgItem, MoveWindow,
         SWP_NOACTIVATE, SWP_NOZORDER,
     };
+    // Themed fields sit inside their one-pixel frame (`theme::frames`); a
+    // control with Voyager7's scroll bar gives it its right edge.
+    let mut moves: Vec<(HWND, [i32; 4])> = Vec::with_capacity(rects.len() + 4);
+    for (id, [x, y, width, height]) in rects {
+        // SAFETY: Child lookup on the caller's live window.
+        let child = unsafe { GetDlgItem(w, *id) };
+        let mut rect = [*x, *y, *width, *height];
+        if crate::theme::is_field(child) {
+            crate::theme::set_frame(child, rect);
+            rect = crate::theme::field_inner(child, rect);
+        }
+        let bar = crate::scroll::bar(child);
+        if !bar.is_null() {
+            let size = crate::scroll::width().min(rect[2] / 2);
+            moves.push((bar, [rect[0] + rect[2] - size, rect[1], size, rect[3]]));
+            rect[2] -= size;
+        }
+        moves.push((child, rect));
+    }
     // SAFETY: Every child belongs to the caller's live window on this UI thread.
     unsafe {
-        let mut batch = BeginDeferWindowPos(i32::try_from(rects.len()).unwrap_or(0));
-        for (id, [x, y, width, height]) in rects {
+        let mut batch = BeginDeferWindowPos(i32::try_from(moves.len()).unwrap_or(0));
+        for (child, [x, y, width, height]) in &moves {
             if batch.is_null() {
                 break;
             }
             batch = DeferWindowPos(
                 batch,
-                GetDlgItem(w, *id),
+                *child,
                 core::ptr::null_mut(),
                 *x,
                 *y,
@@ -461,25 +504,14 @@ pub(crate) fn positions(w: HWND, rects: &[(i32, [i32; 4])]) {
             );
         }
         if batch.is_null() || EndDeferWindowPos(batch) == 0 {
-            for (id, [x, y, width, height]) in rects {
-                MoveWindow(
-                    GetDlgItem(w, *id),
-                    *x,
-                    *y,
-                    (*width).max(1),
-                    (*height).max(1),
-                    1,
-                );
+            for (child, [x, y, width, height]) in &moves {
+                MoveWindow(*child, *x, *y, (*width).max(1), (*height).max(1), 1);
             }
         }
         // Expanded list boxes may preserve their old pixels after column widths
         // change. Repaint their full client areas and exposed parent surfaces.
-        for (id, _) in rects {
-            windows_sys::Win32::Graphics::Gdi::InvalidateRect(
-                GetDlgItem(w, *id),
-                core::ptr::null(),
-                1,
-            );
+        for (child, _) in &moves {
+            windows_sys::Win32::Graphics::Gdi::InvalidateRect(*child, core::ptr::null(), 1);
         }
         windows_sys::Win32::Graphics::Gdi::InvalidateRect(w, core::ptr::null(), 1);
     }

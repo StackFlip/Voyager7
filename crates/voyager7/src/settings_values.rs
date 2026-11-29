@@ -16,6 +16,8 @@ pub struct Settings {
     /// `v7-taskbar-tabs`: one taskbar thumbnail per tab.
     pub taskbar_tabs: bool,
     pub tab_bar: &'static str,
+    /// `window-theme`: light or dark for Voyager7's own windows.
+    pub window_theme: v7_core::window_theme::WindowTheme,
     pub bindings: v7_core::bindings::Bindings,
     pub font: v7_core::font_config::FontConfig,
     pub diagnostics: String,
@@ -60,6 +62,7 @@ impl Settings {
             "shell-integration-features",
             "keybind",
             "window-show-tab-bar",
+            v7_core::window_theme::KEY,
             "class",
             "title",
             "quit-after-last-window-closed",
@@ -124,6 +127,7 @@ impl Settings {
             tab_animations: true,
             taskbar_tabs: true,
             tab_bar: "always",
+            window_theme: v7_core::window_theme::WindowTheme::Auto,
             bindings: v7_core::bindings::Bindings::default(),
             font: v7_core::font_config::FontConfig::default(),
             diagnostics: String::new(),
@@ -196,6 +200,9 @@ impl Settings {
             ("title", value) => self.title = (!value.is_empty()).then(|| value.into()),
             ("v7-tab-animations", "true" | "") => self.tab_animations = true,
             ("v7-tab-animations", "false") => self.tab_animations = false,
+            (v7_core::window_theme::KEY, value) => {
+                self.window_theme = v7_core::window_theme::WindowTheme::parse(value).ok_or(())?;
+            }
             (v7_core::taskbar_tabs::KEY, value) => {
                 self.taskbar_tabs = v7_core::taskbar_tabs::parse(value).ok_or(())?;
             }

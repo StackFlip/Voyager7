@@ -104,6 +104,13 @@ mod inspector_ui;
 #[cfg(windows)]
 mod look;
 
+/// The app UI theme, Ghostty's `window-theme`.
+#[cfg(windows)]
+pub mod theme;
+
+#[cfg(windows)]
+mod scroll;
+
 #[cfg(windows)]
 mod grid;
 

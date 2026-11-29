@@ -81,6 +81,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
             "nushell",
             "zsh",
         ],
+        "window-theme" => &["auto", "system", "light", "dark", "ghostty"],
         "v7-bidi" => &["implicit", "off"],
         "v7-bidi-base" => &["auto", "ltr", "rtl"],
         "window-show-tab-bar" => &["auto", "always", "never"],
@@ -141,6 +142,16 @@ pub fn repeatable(key: &str) -> bool {
         "v7-profile-order",
     ]
     .contains(&key)
+}
+/// The drop-down entries Settings offers for `key`: (value, label). Most
+/// keys offer every valid value as is; `window-theme` offers the three the
+/// owner asked for, labelled, while every Ghostty value still parses.
+#[must_use]
+pub fn options(key: &str) -> Vec<(&'static str, &'static str)> {
+    if key == crate::window_theme::KEY {
+        return crate::window_theme::CHOICES.to_vec();
+    }
+    choices(key).iter().map(|value| (*value, *value)).collect()
 }
 /// What a valid value looks like, phrased to follow "Expected".
 #[must_use]
@@ -312,15 +323,7 @@ impl Editor {
                 }
             }
         }
-        for row in &mut rows {
-            if choices(&row.key) == ["true", "false"] {
-                row.value = match row.value.as_str() {
-                    "1" | "t" | "T" => String::from("true"),
-                    "0" | "f" | "F" => String::from("false"),
-                    _ => row.value.clone(),
-                };
-            }
-        }
+        booleans(&mut rows);
         effective_lists(config, &mut rows);
         rows.sort_by(|a, b| a.key.cmp(&b.key));
         Self { rows, original }
@@ -362,6 +365,18 @@ impl Editor {
     }
 }
 
+/// Ghostty's boolean spellings shown as `true` and `false`.
+fn booleans(rows: &mut [Row]) {
+    for row in rows {
+        if choices(&row.key) == ["true", "false"] {
+            row.value = match row.value.as_str() {
+                "1" | "t" | "T" => String::from("true"),
+                "0" | "f" | "F" => String::from("false"),
+                _ => row.value.clone(),
+            };
+        }
+    }
+}
 fn effective_lists(config: &Config, rows: &mut [Row]) {
     let mut colors = Colors::default();
     let mut bindings = Bindings::default();
@@ -429,6 +444,7 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         ("window-inherit-working-directory", "true"),
         ("window-inherit-font-size", "true"),
         ("class", "Voyager7"),
+        ("window-theme", "auto"),
         ("quit-after-last-window-closed", "true"),
         ("window-show-tab-bar", "always"),
         ("font-family", ""),

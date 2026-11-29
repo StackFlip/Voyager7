@@ -101,3 +101,25 @@ fn nostalgia_is_a_reloadable_font_setting() {
         old.diagnostics
     );
 }
+#[test]
+fn window_theme_is_ghosttys_key_and_reloads() {
+    use v7_core::window_theme::WindowTheme;
+    assert_eq!(parse(b"").unwrap().window_theme, WindowTheme::Auto);
+    for (text, theme) in [
+        ("window-theme = system", WindowTheme::System),
+        ("window-theme = dark", WindowTheme::Dark),
+        ("window-theme = light", WindowTheme::Light),
+        ("window-theme = ghostty", WindowTheme::Ghostty),
+        ("window-theme = dark\nwindow-theme =", WindowTheme::Auto),
+    ] {
+        let settings = parse(text.as_bytes()).unwrap();
+        assert_eq!(settings.window_theme, theme, "{text}");
+        // Implemented: no "not supported yet" diagnostic.
+        assert!(!settings.diagnostics.contains("window-theme"), "{text}");
+    }
+    assert!(
+        parse(b"window-theme = windows")
+            .unwrap_err()
+            .contains("window-theme")
+    );
+}

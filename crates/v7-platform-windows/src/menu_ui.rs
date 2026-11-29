@@ -8,9 +8,10 @@
 //!   and its version, 16 px colour icons and Explorer's selection gloss;
 //! - Windows 7 Classic: the same layout in system colours, the band in the
 //!   active-caption gradient;
-//! - Windows 8 and later: the terminal's colours when it is dark (the shipped
-//!   Windows 10 dark menu), Windows' light menu colours otherwise, with a quiet
-//!   name row instead of the band.
+//! - Windows 8 and later: dark when the app UI theme (`window-theme`) is dark
+//!   (the terminal's colours when they are dark: the shipped Windows 10 dark
+//!   menu), Windows' light menu colours otherwise, with a quiet name row
+//!   instead of the band. A dark theme uses this menu on Windows 7 too.
 //!
 //! High Contrast keeps the plain system menu.
 //!
@@ -279,7 +280,8 @@ static MENU: AtomicPtr<MenuPaint> = AtomicPtr::new(ptr::null_mut());
 fn style(owner: HWND) -> Option<Style> {
     if crate::caption::high_contrast() {
         None
-    } else if !crate::caption::legacy() {
+    } else if !crate::caption::legacy() || crate::theme::dark() {
+        // Dark (`window-theme`) is the flat dark menu on Windows 7 too.
         Some(Style::Modern)
     } else if crate::glass::chrome(owner) == v7_tab_strip::Chrome::Classic {
         Some(Style::Classic)

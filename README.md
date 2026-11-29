@@ -243,6 +243,20 @@ and the monochrome version difference from Ghostty.
 Configuration loads `%APPDATA%\Voyager7\config`, then `config.ghostty`.
 Use `--config PATH` to select another file and `--key=value` for Ghostty-style
 overrides. All pinned Ghostty keys are accepted; unsupported settings warn.
+Ghostty's `window-theme` sets the theme of Voyager7's own windows (Settings,
+the Inspector, About, the command palette, menus, prompts, notices and title
+bars; never the terminal's colours): `auto` (default) is dark when the
+configured `background` is dark (Ghostty's luminance test), so the default is
+dark; `system` follows Windows' app mode (Windows 10 1809 and later, live when
+it changes; light on Windows 7); `light` and `dark` force one; `ghostty` acts
+as `auto` (Ghostty's terminal-coloured header bar is Linux-only, and the
+Windows 10 tab strip already takes the terminal's colours). Dark is fully dark
+on Windows 7 too: Voyager7 draws its own buttons, check boxes, drop-downs,
+field frames and scroll bars there; the native Windows 7 caption stays native.
+Under `light` or `dark`, a tab strip whose terminal background has the other
+brightness takes Windows' neutral title-bar colours instead. High Contrast
+always uses the system colours. A reload restyles open windows. Settings
+offers Windows theme, Dark and Light; the other values still work in the file.
 Voyager7-only keys use `v7-`: `v7-bidi = implicit|off`,
 `v7-legacy-default-colors = true|false` (default true, exact PSReadLine pair
 compatibility for bundled ConPTY only), `v7-bidi-base = auto|ltr|rtl` and `v7-conpty = auto|bundled|system|scraper`

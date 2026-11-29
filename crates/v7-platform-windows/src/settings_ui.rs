@@ -8,10 +8,10 @@
 use crate::look::{self, Look, wide};
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
 use core::{cell::RefCell, ptr};
-use v7_core::settings_editor::{Editor, choices, expected, repeatable, source_label};
+use v7_core::settings_editor::{Editor, expected, repeatable, source_label};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-    Graphics::Gdi::{COLOR_BTNFACE, COLOR_WINDOW, GetSysColorBrush, HDC, InvalidateRect},
+    Graphics::Gdi::{COLOR_BTNFACE, COLOR_WINDOW, HDC, InvalidateRect},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED},
@@ -29,8 +29,8 @@ use windows_sys::Win32::{
             SendMessageW, SetDlgItemTextW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
             WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM,
             WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MEASUREITEM, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY,
-            WM_SETREDRAW, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
-            WS_EX_CONTROLPARENT, WS_TABSTOP, WS_VSCROLL,
+            WM_SETREDRAW, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_CONTROLPARENT,
+            WS_TABSTOP, WS_VSCROLL,
         },
     },
 };
@@ -243,6 +243,7 @@ pub(crate) fn open(
         }
         shared.window_owns = true;
         let _ = Box::into_raw(shared);
+        crate::theme::frame(w);
         crate::look::show_painted(w, SW_SHOW);
         SetForegroundWindow(w);
         SetFocus(GetDlgItem(w, FILTER));
@@ -295,7 +296,18 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 background(w, look, wp as HDC);
                 return 1;
             }
-            WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => return color(look, wp as HDC, lp as HWND),
+            WM_CTLCOLORSTATIC => return color(look, wp as HDC, lp as HWND),
+            WM_CTLCOLORLISTBOX => return crate::theme::field_color(wp as HDC, true),
+            0x0133 => return crate::theme::field_color(wp as HDC, false), // WM_CTLCOLOREDIT
+            WM_NOTIFY => {
+                if let Some(result) = crate::theme::custom_draw(lp) {
+                    return result;
+                }
+            }
+            WM_COMMAND if matches!(wp >> 16, 0x0100 | 0x0200) => {
+                // EN_SETFOCUS, EN_KILLFOCUS: a field's frame shows the focus.
+                crate::theme::focus_moved(lp as HWND);
+            }
             _ => {}
         }
         let Ok(mut s) = state.try_borrow_mut() else {
@@ -412,11 +424,15 @@ fn controls(w: HWND, s: &State) {
     let look = &s.look;
     let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
     look::control(w, look.body, "STATIC", "&Filter:", 0, 0, FILTER_LABEL);
-    look::control(w, look.body, "EDIT", "", edit, WS_EX_CLIENTEDGE, FILTER);
+    let filter = look::control(w, look.body, "EDIT", "", edit, 0, FILTER);
+    crate::theme::field(filter);
     crate::grid::header(w, look, HEADER);
-    let list = WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY as u32 | LBS_HASSTRINGS as u32;
+    // Lists and long text scroll with Voyager7's own bar (`crate::scroll`),
+    // which follows the app UI theme on every Windows.
+    let list = WS_TABSTOP | LBS_NOTIFY as u32 | LBS_HASSTRINGS as u32;
     let list = list | LBS_NOINTEGRALHEIGHT as u32 | LBS_OWNERDRAWFIXED as u32;
-    look::control(w, look.body, "LISTBOX", "", list, 0, LIST);
+    let list = look::control(w, look.body, "LISTBOX", "", list, 0, LIST);
+    crate::scroll::attach(list);
     look::control(
         w,
         look.body,
@@ -428,15 +444,20 @@ fn controls(w: HWND, s: &State) {
     );
     look::control(w, look.title, "STATIC", "", 0x80 | 0x4000, 0, NAME);
     look::control(w, look.body, "STATIC", "", 0x80 | 0x8000, 0, SOURCE);
-    let doc = WS_TABSTOP | WS_VSCROLL | ES_MULTILINE as u32 | ES_READONLY as u32;
-    look::control(w, look.body, "EDIT", "", doc, 0, DOC);
+    let doc = WS_TABSTOP | ES_MULTILINE as u32 | ES_READONLY as u32;
+    let doc = look::control(w, look.body, "EDIT", "", doc, 0, DOC);
+    crate::scroll::attach(doc);
     look::control(w, look.body, "STATIC", "&Value:", 0, 0, VALUE_LABEL);
-    look::control(w, look.body, "EDIT", "", edit, WS_EX_CLIENTEDGE, VALUE);
-    let entries = WS_TABSTOP | WS_VSCROLL | ES_MULTILINE as u32 | ES_AUTOVSCROLL as u32;
+    let value = look::control(w, look.body, "EDIT", "", edit, 0, VALUE);
+    crate::theme::field(value);
+    let entries = WS_TABSTOP | ES_MULTILINE as u32 | ES_AUTOVSCROLL as u32;
     let entries = entries | ES_WANTRETURN as u32;
-    look::control(w, look.mono, "EDIT", "", entries, WS_EX_CLIENTEDGE, ENTRIES);
+    let entries = look::control(w, look.mono, "EDIT", "", entries, 0, ENTRIES);
+    crate::theme::field(entries);
+    crate::scroll::attach(entries);
     let combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
-    look::control(w, look.body, "COMBOBOX", "", combo, 0, CHOICE);
+    let choice = look::control(w, look.body, "COMBOBOX", "", combo, 0, CHOICE);
+    crate::theme::subclass(choice);
     look::control(w, look.body, "STATIC", "", 13, 0, SWATCH);
     look::control(w, look.body, "STATIC", "", 0x80, 0, HINT);
     look::control(w, look.body, "STATIC", "", 13, 0, STATUS);
@@ -451,7 +472,8 @@ fn controls(w: HWND, s: &State) {
             0,
             DEFTERM_LABEL,
         );
-        look::control(w, look.body, "COMBOBOX", "", combo, 0, DEFTERM);
+        let defterm = look::control(w, look.body, "COMBOBOX", "", combo, 0, DEFTERM);
+        crate::theme::subclass(defterm);
         defterm_choices(w, s);
     }
     crate::grid::columns(w, HEADER, look, "Key:20\tValue:20\tSource:10");
@@ -560,9 +582,11 @@ fn detail_layout(w: HWND, s: &State, p: &Panes, positions: &mut Vec<(i32, [i32; 
     let cap = (bottom - y - reserved)
         .max(look.unit.1)
         .min(look.unit.1 * if list { 5 } else { 10 });
-    let content = crate::grid::wrapped_height(look, &read(w, DOC), width - look.x(4));
-    let scroll = content > cap;
-    doc_scroll(w, scroll);
+    let content = crate::grid::wrapped_height(
+        look,
+        &read(w, DOC),
+        width - look.x(4) - crate::scroll::width(),
+    );
     let doc = content.max(look.unit.1).min(cap) + look.y(2);
     place(positions, DOC, [left, y, width, doc]);
     y += doc + look.y(8);
@@ -595,25 +619,6 @@ fn detail_layout(w: HWND, s: &State, p: &Panes, positions: &mut Vec<(i32, [i32; 
     y += note + look.y(4);
     let reset = Look::width(look.body, "Reset to default") + look.x(16);
     place(positions, RESET, [left, y, reset.max(look.x(50)), field]);
-}
-/// Show the documentation scroll bar only when the text does not fit.
-fn doc_scroll(w: HWND, on: bool) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
-        SetWindowPos,
-    };
-    let doc = child(w, DOC);
-    // SAFETY: Style change and frame refresh of a live child on this thread.
-    unsafe {
-        let style = GetWindowLongPtrW(doc, GWL_STYLE);
-        let scroll = isize::try_from(WS_VSCROLL).unwrap_or(0);
-        let next = if on { style | scroll } else { style & !scroll };
-        if next != style {
-            SetWindowLongPtrW(doc, GWL_STYLE, next);
-            let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
-            SetWindowPos(doc, ptr::null_mut(), 0, 0, 0, 0, flags);
-        }
-    }
 }
 /// Join hard-wrapped documentation lines into paragraphs; keep blank lines,
 /// list items and indented lines as they are.
@@ -772,6 +777,40 @@ fn background(w: HWND, look: &Look, dc: HDC) {
         &divider,
         look::sys(windows_sys::Win32::Graphics::Gdi::COLOR_3DLIGHT),
     );
+    // One frame around the column header and the key list.
+    let palette = crate::theme::palette();
+    let mut header = RECT::default();
+    let mut list = RECT::default();
+    // SAFETY: Rectangles of live children, mapped into this client area.
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        GetWindowRect(child(w, HEADER), &raw mut header);
+        GetWindowRect(crate::scroll::bar(child(w, LIST)), &raw mut list);
+        let mut corners = [
+            windows_sys::Win32::Foundation::POINT {
+                x: header.left - 1,
+                y: header.top - 1,
+            },
+            windows_sys::Win32::Foundation::POINT {
+                x: list.right + 1,
+                y: list.bottom + 1,
+            },
+        ];
+        windows_sys::Win32::Graphics::Gdi::MapWindowPoints(
+            ptr::null_mut(),
+            w,
+            corners.as_mut_ptr(),
+            2,
+        );
+        let frame = RECT {
+            left: corners[0].x,
+            top: corners[0].y,
+            right: corners[1].x,
+            bottom: corners[1].y,
+        };
+        crate::theme::outline(dc, &frame, palette.border, palette.well);
+    }
+    crate::theme::frames(w, dc);
 }
 fn color(look: &Look, dc: HDC, control: HWND) -> LRESULT {
     use windows_sys::Win32::Graphics::Gdi::{SetBkColor, SetBkMode, SetTextColor, TRANSPARENT};
@@ -788,7 +827,7 @@ fn color(look: &Look, dc: HDC, control: HWND) -> LRESULT {
         if id != DOC {
             SetBkMode(dc, i32::try_from(TRANSPARENT).unwrap_or(1));
         }
-        GetSysColorBrush(COLOR_WINDOW) as LRESULT
+        look::brush(dc, COLOR_WINDOW) as LRESULT
     }
 }
 fn is_color(key: &str) -> bool {
@@ -909,7 +948,7 @@ fn select(w: HWND, s: &mut State) {
 }
 /// Show the one editor that fits the key, with its label and hint.
 fn editor(w: HWND, key: &str, value: &str) {
-    let options = choices(key);
+    let options = v7_core::settings_editor::options(key);
     let list = repeatable(key);
     let kind = (!options.is_empty(), list, !list && options.is_empty());
     show(w, CHOICE, kind.0);
@@ -939,6 +978,17 @@ fn editor(w: HWND, key: &str, value: &str) {
     } else {
         hint.clear();
     }
+    if key == v7_core::window_theme::KEY && !options.iter().any(|(v, _)| *v == value) {
+        hint = format!(
+            "{}: dark when the terminal background is dark (now {}).",
+            if value.is_empty() { "auto" } else { value },
+            if crate::theme::dark() {
+                "dark"
+            } else {
+                "light"
+            }
+        );
+    }
     text(w, HINT, &hint);
     text(
         w,
@@ -948,10 +998,15 @@ fn editor(w: HWND, key: &str, value: &str) {
     // SAFETY: Selection and editor controls belong to this window and thread.
     unsafe {
         SendDlgItemMessageW(w, CHOICE, CB_RESETCONTENT, 0, 0);
-        for option in options {
-            SendDlgItemMessageW(w, CHOICE, CB_ADDSTRING, 0, wide(option).as_ptr() as isize);
+        for (_, label) in &options {
+            SendDlgItemMessageW(w, CHOICE, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
         }
-        let index = options.iter().position(|v| *v == value).unwrap_or(0);
+        // A value the list leaves out (`window-theme`'s default, `auto`)
+        // selects nothing; the hint says what it does.
+        let index = options
+            .iter()
+            .position(|(v, _)| *v == value)
+            .map_or(usize::MAX, |i| i);
         SendDlgItemMessageW(w, CHOICE, CB_SETCURSEL, index, 0);
         InvalidateRect(child(w, SWATCH), ptr::null(), 1);
     }
@@ -1029,7 +1084,18 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
 }
 fn stage(w: HWND, s: &mut State, id: i32) {
     if let Some(row) = s.selected.and_then(|i| s.model.rows.get_mut(i)) {
-        let value = read(w, id).replace("\r\n", "\n");
+        let value = if id == CHOICE {
+            // The drop-down shows labels; stage the chosen value.
+            // SAFETY: Selection query of the live combo box.
+            let index = unsafe { SendDlgItemMessageW(w, CHOICE, CB_GETCURSEL, 0, 0) };
+            let options = v7_core::settings_editor::options(&row.key);
+            let Some((value, _)) = usize::try_from(index).ok().and_then(|i| options.get(i)) else {
+                return;
+            };
+            String::from(*value)
+        } else {
+            read(w, id).replace("\r\n", "\n")
+        };
         row.stage(value);
         text(w, SOURCE, &source_line(row, &s.path));
     }

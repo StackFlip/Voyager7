@@ -1876,6 +1876,16 @@ unsafe fn window_message(
             let top = u32::try_from(strip).unwrap_or(0) + crate::aero7::band(window);
             *restored = Some(crate::taskbar_tabs::restored(window, top));
         }
+        if message == 0x001a {
+            crate::theme::setting_changed(word, long);
+        }
+        if message == crate::theme::changed_message() {
+            // The tab strip takes the new theme at its next update.
+            state
+                .damage
+                .fetch_or(CLIENT_RESIZE | EXPOSED, Ordering::Relaxed);
+            return 0;
+        }
         if message == 0x001a && state.custom_frame.load(Ordering::Relaxed) {
             let enabled = !crate::caption::high_contrast();
             if enabled != crate::caption::enabled(window) {

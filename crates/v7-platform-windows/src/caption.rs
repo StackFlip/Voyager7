@@ -653,7 +653,9 @@ pub fn frame(window: HWND) {
         if let Some(address) = GetProcAddress(dll, c"DwmSetWindowAttribute".as_ptr().cast()) {
             let set: unsafe extern "system" fn(HWND, u32, *const i32, u32) -> i32 =
                 core::mem::transmute(address);
-            let dark = 1;
+            // The app UI theme (`window-theme`) picks DWM's dark or light
+            // frame, which the strip leaves showing at the top edge.
+            let dark = i32::from(crate::theme::dark());
             // DWM caches this separately from the application's colour theme.
             // Set it before the first nonclient paint (as Windows Terminal does).
             // Older Win10 builds used attribute 19; both are resolved dynamically.
