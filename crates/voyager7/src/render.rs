@@ -623,9 +623,10 @@ impl Presentation {
         }
         configure_images(terminal, &self.settings)?;
         let integration = session.integration.unwrap_or(&self.settings.integration);
-        let plan = session
-            .shell
-            .map(|shell| integration.plan(shell, &platform::fonts::environment("PROMPT")));
+        let program = platform::ipc::executable_path().unwrap_or_default();
+        let plan = session.shell.map(|shell| {
+            integration.plan_with(shell, &platform::fonts::environment("PROMPT"), &program)
+        });
         terminal.cmd_directory.enabled = plan.as_ref().is_some_and(|p| p.1.is_some());
         let (cols, rows) = terminal.size().map_err(|_| ())?;
         let mut input = platform::ipc::with_prompt(
