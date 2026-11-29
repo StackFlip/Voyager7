@@ -250,6 +250,13 @@ impl Renderer {
         s.selected = index;
         self.run(|d, _| d.select(index))
     }
+    /// Recreate a lost device now, before the next paint, so callers can
+    /// upload what it lacks (images) first.
+    /// # Errors
+    /// Returns non-device-loss failures.
+    pub fn restore_device(&self) -> Result<(), i32> {
+        self.run(|_, _| Ok(()))
+    }
     /// Whether image `key`'s texture is on the device. After a lost device it
     /// is not, and the caller uploads it again from terminal storage: the
     /// Renderer keeps no CPU copy of any image (ADR 0016).

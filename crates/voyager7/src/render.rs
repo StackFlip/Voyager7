@@ -1202,6 +1202,14 @@ fn cell_pixels(terminal: &mut v7_vt::Terminal, geometry: Geometry) -> Result<boo
 /// and the device lacks; whether any was uploaded. Pixels are read only
 /// here, so the Renderer keeps no copy (ADR 0016).
 fn sync_images(renderer: &mut Renderer, screen: &Screen, terminal: &v7_vt::Terminal) -> bool {
+    if screen.images.is_empty() {
+        return false;
+    }
+    // A lost device comes back here rather than in the next paint, so its
+    // textures are uploaded before that paint draws.
+    if renderer.recovering() && renderer.restore_device().is_err() {
+        return false;
+    }
     let mut uploaded = false;
     let side = renderer.max_texture_side();
     for placement in &screen.images {

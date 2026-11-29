@@ -6,6 +6,9 @@ use super::{Surface, Tab, Tabs};
 use v7_core::bindings::Action;
 use v7_core::split_tree::{Direction, Metrics, Rect, SPLITS_MAX, auto_direction};
 
+/// The shortest gap between animation frames: 60 per second.
+const ANIMATION_FRAME_MS: u32 = 16;
+
 /// Divider and drag margin (1 and 3 logical pixels, Ghostty's GTK separator
 /// and macOS hit box), and the smallest pane: one cell and its padding.
 pub(super) fn metrics(scene: &Presentation) -> Result<Metrics, ()> {
@@ -453,7 +456,7 @@ impl Tabs {
 /// Present one visible surface: the focused one through the Presentation
 /// directly, another by swapping its View in for the call. Its search
 /// advances and its highlights follow; returns the builds and when the
-/// search wants another pass.
+/// search or an image animation wants another pass.
 fn present_one(
     surface: &mut Surface,
     rect: Rect,
@@ -468,7 +471,17 @@ fn present_one(
     if dirty {
         surface.search.touch();
     }
-    let wake = surface.search.pass(&mut surface.terminal);
+    let mut wake = surface.search.pass(&mut surface.terminal);
+    // Kitty animations: libghostty keeps the frames and this plays them, one
+    // wake per due frame, never faster than ANIMATION_FRAME_MS (ADR 0016).
+    let now = platform::fonts::milliseconds();
+    if let Some(next) = surface.terminal.animate(now) {
+        dirty = true;
+        let due = u32::try_from(next.saturating_sub(now))
+            .unwrap_or(u32::MAX)
+            .max(ANIMATION_FRAME_MS);
+        wake = Some(wake.map_or(due, |w| w.min(due)));
+    }
     let mut view = if focused {
         None
     } else {

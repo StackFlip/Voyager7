@@ -190,6 +190,7 @@ fn validate(config: &mut Config) {
         "window-show-tab-bar",
         "app-notifications",
         "progress-style",
+        "image-storage-limit",
     ]);
     keys.extend_from_slice(v7_core::font_config::KEYS);
     keys.extend_from_slice(&["command", "initial-command", v7_core::themes::KEY]);
@@ -212,6 +213,7 @@ fn validate(config: &mut Config) {
             "keybind" => bindings.set(&val),
             "class" => val.len() <= 96 && !val.contains('\0'),
             "window-show-tab-bar" => ["", "auto", "always", "never"].contains(&val.as_str()),
+            "image-storage-limit" => val.is_empty() || val.parse::<u32>().is_ok(),
             k if v7_core::font_config::KEYS.contains(&k)
                 || v7_core::font_config::NOSTALGIA_KEYS.contains(&k) =>
             {
