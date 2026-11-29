@@ -378,14 +378,24 @@ These Ghostty actions work as they do in Ghostty:
   as Ghostty's GTK tab bars do); let go there and the tab joins that window.
   Press Esc while dragging and everything goes back where it was. Dragging
   a window's only tab moves the window, and drops it into another window
-  the same way. Dragging along the tab bar still reorders tabs.
-- Hold Ctrl while dropping a dragged tab to copy it instead, as File
-  Pilot's tabs do (the pointer shows Windows' copy cursor). A running
-  program can't be copied, so the copy is a new tab, started as `new_tab`
-  starts one, in the dragged tab's working directory when
-  `tab-inherit-working-directory` allows (dropped outside every window: a
-  new window there, under `window-inherit-working-directory`). The dragged
-  tab stays where it was.
+  the same way; so does dragging a one-tab window by its title bar onto
+  another window's tabs or title bar (as Chrome's windows do). Anywhere
+  else a title-bar drag stays a normal window move, with Aero Snap and drag
+  to maximize. Dragging along the tab bar still reorders tabs; the "+"
+  stays after the tabs meanwhile, as in Windows Terminal and Chrome, and
+  slides when a tab leaves or a gap opens.
+- Hold Ctrl while dragging a tab to copy it instead, as File Pilot's tabs
+  do. The original stays where it is, the pointer shows Windows' copy
+  cursor, and along the tab bar a copy of the tab with a "+" badge follows
+  the pointer to the gap it would take; out of the tab bar nothing tears off
+  while Ctrl is held. Pressing or releasing Ctrl switches between moving
+  and copying at any time. A running program can't be copied, so the copy
+  is a new tab, started as `new_tab` starts one: the configured command
+  (not a program started inside the tab later, such as `nu` typed at a
+  `cmd` prompt), in the dragged tab's working directory when
+  `tab-inherit-working-directory` allows
+  (dropped outside every window: a new window there, under
+  `window-inherit-working-directory`).
 
 Links work as in Ghostty. Hold Ctrl over a URL (found as Ghostty's default
 link pattern finds URLs with a scheme: `https://`, `mailto:`, `file:`,
