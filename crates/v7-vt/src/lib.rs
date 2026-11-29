@@ -157,6 +157,7 @@ impl Terminal {
                 marks: alloc::vec::Vec::with_capacity(MARK_QUEUE),
                 awaiting_input: None,
                 bells: 0,
+                prompts: marks::PromptMarks::new(),
             }),
         };
         let userdata = ptr::from_mut(terminal.replies.as_mut()).cast();
@@ -487,6 +488,8 @@ impl Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         self.clear_selection_pins();
+        // Tracked refs free through the terminal's allocator, dropped next.
+        self.replies.prompts.clear();
         // SAFETY: This is the sole owning handle and no references escape it.
         unsafe {
             ffi::ghostty_terminal_free(self.raw);
@@ -535,6 +538,8 @@ struct Replies {
     awaiting_input: Option<bool>,
     /// BEL characters since the host last asked.
     bells: u32,
+    /// Prompt marks for the scrollbar (`marks.rs`).
+    prompts: marks::PromptMarks,
     clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
 }
 unsafe extern "C" fn column_resize(
@@ -649,6 +654,7 @@ impl Terminal {
     }
 }
 pub mod link;
+pub mod marks;
 pub mod search;
 pub mod selection;
 pub mod viewport;
@@ -875,7 +881,7 @@ fn push_mark(replies: &mut Replies, mark: v7_core::command_finish::Mark) {
 }
 
 unsafe extern "C" fn semantic_prompt(
-    _terminal: *mut c_void,
+    terminal: *mut c_void,
     userdata: *mut c_void,
     event: *const SemanticPrompt,
 ) {
@@ -894,6 +900,10 @@ unsafe extern "C" fn semantic_prompt(
         // A kind added later.
         _ => return,
     };
+    let exit = event.has_exit_code.then_some(event.exit_code);
+    replies
+        .prompts
+        .event(terminal, event.kind, event.prompt_kind == 0, exit);
     push_mark(replies, mark);
 }
 

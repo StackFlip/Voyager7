@@ -219,3 +219,46 @@ fn measure_large_scrollback() {
     search.highlights(&terminal, &mut cells).unwrap();
     eprintln!("highlights {:?}", t.elapsed());
 }
+
+#[test]
+fn match_rows_place_every_match_in_screen_rows() {
+    let mut terminal = Terminal::new(20, 4).unwrap();
+    for i in 0..30 {
+        let line = if i % 10 == 3 { "needle here" } else { "hay" };
+        terminal.write(format!("{line} {i}\r\n").as_bytes());
+    }
+    let mut search = Search::new(&terminal).unwrap();
+    let mut rows = Vec::with_capacity(v7_vt::search::MARK_ROWS_MAX);
+    // No needle: no rows.
+    assert_eq!(search.match_rows(&terminal, &mut rows).unwrap(), None);
+    assert!(rows.is_empty());
+    search.set_needle(&mut terminal, "needle").unwrap();
+    settle(&mut search, &mut terminal);
+    assert_eq!(search.match_rows(&terminal, &mut rows).unwrap(), None);
+    rows.sort_unstable();
+    assert_eq!(rows, [3, 13, 23]);
+    // The selected match, newest first.
+    assert!(search.navigate(&mut terminal, true).unwrap());
+    assert_eq!(search.match_rows(&terminal, &mut rows).unwrap(), Some(23));
+}
+
+#[test]
+fn match_rows_sample_a_flood() {
+    let mut terminal = Terminal::new(80, 4).unwrap();
+    for _ in 0..200 {
+        terminal.write(
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n",
+        );
+    }
+    let mut search = Search::new(&terminal).unwrap();
+    search.set_needle(&mut terminal, "a").unwrap();
+    settle(&mut search, &mut terminal);
+    assert!(search.total() > v7_vt::search::MARK_ROWS_MAX);
+    let mut rows = Vec::with_capacity(v7_vt::search::MARK_ROWS_MAX);
+    search.match_rows(&terminal, &mut rows).unwrap();
+    assert!(rows.len() <= v7_vt::search::MARK_ROWS_MAX);
+    assert!(rows.len() > v7_vt::search::MARK_ROWS_MAX / 2);
+    // Sampling still spans the whole scrollback.
+    assert_eq!(rows.iter().min(), Some(&0));
+    assert!(*rows.iter().max().unwrap() >= 198);
+}

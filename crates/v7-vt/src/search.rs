@@ -19,6 +19,12 @@ pub const SELECTED: u8 = 2;
 /// matches on the pages covering the viewport; a one-letter needle over a
 /// full page of that letter stays well under this.
 pub const VIEWPORT_MATCHES_MAX: usize = 65_536;
+/// The most matches read for scrollbar marks. A search with more marks
+/// none: each read match is a selection snapshot held in memory.
+pub const MATCHES_MAX: usize = 65_536;
+/// The most matches placed on the scrollbar per read; more are sampled
+/// evenly, as a track has far fewer pixel rows than this.
+pub const MARK_ROWS_MAX: usize = 4096;
 /// The longest needle, in bytes; the find field holds fewer characters.
 pub const NEEDLE_BYTES_MAX: usize = 4096;
 
@@ -50,6 +56,8 @@ pub struct Search {
     terminal: *mut c_void,
     /// Viewport matches, grown on demand up to [`VIEWPORT_MATCHES_MAX`].
     matches: Vec<selection::Snapshot>,
+    /// Every match, for scrollbar marks, grown on demand up to [`MATCHES_MAX`].
+    all: Vec<selection::Snapshot>,
     _allocator: Box<ffi::Allocator>,
 }
 impl core::fmt::Debug for Search {
@@ -97,6 +105,7 @@ impl Search {
             raw,
             terminal: terminal.raw,
             matches: Vec::new(),
+            all: Vec::new(),
             _allocator: allocator,
         })
     }
@@ -230,6 +239,68 @@ impl Search {
         }
         Ok(())
     }
+    /// The screen rows of the matches as of the last [`Search::step`], at
+    /// most [`MARK_ROWS_MAX`] of them sampled evenly, into `out` (cleared),
+    /// and the selected match's row. Nothing past [`MATCHES_MAX`] matches.
+    /// # Panics
+    /// Panics for a terminal this search is not bound to.
+    /// # Errors
+    /// Returns a terminal query error or allocation failure.
+    pub fn match_rows(
+        &mut self,
+        terminal: &Terminal,
+        out: &mut Vec<u64>,
+    ) -> Result<Option<u64>, Error> {
+        self.bound(terminal);
+        out.clear();
+        let count = self.read_all()?;
+        let stride = count.div_ceil(MARK_ROWS_MAX).max(1);
+        let mut index = 0;
+        while let Some(found) = self.all.get(index)
+            && index < count
+        {
+            out.push(terminal.screen_row(&found.start)?);
+            index += stride;
+        }
+        assert!(out.len() <= MARK_ROWS_MAX);
+        let mut selected = selection::snapshot();
+        // SAFETY: Data 4 fills the sized selection snapshot, or returns NO_VALUE.
+        let result =
+            unsafe { ghostty_search_get(self.raw, 4, ptr::from_mut(&mut selected).cast()) };
+        if result != 0 {
+            return Ok(None);
+        }
+        Ok(Some(terminal.screen_row(&selected.start)?))
+    }
+    /// Read every match into `all`, growing it once when it is too small;
+    /// zero past [`MATCHES_MAX`]. Returns the number read.
+    fn read_all(&mut self) -> Result<usize, Error> {
+        for _ in 0..2 {
+            let mut buffer = SelectionBuffer {
+                pointer: if self.all.is_empty() {
+                    ptr::null_mut()
+                } else {
+                    self.all.as_mut_ptr()
+                },
+                capacity: self.all.len(),
+                len: 0,
+            };
+            // SAFETY: Data 5 fills at most `capacity` sized snapshots.
+            let result =
+                unsafe { ghostty_search_get(self.raw, 5, ptr::from_mut(&mut buffer).cast()) };
+            match result {
+                0 => return Ok(buffer.len.min(self.all.len())),
+                -3 if buffer.len <= MATCHES_MAX => {
+                    let more = buffer.len - self.all.len();
+                    self.all.try_reserve_exact(more).map_err(|_| Error(-1))?;
+                    self.all.resize_with(buffer.len, selection::snapshot);
+                }
+                -3 | -4 => return Ok(0),
+                code => return Err(Error(code)),
+            }
+        }
+        Err(Error(-3))
+    }
     /// Read the viewport match list into `matches`, growing it once when it
     /// is too small. Returns the number read.
     fn viewport_matches(&mut self) -> Result<usize, Error> {
@@ -299,6 +370,21 @@ impl Terminal {
             ))?;
         }
         Ok(self.screen_range(&reference, &reference)?.0)
+    }
+    /// A grid ref's screen row.
+    fn screen_row(&self, reference: &ffi::GridRef) -> Result<u64, Error> {
+        let mut point = ffi::Position { x: 0, y: 0 };
+        // SAFETY: A ref from the search, read before any mutation; tag 2 is
+        // screen coordinates.
+        unsafe {
+            check(selection::point_from_grid_ref(
+                self.raw,
+                reference,
+                2,
+                &raw mut point,
+            ))?;
+        }
+        Ok(u64::from(point.y))
     }
     /// Two grid refs as row-major screen-coordinate indices.
     fn screen_range(&self, start: &ffi::GridRef, end: &ffi::GridRef) -> Result<(u64, u64), Error> {
