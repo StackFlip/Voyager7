@@ -77,6 +77,7 @@ pub const TABLE: [(Category, &[&str]); 10] = [
         Category::Appearance,
         &[
             "window-theme",
+            "theme",
             "background",
             "foreground",
             "palette",

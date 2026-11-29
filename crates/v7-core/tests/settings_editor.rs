@@ -136,6 +136,7 @@ fn defaults_cover_exactly_the_implemented_inventory() {
         "progress-style",
         "command",
         "initial-command",
+        "theme",
     ]);
     // Profile metadata lives in profile files, not the main file's rows.
     keys.retain(|key| !v7_core::profiles::FILE_KEYS.contains(key));
