@@ -531,3 +531,37 @@ fn kitty_keyboard_disabled_for_inbox_conpty() {
         .unwrap_or_else(|_| unreachable!());
     assert_eq!(bytes.get(..len), Some(&b"\x1b[106;;106u"[..]));
 }
+
+#[test]
+fn kitty_keyboard_withheld_while_win32_input_mode() {
+    // Bundled OpenConsole requests win32-input-mode (DECSET 9001), so every
+    // key reaches it as a console record and it encodes keys for the program
+    // itself, the legacy way. A `CSI ? u` reply there would promise CSI u keys
+    // the program never receives (Win10 check, build/fixes/kitty-graphics).
+    let mut terminal = Terminal::new(80, 24).unwrap_or_else(|_| unreachable!());
+    let mut bytes = [0; 64];
+    terminal.write(b"\x1b[?9001h");
+    assert!(!terminal.kitty_keyboard());
+    terminal.write(b"\x1b[>31u\x1b[?u\x1b[c");
+    let len = terminal
+        .replies(&mut bytes)
+        .unwrap_or_else(|_| unreachable!());
+    let reply = bytes.get(..len).unwrap_or_else(|| unreachable!());
+    assert!(reply.starts_with(b"\x1b[?") && reply.ends_with(b"c"), "{reply:?}");
+    assert!(!reply.contains(&b'u'), "{reply:?}");
+    let mut encoder = Encoder::new().unwrap_or_else(|_| unreachable!());
+    encoder.sync_terminal(&terminal);
+    let mut input = event(Key::J, "j", 0);
+    input.unshifted = Some('j');
+    let len = encoder
+        .encode(input, &mut bytes)
+        .unwrap_or_else(|_| unreachable!());
+    assert_eq!(bytes.get(..len), Some(&b"j"[..]));
+    // Once the host leaves win32-input-mode, the pushed flags apply again.
+    terminal.write(b"\x1b[?9001l\x1b[?u");
+    let len = terminal
+        .replies(&mut bytes)
+        .unwrap_or_else(|_| unreachable!());
+    assert_eq!(bytes.get(..len), Some(&b"\x1b[?31u"[..]));
+    assert!(terminal.kitty_keyboard());
+}

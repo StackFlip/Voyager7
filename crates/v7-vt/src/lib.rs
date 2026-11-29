@@ -279,6 +279,7 @@ impl Terminal {
     pub fn write(&mut self, bytes: &[u8]) {
         self.cmd_directory.write(bytes);
         self.win32_mode.write(bytes);
+        self.replies.withheld.win32_input = self.win32_mode.enabled;
         // SAFETY: The terminal is uniquely borrowed and the input lives through the call.
         unsafe {
             ffi::ghostty_terminal_vt_write(self.raw, bytes.as_ptr(), bytes.len());
@@ -306,9 +307,12 @@ impl Terminal {
     pub fn set_kitty_keyboard(&mut self, enabled: bool) {
         self.replies.withheld.kitty_keyboard = !enabled;
     }
+    /// Whether keys may be kitty-encoded and `CSI ? u` answered. Never while
+    /// the host asked for win32-input-mode (DECSET 9001, bundled `ConPTY`):
+    /// keys then reach it as console records and it encodes them itself.
     #[must_use]
     pub fn kitty_keyboard(&self) -> bool {
-        !self.replies.withheld.kitty_keyboard
+        !self.replies.withheld.kitty_keyboard && !self.win32_mode.enabled
     }
 
     /// Consume the final requested size from the bytes written since the last call.
@@ -404,6 +408,8 @@ pub mod paste;
 struct Withheld {
     /// The `CSI ? flags u` kitty keyboard reply.
     kitty_keyboard: bool,
+    /// The same reply while win32-input-mode is on (`Terminal::kitty_keyboard`).
+    win32_input: bool,
     /// Every DCS reply (`ESC P`), such as XTVERSION.
     dcs: bool,
 }
@@ -468,7 +474,8 @@ unsafe extern "C" fn reply(
         )
     };
     // Ghostty passes each reply whole, so its first bytes identify the frame.
-    if (replies.withheld.kitty_keyboard && kitty_keyboard_reply(bytes))
+    if ((replies.withheld.kitty_keyboard || replies.withheld.win32_input)
+        && kitty_keyboard_reply(bytes))
         || (replies.withheld.dcs && bytes.starts_with(b"\x1bP"))
     {
         return;

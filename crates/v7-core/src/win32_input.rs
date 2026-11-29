@@ -13,7 +13,9 @@ use core::fmt::Write;
 /// (`console_input`) queues console key records, which the program, or a relay
 /// such as ssh.exe or Plink, turns into legacy bytes itself. Codex took the reply
 /// over ssh.exe as support and offered Shift+Enter for a newline, which then
-/// arrived as a plain CR and sent the message.
+/// arrived as a plain CR and sent the message. Bundled OpenConsole asks for
+/// win32-input-mode and encodes keys itself, the legacy way, so there the
+/// protocol is withheld while that mode is on (`v7_vt::Terminal::kitty_keyboard`).
 #[must_use]
 pub const fn offers_kitty_keyboard(console_input: bool, inbox: bool) -> bool {
     !console_input && !inbox
