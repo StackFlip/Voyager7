@@ -510,6 +510,7 @@ pub mod resize_overlay;
 pub mod split_tree;
 pub mod splits;
 pub mod taskbar_tabs;
+pub mod theme_preview;
 pub mod themes;
 pub mod trace_log;
 pub mod version_report;

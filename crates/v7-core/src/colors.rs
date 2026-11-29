@@ -250,11 +250,15 @@ fn palette_index(value: &str) -> Option<u8> {
 #[must_use]
 pub fn rgb(value: &str) -> Option<Rgb> {
     let value = value.trim_matches([' ', '\t']);
-    let value = X11
-        .lines()
-        .filter_map(|l| l.split_once(" = "))
-        .find(|(name, _)| *name == value)
-        .map_or(value, |(_, color)| color);
+    // No X11 name starts with `#`: skip the table for hex (every theme).
+    let value = if value.starts_with('#') {
+        value
+    } else {
+        X11.lines()
+            .filter_map(|l| l.split_once(" = "))
+            .find(|(name, _)| *name == value)
+            .map_or(value, |(_, color)| color)
+    };
     if let Some(value) = value.strip_prefix("rgb:") {
         return components(value, false);
     }
