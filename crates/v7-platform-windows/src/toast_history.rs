@@ -17,7 +17,7 @@ use windows_sys::core::{GUID, w};
 
 /// The `AppUserModelID` `app_id::initialize` sets; the shell files the
 /// balloons' toasts under it.
-const APP_ID: &str = "MrPancakes39.Voyager7";
+const APP_ID: &str = crate::app_id::APP_ID;
 const MANAGER: &str = "Windows.UI.Notifications.ToastNotificationManager";
 const IID_MANAGER_STATICS2: GUID = GUID::from_u128(0x7ab93c52_0e48_4750_ba9d_1a4113981847);
 const IID_HISTORY2: GUID = GUID::from_u128(0x3bc3d253_2f31_4092_9129_8ad5abf067da);

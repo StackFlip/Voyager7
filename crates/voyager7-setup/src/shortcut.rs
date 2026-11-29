@@ -115,7 +115,7 @@ unsafe fn set_app_id(link: &Object) -> Result<(), u32> {
         let mut pointer = core::ptr::null_mut();
         check(query(link.0, &STORE, &raw mut pointer))?;
         let store = Object(pointer);
-        let id = wide("MrPancakes39.Voyager7");
+        let id = v7_platform_windows::app_id::wide();
         let value = StringVariant {
             kind: 31,
             reserved: [0; 3],

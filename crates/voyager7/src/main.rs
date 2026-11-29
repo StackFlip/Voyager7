@@ -11,6 +11,7 @@ mod defterm;
 mod fonts;
 mod inspector;
 mod instances;
+mod jump_list;
 mod memory;
 mod mouse;
 mod profiles;

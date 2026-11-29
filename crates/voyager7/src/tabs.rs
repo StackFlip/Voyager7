@@ -1370,6 +1370,9 @@ pub(super) fn run(
     let mut drag: Option<tab_drag::Drag> = None;
     // Windows' app mode as last followed (a light/dark `theme`, ADR 0016).
     let mut mode = platform::theme::mode_changes();
+    // Written once the first window shows, then after reloads that change it.
+    let mut jump_list = crate::jump_list::JumpList::default();
+    let mut jump_list_due = true;
     loop {
         let session = base.session(template);
         let mut reloaded = false;
@@ -1831,6 +1834,10 @@ pub(super) fn run(
         global.warn(&windows);
         if reloaded {
             base = crate::profiles::Launch::default_for(&shared);
+        }
+        if reloaded || jump_list_due {
+            jump_list.refresh(&shared);
+            jump_list_due = false;
         }
     }
 }

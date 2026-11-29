@@ -64,6 +64,8 @@ pub mod diagnostics;
 #[cfg(windows)]
 pub mod environment;
 #[cfg(windows)]
+pub mod jump_list;
+#[cfg(windows)]
 pub mod placement;
 #[cfg(windows)]
 pub mod profiles;

@@ -327,6 +327,10 @@ fn remove(options: &Options) -> Result<(), u32> {
         registry::path(options.scope, path, false)?;
         shortcut(options.scope, path, false)?;
         registry::context_menu(options.scope, path, false)?;
+        // The taskbar jump list's links run this voyager7.exe. Explorer keeps
+        // one list per user: this deletes the uninstalling user's (with UAC,
+        // the account that elevated); a later Voyager7 start writes it again.
+        let _ = v7_platform_windows::jump_list::delete();
     }
     // Voyager7 as the default terminal (ADR 0014): give the choice back.
     v7_platform_windows::defterm::uninstall(path);

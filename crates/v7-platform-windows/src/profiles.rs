@@ -493,18 +493,34 @@ fn rgba(icon: HICON, size: i32) -> Option<Vec<u8>> {
     }
     Some(color)
 }
-/// Read one icon; a name without a folder is looked up on `PATH`.
-pub(crate) fn extract(path: &str, index: i32, size: i32) -> HICON {
+/// The file an icon is read from, terminated: `%VAR%` expanded and a name
+/// without a folder looked up on `PATH`. None for a network path, which is
+/// never read (it can hang).
+fn icon_path(path: &str) -> Option<Vec<u16>> {
     let path = expand(path);
     if path.starts_with(r"\\") || remote(&path) {
-        return ptr::null_mut();
+        return None;
     }
-    let found = if path.contains(['\\', '/']) {
+    if path.contains(['\\', '/']) {
         Some(wide(&path))
     } else {
         search(&path)
-    };
-    let Some(found) = found else {
+    }
+}
+/// The local file and index Explorer reads `icon` from (a jump list's
+/// links), or None when there is none.
+#[must_use]
+pub fn icon_file(icon: &Icon) -> Option<(String, i32)> {
+    let found = icon_path(&icon.path)?;
+    let end = found
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(found.len());
+    Some((String::from_utf16_lossy(found.get(..end)?), icon.index))
+}
+/// Read one icon; a name without a folder is looked up on `PATH`.
+pub(crate) fn extract(path: &str, index: i32, size: i32) -> HICON {
+    let Some(found) = icon_path(path) else {
         return ptr::null_mut();
     };
     if path.len() > 4
@@ -512,7 +528,7 @@ pub(crate) fn extract(path: &str, index: i32, size: i32) -> HICON {
             .get(path.len() - 4..)
             .is_some_and(|e| e.eq_ignore_ascii_case(".png"))
     {
-        return png(&path, size);
+        return png(&expand(path), size);
     }
     let mut handle = ptr::null_mut();
     let sizes = (size as u32 & 0xffff) | ((size as u32 & 0xffff) << 16);
