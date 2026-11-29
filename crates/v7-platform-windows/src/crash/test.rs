@@ -44,6 +44,12 @@ pub(super) fn startup() {
     } else {
         return;
     };
+    // No Windows Error Reporting dialog for a test crash on a shared desktop.
+    // SAFETY: Changes only this process's (and its children's) error mode.
+    unsafe {
+        use windows_sys::Win32::System::Diagnostics::Debug::{SEM_NOGPFAULTERRORBOX, SetErrorMode};
+        SetErrorMode(SEM_NOGPFAULTERRORBOX);
+    }
     if equal(point, "paint") {
         PAINT.store(kind, SeqCst);
     } else if point.is_empty() || equal(point, "startup") {
@@ -84,11 +90,12 @@ fn fire(kind: u8) {
     }
 }
 
-/// A frame larger than the 1 MiB default stack: its stack probe faults.
+/// A frame larger than the 16 MiB main stack voyager7.exe reserves: its
+/// stack probe faults.
 #[inline(never)]
 #[allow(clippy::large_stack_arrays)] // The point: it is too large.
 fn overflow() {
-    let mut frame = [0_u8; 4 << 20];
+    let mut frame = [0_u8; 64 << 20];
     core::hint::black_box(&mut frame);
 }
 

@@ -185,8 +185,9 @@ pub(crate) fn panic(info: &core::panic::PanicInfo<'_>) {
     if facts().is_none() {
         return;
     }
-    let mut message = Text::<1024>::new();
-    let _ = write!(message, "{}", info.message());
+    // Only a literal message: formatting one with arguments would keep every
+    // panic site's Debug and Display code in the executable (about 230 KB).
+    let message = info.message().as_str().unwrap_or("(message with arguments)");
     // SAFETY: CONTEXT and EXCEPTION_RECORD are plain data; zero is valid.
     let mut context: Aligned = unsafe { core::mem::zeroed() };
     // SAFETY: The context is aligned and writable.
@@ -208,7 +209,7 @@ pub(crate) fn panic(info: &core::panic::PanicInfo<'_>) {
         thread: unsafe { GetCurrentThreadId() },
         pointers: &raw const pointers,
         panic: Some(Panic {
-            message: message.as_str(),
+            message,
             location: info.location().map(|l| (l.file(), l.line(), l.column())),
         }),
     });
@@ -424,9 +425,9 @@ fn role(buffer: &mut Text<64>) -> &str {
         .split(|u| *u == SPACE)
         .find(|w| !w.is_empty())
         .unwrap_or_default();
-    // "+action", or an option such as a helper's "--v7-console-agent"; only
-    // its name, not a value.
-    if word.first() == Some(&u16::from(b'+')) || word.first() == Some(&u16::from(b'-')) {
+    // "+action", or a helper Voyager7 starts ("--v7-console-agent"); only
+    // its name, not a value. Anything else is a terminal window.
+    if word.first() == Some(&u16::from(b'+')) || word.starts_with(&[45, 45, 118, 55, 45]) {
         write_wide(buffer, word.get(..32).unwrap_or(word));
         let name = buffer.as_str();
         return name.split_once('=').map_or(name, |(key, _)| key);
