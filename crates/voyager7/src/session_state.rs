@@ -33,7 +33,9 @@ pub(super) fn capture(
     let mut saved = Saved::default();
     let mut outputs: Vec<(String, Vec<u8>)> = Vec::new();
     let mut total = 0_usize;
-    for w in windows.iter().take(v7_core::session::WINDOWS_MAX) {
+    // The quick terminal is not restored, as in Ghostty (ADR 0018).
+    let kept = windows.iter().filter(|w| w.window.quick().is_none());
+    for w in kept.take(v7_core::session::WINDOWS_MAX) {
         let Some(placement) = w.window.placement() else {
             continue;
         };

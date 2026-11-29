@@ -56,6 +56,8 @@ struct WindowState {
     /// A modal loop dispatched this window's backend wake: the tick it runs
     /// acknowledges it (`Window::idle`).
     modal_wake: AtomicBool,
+    /// The quick terminal's state; `quick.on` only in that window (ADR 0018).
+    quick: crate::quick::State,
 }
 /// The window a dropped tab looks through (`Window::window_below`); it and
 /// its children answer hit tests with HTTRANSPARENT meanwhile.
@@ -117,6 +119,20 @@ pub(crate) fn place_client(window: HWND, x: i32, y: i32) {
             0,
             0x0001 | 0x0004 | 0x0010, // No size, z-order or activation change.
         );
+    }
+}
+/// `window` (ours) was just DWM-cloaked: `Window::reveal` uncloaks it after
+/// its next frame, the fallback timer if none comes.
+pub(crate) fn cloaked(window: HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWLP_USERDATA, GetWindowLongPtrW};
+    // SAFETY: Our window's state pointer, set at WM_NCCREATE and live while
+    // the window is; only atomics are touched.
+    unsafe {
+        let data = GetWindowLongPtrW(window, GWLP_USERDATA) as *const WindowState;
+        if let Some(state) = data.as_ref() {
+            state.cloaked.store(true, Ordering::Relaxed);
+            SetTimer(window, REVEAL_TIMER, REVEAL_FALLBACK_MS, None);
+        }
     }
 }
 /// The pointer in screen coordinates.
@@ -717,6 +733,7 @@ impl Window {
                 || IsIconic(self.handle) != 0
                 || IsZoomed(self.handle) != 0
                 || self.is_fullscreen()
+                || self.state.quick.on.get()
             {
                 return Ok(());
             }
@@ -869,6 +886,10 @@ impl Window {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             SM_CXPADDEDBORDER, SM_CYCAPTION, SM_CYSIZEFRAME, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
         };
+        // The quick terminal's size is its configuration's (ADR 0018).
+        if self.state.quick.on.get() {
+            return Ok(());
+        }
         let mut rect = RECT {
             left: 0,
             top: 0,
@@ -946,11 +967,15 @@ impl Window {
         unsafe {
             let state = Box::new(WindowState::default());
             state.smoke.store(smoke, Ordering::Relaxed);
+            // The quick terminal: a borderless top-most tool window, hidden
+            // until `quick::Quick::show` places it (ADR 0018).
+            let quick = crate::quick::take_next();
+            state.quick.on.set(quick);
             state
                 .background
                 .store(colorref(background), Ordering::Relaxed);
             state.custom_frame.store(
-                crate::caption::supported() && !crate::placement::undecorated(),
+                crate::caption::supported() && !crate::placement::undecorated() && !quick,
                 Ordering::Relaxed,
             );
             let instance = GetModuleHandleW(ptr::null());
@@ -972,17 +997,27 @@ impl Window {
             {
                 return Err(2);
             }
+            let (ex_style, style, origin) = if quick {
+                (
+                    windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW
+                        | windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST,
+                    windows_sys::Win32::UI::WindowsAndMessaging::WS_POPUP,
+                    0,
+                )
+            } else {
+                (0, crate::placement::style(), CW_USEDEFAULT)
+            };
             let window = CreateWindowExW(
-                0,
+                ex_style,
                 class.lpszClassName,
                 if crate::elevation::shield() {
                     w!("Administrator: Voyager7")
                 } else {
                     w!("Voyager7")
                 },
-                crate::placement::style(),
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
+                style,
+                origin,
+                origin,
                 800,
                 600,
                 ptr::null_mut(),
@@ -1007,12 +1042,14 @@ impl Window {
             }
             // Shown cloaked, the window sizes, lays out and presents its first
             // frame unseen (Windows 8+; Windows 7 relies on `erase`).
-            if !smoke && crate::caption::cloak(window, true) {
+            if !smoke && !quick && crate::caption::cloak(window, true) {
                 state.cloaked.store(true, Ordering::Relaxed);
                 SetTimer(window, REVEAL_TIMER, REVEAL_FALLBACK_MS, None);
             }
-            ShowWindow(window, SW_SHOW);
-            UpdateWindow(window);
+            if !quick {
+                ShowWindow(window, SW_SHOW);
+                UpdateWindow(window);
+            }
             if smoke && SetTimer(window, 1, 50, None) == 0 {
                 DestroyWindow(window);
                 return Err(4);
@@ -1555,6 +1592,8 @@ impl Window {
         tabs: &[v7_core::taskbar_tabs::Tab<'_>],
         active: Option<u64>,
     ) {
+        // A quick terminal's tabs stay out of the taskbar (ADR 0018).
+        let option = option && !self.state.quick.on.get();
         if self.taskbar_tabs.sync(self.handle, option, tabs, active) {
             self.taskbar_progress_again();
         }
@@ -1569,7 +1608,8 @@ impl Window {
     /// desktop composition nothing does, so callers skip building the list.
     #[must_use]
     pub fn taskbar_tabs_wanted(&self, option: bool) -> bool {
-        self.taskbar_tabs.wanted(option)
+        self.taskbar_tabs
+            .wanted(option && !self.state.quick.on.get())
     }
     /// The tab's content changed; its thumbnail refreshes if Windows shows it.
     pub fn taskbar_tab_dirty(&self, id: u64) {
@@ -2021,6 +2061,9 @@ impl Message {
             _ => Ok(Some(Self(message))),
         }
     }
+    pub(crate) fn raw(&self) -> &MSG {
+        &self.0
+    }
     pub fn dispatch(&self) {
         // SAFETY: Retrieved message is dispatched exactly once on its UI thread.
         unsafe {
@@ -2111,6 +2154,12 @@ unsafe extern "system" fn window_proc(
             if message == 0x0014 {
                 return erase(&*data, window, word as HDC);
             }
+            if (*data).quick.on.get() && matches!(message, 0x0006 | 0x0086) {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(window, 0x804b, 0, 0);
+            }
+        }
+        // The quick terminal has no caption for the Windows 7 chrome.
+        if crate::caption::legacy() && !(*data).quick.on.get() {
             if let Some(result) = crate::title7::message(window, message, word, long) {
                 return result;
             }
@@ -2172,6 +2221,23 @@ unsafe fn window_message(
     unsafe {
         if let Some(result) = crate::menu_ui::menu_message(message, word, long) {
             return result;
+        }
+        if state.quick.on.get() {
+            match message {
+                WM_TIMER if word == crate::quick::TIMER => {
+                    // Without composition the band a step uncovers needs a
+                    // frame now; DWM keeps the whole window.
+                    if crate::quick::step(window, &state.quick) && !crate::aero7::composited() {
+                        state.damage.fetch_or(EXPOSED, Ordering::Relaxed);
+                    }
+                    return 0;
+                }
+                0x0006 => crate::quick::activated(window, &state.quick, word, long),
+                // WM_DISPLAYCHANGE, and WM_SETTINGCHANGE for SPI_SETWORKAREA.
+                0x007e => crate::quick::displays_changed(window, &state.quick),
+                0x001a if word == 0x002f => crate::quick::displays_changed(window, &state.quick),
+                _ => {}
+            }
         }
         if message == 0x0003 || message == WM_SIZE {
             crate::config_ui::follow(window); // Keep the notice pinned (WM_MOVE, WM_SIZE).
@@ -2564,7 +2630,9 @@ unsafe fn dpi_changed(state: &WindowState, window: HWND, long: LPARAM) -> LRESUL
     state
         .damage
         .fetch_or(DPI_CHANGED | CLIENT_RESIZE | EXPOSED, Ordering::Relaxed);
-    if long != 0 {
+    // The quick terminal keeps the place and size it chose for its monitor
+    // at this DPI (ADR 0021).
+    if long != 0 && !state.quick.on.get() {
         // SAFETY: WM_DPICHANGED carries the suggested RECT for this call.
         let rect = unsafe { *(long as *const windows_sys::Win32::Foundation::RECT) };
         // SAFETY: Moves this thread's live window; WM_SIZE follows.
@@ -2583,6 +2651,25 @@ unsafe fn dpi_changed(state: &WindowState, window: HWND, long: LPARAM) -> LRESUL
     0
 }
 
+/// The quick terminal now shows on a monitor at `dpi` but Windows sent no
+/// `WM_DPICHANGED` (it was hidden): record it as one, without moving it.
+pub(crate) fn quick_dpi(window: HWND, dpi: u16) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWLP_USERDATA, GetWindowLongPtrW};
+    if crate::dpi::of(window) == dpi {
+        return;
+    }
+    crate::dpi::set(window, dpi);
+    // SAFETY: Our window's state pointer, set at WM_NCCREATE and live while
+    // the window is; only atomics are touched.
+    unsafe {
+        let data = GetWindowLongPtrW(window, GWLP_USERDATA) as *const WindowState;
+        if let Some(state) = data.as_ref() {
+            state
+                .damage
+                .fetch_or(DPI_CHANGED | CLIENT_RESIZE | EXPOSED, Ordering::Relaxed);
+        }
+    }
+}
 /// `0x00RRGGBB` order for GDI: COLORREF is `0x00BBGGRR`.
 fn colorref([red, green, blue]: v7_core::colors::Rgb) -> u32 {
     u32::from(red) | u32::from(green) << 8 | u32::from(blue) << 16
@@ -2722,7 +2809,7 @@ impl Window {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             IsZoomed, SW_MAXIMIZE, SW_RESTORE, ShowWindow,
         };
-        if self.is_fullscreen() {
+        if self.is_fullscreen() || self.state.quick.on.get() {
             return;
         }
         // SAFETY: Live top-level HWND owned by this Window.
@@ -2738,6 +2825,14 @@ impl Window {
     #[must_use]
     pub fn is_fullscreen(&self) -> bool {
         self.fullscreen.get().is_some()
+    }
+    /// The quick terminal's controls; None for any other window (ADR 0018).
+    #[must_use]
+    pub fn quick(&self) -> Option<crate::quick::Quick<'_>> {
+        self.state.quick.on.get().then_some(crate::quick::Quick {
+            window: self.handle,
+            state: &self.state.quick,
+        })
     }
     /// Fill the monitor without the frame, or restore the frame and the
     /// previous placement (maximized or not).
@@ -2874,6 +2969,10 @@ impl Window {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
         };
+        // A hidden quick terminal slides in (a notification click).
+        if let Some(quick) = self.quick() {
+            quick.show_configured();
+        }
         // SAFETY: Live top-level HWND owned by this Window.
         unsafe {
             if IsIconic(self.handle) != 0 {

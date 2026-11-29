@@ -12,6 +12,8 @@ use v7_core::manual_title::{Program, TabTitles, TitleTarget};
 use v7_core::split_tree::{Metrics, Panes, Rect, SplitTree};
 #[path = "closing.rs"]
 mod closing;
+#[path = "quick_terminal.rs"]
+mod quick_terminal;
 #[path = "session_state.rs"]
 pub(super) mod session_state;
 #[path = "tab_drag.rs"]
@@ -1334,6 +1336,14 @@ pub(super) fn run(
     let mut shared = scene.settings.clone();
     let mut base = crate::profiles::Launch::default_for(&shared);
     let mut windows = vec![LiveWindow::new(window, terminal, scene, session)?];
+    // `global:` keybinds (ADR 0018); a first window opened as the quick
+    // terminal (`--v7-quick-terminal`) slides in now.
+    let mut global = quick_terminal::Global::new(&shared);
+    for w in &windows {
+        if let Some(quick) = w.window.quick() {
+            quick.show(&shared.quick_terminal);
+        }
+    }
     // A received console belongs to the first surface only (ADR 0014).
     let template = Session {
         handoff: None,
@@ -1362,6 +1372,8 @@ pub(super) fn run(
                 session_state::quitting(&windows, &shared);
                 return Ok(());
             };
+            let hotkey = global.action(&message);
+            let mut toggle_quick = hotkey == Some(Action::ToggleQuickTerminal);
             let mut request = ipc
                 .poll(|args| {
                     crate::instances::Options::parse(args.get(1..).unwrap_or_default()).is_ok()
@@ -1493,6 +1505,7 @@ pub(super) fn run(
                                 return Ok(());
                             }
                         }
+                        Some(Action::ToggleQuickTerminal) => toggle_quick = true,
                         Some(Action::CloseWindow) => {
                             if !closing::ask(w, Action::CloseWindow) {
                                 let closed = windows.remove(index);
@@ -1511,9 +1524,23 @@ pub(super) fn run(
                         }
                         Some(close) if closing::ask(w, close) => {}
                         Some(Action::GotoWindow(next)) => {
-                            if let Some(other) =
-                                v7_core::surface_actions::window_target(next, index, windows.len())
-                                    .and_then(|target| windows.get(target))
+                            // A hidden quick terminal is not a window to go to.
+                            let shown: Vec<usize> = (0..windows.len())
+                                .filter(|&i| {
+                                    i == index
+                                        || windows
+                                            .get(i)
+                                            .is_some_and(|w| !quick_terminal::hidden(w))
+                                })
+                                .collect();
+                            if let Some(other) = shown
+                                .iter()
+                                .position(|&i| i == index)
+                                .and_then(|at| {
+                                    v7_core::surface_actions::window_target(next, at, shown.len())
+                                })
+                                .and_then(|target| shown.get(target))
+                                .and_then(|&target| windows.get(target))
                             {
                                 other.window.activate();
                             }
@@ -1559,12 +1586,67 @@ pub(super) fn run(
                         }
                     }
                 }
-            } else {
+            } else if hotkey.is_none() {
                 message.dispatch();
             }
+            // A `global:` key: the application's actions here, any other in
+            // the focused window (ADR 0018).
+            match hotkey {
+                None | Some(Action::ToggleQuickTerminal) => {}
+                Some(Action::Quit) => {
+                    let at = quick_terminal::focused(&windows).unwrap_or(0);
+                    if !closing::ask_all(&windows, at, Action::Quit) {
+                        session_state::quitting(&windows, &shared);
+                        return Ok(());
+                    }
+                }
+                Some(Action::NewWindow) => new_window = true,
+                Some(Action::CloseAllWindows) => {
+                    let at = quick_terminal::focused(&windows).unwrap_or(0);
+                    if !closing::ask_all(&windows, at, Action::CloseAllWindows) {
+                        close_all(&mut windows, &mut undo, &shared);
+                    }
+                }
+                Some(Action::Reload) => {
+                    reload = true;
+                    if let Some(w) = windows.first_mut() {
+                        let surface = w.tabs.surface_mut().ok_or(())?;
+                        w.scene.action(
+                            Action::Reload,
+                            &mut w.window,
+                            &mut surface.terminal,
+                            &mut surface.input,
+                            &mut surface.mouse,
+                            session,
+                        );
+                        w.tabs.reload(&w.window, &w.scene, session)?;
+                        w.changed = true;
+                    }
+                }
+                Some(Action::CloseWindow) => {
+                    if let Some(index) = quick_terminal::focused(&windows) {
+                        windows.remove(index);
+                    }
+                }
+                Some(action) => {
+                    if let Some(w) =
+                        quick_terminal::focused(&windows).and_then(|i| windows.get_mut(i))
+                    {
+                        w.changed |= dispatch(
+                            &mut w.tabs,
+                            &mut w.window,
+                            &mut w.scene,
+                            session,
+                            (false, Some(action)),
+                        )?;
+                    }
+                }
+            }
             if reload {
-                for w in &mut windows {
-                    if w.window.owns_message(&message) {
+                for (i, w) in windows.iter_mut().enumerate() {
+                    // The window whose key it was reloaded itself (a global
+                    // key's reload, the first window above).
+                    if w.window.owns_message(&message) || (hotkey.is_some() && i == 0) {
                         continue;
                     }
                     let surface = w.tabs.surface_mut().ok_or(())?;
@@ -1609,6 +1691,8 @@ pub(super) fn run(
                 }
                 shared = settings;
                 reloaded = true;
+                global.register(&shared);
+                quick_terminal::configure(&windows, &shared);
             }
             if answer_closes(&mut windows, &mut undo, &shared, session)? {
                 session_state::quitting(&windows, &shared);
@@ -1622,6 +1706,13 @@ pub(super) fn run(
             if let Some(dragged) = drag {
                 drag = tab_drag::follow(&mut windows, dragged, session);
                 windows.retain(|w| !w.tabs.items.is_empty());
+            }
+            // `+toggle-quick-terminal` from another process.
+            if request.as_ref().is_some_and(|(args, _)| {
+                args.first().is_some_and(|a| a == "+toggle-quick-terminal")
+            }) {
+                request = None;
+                toggle_quick = true;
             }
             let options = request.as_ref().map(|(_, options)| options);
             // Another process's request names its own launch; a new window
@@ -1649,24 +1740,24 @@ pub(super) fn run(
                         handoff: options.and_then(|o| o.handoff.as_deref()),
                         ..launch.session(session)
                     });
+            // Ghostty: the window of `--surface-id`'s surface, else the
+            // focused one (an unknown id falls back too), else the newest
+            // window other than the quick terminal.
+            let holds = |w: &LiveWindow, id| {
+                w.tabs
+                    .items
+                    .iter()
+                    .any(|t| t.surfaces.iter().any(|s| s.id == id))
+            };
             if request
                 .as_ref()
                 .is_some_and(|(args, _)| args.first().is_some_and(|a| a == "+new-tab"))
-                && !windows.is_empty()
-            {
-                // Ghostty: the window of `--surface-id`'s surface, else the
-                // focused one (an unknown id falls back too).
-                let holds = |w: &LiveWindow, id| {
-                    w.tabs
-                        .items
-                        .iter()
-                        .any(|t| t.surfaces.iter().any(|s| s.id == id))
-                };
-                let index = options
+                && let Some(index) = options
                     .and_then(|o| o.surface)
                     .and_then(|id| windows.iter().position(|w| holds(w, id)))
                     .or_else(|| windows.iter().position(|w| w.window.focused()))
-                    .unwrap_or(windows.len() - 1);
+                    .or_else(|| windows.iter().rposition(|w| w.window.quick().is_none()))
+            {
                 let w = windows.get_mut(index).ok_or(())?;
                 if w.tabs
                     .action(
@@ -1712,6 +1803,9 @@ pub(super) fn run(
                     Err(()) => platform::debug("Voyager7: new window could not be created\n"),
                 }
             }
+            if toggle_quick {
+                quick_terminal::toggle(&mut windows, create_session, &shared);
+            }
             if windows.is_empty() && quit_last {
                 session_state::quitting(&windows, &shared);
                 return Ok(());
@@ -1725,6 +1819,7 @@ pub(super) fn run(
         }
         snapshot_at = session_state::pass(&windows, &shared, snapshot_at);
         undo.expire();
+        global.warn(&windows);
         if reloaded {
             base = crate::profiles::Launch::default_for(&shared);
         }

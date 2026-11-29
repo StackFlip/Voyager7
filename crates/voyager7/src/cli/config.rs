@@ -3,6 +3,7 @@ use crate::platform;
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write;
 use v7_core::config::Config;
+use v7_core::quick_terminal;
 const DOCS_LIMIT: usize = 256 * 1024;
 pub fn run(action: &str, args: &[String]) -> Result<(), String> {
     match action {
@@ -184,6 +185,7 @@ fn validated_keys() -> Vec<&'static str> {
     keys.extend_from_slice(&v7_core::splits::KEYS);
     keys.extend_from_slice(&v7_core::command_finish::KEYS);
     keys.extend_from_slice(&v7_core::window_config::KEYS);
+    keys.extend_from_slice(&quick_terminal::KEYS);
     keys.extend_from_slice(&[
         "shell-integration",
         "shell-integration-features",
@@ -256,6 +258,7 @@ fn validate(config: &mut Config) {
             k if v7_core::window_config::KEYS.contains(&k) => {
                 v7_core::window_config::WindowConfig::default().set(k, &val)
             }
+            k if quick_terminal::KEYS.contains(&k) => quick_terminal::valid(k, &val),
             _ => true,
         };
         if !valid {

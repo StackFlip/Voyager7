@@ -150,14 +150,14 @@ fn interactive(
     };
     // A shell/taskbar launch of the standalone exe must join the existing
     // instance just like +new-window, before trying to own its named pipe.
-    let mut request = alloc::vec![String::from("+new-window")];
-    request.extend(surface_args);
+    let (quick, request) = startup_request(arguments, surface_args);
     let sent = match received
         .as_ref()
         .and_then(platform::defterm::Received::handoff)
     {
         // A received console goes to the running instance as duplicated handles.
         Some(handoff) => platform::ipc::send_handoff(&settings.class, &request, &handoff),
+        None if quick => platform::ipc::send_activating(&settings.class, &request),
         None => platform::ipc::send(&settings.class, &request),
     };
     match sent {
@@ -175,7 +175,10 @@ fn interactive(
     if terminal.set_colors(&settings.colors).is_err() {
         return 1;
     }
-    let restore = saved_windows(&settings, &mut options, &mut terminal, handoff.is_some());
+    // A quick terminal start opens only the quick terminal (ADR 0018).
+    let restore = (!quick)
+        .then(|| saved_windows(&settings, &mut options, &mut terminal, handoff.is_some()))
+        .flatten();
     // `--shell` arrives as `options.command` through `surface_arguments`.
     let launch = first_launch(&settings, &options);
     if let Some(colors) = &launch.colors
@@ -246,6 +249,23 @@ fn saved_windows(
         }
     }
     Some(saved)
+}
+
+/// What a second process sends the running instance: `+new-window` with the
+/// launch's Surface options, or `+toggle-quick-terminal` when that action
+/// started this one (`--v7-quick-terminal`, ADR 0018). Then this process's
+/// own first window, if it opens one, is the quick terminal.
+fn startup_request(
+    arguments: &[String],
+    surface_args: alloc::vec::Vec<String>,
+) -> (bool, alloc::vec::Vec<String>) {
+    if arguments.iter().any(|a| a == "--v7-quick-terminal") {
+        platform::quick::open_next();
+        return (true, alloc::vec![String::from("+toggle-quick-terminal")]);
+    }
+    let mut request = alloc::vec![String::from("+new-window")];
+    request.extend(surface_args);
+    (false, request)
 }
 
 /// The first Surface's launch: the launch options, else Ghostty's

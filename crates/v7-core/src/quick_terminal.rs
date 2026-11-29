@@ -69,11 +69,16 @@ impl Size {
         let percent: f32 = value.strip_suffix('%')?.parse().ok()?;
         (percent >= 0.0 && percent.is_finite()).then_some(Self::Percent(percent))
     }
-    /// Ghostty's `toPixels` of `dimension`.
+    /// Ghostty's `toPixels` of `dimension`, at `dpi`: `px` are 96-DPI
+    /// pixels (Ghostty's points or logical pixels), so they scale with the
+    /// monitor; a share of the screen does not need to.
     #[must_use]
-    pub fn pixels(self, dimension: u32) -> u32 {
+    pub fn pixels(self, dimension: u32, dpi: u16) -> u32 {
         match self {
-            Self::Pixels(pixels) => pixels,
+            Self::Pixels(pixels) => {
+                let scaled = (u64::from(pixels) * u64::from(dpi) + 48) / 96;
+                u32::try_from(scaled).unwrap_or(u32::MAX)
+            }
             Self::Percent(percent) => {
                 #[allow(
                     clippy::cast_possible_truncation,
@@ -177,20 +182,25 @@ impl QuickTerminal {
         true
     }
     /// Ghostty's `QuickTerminalSize.calculate` for a screen of `width` by
-    /// `height`, kept within it (at least one pixel each way).
+    /// `height` at `dpi`, kept within it (at least one pixel each way).
+    /// Ghostty's defaults (400, 800) are 96-DPI pixels too.
     #[must_use]
-    pub fn dimensions(&self, width: u32, height: u32) -> (u32, u32) {
+    pub fn dimensions(&self, width: u32, height: u32, dpi: u16) -> (u32, u32) {
         let (primary, secondary) = self.size;
         let size = |value: Option<Size>, dimension: u32, default: u32| {
-            value.map_or(default, |v| v.pixels(dimension))
+            value
+                .unwrap_or(Size::Pixels(default))
+                .pixels(dimension, dpi)
         };
         let (w, h) = match self.position {
-            Position::Left | Position::Right => {
-                (size(primary, width, 400), size(secondary, height, height))
-            }
-            Position::Top | Position::Bottom => {
-                (size(secondary, width, width), size(primary, height, 400))
-            }
+            Position::Left | Position::Right => (
+                size(primary, width, 400),
+                secondary.map_or(height, |v| v.pixels(height, dpi)),
+            ),
+            Position::Top | Position::Bottom => (
+                secondary.map_or(width, |v| v.pixels(width, dpi)),
+                size(primary, height, 400),
+            ),
             Position::Center if width >= height => {
                 (size(primary, width, 800), size(secondary, height, 400))
             }
@@ -198,13 +208,14 @@ impl QuickTerminal {
         };
         (w.clamp(1, width.max(1)), h.clamp(1, height.max(1)))
     }
-    /// Where it rests on a screen whose work area is `area`, and where its
-    /// slide starts: just outside the edge it comes from (`center`: in place).
+    /// Where it rests on a screen whose work area is `area` (physical
+    /// pixels, on a monitor at `dpi`), and where its slide starts: just
+    /// outside the edge it comes from (`center`: in place).
     #[must_use]
-    pub fn place(&self, area: Rect) -> (Rect, Rect) {
+    pub fn place(&self, area: Rect, dpi: u16) -> (Rect, Rect) {
         let width = u32::try_from(area.right - area.left).unwrap_or(0);
         let height = u32::try_from(area.bottom - area.top).unwrap_or(0);
-        let (w, h) = self.dimensions(width, height);
+        let (w, h) = self.dimensions(width, height, dpi);
         let (w, h) = (
             i32::try_from(w).unwrap_or(i32::MAX),
             i32::try_from(h).unwrap_or(i32::MAX),
@@ -226,6 +237,11 @@ impl QuickTerminal {
             Position::Center => (at(x, y), at(x, y)),
         }
     }
+}
+/// Whether `value` is valid for `key`, one of [`KEYS`] (`+validate-config`).
+#[must_use]
+pub fn valid(key: &str, value: &str) -> bool {
+    QuickTerminal::default().set(key, value)
 }
 /// `quick-terminal-size`: one or two sizes separated by `,`; empty is the
 /// default (both None).

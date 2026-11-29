@@ -94,6 +94,9 @@ pub fn quote(value: &str) -> String {
     result
 }
 pub fn action(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|a| a == "+toggle-quick-terminal") {
+        return toggle_quick(args);
+    }
     let mut options = Options::parse(args)?;
     let tab = args.iter().any(|a| a == "+new-tab");
     if !tab
@@ -161,5 +164,53 @@ pub fn action(args: &[String]) -> Result<(), String> {
         command.push(' ');
         command.push_str(&quote(arg));
     }
+    platform::cli::editor_detached(&command, "").map_err(|e| format!("launch: {e}"))
+}
+
+/// `+toggle-quick-terminal [--class=CLASS]` (ADR 0018): toggle the running
+/// instance's quick terminal, else start one whose first window it is.
+fn toggle_quick(args: &[String]) -> Result<(), String> {
+    if let Some(arg) = args
+        .iter()
+        .enumerate()
+        .find(|(i, a)| {
+            *a != "+toggle-quick-terminal"
+                && !a.starts_with("--class=")
+                && *a != "--config"
+                && (*i == 0 || args.get(i - 1).is_none_or(|p| p != "--config"))
+        })
+        .map(|(_, a)| a)
+    {
+        return Err(if arg.starts_with('+') {
+            String::from("multiple actions are not allowed")
+        } else {
+            format!("{arg}: not supported yet in Voyager7")
+        });
+    }
+    let settings = crate::settings::Settings::load(&platform::arguments())?;
+    let class = args
+        .iter()
+        .rev()
+        .find_map(|a| a.strip_prefix("--class="))
+        .filter(|class| !class.is_empty())
+        .unwrap_or(&settings.class);
+    let request = [String::from("+toggle-quick-terminal")];
+    if platform::ipc::send_activating(class, &request).map_err(|e| format!("IPC: {e}"))? {
+        return Ok(());
+    }
+    let mut command =
+        quote(&platform::ipc::executable_path().map_err(|e| format!("executable: {e}"))?);
+    command.push(' ');
+    command.push_str(&quote(&format!("--class={class}")));
+    // The configuration this action read is the new instance's too.
+    if let Some(path) = args
+        .iter()
+        .position(|a| a == "--config")
+        .and_then(|i| args.get(i + 1))
+    {
+        command.push_str(" --config ");
+        command.push_str(&quote(path));
+    }
+    command.push_str(" --v7-quick-terminal");
     platform::cli::editor_detached(&command, "").map_err(|e| format!("launch: {e}"))
 }

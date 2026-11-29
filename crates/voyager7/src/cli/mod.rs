@@ -77,7 +77,7 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
     if !help::implemented(action) {
         return Err(unsupported(&format!("+{action}")));
     }
-    if matches!(action, "new-window" | "new-tab") {
+    if matches!(action, "new-window" | "new-tab" | "toggle-quick-terminal") {
         return crate::instances::action(args);
     }
     validate_options(action, options, args)?;

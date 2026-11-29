@@ -28,6 +28,7 @@ pub fn implemented(action: &str) -> bool {
             | "boo"
             | "new-window"
             | "new-tab"
+            | "toggle-quick-terminal"
     )
 }
 

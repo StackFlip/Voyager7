@@ -75,6 +75,8 @@ pub struct Settings {
     pub window: v7_core::window_config::WindowConfig,
     /// Ghostty's `scrollbar`.
     pub scrollbar: v7_core::scrollbar::Mode,
+    /// The `quick-terminal-*` keys (ADR 0018).
+    pub quick_terminal: v7_core::quick_terminal::QuickTerminal,
 }
 const INHERIT_KEYS: &[&str] = &[
     "tab-inherit-working-directory",
@@ -102,6 +104,7 @@ impl Settings {
         implemented.push(v7_core::env::KEY);
         implemented.extend_from_slice(&v7_core::terminal_options::KEYS);
         implemented.extend_from_slice(&v7_core::window_config::KEYS);
+        implemented.extend_from_slice(&v7_core::quick_terminal::KEYS);
         implemented.extend_from_slice(&[
             "shell-integration",
             "shell-integration-features",
@@ -255,6 +258,7 @@ impl Settings {
             terminal: v7_core::terminal_options::TerminalOptions::default(),
             window: v7_core::window_config::WindowConfig::default(),
             scrollbar: v7_core::scrollbar::Mode::System,
+            quick_terminal: v7_core::quick_terminal::QuickTerminal::default(),
         }
     }
     fn inherit(&mut self, key: &str, value: &str) -> Result<(), ()> {
@@ -304,6 +308,8 @@ impl Settings {
             let mode = v7_core::scrollbar::Mode::parse(value);
             self.scrollbar = mode.unwrap_or(self.scrollbar);
             Some(mode.is_some())
+        } else if v7_core::quick_terminal::KEYS.contains(&key) {
+            Some(self.quick_terminal.set(key, value))
         } else if key == "image-storage-limit" {
             let limit = storage_limit(value);
             self.image_storage_limit = limit.unwrap_or(self.image_storage_limit);

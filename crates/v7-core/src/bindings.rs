@@ -628,8 +628,7 @@ impl Bindings {
             if self.table.len() >= 256 {
                 return false;
             }
-            self.table
-                .push((key, mods, action, written.into(), flags));
+            self.table.push((key, mods, action, written.into(), flags));
         }
         true
     }

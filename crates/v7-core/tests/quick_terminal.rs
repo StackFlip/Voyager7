@@ -65,6 +65,8 @@ fn values_apply() {
 fn sizes_parse_as_ghostty() {
     assert_eq!(Size::parse("20%"), Some(Size::Percent(20.0)));
     assert_eq!(Size::parse("300px"), Some(Size::Pixels(300)));
+    assert_eq!(Size::Pixels(300).pixels(0, 144), 450);
+    assert_eq!(Size::Percent(50.0).pixels(1000, 144), 500);
     for bad in ["300", "", "-5%", "x%", "1.5px", "px", "nan%"] {
         assert_eq!(Size::parse(bad), None, "{bad}");
     }
@@ -95,53 +97,53 @@ fn durations_are_seconds_capped() {
 fn dimensions_follow_calculate() {
     let mut q = QuickTerminal::default();
     // Top: full width, 400 px tall.
-    assert_eq!(q.dimensions(1920, 1040), (1920, 400));
+    assert_eq!(q.dimensions(1920, 1040, 96), (1920, 400));
     assert!(q.set("quick-terminal-size", "50%,1000px"));
-    assert_eq!(q.dimensions(1920, 1040), (1000, 520));
+    assert_eq!(q.dimensions(1920, 1040, 96), (1000, 520));
     assert!(q.set("quick-terminal-position", "left"));
     // Left: primary is the width; the secondary (1000 px) is the height,
     // kept on the screen.
-    assert_eq!(q.dimensions(1920, 800), (960, 800));
+    assert_eq!(q.dimensions(1920, 800, 96), (960, 800));
     assert!(q.set("quick-terminal-size", ""));
-    assert_eq!(q.dimensions(1920, 1040), (400, 1040));
+    assert_eq!(q.dimensions(1920, 1040, 96), (400, 1040));
     assert!(q.set("quick-terminal-position", "center"));
-    assert_eq!(q.dimensions(1920, 1040), (800, 400));
+    assert_eq!(q.dimensions(1920, 1040, 96), (800, 400));
     // A portrait monitor swaps the axes.
-    assert_eq!(q.dimensions(1040, 1920), (400, 800));
+    assert_eq!(q.dimensions(1040, 1920, 96), (400, 800));
     assert!(q.set("quick-terminal-size", "150%"));
-    assert_eq!(q.dimensions(1000, 500), (1000, 400));
+    assert_eq!(q.dimensions(1000, 500, 96), (1000, 400));
     assert!(q.set("quick-terminal-size", "0%"));
-    assert_eq!(q.dimensions(1000, 500), (1, 400));
+    assert_eq!(q.dimensions(1000, 500, 96), (1, 400));
 }
 
 #[test]
 fn place_rests_on_the_edge_and_starts_outside() {
     let mut q = QuickTerminal::default();
     let work = area(0, 0, 1920, 1040);
-    let (rest, start) = q.place(work);
+    let (rest, start) = q.place(work, 96);
     assert_eq!(rest, area(0, 0, 1920, 400));
     assert_eq!(start, area(0, -400, 1920, 0));
     assert!(q.set("quick-terminal-size", "50%,50%"));
     assert!(q.set("quick-terminal-position", "bottom"));
-    let (rest, start) = q.place(area(100, 0, 1100, 1000));
+    let (rest, start) = q.place(area(100, 0, 1100, 1000), 96);
     assert_eq!(rest, area(350, 500, 850, 1000));
     assert_eq!(start, area(350, 1000, 850, 1500));
     assert!(q.set("quick-terminal-position", "left"));
-    let (rest, start) = q.place(area(100, 0, 1100, 1000));
+    let (rest, start) = q.place(area(100, 0, 1100, 1000), 96);
     assert_eq!(rest, area(100, 250, 600, 750));
     assert_eq!(start, area(-400, 250, 100, 750));
     assert!(q.set("quick-terminal-position", "right"));
-    let (rest, start) = q.place(area(100, 0, 1100, 1000));
+    let (rest, start) = q.place(area(100, 0, 1100, 1000), 96);
     assert_eq!(rest, area(600, 250, 1100, 750));
     assert_eq!(start, area(1100, 250, 1600, 750));
     assert!(q.set("quick-terminal-position", "center"));
-    let (rest, start) = q.place(area(100, 0, 1100, 1000));
+    let (rest, start) = q.place(area(100, 0, 1100, 1000), 96);
     assert_eq!(rest, area(350, 250, 850, 750));
     assert_eq!(start, rest);
     // A second monitor left of the primary has negative coordinates.
     assert!(q.set("quick-terminal-position", "top"));
     assert!(q.set("quick-terminal-size", ""));
-    let (rest, start) = q.place(area(-1280, 0, 0, 984));
+    let (rest, start) = q.place(area(-1280, 0, 0, 984), 96);
     assert_eq!(rest, area(-1280, 0, 0, 400));
     assert_eq!(start.top, -400);
 }
@@ -195,4 +197,20 @@ fn slides_arrive_on_time() {
         ..slide
     };
     assert_eq!(instant.at(1000), (slide.to, true));
+}
+
+#[test]
+fn pixels_follow_the_monitor_dpi() {
+    let mut q = QuickTerminal::default();
+    // At 150%: Ghostty's 400 px default is 600 physical pixels; the full
+    // width stays the screen's.
+    assert_eq!(q.dimensions(2880, 1560, 144), (2880, 600));
+    assert!(q.set("quick-terminal-size", "300px,50%"));
+    assert_eq!(q.dimensions(2880, 1560, 144), (1440, 450));
+    assert!(q.set("quick-terminal-position", "center"));
+    assert!(q.set("quick-terminal-size", ""));
+    assert_eq!(q.dimensions(2880, 1560, 144), (1200, 600));
+    let (rest, start) = q.place(area(0, 0, 2880, 1560), 144);
+    assert_eq!(rest, area(840, 480, 2040, 1080));
+    assert_eq!(start, rest);
 }

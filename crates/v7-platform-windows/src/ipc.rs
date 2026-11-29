@@ -234,7 +234,14 @@ impl Drop for Server {
 /// # Errors
 /// Returns pipe access, timeout, size or protocol failures.
 pub fn send(class: &str, args: &[String]) -> Result<bool, u32> {
-    exchange(class, &mut |_| Ok(args.to_vec()), &mut |_| {})
+    exchange(class, false, &mut |_| Ok(args.to_vec()), &mut |_| {})
+}
+/// `send`, letting the running instance take the foreground from this
+/// process (`AllowSetForegroundWindow`), as showing the quick terminal must.
+/// # Errors
+/// Returns pipe access, timeout, size or protocol failures.
+pub fn send_activating(class: &str, args: &[String]) -> Result<bool, u32> {
+    exchange(class, true, &mut |_| Ok(args.to_vec()), &mut |_| {})
 }
 /// Send `args` plus a received console whose handles are duplicated into the
 /// running instance (`--v7-handoff=`, ADR 0014). This process keeps its own
@@ -277,6 +284,7 @@ pub fn send_handoff(
     let made = core::cell::Cell::new([0_u64; 6]);
     exchange(
         class,
+        false,
         &mut |process| {
             for (slot, &handle) in remote.iter_mut().zip(&local) {
                 let mut copy = ptr::null_mut();
@@ -324,6 +332,7 @@ pub fn send_handoff(
 #[allow(clippy::too_many_lines)] // CLI connection authentication and bounded request/ack exchange.
 fn exchange(
     class: &str,
+    activate: bool,
     build: &mut dyn FnMut(HANDLE) -> Result<Vec<String>, u32>,
     undo: &mut dyn FnMut(HANDLE),
 ) -> Result<bool, u32> {
@@ -359,6 +368,9 @@ fn exchange(
             CloseHandle(process);
             CloseHandle(pipe);
             return Err(5);
+        }
+        if activate {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid);
         }
         let args = match build(process) {
             Ok(args) => args,

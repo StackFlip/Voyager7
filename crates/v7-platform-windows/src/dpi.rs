@@ -115,6 +115,16 @@ fn dpi_for_window(window: HWND) -> Option<u16> {
     valid(dpi)
 }
 
+/// The DPI a window on `monitor` gets: `--diag-dpi`, else the monitor's
+/// (Windows 8.1+), else the system's (Windows 7). The quick terminal sizes
+/// itself for the monitor it is about to show on (ADR 0021).
+#[must_use]
+pub(crate) fn for_monitor(monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> u16 {
+    diag_override()
+        .or_else(|| dpi_for_monitor(monitor))
+        .unwrap_or_else(system)
+}
+
 /// `GetDpiForMonitor(MDT_EFFECTIVE_DPI)` (Windows 8.1, shcore).
 fn dpi_for_monitor(monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> Option<u16> {
     static CACHE: AtomicUsize = AtomicUsize::new(0);

@@ -650,10 +650,14 @@ impl Presentation {
     }
     /// The variables a new surface's shell gets: `env` (its profile's, else
     /// the configuration's) and `TERM` when `term` names one.
-    fn spawn_env(&self, session: Session<'_>) -> v7_core::env::Env {
+    fn spawn_env(&self, session: Session<'_>, window: &platform::Window) -> v7_core::env::Env {
         let mut env = session.env.unwrap_or(&self.settings.env).clone();
         if let Some(term) = &self.settings.terminal.term {
             env.set(&format!("TERM={term}"));
+        }
+        // Ghostty's quick terminal programs see GHOSTTY_QUICK_TERMINAL=1 (ADR 0021).
+        if window.quick().is_some() {
+            env.set("GHOSTTY_QUICK_TERMINAL=1");
         }
         env
     }
@@ -724,7 +728,7 @@ impl Presentation {
             .map_or((command, directory), |c| (Some(c), None));
         let mut input = platform::ipc::with_prompt(prompt, || {
             platform::ipc::with_variable(v7_core::launch::SURFACE_ID_VARIABLE, Some(&id), || {
-                platform::environment::with(&self.spawn_env(session), || {
+                platform::environment::with(&self.spawn_env(session, window), || {
                     platform::ipc::in_directory(directory, || {
                         crate::backend::SurfaceInput::new(
                             window,
