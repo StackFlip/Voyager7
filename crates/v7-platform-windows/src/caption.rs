@@ -698,6 +698,25 @@ pub(crate) fn cloak(window: HWND, on: bool) -> bool {
         done
     }
 }
+/// Wait for DWM's next composition (`DwmFlush`), so what was painted is
+/// what an uncloak shows. Only called where `cloak` succeeded.
+pub(crate) fn dwm_flush() {
+    // SAFETY: The DLL stays loaded across the synchronous documented call.
+    unsafe {
+        use windows_sys::Win32::Foundation::FreeLibrary;
+        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        let dll = LoadLibraryW(w!("dwmapi.dll"));
+        if dll.is_null() {
+            return;
+        }
+        if let Some(address) = GetProcAddress(dll, c"DwmFlush".as_ptr().cast()) {
+            let flush: unsafe extern "system" fn() -> i32 = core::mem::transmute(address);
+            flush();
+        }
+        FreeLibrary(dll);
+    }
+}
+
 #[derive(Debug)]
 pub struct Glyphs(alloc::vec::Vec<v7_text::Bitmap>);
 impl Glyphs {

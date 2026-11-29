@@ -27,7 +27,7 @@ use windows_sys::Win32::{
         COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, ClientToScreen, CreateSolidBrush,
         DT_CENTER, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteObject, EndPaint, GetStockObject,
         GetSysColorBrush, HBRUSH, HDC, HFONT, InvalidateRect, NULL_BRUSH, PAINTSTRUCT, SetBkColor,
-        SetBkMode, SetTextColor, TRANSPARENT, UpdateWindow,
+        SetBkMode, SetTextColor, TRANSPARENT,
     },
     UI::{
         Controls::{
@@ -368,12 +368,9 @@ pub fn open(
         } else {
             ABOUT.store(window, Ordering::Relaxed);
         }
-        // The palette's WM_WINDOWPOSCHANGING shows its card first; paint the
-        // palette at once so the card is never seen empty for long.
-        ShowWindow(window, SW_SHOW);
-        if palette {
-            UpdateWindow(window);
-        }
+        // The palette's WM_WINDOWPOSCHANGING shows its card first; the
+        // palette is painted at once so the card is never seen empty for long.
+        crate::look::show_painted(window, SW_SHOW);
         SetFocus(if palette {
             (*raw).edit
         } else {

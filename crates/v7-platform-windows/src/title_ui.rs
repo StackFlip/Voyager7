@@ -37,10 +37,10 @@ use windows_sys::Win32::{
             DestroyWindow, ES_AUTOHSCROLL, GWLP_USERDATA, GetClientRect, GetDlgCtrlID, GetDlgItem,
             GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IDC_ARROW,
             IsChild, IsDialogMessageW, IsWindow, LoadCursorW, MSG, SW_SHOW, SendMessageW,
-            SetForegroundWindow, SetWindowLongPtrW, ShowWindow, WM_CLOSE, WM_COMMAND,
-            WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_KEYDOWN, WM_NCCREATE, WM_NCDESTROY, WNDCLASSW,
-            WS_CAPTION, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT,
-            WS_EX_DLGMODALFRAME, WS_POPUP, WS_SYSMENU, WS_TABSTOP,
+            SetForegroundWindow, SetWindowLongPtrW, WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC,
+            WM_ERASEBKGND, WM_KEYDOWN, WM_NCCREATE, WM_NCDESTROY, WNDCLASSW, WS_CAPTION,
+            WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_EX_DLGMODALFRAME, WS_POPUP,
+            WS_SYSMENU, WS_TABSTOP,
         },
     },
 };
@@ -147,7 +147,7 @@ pub(crate) fn open(owner: HWND, heading: &str, initial: &str, reply: &Reply) -> 
         controls(window, state, heading, initial);
         // Window-modal: the owner takes no input until the answer.
         EnableWindow(owner, 0);
-        ShowWindow(window, SW_SHOW);
+        crate::look::show_painted(window, SW_SHOW);
         SetForegroundWindow(window);
         let field = GetDlgItem(window, FIELD);
         SetFocus(field);

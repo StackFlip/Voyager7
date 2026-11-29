@@ -174,7 +174,7 @@ pub(crate) fn toggle(owner: HWND, previous: HWND) -> Result<HWND, String> {
         if w.is_null() {
             return Err("Cannot create Terminal Inspector".into());
         }
-        ShowWindow(w, SW_SHOW);
+        crate::look::show_painted(w, SW_SHOW);
         SetTimer(w, 3, 100, None);
         checked(owner, true);
         Ok(w)

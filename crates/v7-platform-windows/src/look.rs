@@ -43,6 +43,30 @@ pub(crate) const ICON_INFORMATION: u16 = 32516;
 pub(crate) const OWNED_WINDOW: u32 =
     windows_sys::Win32::UI::WindowsAndMessaging::WS_OVERLAPPEDWINDOW
         & !windows_sys::Win32::UI::WindowsAndMessaging::WS_MINIMIZEBOX;
+/// Show a GDI window with its first paint done: cloaked (Windows 8+) across
+/// `ShowWindow` and a synchronous paint of it and its children, so DWM never
+/// composes its frame around a client that is not painted yet. Windows 7
+/// shows it and paints at once.
+pub(crate) fn show_painted(window: HWND, command: i32) {
+    // SAFETY: Show and paint calls on a live window of this thread.
+    unsafe {
+        use windows_sys::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_UPDATENOW, RedrawWindow};
+        let cloaked = crate::caption::cloak(window, true);
+        windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(window, command);
+        RedrawWindow(
+            window,
+            ptr::null(),
+            ptr::null_mut(),
+            RDW_UPDATENOW | RDW_ALLCHILDREN,
+        );
+        if cloaked {
+            // The paint reaches the window before DWM may compose it.
+            windows_sys::Win32::Graphics::Gdi::GdiFlush();
+            crate::caption::dwm_flush();
+            crate::caption::cloak(window, false);
+        }
+    }
+}
 /// An owned window's `SC_MINIMIZE` (Win+Down, a tool) minimizes its owner,
 /// which takes the window along to the taskbar, instead of parking the owned
 /// window alone as a caption stub (`OWNED_WINDOW`).

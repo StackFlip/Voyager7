@@ -229,7 +229,7 @@ pub(crate) fn open(
         }
         shared.window_owns = true;
         let _ = Box::into_raw(shared);
-        ShowWindow(w, SW_SHOW);
+        crate::look::show_painted(w, SW_SHOW);
         SetForegroundWindow(w);
         SetFocus(GetDlgItem(w, FILTER));
         Ok(w)

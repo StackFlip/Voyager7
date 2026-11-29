@@ -28,9 +28,9 @@ use windows_sys::Win32::{
             IDC_ARROW, IDC_HAND, InsertMenuW, IsWindow, LoadCursorW, MA_NOACTIVATE, MF_BYCOMMAND,
             MF_SEPARATOR, MF_STRING, ModifyMenuW, PostMessageW, RegisterClassW, SC_CLOSE,
             SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
-            SetWindowPos, ShowWindow, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-            WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SYSCOMMAND, WNDCLASSW,
-            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+            SetWindowPos, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE,
+            WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SYSCOMMAND, WNDCLASSW, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_POPUP,
         },
     },
 };
@@ -173,7 +173,7 @@ pub fn notice(owner: HWND, notice: &Notice<'_>) -> HWND {
         if !window.is_null() {
             NOTICE.store(window, Ordering::Relaxed);
             follow(owner);
-            ShowWindow(window, SW_SHOWNOACTIVATE);
+            crate::look::show_painted(window, SW_SHOWNOACTIVATE);
         }
         window
     }
