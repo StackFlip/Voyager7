@@ -799,7 +799,12 @@ Python 3 and curl). Outputs go to `dist/`:
   and the like render with no config change; untick it to leave it out. The
   Nostalgia pixel font component (ANAKRON, for `v7-nostalgia`) is checked by
   default as well. On Windows 10 build 17763 or later, the recommended
-  modern console host is enabled too. Updates retain your choices and settings.
+  modern console host is enabled too. "Add 'Open in Voyager7' to the Explorer
+  context menu" (checked by default) adds "Open in Voyager7" to the menu of a
+  folder, a folder's or the desktop's background, a drive and a library's
+  background; it opens a Voyager7 window in that folder (on Windows 11 under
+  "Show more options", see [ADR 0018](docs/adr/0018-explorer-context-menu.md)).
+  Updates retain your choices and settings.
   Uninstall through Programs and Features / Apps & Features; settings are kept
   unless you explicitly select their removal. Alpha packages are unsigned.
 - Extract `voyager7-<version>-win64.zip` to use the portable package. Keep
@@ -837,7 +842,7 @@ existing environment.
 
 Silent install: `Voyager7-Setup.exe /S`, optionally followed by a quoted
 `"/D=C:\path to\Voyager7"`, `/nofonts`, `/noemoji`, `/noshortcut`, `/nopath`,
-`/noconpty`, `/nonerdfont` to leave out the Nerd Font symbols (`/nerdfont` adds them back),
+`/noconpty`, `/nocontextmenu`, `/nonerdfont` to leave out the Nerd Font symbols (`/nerdfont` adds them back),
 or `/noanakron` to leave out the nostalgia pixel font (`/anakron` adds it back). Silent uninstall: `uninstall.exe /S`; add `/settings` only to
 remove the known user config files too. See
 [ADR 0011](docs/adr/0011-windows-packaging.md) for scope and alpha limits.
