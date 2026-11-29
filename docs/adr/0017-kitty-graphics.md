@@ -133,7 +133,24 @@ Voyager7 answers and draws.
 
 `cargo xtask size`, x64 release exe, 5,000,000-byte budget:
 
-(Filled in below as the parts land.)
+| Build | Bytes | Change |
+|---|---|---|
+| main `eb7b6a6`, graphics compiled out | 4,737,536 | |
+| lib-vt graphics on, upstream (with Wuffs), no Rust side (measured on main `cebcfce`) | | +220,160 |
+| this ADR, everything | 4,884,992 | **+147,456** |
+
+Where the +147,456 bytes go (`cargo xtask size` attribution):
+
+| Part | Bytes |
+|---|---|
+| libghostty-vt graphics without Wuffs (terminal/core +89,969, anonymous +20,106, Zig std +5,736, PE padding +1,608) | about 117,400 |
+| `v7_vt`: PNG decoder, decoders' glue, placement list, size reports | about 11,800 |
+| `v7_gpu_d3d11`: image textures and split draws | about 1,900 |
+| `voyager7` and runtime: quads, texture sync, animation, settings | about 16,300 |
+
+Patch 0010 saves 107,223 bytes of Wuffs. Upstream lib-vt alone would have
+cost more than this whole ADR does. The PNG decoder reuses miniz_oxide and is
+part of `v7_vt`'s 11.8 KB.
 
 ## Consequences
 
