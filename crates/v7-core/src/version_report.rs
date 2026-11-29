@@ -275,6 +275,31 @@ pub struct Component {
     pub present: bool,
     pub detail: String,
 }
+/// The installer's Integration choices.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Integration {
+    pub start_menu: bool,
+    pub path: bool,
+    pub context_menu: ContextMenu,
+}
+/// "Open in Voyager7" in Explorer's context menu.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ContextMenu {
+    /// The installer's checkbox.
+    pub checked: bool,
+    /// Every Explorer verb key exists and opens this exe.
+    pub keys: bool,
+}
+/// The Explorer menu row: the recorded checkbox against the registry keys.
+#[must_use]
+pub fn context_menu(choice: bool, keys: bool) -> &'static str {
+    match (choice, keys) {
+        (true, true) => "on",
+        (true, false) => "on, keys missing",
+        (false, true) => "off, keys present",
+        (false, false) => "off",
+    }
+}
 /// How this copy was installed.
 #[derive(Debug, Default)]
 pub struct Install {
@@ -290,8 +315,8 @@ pub struct Install {
     pub components: Vec<Component>,
     /// The modern console host (bundled `OpenConsole`).
     pub console: Option<Component>,
-    /// The installer's Start menu and PATH checkboxes.
-    pub integration: Option<(bool, bool)>,
+    /// The installer's Integration checkboxes; `None` without a registration.
+    pub integration: Option<Integration>,
     /// Configuration files that exist, already private.
     pub config_files: Vec<String>,
     /// The default configuration path, already private.
@@ -487,9 +512,17 @@ fn install_section(install: &Install, build: u32) -> Section {
         };
         rows.push((c.label, value));
     }
-    if let Some((start_menu, path)) = install.integration {
-        rows.push(("Start menu", on(start_menu)));
-        rows.push(("PATH", on(path)));
+    if let Some(integration) = install.integration {
+        rows.push(("Start menu", on(integration.start_menu)));
+        rows.push(("PATH", on(integration.path)));
+        rows.push((
+            "Explorer menu",
+            context_menu(
+                integration.context_menu.checked,
+                integration.context_menu.keys,
+            )
+            .into(),
+        ));
     }
     let config = if install.config_files.is_empty() {
         format!("none, defaults ({} not created)", install.config_default)
