@@ -7,6 +7,7 @@ mod backend;
 mod cli;
 mod clipboard;
 mod conpty_smoke;
+mod defterm;
 mod fonts;
 mod inspector;
 mod instances;
@@ -30,6 +31,12 @@ fn run() -> u32 {
     platform::app_id::initialize();
     let start = platform::fonts::ticks();
     let arguments = platform::arguments();
+    // COM started this process for Windows' default-terminal handoff: register
+    // the class before anything slower (ADR 0014).
+    let received = match defterm::embedding(&arguments) {
+        Some(Err(code)) => return code,
+        received => received.and_then(Result::ok),
+    };
     if let Some(code) = scraper_diagnostic(&arguments) {
         return code;
     }
@@ -75,7 +82,7 @@ fn run() -> u32 {
             ));
             return 1;
         }
-        return interactive(&arguments, start);
+        return interactive(&arguments, start, received);
     }
     platform::smoke_check();
     let mut window =
@@ -92,7 +99,11 @@ fn run() -> u32 {
         }
     }
 }
-fn interactive(arguments: &[String], start: i64) -> u32 {
+fn interactive(
+    arguments: &[String],
+    start: i64,
+    received: Option<platform::defterm::Received>,
+) -> u32 {
     // Everything that names the command must travel: a second process hands
     // these to the running instance instead of opening its own window.
     let surface_args = v7_core::launch::surface_arguments(arguments);
@@ -116,7 +127,15 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
     // instance just like +new-window, before trying to own its named pipe.
     let mut request = alloc::vec![String::from("+new-window")];
     request.extend(surface_args);
-    match platform::ipc::send(&settings.class, &request) {
+    let sent = match received
+        .as_ref()
+        .and_then(platform::defterm::Received::handoff)
+    {
+        // A received console goes to the running instance as duplicated handles.
+        Some(handoff) => platform::ipc::send_handoff(&settings.class, &request, &handoff),
+        None => platform::ipc::send(&settings.class, &request),
+    };
+    match sent {
         Ok(true) => return 0,
         Ok(false) => {}
         Err(error) => {
@@ -124,6 +143,10 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
             return 1;
         }
     }
+    // This process opens the received console in its own first window.
+    let handoff = received
+        .and_then(platform::defterm::Received::take)
+        .map(|h| h.argument());
     if terminal.set_colors(&settings.colors).is_err() {
         return 1;
     }
@@ -137,6 +160,9 @@ fn interactive(arguments: &[String], start: i64) -> u32 {
         bidi: settings.implicit,
         bidi_base: settings.base,
         shell: Some(shell),
+        handoff: handoff
+            .as_deref()
+            .and_then(|a| a.strip_prefix(v7_core::default_terminal::HANDOFF_PREFIX)),
     };
     let failed = render::render(
         &mut terminal,
@@ -216,6 +242,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
                 shell: None,
                 cwd: None,
                 title: None,
+                handoff: None,
             },
         );
     };
@@ -264,6 +291,9 @@ fn replay_options(input: &str) -> Result<Options, ()> {
 
 fn scraper_diagnostic(arguments: &[String]) -> Option<u32> {
     type Oracle = fn(&str) -> Result<(), u32>;
+    if let Some(code) = defterm::diagnostic(arguments) {
+        return Some(code);
+    }
     let oracles: [(&str, Oracle); 9] = [
         ("--scraper-cwd", scraper_smoke::cwd),
         ("--scraper-history", scraper_smoke::history),

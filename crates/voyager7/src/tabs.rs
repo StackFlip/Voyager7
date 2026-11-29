@@ -1194,6 +1194,11 @@ pub(super) fn run(
     let mut quit_last = scene.settings.quit_last;
     let mut ipc = platform::ipc::Server::open(&scene.settings.class).map_err(|_| ())?;
     let mut windows = vec![LiveWindow::new(window, terminal, scene, session)?];
+    // A received console belongs to the first surface only (ADR 0014).
+    let session = Session {
+        handoff: None,
+        ..session
+    };
     // A window carrying a dragged tab, the client point under the pointer
     // and, for a torn-off tab, where it came from.
     let mut drag: Option<tab_drag::Drag> = None;
@@ -1376,6 +1381,7 @@ pub(super) fn run(
                 shell: options.and_then(|o| o.command.as_deref()).or(session.shell),
                 cwd: options.and_then(|o| o.cwd.as_deref()).or(session.cwd),
                 title: options.and_then(|o| o.title.as_deref()),
+                handoff: options.and_then(|o| o.handoff.as_deref()),
                 ..session
             };
             if request

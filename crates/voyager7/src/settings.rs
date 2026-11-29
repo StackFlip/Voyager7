@@ -54,9 +54,14 @@ fn load_config(
         if arg == "-e" {
             break;
         }
-        if ["--command=", "--working-directory=", "--title="]
-            .iter()
-            .any(|prefix| arg.starts_with(prefix))
+        if [
+            "--command=",
+            "--working-directory=",
+            "--title=",
+            v7_core::default_terminal::HANDOFF_PREFIX,
+        ]
+        .iter()
+        .any(|prefix| arg.starts_with(prefix))
         {
             continue;
         }

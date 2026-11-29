@@ -154,6 +154,7 @@ pub struct SurfaceInput {
     pub notify_next: bool,
 }
 impl SurfaceInput {
+    #[allow(clippy::too_many_arguments)] // One Backend creation transaction.
     pub fn new(
         window: &crate::platform::Window,
         terminal: &mut v7_vt::Terminal,
@@ -162,8 +163,12 @@ impl SurfaceInput {
         shell: Option<&str>,
         preference: &str,
         settings: &crate::settings::Settings,
+        handoff: Option<&v7_core::default_terminal::Handoff>,
     ) -> Result<Self, ()> {
-        let mut backend = if let Some(shell) = shell {
+        let mut backend = if let Some(handoff) = handoff {
+            terminal.set_resize_pull_scrollback(false).map_err(|_| ())?;
+            Some(ConPty::adopt(handoff, cols, rows, window.handle()).map_err(|_| ())?)
+        } else if let Some(shell) = shell {
             terminal.set_resize_pull_scrollback(false).map_err(|_| ())?;
             Some(
                 ConPty::start_configured(

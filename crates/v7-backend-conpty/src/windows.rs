@@ -33,6 +33,9 @@ type Close = unsafe extern "system" fn(isize);
 #[derive(Debug)]
 struct Api {
     scraper: bool,
+    /// A console received from Windows' default-terminal handoff (ADR 0014):
+    /// `OpenConsole` hosts it, so it behaves like the bundled provider.
+    adopted: bool,
     create: Create,
     resize: Resize,
     close: Close,
@@ -53,6 +56,7 @@ impl Api {
             Some(Self {
                 module: None,
                 scraper: false,
+                adopted: false,
                 clear: GetProcAddress(
                     module,
                     if sidecar {
@@ -225,7 +229,7 @@ impl ConPty {
         let pid = unsafe { windows_sys::Win32::System::Threading::GetProcessId(self.child.0) };
         let mut report = Report {
             scraper: self.is_scraper(),
-            bundled: self.api.module.is_some(),
+            bundled: self.modern(),
             clear: self.api.clear.is_some(),
             module: alloc::string::String::new(),
             module_version: alloc::string::String::new(),
@@ -265,7 +269,78 @@ impl ConPty {
     }
     #[must_use]
     pub fn is_inbox(&self) -> bool {
-        self.api.module.is_none() && !self.api.scraper
+        !self.modern() && !self.api.scraper
+    }
+    /// Microsoft's newer `OpenConsole` hosts this console: the bundled sidecar
+    /// or a default-terminal handoff.
+    fn modern(&self) -> bool {
+        self.api.module.is_some() || self.api.adopted
+    }
+    /// Take over a console Windows handed to Voyager7 as its default terminal.
+    /// The handles become this Backend's; the console is resized to the grid.
+    /// # Errors
+    /// Returns invalid handles, thread creation or resize failures.
+    pub fn adopt(
+        handoff: &v7_core::default_terminal::Handoff,
+        cols: u16,
+        rows: u16,
+        window: HWND,
+    ) -> Result<Self, u32> {
+        let handle = |value: u64| Handle(value as HANDLE);
+        let (input, output) = (handle(handoff.input), handle(handoff.output));
+        let child = client(handle(handoff.client));
+        let command = image_name(&child);
+        let console = Box::into_raw(Box::new(Adopted {
+            signal: handle(handoff.signal),
+            _reference: handle(handoff.reference),
+            _server: handle(handoff.server),
+        })) as isize;
+        let mut backend = Self {
+            legacy_colors: true,
+            flags: 0,
+            command,
+            colors: crate::legacy_colors::LegacyColors::default(),
+            inbox: None,
+            queued: [0; crate::inbox_output::InboxOutput::MAX_OUTPUT],
+            queued_count: 0,
+            queued_read: 0,
+            api: Api {
+                scraper: false,
+                adopted: true,
+                create: scraper_create,
+                resize: adopted_resize,
+                close: adopted_close,
+                clear: Some(adopted_clear),
+                module: None,
+            },
+            console,
+            input_trace: v7_platform_windows::Trace::argument("--diag-input")?,
+            #[cfg(feature = "experiment")]
+            output_trace: None,
+            job: Handle::default(),
+            input,
+            child: Handle::default(),
+            reader: Handle::default(),
+            waiter: Handle::default(),
+            shared: Box::new(Shared {
+                scraper: false,
+                barrier: AtomicU8::new(0),
+                bytes: (0..CAP).map(|_| AtomicU8::new(0)).collect(),
+                read: AtomicUsize::new(0),
+                write: AtomicUsize::new(0),
+                stop: AtomicBool::new(false),
+                pending: AtomicBool::new(false),
+                done: AtomicBool::new(false),
+                process: AtomicUsize::new(0),
+                output,
+                window: AtomicPtr::new(window),
+            }),
+        };
+        backend.start_reader()?;
+        backend.child = child;
+        backend.watch_child()?;
+        backend.resize(cols, rows)?;
+        Ok(backend)
     }
     #[must_use]
     pub fn is_scraper(&self) -> bool {
@@ -588,7 +663,7 @@ impl ConPty {
     }
     /// Configure the compatibility policy before the first drain.
     pub fn set_legacy_default_colors(&mut self, enabled: bool) {
-        self.legacy_colors = enabled && self.api.module.is_some();
+        self.legacy_colors = enabled && self.modern();
     }
     /// Drain at most the caller's capacity. Acknowledge the wake once per UI tick.
     pub fn drain(&mut self, output: &mut [u8]) -> usize {
@@ -1007,11 +1082,103 @@ unsafe extern "system" fn scraper_close(_: isize) {}
 fn scraper_api() -> Api {
     Api {
         scraper: true,
+        adopted: false,
         create: scraper_create,
         resize: scraper_resize,
         close: scraper_close,
         clear: None,
         module: None,
+    }
+}
+
+/// Conhost opened a handed-over client without `PROCESS_TERMINATE`; closing
+/// a tab ends its program as with any other tab, so reopen it by id.
+fn client(original: Handle) -> Handle {
+    use windows_sys::Win32::System::Threading::{
+        GetProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE,
+    };
+    // SAFETY: Queries and opens by id while the original handle keeps the id live.
+    unsafe {
+        let id = GetProcessId(original.0);
+        let reopened = OpenProcess(
+            PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            id,
+        );
+        if id != 0 && !reopened.is_null() {
+            return Handle(reopened);
+        }
+    }
+    original
+}
+fn image_name(process: &Handle) -> alloc::string::String {
+    let mut path = vec![0_u16; 32768];
+    let mut length = 32768_u32;
+    // SAFETY: The handle allows limited queries; the buffer length is passed.
+    if unsafe {
+        windows_sys::Win32::System::Threading::QueryFullProcessImageNameW(
+            process.0,
+            0,
+            path.as_mut_ptr(),
+            &raw mut length,
+        )
+    } != 0
+    {
+        alloc::string::String::from_utf16_lossy(path.get(..length as usize).unwrap_or_default())
+    } else {
+        alloc::string::String::from("(default terminal handoff)")
+    }
+}
+/// The handles winconpty keeps for a pseudoconsole (its `PseudoConsole`),
+/// owned here for a received console. Closing the signal pipe asks the host
+/// to close its clients; the reference keeps the session alive until then.
+struct Adopted {
+    signal: Handle,
+    _reference: Handle,
+    _server: Handle,
+}
+/// `PTY_SIGNAL_*` packets: little-endian u16 words on the signal pipe.
+fn signal(console: isize, words: &[u16]) -> i32 {
+    // SAFETY: `console` is the boxed Adopted record, live until `adopted_close`.
+    let pipe = unsafe { &*(console as *const Adopted) }.signal.0;
+    let mut bytes = [0_u8; 6];
+    for (chunk, word) in bytes.chunks_exact_mut(2).zip(words) {
+        chunk.copy_from_slice(&word.to_le_bytes());
+    }
+    let length = words.len().min(3) * 2;
+    let mut written = 0;
+    // SAFETY: Synchronous write of a bounded local buffer to our signal pipe.
+    if unsafe {
+        WriteFile(
+            pipe,
+            bytes.as_ptr(),
+            u32::try_from(length).unwrap_or(0),
+            &raw mut written,
+            ptr::null_mut(),
+        )
+    } == 0
+    {
+        // SAFETY: Reads the failed write's error.
+        return (0x8007_0000 | (unsafe { GetLastError() } & 0xffff)).cast_signed();
+    }
+    0
+}
+unsafe extern "system" fn adopted_resize(console: isize, size: COORD) -> i32 {
+    // PTY_SIGNAL_RESIZE_WINDOW.
+    signal(
+        console,
+        &[8, size.X.cast_unsigned(), size.Y.cast_unsigned()],
+    )
+}
+unsafe extern "system" fn adopted_clear(console: isize, keep_cursor_row: i32) -> i32 {
+    // PTY_SIGNAL_CLEAR_WINDOW.
+    signal(console, &[2, u16::from(keep_cursor_row != 0)])
+}
+unsafe extern "system" fn adopted_close(console: isize) {
+    if console != 0 {
+        // SAFETY: Created by Box::into_raw in `adopt`; closed exactly once by Drop.
+        drop(unsafe { Box::from_raw(console as *mut Adopted) });
     }
 }
 

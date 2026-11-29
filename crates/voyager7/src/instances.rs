@@ -6,6 +6,8 @@ pub struct Options {
     pub command: Option<String>,
     pub cwd: Option<String>,
     pub title: Option<String>,
+    /// A console handed over by Windows' default-terminal handoff.
+    pub handoff: Option<String>,
 }
 impl Options {
     pub fn parse(args: &[String]) -> Result<Self, String> {
@@ -26,6 +28,11 @@ impl Options {
                 result.cwd = Some(value.into());
             } else if let Some(value) = arg.strip_prefix("--title=") {
                 result.title = Some(value.into());
+            } else if let Some(value) = arg.strip_prefix(v7_core::default_terminal::HANDOFF_PREFIX)
+            {
+                v7_core::default_terminal::Handoff::parse(value)
+                    .ok_or_else(|| format!("invalid console handoff: {value}"))?;
+                result.handoff = Some(value.into());
             } else if arg.starts_with('+') || arg.starts_with("--class=") || arg == "--surface-id=0"
             {
             } else {

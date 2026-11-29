@@ -305,12 +305,15 @@ fn remove(options: &Options) -> Result<(), u32> {
         registry::path(options.scope, path, false)?;
         shortcut(options.scope, path, false)?;
     }
+    // Voyager7 as the default terminal (ADR 0014): give the choice back.
+    v7_platform_windows::defterm::uninstall(path);
     for name in [
         "voyager7.exe",
         "voyager7.com",
         "conpty.dll",
         "v7-hook.dll",
         "OpenConsole.exe",
+        "OpenConsoleProxy.dll",
         "Microsoft-ConPTY-MIT.txt",
         RETIRED_ANAKRON_NOTICE,
         "LICENSE",

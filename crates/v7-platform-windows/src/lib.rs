@@ -155,6 +155,8 @@ mod glass;
 mod tab_strip;
 
 #[cfg(windows)]
+pub mod defterm;
+#[cfg(windows)]
 pub mod ipc;
 
 #[cfg(windows)]

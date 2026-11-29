@@ -233,21 +233,102 @@ impl Drop for Server {
 /// Send from the CLI. No server means the caller may start the application.
 /// # Errors
 /// Returns pipe access, timeout, size or protocol failures.
-#[allow(clippy::too_many_lines)] // CLI connection authentication and bounded request/ack exchange.
 pub fn send(class: &str, args: &[String]) -> Result<bool, u32> {
+    exchange(class, |_| Ok(args.to_vec()), |_| {})
+}
+/// Send `args` plus a received console whose handles are duplicated into the
+/// running instance (`--v7-handoff=`, ADR 0014). This process keeps its own
+/// copies; on any failure the copies made in the other process are closed.
+/// # Errors
+/// Returns pipe access, handle duplication, timeout or protocol failures.
+pub fn send_handoff(
+    class: &str,
+    args: &[String],
+    handoff: &v7_core::default_terminal::Handoff,
+) -> Result<bool, u32> {
+    use windows_sys::Win32::Foundation::{
+        DUPLICATE_CLOSE_SOURCE, DUPLICATE_SAME_ACCESS, DuplicateHandle,
+    };
+    let local = [
+        handoff.input,
+        handoff.output,
+        handoff.signal,
+        handoff.reference,
+        handoff.server,
+        handoff.client,
+    ];
+    let mut remote = [0_u64; 6];
+    let close_remote = |process: HANDLE, remote: &[u64; 6]| {
+        for &handle in remote.iter().filter(|&&h| h != 0) {
+            // SAFETY: Closes only the copies this call made in `process`.
+            unsafe {
+                DuplicateHandle(
+                    process,
+                    handle as HANDLE,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    0,
+                    0,
+                    DUPLICATE_CLOSE_SOURCE,
+                );
+            }
+        }
+    };
+    let made = core::cell::Cell::new([0_u64; 6]);
+    exchange(
+        class,
+        |process| {
+            for (slot, &handle) in remote.iter_mut().zip(&local) {
+                let mut copy = ptr::null_mut();
+                // SAFETY: Our handle is live; the copy belongs to `process`.
+                let ok = unsafe {
+                    DuplicateHandle(
+                        GetCurrentProcess(),
+                        handle as HANDLE,
+                        process,
+                        &raw mut copy,
+                        0,
+                        0,
+                        DUPLICATE_SAME_ACCESS,
+                    )
+                } != 0;
+                if !ok {
+                    close_remote(process, &remote);
+                    // SAFETY: Reads the failed call's error.
+                    return Err(unsafe { GetLastError() });
+                }
+                *slot = copy as u64;
+            }
+            made.set(remote);
+            let [input, output, signal, reference, server, client] = remote;
+            let mut request = args.to_vec();
+            request.push(
+                v7_core::default_terminal::Handoff {
+                    input,
+                    output,
+                    signal,
+                    reference,
+                    server,
+                    client,
+                }
+                .argument(),
+            );
+            Ok(request)
+        },
+        |process| close_remote(process, &made.get()),
+    )
+}
+/// Connect, authenticate the server, build the request (given the server
+/// process opened for handle duplication) and wait for its acknowledgement.
+/// `undo` runs when a built request is not acknowledged.
+#[allow(clippy::too_many_lines)] // CLI connection authentication and bounded request/ack exchange.
+fn exchange(
+    class: &str,
+    build: impl FnOnce(HANDLE) -> Result<Vec<String>, u32>,
+    undo: impl FnOnce(HANDLE),
+) -> Result<bool, u32> {
     let (name, _) = endpoint(class)?;
     let name = wide(&name);
-    let mut bytes = Vec::from(b"V7IPC1\0".as_slice());
-    for arg in args {
-        if arg.contains('\0') {
-            return Err(87);
-        }
-        bytes.extend_from_slice(arg.as_bytes());
-        bytes.push(0);
-    }
-    if bytes.len() > LIMIT || args.len() > 64 {
-        return Err(87);
-    }
     // SAFETY: CLI-only synchronous client, bounded request and wait. Server uses a logon-only ACL.
     unsafe {
         if WaitNamedPipeW(name.as_ptr(), 2000) == 0 {
@@ -271,12 +352,32 @@ pub fn send(class: &str, args: &[String]) -> Result<bool, u32> {
             CloseHandle(pipe);
             return Err(5);
         }
-        let process = windows_sys::Win32::System::Threading::OpenProcess(0x1000, 0, pid);
+        // PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE.
+        let process = windows_sys::Win32::System::Threading::OpenProcess(0x1040, 0, pid);
         let server_sid = token_logon(process);
-        CloseHandle(process);
         if server_sid != logon_sid() {
+            CloseHandle(process);
             CloseHandle(pipe);
             return Err(5);
+        }
+        let args = match build(process) {
+            Ok(args) => args,
+            Err(error) => {
+                CloseHandle(process);
+                CloseHandle(pipe);
+                return Err(error);
+            }
+        };
+        let mut bytes = Vec::from(b"V7IPC1\0".as_slice());
+        for arg in &args {
+            bytes.extend_from_slice(arg.as_bytes());
+            bytes.push(0);
+        }
+        if bytes.len() > LIMIT || args.len() > 64 || args.iter().any(|a| a.contains('\0')) {
+            undo(process);
+            CloseHandle(process);
+            CloseHandle(pipe);
+            return Err(87);
         }
         let mut count = 0;
         let ok = WriteFile(
@@ -287,6 +388,8 @@ pub fn send(class: &str, args: &[String]) -> Result<bool, u32> {
             ptr::null_mut(),
         );
         if ok == 0 || count as usize != bytes.len() {
+            undo(process);
+            CloseHandle(process);
             CloseHandle(pipe);
             return Err(5);
         }
@@ -314,8 +417,11 @@ pub fn send(class: &str, args: &[String]) -> Result<bool, u32> {
             && status == 1;
         CloseHandle(pipe);
         if !ok {
+            undo(process);
+            CloseHandle(process);
             return Err(13);
         }
+        CloseHandle(process);
     }
     Ok(true)
 }

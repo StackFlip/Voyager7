@@ -22,6 +22,9 @@ pub struct Session<'a> {
     pub cwd: Option<&'a str>,
     pub title: Option<&'a str>,
     pub conpty: &'a str,
+    /// A console Windows handed over (`--v7-handoff=`, ADR 0014), for the
+    /// first surface created with this session only.
+    pub handoff: Option<&'a str>,
 }
 
 #[allow(clippy::too_many_lines)] // One initial presentation transaction.
@@ -470,7 +473,19 @@ impl Presentation {
         terminal: &mut v7_vt::Terminal,
         session: Session<'_>,
     ) -> Result<(crate::backend::SurfaceInput, crate::mouse::Input), ()> {
-        if session.shell.is_some() {
+        let handoff = session
+            .handoff
+            .and_then(v7_core::default_terminal::Handoff::parse);
+        // A received console already runs its program: no shell integration.
+        let session = if handoff.is_some() {
+            Session {
+                shell: None,
+                ..session
+            }
+        } else {
+            session
+        };
+        if session.shell.is_some() || handoff.is_some() {
             let limits = v7_vt::Options::parse("scrollback-max-bytes 10000000").map_err(|_| ())?;
             terminal.configure(&limits).map_err(|_| ())?;
         }
@@ -503,6 +518,7 @@ impl Presentation {
                         },
                         session.conpty,
                         &self.settings,
+                        handoff.as_ref(),
                     )
                 })
             },
