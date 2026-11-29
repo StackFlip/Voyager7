@@ -96,16 +96,41 @@ fn set_theme() -> Option<SetTheme> {
     // SAFETY: The slot holds zero or SetWindowTheme's address.
     (address != 0).then(|| unsafe { core::mem::transmute::<usize, SetTheme>(address) })
 }
-/// Windows Classic's look for the controls of `window` only (its frame
-/// keeps the system's).
+/// Windows Classic's look for `window` only, a check without changing the
+/// system theme: its controls and its frame lose their visual style, and
+/// DWM stops drawing its frame (`DWMWA_NCRENDERING_POLICY` disabled).
 pub(crate) fn classic(window: HWND) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GW_CHILD, GW_HWNDNEXT, GetWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GW_CHILD, GW_HWNDNEXT, GetWindow, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SetWindowPos,
+    };
     let Some(set) = set_theme() else {
         return;
     };
     let empty = [0_u16];
-    // SAFETY: Bounded walk over the live children of this thread's window.
+    // SAFETY: dwmapi's documented export with a live local; then a bounded
+    // walk over this thread's live window and its children.
     unsafe {
+        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        let dwm = LoadLibraryW(windows_sys::core::w!("dwmapi.dll"));
+        if !dwm.is_null()
+            && let Some(address) = GetProcAddress(dwm, c"DwmSetWindowAttribute".as_ptr().cast())
+        {
+            let attribute: unsafe extern "system" fn(HWND, u32, *const i32, u32) -> i32 =
+                core::mem::transmute(address);
+            let disabled = 1_i32; // DWMNCRP_DISABLED
+            attribute(window, 2, &raw const disabled, 4);
+        }
+        set(window, empty.as_ptr(), empty.as_ptr());
+        SetWindowPos(
+            window,
+            ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
         let mut child = GetWindow(window, GW_CHILD);
         for _ in 0..1024 {
             if child.is_null() {
