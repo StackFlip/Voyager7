@@ -39,6 +39,8 @@ use v7_core::{
     app_menu,
     bindings::{Action, Bindings},
     menu_icon::{self, Glyph},
+    profile_menu,
+    profiles::Profiles,
 };
 use windows_sys::Win32::{
     Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -75,6 +77,49 @@ pub const EXTRA_BASE: usize = BASE + 0x40;
 pub const CONTEXT_APP_MENU: usize = EXTRA_BASE + app_menu::EXTRA_MAX;
 /// The context menu's "Notify on Next Command Finish" toggle.
 pub const CONTEXT_NOTIFY_NEXT: usize = CONTEXT_APP_MENU + 1;
+/// First profile command: `v7_new_tab_profile:N` is `PROFILE_BASE + N - 1`,
+/// then the split and window ranges (ADR 0013).
+pub const PROFILE_BASE: usize = CONTEXT_NOTIFY_NEXT + 1;
+const PROFILE_RANGE: usize = v7_core::profiles::PROFILES_MAX;
+
+/// Where a popup opens and what it shows.
+#[derive(Clone, Copy, Debug)]
+pub enum Popup {
+    /// The ☰ menu, below the ☰.
+    App,
+    /// The terminal context menu at the pointer; true checks "Notify on Next
+    /// Command Finish".
+    Context(bool),
+    /// The ▾ new-tab dropdown, its top left at this screen point.
+    Profiles(i32, i32),
+}
+
+/// The command id of a profile action.
+#[must_use]
+pub fn profile_command(action: Action) -> Option<usize> {
+    let (range, n) = match action {
+        Action::NewTabProfile(n) => (0, n),
+        Action::NewSplitProfile(n) => (1, n),
+        Action::NewWindowProfile(n) => (2, n),
+        _ => return None,
+    };
+    let n = usize::from(n);
+    (1..=PROFILE_RANGE)
+        .contains(&n)
+        .then(|| PROFILE_BASE + range * PROFILE_RANGE + n - 1)
+}
+/// The profile action of a command id.
+#[must_use]
+pub fn profile_action(id: usize) -> Option<Action> {
+    let offset = id.checked_sub(PROFILE_BASE)?;
+    let n = u16::try_from(offset % PROFILE_RANGE + 1).ok()?;
+    match offset / PROFILE_RANGE {
+        0 => Some(Action::NewTabProfile(n)),
+        1 => Some(Action::NewSplitProfile(n)),
+        2 => Some(Action::NewWindowProfile(n)),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Style {
@@ -179,6 +224,9 @@ struct Msaa {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Item(Option<Glyph>),
+    /// A profile row: its icon (null draws Voyager7's) and whether it is the
+    /// default profile, drawn in bold as Windows Terminal does.
+    Profile(HICON, bool),
     Separator,
     /// The app name and version above the items (an owner-drawn separator).
     Header,
@@ -291,16 +339,45 @@ pub fn menu(
     owner: HWND,
     bindings: &Bindings,
     selection: bool,
-    context: Option<bool>,
+    popup: Popup,
+    profiles: Option<&Profiles>,
     height: u32,
     ink: Ink,
 ) {
-    // The context menu carries its surface's "Notify on Next Command Finish".
-    let (context, notify_next) = (context.is_some(), context.unwrap_or(false));
-    let model = if context {
-        app_menu::context(bindings, selection, notify_next)
-    } else {
-        app_menu::app(bindings, selection)
+    let context = !matches!(popup, Popup::App);
+    let model = match (popup, profiles) {
+        (Popup::App, _) => app_menu::app(bindings, selection),
+        // The context menu carries its surface's "Notify on Next Command Finish".
+        (Popup::Context(notify_next), profiles) => {
+            let mut menu = app_menu::context(bindings, selection, notify_next);
+            if let Some(profiles) = profiles {
+                profile_menu::extend_context(&mut menu, bindings, profiles);
+            }
+            menu
+        }
+        (Popup::Profiles(..), Some(profiles)) => app_menu::Menu {
+            items: profile_menu::dropdown(bindings, profiles),
+            submenus: Vec::new(),
+        },
+        (Popup::Profiles(..), None) => return,
+    };
+    let kind = |flags: u32, action: Option<Action>| -> Kind {
+        if flags == MF_SEPARATOR {
+            Kind::Separator
+        } else if flags & MF_CHECKED != 0 {
+            Kind::Item(Some(Glyph::Check))
+        } else if let Some(profile) = action.and_then(|a| profile_menu::profile(profiles?, a)) {
+            let default = profiles
+                .and_then(Profiles::default_profile)
+                .is_some_and(|d| d.key == profile.key);
+            let icon = profile
+                .icon
+                .as_ref()
+                .map_or(ptr::null_mut(), |icon| crate::profiles::icon(icon, px(16)));
+            Kind::Profile(icon, default)
+        } else {
+            Kind::Item(action.and_then(Glyph::for_action))
+        }
     };
     // Flags, command, label and action of each row: the menu's, then each
     // submenu's. A row's command is the ☰ or palette command of its action.
@@ -334,16 +411,7 @@ pub fn menu(
         for list in &lists {
             starts.push(if starts.is_empty() { 0 } else { entries.len() });
             for (flags, _, text, action) in list {
-                entries.push(entry(
-                    text,
-                    if *flags == MF_SEPARATOR {
-                        Kind::Separator
-                    } else if *flags & MF_CHECKED != 0 {
-                        Kind::Item(Some(Glyph::Check))
-                    } else {
-                        Kind::Item(action.and_then(Glyph::for_action))
-                    },
-                ));
+                entries.push(entry(text, kind(*flags, *action)));
             }
         }
         let (fonts, line) = fonts(style);
@@ -365,11 +433,8 @@ pub fn menu(
                 .map(|start| (ptr::null_mut(), start))
                 .collect(),
             entries,
-            icon: if context {
-                ptr::null_mut()
-            } else {
-                look::app_icon(px(16))
-            },
+            // The band's icon, and the icon of a profile whose own is missing.
+            icon: look::app_icon(px(16)),
         })
     });
     // SAFETY: The popups, their copied strings and the owner-draw data live
@@ -449,11 +514,15 @@ pub fn menu(
                 },
             );
         ClientToScreen(owner, &raw mut point);
-        if context {
-            GetCursorPos(&raw mut point);
+        match popup {
+            Popup::App => {}
+            Popup::Context(_) => {
+                GetCursorPos(&raw mut point);
+            }
+            Popup::Profiles(x, y) => point = POINT { x, y },
         }
         SetForegroundWindow(owner);
-        let choice = TrackPopupMenuEx(
+        let mut choice = TrackPopupMenuEx(
             menu,
             TPM_RETURNCMD | TPM_RIGHTBUTTON,
             point.x,
@@ -461,6 +530,9 @@ pub fn menu(
             owner,
             ptr::null(),
         );
+        if let Popup::Profiles(..) = popup {
+            choice = dropdown_choice(choice);
+        }
         DestroyMenu(menu);
         MENU.store(ptr::null_mut(), Ordering::Relaxed);
         if let Some(paint) = drawn {
@@ -526,12 +598,38 @@ pub fn menu(
         PostMessageW(owner, WM_NULL, 0, 0);
     }
 }
+/// Windows Terminal's dropdown modifiers: Shift opens the profile in a new
+/// window, Alt in a split.
+fn dropdown_choice(choice: i32) -> i32 {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_MENU, VK_SHIFT};
+    let Some(Action::NewTabProfile(n)) = profile_action(choice as usize) else {
+        return choice;
+    };
+    // SAFETY: Key state of this thread's input; no preconditions.
+    let (shift, alt) = unsafe {
+        (
+            GetKeyState(i32::from(VK_SHIFT)) < 0,
+            GetKeyState(i32::from(VK_MENU)) < 0,
+        )
+    };
+    let action = if shift {
+        Action::NewWindowProfile(n)
+    } else if alt {
+        Action::NewSplitProfile(n)
+    } else {
+        return choice;
+    };
+    profile_command(action).map_or(choice, |id| id as i32)
+}
 /// A menu row: flags, command, label and action.
 type Row = (u32, usize, String, Option<Action>);
 /// The ☰ or palette command id that runs `action` ([`crate::app_ui::action`]).
 fn command(action: Action) -> Option<usize> {
     if action == Action::NotifyOnNextCommandFinish {
         return Some(CONTEXT_NOTIFY_NEXT);
+    }
+    if let Some(id) = profile_command(action) {
+        return Some(id);
     }
     let row = |i: &Option<(Action, &str)>| i.is_some_and(|(a, _)| a == action);
     app_menu::ITEMS
@@ -662,7 +760,7 @@ pub fn menu_message(message: u32, word: WPARAM, long: LPARAM) -> Option<LRESULT>
                 let range = paint.menus.get(k)?.1..end;
                 let key = char::from_u32((word & 0xffff) as u32)?.to_ascii_lowercase();
                 let index = paint.entries.get(range)?.iter().position(|e| {
-                    matches!(e.kind, Kind::Item(_))
+                    matches!(e.kind, Kind::Item(_) | Kind::Profile(..))
                         && e.title
                             .split_once('&')
                             .and_then(|(_, rest)| rest.chars().next())
@@ -703,8 +801,14 @@ impl MenuPaint {
                 let version = look::Look::width(self.fonts[2], env!("CARGO_PKG_VERSION"));
                 (px(32) + name + px(24) + version + px(12), self.header())
             }
-            Kind::Item(_) => {
-                let title = look::Look::width(self.fonts[0], &item.title.replace('&', ""));
+            Kind::Item(_) | Kind::Profile(..) => {
+                let font = self.font(matches!(item.kind, Kind::Profile(_, true)));
+                let shown = if matches!(item.kind, Kind::Profile(..)) {
+                    item.title.replace("&&", "&")
+                } else {
+                    item.title.replace('&', "")
+                };
+                let title = look::Look::width(font, &shown);
                 let keys = if item.keys.is_empty() {
                     0
                 } else {
@@ -810,10 +914,11 @@ impl MenuPaint {
     fn draw(&self, item: &Entry, draw: &DRAWITEMSTRUCT) {
         let (dc, r) = (draw.hDC, draw.rcItem);
         let c = &self.colors;
-        let glyph = match item.kind {
+        let (glyph, profile) = match item.kind {
             Kind::Header => return self.draw_header(dc, r),
             Kind::Separator => return self.draw_separator(dc, r),
-            Kind::Item(glyph) => glyph,
+            Kind::Item(glyph) => (glyph, None),
+            Kind::Profile(icon, bold) => (None, Some((icon, bold))),
         };
         let selected = draw.itemState & ODS_SELECTED != 0;
         let size = (r.right - r.left, r.bottom - r.top);
@@ -842,6 +947,10 @@ impl MenuPaint {
         if let Some(glyph) = glyph {
             self.draw_icon(dc, r, glyph, selected, off);
         }
+        if let Some((icon, _)) = profile {
+            Self::draw_profile_icon(dc, r, if icon.is_null() { self.icon } else { icon });
+        }
+        let font = self.font(profile.is_some_and(|(_, bold)| bold));
         let mut format = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS;
         if draw.itemState & ODS_NOACCEL != 0 {
             format |= DT_HIDEPREFIX;
@@ -849,7 +958,7 @@ impl MenuPaint {
         let mut label = r;
         label.left += px(TEXT_LEFT);
         label.right -= px(KEYS_RIGHT);
-        look::text(dc, self.fonts[0], text, &label, &item.title, format);
+        look::text(dc, font, text, &label, &item.title, format);
         look::text(
             dc,
             self.fonts[0],
@@ -910,6 +1019,34 @@ impl MenuPaint {
             let (alpha, color) = menu_icon::sample(glyph, size, mono, x as i32, y as i32);
             (1.0, look::lerp(under, look::rgb(color), alpha))
         });
+    }
+    /// A profile's own icon, 16 px scaled with the DPI.
+    /// The item font, or the semibold one for the default profile.
+    fn font(&self, bold: bool) -> HFONT {
+        let [body, semibold, _] = self.fonts;
+        if bold { semibold } else { body }
+    }
+    fn draw_profile_icon(dc: HDC, r: RECT, icon: HICON) {
+        if icon.is_null() {
+            return;
+        }
+        let size = px(16);
+        let top = r.top + (r.bottom - r.top - size) / 2;
+        // SAFETY: A live icon handle (the cache's or this menu's), drawn into
+        // the item's paint DC.
+        unsafe {
+            DrawIconEx(
+                dc,
+                r.left + px(ICON_LEFT),
+                top,
+                icon,
+                size,
+                size,
+                0,
+                ptr::null_mut(),
+                DI_NORMAL,
+            );
+        }
     }
     /// Windows 7: the slim band (blue gloss, or the Classic caption gradient)
     /// with the app icon, name and version. Windows 8+: a quiet name row on the

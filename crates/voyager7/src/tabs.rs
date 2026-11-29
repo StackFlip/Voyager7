@@ -1509,6 +1509,7 @@ fn creatable(settings: &crate::settings::Settings, action: v7_core::bindings::Ac
         Action::NewTabProfile(n) | Action::NewSplitProfile(n) | Action::NewWindowProfile(n) => {
             settings.profiles().nth(n).is_some()
         }
+        Action::ProfileMenu => settings.profiles().enabled,
         _ => true,
     }
 }

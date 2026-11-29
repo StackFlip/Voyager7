@@ -199,6 +199,14 @@ impl Events {
 }
 /// Cursor cell, surface top and client size.
 type CaretKey = (v7_core::PhysicalRect, u32, (u32, u32));
+/// The application's profiles, read when a menu opens.
+#[derive(Clone)]
+struct ProfileSource(alloc::rc::Rc<dyn Fn() -> v7_core::profiles::Profiles>);
+impl core::fmt::Debug for ProfileSource {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("ProfileSource")
+    }
+}
 #[derive(Debug)]
 pub struct Window {
     surface: HWND,
@@ -217,6 +225,8 @@ pub struct Window {
     title_prompt: HWND,
     title_reply: crate::title_ui::Reply,
     menu_bindings: core::cell::RefCell<v7_core::bindings::Bindings>,
+    /// Where menus get the profiles (`profile_source`).
+    profile_source: core::cell::RefCell<Option<ProfileSource>>,
     pub mouse: Option<crate::Mouse>,
     /// Where the last mouse message put the pointer, in `mouse` coordinates;
     /// None once it leaves the window.
@@ -856,6 +866,7 @@ impl Window {
                 title_prompt: ptr::null_mut(),
                 title_reply: alloc::rc::Rc::default(),
                 menu_bindings: core::cell::RefCell::default(),
+                profile_source: core::cell::RefCell::default(),
                 mouse: None,
                 pointer: None,
                 hover: crate::inspector_model::Hover::default(),
@@ -1205,7 +1216,12 @@ impl Window {
             self.handle,
             bindings,
             selection,
-            context.then_some(false),
+            if context {
+                crate::menu_ui::Popup::Context(false)
+            } else {
+                crate::menu_ui::Popup::App
+            },
+            None,
             self.top(),
             self.strip.ink,
         );
@@ -1219,14 +1235,51 @@ impl Window {
     /// Command Finish".
     pub fn context_menu(&self, selection: bool, notify_next: bool) {
         let bindings = self.menu_bindings.borrow().clone();
+        let profiles = self.profiles();
         crate::menu_ui::menu(
             self.handle,
             &bindings,
             selection,
-            Some(notify_next),
+            crate::menu_ui::Popup::Context(notify_next),
+            profiles.as_ref(),
             self.top(),
             self.strip.ink,
         );
+    }
+    /// The profiles' menu rows come from the application, which detects
+    /// installed shells on first use (ADR 0013). Set at creation and reload.
+    pub fn profile_source(&self, source: alloc::rc::Rc<dyn Fn() -> v7_core::profiles::Profiles>) {
+        *self.profile_source.borrow_mut() = Some(ProfileSource(source));
+    }
+    fn profiles(&self) -> Option<v7_core::profiles::Profiles> {
+        let source = self.profile_source.borrow().clone()?;
+        Some((source.0)())
+    }
+    /// The ▾ new-tab dropdown (ADR 0013), below `anchor` (client pixels,
+    /// the button's bottom left), else below the tab row's left edge.
+    /// # Errors
+    /// When the application gave the window no profiles.
+    pub fn profile_menu(&self, anchor: Option<(i32, i32)>) -> Result<(), alloc::string::String> {
+        let Some(profiles) = self.profiles() else {
+            return Err(alloc::string::String::from("No profiles"));
+        };
+        let bindings = self.menu_bindings.borrow().clone();
+        let (x, y) = anchor.unwrap_or((0, i32::try_from(self.top()).unwrap_or(0)));
+        let mut point = windows_sys::Win32::Foundation::POINT { x, y };
+        // SAFETY: This live window converts its own client point.
+        unsafe {
+            windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.handle, &raw mut point);
+        }
+        crate::menu_ui::menu(
+            self.handle,
+            &bindings,
+            false,
+            crate::menu_ui::Popup::Profiles(point.x, point.y),
+            Some(&profiles),
+            self.top(),
+            self.strip.ink,
+        );
+        Ok(())
     }
     pub fn config_menu(&self, bindings: &v7_core::bindings::Bindings) {
         *self.menu_bindings.borrow_mut() = bindings.clone();

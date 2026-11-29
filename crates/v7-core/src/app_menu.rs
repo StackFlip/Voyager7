@@ -688,7 +688,8 @@ pub fn description(action: Action) -> &'static str {
         | Action::ToggleSplitZoom
         | Action::EqualizeSplits
         | Action::CloseSurface => split_description(action),
-        _ => "Run this command.",
+        // The profile commands, else the generic line.
+        _ => crate::profile_menu::description(action),
     }
 }
 /// Ghostty's split command descriptions (`src/input/command.zig`).

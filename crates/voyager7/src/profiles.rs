@@ -81,6 +81,12 @@ impl Launch {
     }
 }
 
+/// Give `window`'s menus these settings' profiles, detected on first use.
+pub fn serve(window: &platform::Window, settings: &alloc::rc::Rc<Settings>) {
+    let settings = settings.clone();
+    window.profile_source(alloc::rc::Rc::new(move || settings.profiles().clone()));
+}
+
 /// A profile's fixed starting directory: None for `inherit`.
 #[must_use]
 pub fn directory(directory: &Directory) -> Option<String> {

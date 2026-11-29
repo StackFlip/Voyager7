@@ -64,6 +64,9 @@ pub fn action(id: u32) -> Option<Action> {
     if id as usize == CONTEXT_NOTIFY_NEXT {
         return Some(Action::NotifyOnNextCommandFinish);
     }
+    if let Some(action) = crate::menu_ui::profile_action(id as usize) {
+        return Some(action);
+    }
     let id = id as usize;
     if (EXTRA_BASE..CONTEXT_APP_MENU).contains(&id) {
         return app_menu::EXTRA.get(id - EXTRA_BASE).map(|(a, _)| *a);

@@ -86,6 +86,7 @@ fn prepare(
     if let Some(window) = &mut window {
         initial_top = window.reserve_tab_bar(settings.tab_bar);
         configure_window(window, &settings.bindings, (width, height))?;
+        crate::profiles::serve(window, &settings);
         if initial_top != 0 {
             if warp {
                 window.software_rendering();
@@ -613,6 +614,7 @@ impl Presentation {
                 window.app_menu(&self.settings.bindings, terminal.has_selection(), false);
                 Ok(())
             }
+            Action::ProfileMenu => window.profile_menu(None),
             // Bound action: focus the ☰; without a visible ☰ the menu opens directly.
             Action::AppMenuFocus => {
                 if !window.focus_app_menu() {
@@ -765,6 +767,7 @@ impl Presentation {
             .map_err(|()| String::from("selection refresh failed"))?;
         self.rebuild(size, session.sprites, mouse.selection)?;
         window.config_menu(&self.settings.bindings);
+        crate::profiles::serve(window, &self.settings);
         reload_notice(window, &self.settings.diagnostics, restart);
         Ok(())
     }
