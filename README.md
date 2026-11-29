@@ -509,10 +509,10 @@ true`. Without `command`, a profile runs the main configuration's. Other keys
 are reported and ignored for now; per-profile colours and fonts come later.
 In the main file, `v7-default-profile`, `v7-profile-order` (repeatable) and
 `v7-profile-detect` shape the list, and `v7-profiles = false` turns profiles
-off. Settings (Ctrl+,) has a Profiles category that edits all of this and
-writes the files for you, which is the default on Linux and macOS. `voyager7 +validate-config`
-checks every profile file; `--v7-profile=NAME` starts Voyager7, `+new-tab` or
-`+new-window` with a profile.
+off, which is the default on Linux and macOS. Settings (Ctrl+,) has a
+Profiles category that edits all of this and writes the files for you.
+`voyager7 +validate-config` checks every profile file; `--v7-profile=NAME`
+starts Voyager7, `+new-tab` or `+new-window` with a profile.
 
 ## Splits
 
