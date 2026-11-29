@@ -49,7 +49,13 @@ impl Presentation {
         let mut screen = Screen::capture(&mut state)?;
         screen.cursor.shape = super::cursor_shape(false, state.cursor.shape);
         self.fallback.refresh(&screen, &mut self.engine)?;
-        let geometry = geometry_size(&screen, &mut self.engine, &self.attrs, pixels(font_size))?;
+        let geometry = geometry_size(
+            &screen,
+            &mut self.engine,
+            &self.attrs,
+            pixels(font_size),
+            super::Place::new(&self.settings, size),
+        )?;
         if super::cell_pixels(terminal, geometry)? {
             state.update(terminal).map_err(|_| ())?;
             screen = Screen::capture(&mut state)?;
@@ -161,8 +167,14 @@ impl Presentation {
         state.update(terminal).ok()?;
         let mut screen = Screen::capture(&mut state).ok()?;
         screen.cursor.shape = v7_core::taskbar_tabs::cursor(false, screen.cursor.shape);
-        let geometry =
-            geometry_size(&screen, &mut self.engine, &self.attrs, pixels(font_size)).ok()?;
+        let geometry = geometry_size(
+            &screen,
+            &mut self.engine,
+            &self.attrs,
+            pixels(font_size),
+            super::Place::new(&self.settings, size),
+        )
+        .ok()?;
         let mut frame = Frame::new(size.0, size.1, self.settings.implicit, &screen);
         frame.base_setting = self.settings.base;
         frame.selection = selection;

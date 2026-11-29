@@ -65,7 +65,12 @@ impl Surface {
         let (cols, rows) = if size.0 == 0 || size.1 == 0 {
             (scene.screen.cols, scene.screen.rows)
         } else {
-            resized_grid(size.0, size.1, scene.geometry_for(font_size)?)?
+            resized_grid(
+                size.0,
+                size.1,
+                scene.geometry_for(font_size)?,
+                super::padding(&scene.settings),
+            )?
         };
         let mut terminal = v7_vt::Terminal::new(cols, rows).map_err(|_| ())?;
         terminal
@@ -123,6 +128,7 @@ impl Surface {
             pane_size.0,
             pane_size.1,
             scene.geometry_for(self.font_size)?,
+            super::padding(&scene.settings),
         )?;
         let overlay = scene.settings.splits.overlay;
         if let Some(window) = shown
@@ -512,7 +518,11 @@ impl Tabs {
                         font_size,
                         size,
                     )?;
-                    self.active += 1;
+                    // `window-new-tab-position`: after this tab, or last.
+                    self.active = match scene.settings.window.new_tab_position {
+                        v7_core::window_config::NewTabPosition::Current => self.active + 1,
+                        v7_core::window_config::NewTabPosition::End => self.items.len(),
+                    };
                     self.items.insert(self.active, Tab::new(surface));
                 }
             }
@@ -894,11 +904,13 @@ impl Tabs {
             .map_err(|_| ())?;
         let mut changed = top != scene.top;
         scene.top = top;
+        step_resize(window, scene);
         let geometry = geometry_size(
             &scene.screen,
             &mut scene.engine,
             &scene.attrs,
             pixels(scene.font_size),
+            super::Place::new(&scene.settings, (scene.frame.width, scene.frame.height)),
         )?;
         scene.geometry = geometry;
         if window.sizing() {
@@ -990,7 +1002,11 @@ impl Tabs {
                 {
                     let cell_width = u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?;
                     if window
-                        .resize_columns(columns, cell_width, super::PADDING * 2)
+                        .resize_columns(
+                            columns,
+                            cell_width,
+                            super::padding(&scene.settings).horizontal(),
+                        )
                         .is_err()
                     {
                         platform::debug("Voyager7: could not resize the window for DECCOLM\n");
@@ -1595,7 +1611,8 @@ fn open_window(
     } else {
         alloc::rc::Rc::new(crate::settings::Settings::load(&platform::arguments()).map_err(|_| ())?)
     };
-    let mut terminal = v7_vt::Terminal::new(80, 24).map_err(|_| ())?;
+    let (columns, rows) = shared.window.initial_grid().unwrap_or((80, 24));
+    let mut terminal = v7_vt::Terminal::new(columns, rows).map_err(|_| ())?;
     terminal
         .set_colors(session.colors.unwrap_or(&shared.colors))
         .map_err(|_| ())?;
@@ -1799,6 +1816,7 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(self.font_size),
+            super::Place::new(&self.settings, (self.frame.width, self.frame.height)),
         )?;
         if super::cell_pixels(terminal, self.geometry)? {
             self.state.update(terminal).map_err(|_| ())?;
@@ -1832,8 +1850,22 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(font_size),
+            super::Place::new(&self.settings, (0, 0)),
         )
     }
+}
+
+/// `window-step-resize`: sizing follows the focused surface's cells.
+fn step_resize(window: &platform::Window, scene: &Presentation) {
+    let step = if scene.settings.window.step_resize {
+        let padding = super::padding(&scene.settings);
+        super::cell_size(scene.geometry)
+            .ok()
+            .map(|cell| (cell, (padding.horizontal(), padding.vertical())))
+    } else {
+        None
+    };
+    window.step_resize(step, scene.top);
 }
 
 fn next_id() -> u64 {

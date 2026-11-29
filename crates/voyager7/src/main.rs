@@ -102,6 +102,7 @@ fn run() -> u32 {
         }
     }
 }
+#[allow(clippy::too_many_lines)] // One first-window launch transaction.
 fn interactive(
     arguments: &[String],
     start: i64,
@@ -118,10 +119,12 @@ fn interactive(
         .position(|a| a == "--font")
         .and_then(|i| arguments.get(i + 1))
         .map_or("", String::as_str);
-    let Ok(mut terminal) = Terminal::new(80, 24) else {
+    let Ok(settings) = settings::Settings::load(arguments) else {
         return 1;
     };
-    let Ok(settings) = settings::Settings::load(arguments) else {
+    // `window-width` and `window-height`, else 80 x 24.
+    let (columns, rows) = settings.window.initial_grid().unwrap_or((80, 24));
+    let Ok(mut terminal) = Terminal::new(columns, rows) else {
         return 1;
     };
     // A shell/taskbar launch of the standalone exe must join the existing

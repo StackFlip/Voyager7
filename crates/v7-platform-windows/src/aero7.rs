@@ -85,7 +85,8 @@ pub fn band(window: HWND) -> u32 {
     unsafe { GetPropW(window, w!("V7AeroBand")) as usize as u32 }
 }
 fn create(window: HWND) {
-    if wanted() {
+    // `window-decoration = none` has no frame to draw.
+    if wanted() && !crate::placement::undecorated() {
         // SAFETY: Scalar property on the window being created.
         unsafe {
             SetPropW(window, w!("V7AeroFrame"), 1_usize as _);

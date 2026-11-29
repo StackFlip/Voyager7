@@ -77,6 +77,11 @@ pub fn place_next_window(x: i32, y: i32) {
     NEXT_Y.store(y, Ordering::Relaxed);
     NEXT_X.store(x, Ordering::Relaxed);
 }
+/// Whether the next window already has a place (`place_next_window`).
+#[must_use]
+pub fn next_window_placed() -> bool {
+    NEXT_X.load(Ordering::Relaxed) != i32::MIN
+}
 /// The top-level window under screen `(x, y)`, looking through `through`
 /// (null: none) and its children, which answer hit tests transparently.
 pub fn window_through(through: HWND, x: i32, y: i32) -> HWND {
@@ -704,18 +709,20 @@ impl Window {
             right: i32::try_from(width).map_err(|_| 6_u32)?,
             bottom: i32::try_from(
                 height
-                    .checked_add(if crate::caption::legacy() {
-                        self.strip.height
-                    } else {
-                        0
-                    })
+                    .checked_add(
+                        if crate::caption::legacy() || crate::placement::undecorated() {
+                            self.strip.height
+                        } else {
+                            0
+                        },
+                    )
                     .ok_or(6_u32)?,
             )
             .map_err(|_| 6_u32)?,
         };
         // SAFETY: RECT is initialized; this thread owns the live HWND.
         unsafe {
-            if AdjustWindowRect(&raw mut rect, WS_OVERLAPPEDWINDOW, 0) == 0 {
+            if AdjustWindowRect(&raw mut rect, crate::placement::style(), 0) == 0 {
                 return Err(6);
             }
             let width = rect.right - rect.left;
@@ -778,9 +785,10 @@ impl Window {
             state
                 .background
                 .store(colorref(background), Ordering::Relaxed);
-            state
-                .custom_frame
-                .store(crate::caption::supported(), Ordering::Relaxed);
+            state.custom_frame.store(
+                crate::caption::supported() && !crate::placement::undecorated(),
+                Ordering::Relaxed,
+            );
             let instance = GetModuleHandleW(ptr::null());
             if instance.is_null() {
                 return Err(1);
@@ -808,7 +816,7 @@ impl Window {
                 } else {
                     w!("Voyager7")
                 },
-                WS_OVERLAPPEDWINDOW,
+                crate::placement::style(),
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 800,
@@ -2020,6 +2028,16 @@ unsafe fn window_message(
                     crate::tab_drag::scrub_under(window, old);
                 }
                 DefWindowProcW(window, message, word, long)
+            }
+            // WM_SIZING under `window-step-resize`: whole cells only.
+            0x0214
+                if crate::placement::sizing(
+                    window,
+                    word,
+                    long as *mut windows_sys::Win32::Foundation::RECT,
+                ) =>
+            {
+                1
             }
             // WM_MOVING: a one-tab window's title-bar move may become a tab drag.
             0x0216 => {

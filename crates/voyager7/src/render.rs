@@ -9,8 +9,31 @@ use v7_text::bidi::{Base, BaseSetting, Classes, classify, paragraph_base};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
 mod icons;
 mod nostalgia;
-// Physical padding remains fixed across display scales.
-pub(super) const PADDING: u32 = 4;
+/// Where a pane's grid sits: `window-padding-x`/`-y` in physical pixels,
+/// `window-padding-balance`, and the pane it is balanced in (0 x 0 when not
+/// known yet: the explicit padding).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Place {
+    pub padding: v7_core::window_config::Padding,
+    pub balance: v7_core::window_config::Balance,
+    pub pane: (u32, u32),
+}
+impl Place {
+    /// `settings`' padding at the display DPI, for a pane of `pane` pixels.
+    pub(super) fn new(settings: &crate::settings::Settings, pane: (u32, u32)) -> Self {
+        Self {
+            padding: padding(settings),
+            balance: settings.window.balance,
+            pane,
+        }
+    }
+}
+/// The explicit padding in physical pixels (Ghostty's `scaledPadding`).
+pub(super) fn padding(settings: &crate::settings::Settings) -> v7_core::window_config::Padding {
+    settings
+        .window
+        .padding(u32::from(platform::system_dpi()).max(1))
+}
 
 #[derive(Clone, Copy)]
 pub struct Session<'a> {
@@ -105,16 +128,22 @@ fn prepare(
     let attrs = crate::fonts::attrs(&settings.font);
     let font_size =
         font_size.unwrap_or_else(|| v7_core::font_size::FontSize::configured(settings.font.size));
-    let geometry = geometry_size(&screen, &mut engine, &attrs, pixels(font_size))?;
+    let place = Place::new(&settings, (0, 0));
+    let geometry = geometry_size(&screen, &mut engine, &attrs, pixels(font_size), place)?;
     if cell_pixels(terminal, geometry)? {
         state.update(terminal).map_err(|_| ())?;
         screen = Screen::capture(&mut state)?;
     }
-    let rect = geometry.grid_rect();
-    let width =
-        u32::try_from(rect.right.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
-    let height =
-        u32::try_from(rect.bottom.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
+    let (width, height) = v7_core::window_config::client_size(
+        (screen.cols, screen.rows),
+        cell_size(geometry)?,
+        place.padding,
+    );
+    // `window-decoration = none`: no title bar or borders.
+    platform::placement::decorate(
+        settings.window.decoration != v7_core::window_config::Decoration::None,
+    );
+    let placed = platform::next_window_placed();
     let mut window = if output.is_none() {
         Some(platform::Window::open(smoke, settings.colors.background).map_err(|_| ())?)
     } else {
@@ -124,6 +153,13 @@ fn prepare(
     if let Some(window) = &mut window {
         initial_top = window.reserve_tab_bar(settings.tab_bar);
         configure_window(window, &settings.bindings, (width, height))?;
+        // `window-position-x`/`-y`, unless the window opens under the
+        // pointer (a torn-off tab); either way it stays on a monitor.
+        window.place(if placed {
+            None
+        } else {
+            settings.window.initial_position()
+        });
         crate::profiles::serve(window, &settings);
         // A theme that cannot be found is said at once (ADR 0016).
         if !settings.theme_problems.is_empty() {
@@ -734,6 +770,7 @@ impl Presentation {
             );
         }
     }
+    #[allow(clippy::too_many_lines)] // One configuration reload transaction.
     fn reload(
         &mut self,
         window: &mut platform::Window,
@@ -749,8 +786,6 @@ impl Presentation {
         let attrs = crate::fonts::attrs(&next.font);
         let mut font_size = self.font_size;
         font_size.reload(next.font.size);
-        let geometry = geometry_size(&self.screen, &mut engine, &attrs, pixels(font_size))
-            .map_err(|()| String::from("invalid font geometry"))?;
         let mut size = window
             .client_size()
             .map_err(|_| String::from("client size failed"))?;
@@ -758,8 +793,11 @@ impl Presentation {
             // Minimized: the area a restore brings back, not a 1x1 grid.
             size = self.target;
         }
-        let grid =
-            resized_grid(size.0, size.1, geometry).map_err(|()| String::from("invalid grid"))?;
+        let place = Place::new(&next, size);
+        let geometry = geometry_size(&self.screen, &mut engine, &attrs, pixels(font_size), place)
+            .map_err(|()| String::from("invalid font geometry"))?;
+        let grid = resized_grid(size.0, size.1, geometry, place.padding)
+            .map_err(|()| String::from("invalid grid"))?;
         let restart = next.conpty != session.conpty || next.class != self.settings.class;
         terminal
             .set_colors(&next.colors)
@@ -803,6 +841,7 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(self.font_size),
+            Place::new(&self.settings, size),
         )
         .map_err(|()| String::from("geometry failed"))?;
         mouse
@@ -1169,6 +1208,7 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(self.font_size),
+            Place::new(&self.settings, size),
         )?;
         self.frame
             .resize(size.0, size.1, &mut self.screen, self.settings.implicit);
@@ -1260,17 +1300,25 @@ fn configure_images(
         .map_err(|_| ())
 }
 
-fn resized_grid(width: u32, height: u32, geometry: Geometry) -> Result<(u16, u16), ()> {
-    let cols = (width.saturating_sub(PADDING * 2)
-        / u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
-    .clamp(1, 256);
-    let rows = (height
-        .saturating_sub(PADDING + u32::try_from(geometry.grid_rect().top.0).map_err(|_| ())?)
-        / u32::try_from(geometry.cell_height_px().0).map_err(|_| ())?)
-    .clamp(1, u32::from(u16::MAX));
+/// The grid a pane of `width` x `height` holds inside `padding`.
+fn resized_grid(
+    width: u32,
+    height: u32,
+    geometry: Geometry,
+    padding: v7_core::window_config::Padding,
+) -> Result<(u16, u16), ()> {
+    Ok(v7_core::window_config::grid(
+        (width, height),
+        cell_size(geometry)?,
+        padding,
+        (256, u16::MAX),
+    ))
+}
+/// A geometry's cell in physical pixels.
+fn cell_size(geometry: Geometry) -> Result<(u32, u32), ()> {
     Ok((
-        u16::try_from(cols).map_err(|_| ())?,
-        u16::try_from(rows).map_err(|_| ())?,
+        u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?,
+        u32::try_from(geometry.cell_height_px().0).map_err(|_| ())?,
     ))
 }
 
@@ -1338,14 +1386,32 @@ fn cursor_shape(focused: bool, shape: u32) -> u32 {
 fn pixels(size: v7_core::font_size::FontSize) -> f32 {
     size.points * 4.0 / 3.0
 }
+/// Offscreen bursts keep their fixed 4 pixel border.
 fn geometry(screen: &Screen, engine: &mut Engine, attrs: &Attrs<'_>) -> Result<Geometry, ()> {
-    geometry_size(screen, engine, attrs, 16.0)
+    let four = v7_core::window_config::Padding {
+        left: 4,
+        right: 4,
+        top: 4,
+        bottom: 4,
+    };
+    geometry_size(
+        screen,
+        engine,
+        attrs,
+        16.0,
+        Place {
+            padding: four,
+            balance: v7_core::window_config::Balance::False,
+            pane: (0, 0),
+        },
+    )
 }
 fn geometry_size(
     screen: &Screen,
     engine: &mut Engine,
     attrs: &Attrs<'_>,
     size: f32,
+    place: Place,
 ) -> Result<Geometry, ()> {
     let metrics = if let Some(font) = engine.bitmap_font() {
         nostalgia::metrics(font, size, platform::system_dpi())
@@ -1361,18 +1427,35 @@ fn geometry_size(
             decoration_thickness: LogicalPx(1.0),
         }
     };
-    Ok(Geometry::new(
-        metrics,
-        GridSize {
-            columns: ColumnCount(screen.cols),
-            rows: RowCount(screen.rows),
-        },
-        DisplayScale(f64::from(platform::system_dpi()) / 96.0),
-        ViewportOrigin {
-            x: LogicalPx(f64::from(PADDING) / (f64::from(platform::system_dpi()) / 96.0)),
-            y: LogicalPx(f64::from(PADDING) / (f64::from(platform::system_dpi()) / 96.0)),
-        },
-    ))
+    let scale = f64::from(platform::system_dpi()) / 96.0;
+    let build = |(x, y): (u32, u32)| {
+        Geometry::new(
+            metrics,
+            GridSize {
+                columns: ColumnCount(screen.cols),
+                rows: RowCount(screen.rows),
+            },
+            DisplayScale(scale),
+            ViewportOrigin {
+                x: LogicalPx(f64::from(x) / scale),
+                y: LogicalPx(f64::from(y) / scale),
+            },
+        )
+    };
+    let explicit = build((place.padding.left, place.padding.top));
+    if place.balance == v7_core::window_config::Balance::False
+        || place.pane.0 == 0
+        || place.pane.1 == 0
+    {
+        return Ok(explicit);
+    }
+    Ok(build(v7_core::window_config::origin(
+        place.pane,
+        cell_size(explicit)?,
+        (screen.cols, screen.rows),
+        place.padding,
+        place.balance,
+    )))
 }
 #[derive(Clone, Copy, Debug)]
 struct Raster {
