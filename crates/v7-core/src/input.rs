@@ -360,6 +360,43 @@ pub fn physical(virtual_key: u16, scan_code: u8, extended: bool) -> Key {
         unshifted: None,
     })
 }
+/// How Win32 names a physical key for `RegisterHotKey` (ADR 0018).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Win32Key {
+    /// A Set-1 scan code and its extended (E0) flag: the platform maps it
+    /// to the current layout's virtual key, so the position stays the key.
+    Scan(u8, bool),
+    /// A virtual key that names the key on every layout (F13, keypad digits).
+    Virtual(u16),
+}
+/// The Win32 key for `key`, the reverse of `translate`'s lookup; None for a
+/// key Windows has no code for.
+#[must_use]
+pub fn win32_key(key: Key) -> Option<Win32Key> {
+    if key == Key::PAUSE {
+        return Some(Win32Key::Virtual(0x13));
+    }
+    let virtual_key = || {
+        VK_KEYS
+            .iter()
+            .find(|(_, k)| *k == key)
+            .map(|(vk, _)| Win32Key::Virtual(*vk))
+    };
+    // Keypad digits are VK_NUMPAD0..9 with NumLock on, whatever the layout.
+    if KEYPAD.iter().any(|(_, numeric, _)| *numeric == key) {
+        return virtual_key();
+    }
+    if let Some((scan, ..)) = KEYPAD.iter().find(|(_, _, navigation)| *navigation == key) {
+        return Some(Win32Key::Scan(*scan, false));
+    }
+    if let Some((scan, _)) = EXTENDED_KEYS.iter().find(|(_, k)| *k == key) {
+        return Some(Win32Key::Scan(*scan, true));
+    }
+    if let Some((scan, _)) = SCAN_KEYS.iter().find(|(_, k)| *k == key) {
+        return Some(Win32Key::Scan(*scan, false));
+    }
+    virtual_key()
+}
 fn physical_key(input: WindowsKey<'_>) -> Key {
     // Pause has an E1 prefix, which Win32's extended (E0) flag cannot represent.
     // Its VK disambiguates scan 0x45 from NumLock before the Set-1 lookup.

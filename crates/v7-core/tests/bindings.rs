@@ -615,12 +615,13 @@ fn performable_flag_grammar_listing_and_menus() {
     assert_eq!(b.lookup(event(Key::U, 3)), Some((Action::CopyUrl, false)));
     assert!(b.set("performable:ctrl+shift+u=unbind"));
     assert_eq!(b.action(event(Key::U, 3)), None);
-    // A repeated flag is invalid, as in Ghostty; other Ghostty flags are not
-    // supported yet and leave the table unchanged.
+    // A repeated flag is invalid, as in Ghostty; `all:` and `unconsumed:`
+    // are not supported yet and leave the table unchanged.
     for unsupported in [
         "performable:performable:ctrl+u=ignore",
         "unconsumed:ctrl+u=ignore",
-        "global:ctrl+u=ignore",
+        "global:global:ctrl+u=ignore",
+        "global:catch_all=ignore",
         "all:ctrl+u=ignore",
         "performable:unconsumed:ctrl+u=ignore",
     ] {
@@ -962,4 +963,56 @@ fn ghostty_copy_formats_and_mark_mode_parse() {
     assert_eq!(Action::Copy.copy_format(), None);
     assert_eq!(Action::parse("copy_to_clipboard:rtf"), None);
     assert_eq!(Action::parse("v7_toggle_mark_mode"), Some(Action::MarkMode));
+}
+
+#[test]
+fn global_bindings_are_listed_for_registration() {
+    use v7_core::bindings::GlobalKey;
+    let mut b = Bindings::default();
+    assert_eq!(b.globals().count(), 0);
+    assert!(b.set("global:ctrl+alt+shift+f12=toggle_quick_terminal"));
+    assert!(b.set("global:performable:super+backquote=new_window"));
+    assert!(b.set("global:ctrl+alt+t=toggle_quick_terminal"));
+    let globals: Vec<_> = b.globals().collect();
+    assert_eq!(
+        globals,
+        [
+            (
+                GlobalKey::Physical(Key::F12),
+                7,
+                Action::ToggleQuickTerminal,
+                "global:ctrl+alt+shift+f12"
+            ),
+            (
+                GlobalKey::Physical(Key::BACKQUOTE),
+                8,
+                Action::NewWindow,
+                "global:performable:super+backquote"
+            ),
+            (
+                GlobalKey::Unicode('t'),
+                6,
+                Action::ToggleQuickTerminal,
+                "global:ctrl+alt+t"
+            ),
+        ]
+    );
+    // One binding per trigger whatever the flags: the later one wins.
+    assert!(b.set("ctrl+alt+t=new_tab"));
+    assert_eq!(b.globals().count(), 2);
+    // The global binding still acts inside a window and lists as written.
+    assert_eq!(
+        b.action(event(Key::F12, 7)),
+        Some(Action::ToggleQuickTerminal)
+    );
+    assert!(
+        b.entries()
+            .any(|(t, a)| t == "global:ctrl+alt+shift+f12" && a == Action::ToggleQuickTerminal)
+    );
+    assert_eq!(
+        Action::parse("toggle_quick_terminal"),
+        Some(Action::ToggleQuickTerminal)
+    );
+    assert_eq!(Action::ToggleQuickTerminal.label(), "toggle_quick_terminal");
+    assert!(Action::ALL.contains(&Action::ToggleQuickTerminal));
 }

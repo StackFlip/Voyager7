@@ -76,6 +76,8 @@ pub enum Action {
     ToggleFullscreen,
     ToggleFloatOnTop,
     ToggleMouseReporting,
+    /// `toggle_quick_terminal`: show or hide the quick terminal (ADR 0018).
+    ToggleQuickTerminal,
     /// `goto_window:next` (true) or `goto_window:previous`.
     GotoWindow(bool),
     /// `write_screen_file`, `write_scrollback_file`, `write_selection_file`.
@@ -498,8 +500,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 #[derive(Debug, Clone)]
 pub struct Bindings {
     /// Trigger, modifiers, action, the trigger as written (flags included)
-    /// and whether it has Ghostty's `performable:` flag.
-    table: Vec<(Trigger, u16, Action, String, bool)>,
+    /// and its Ghostty flags.
+    table: Vec<(Trigger, u16, Action, String, Flags)>,
     /// `text:`/`csi:`/`esc:` bytes and `set_*_title:` titles, each with the
     /// action as written.
     /// `search:` needles share this table.
@@ -510,6 +512,21 @@ enum Trigger {
     Physical(Key),
     Unicode(char),
     CatchAll,
+}
+/// The Ghostty flags Voyager7 implements on a binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Flags {
+    performable: bool,
+    /// `global:`: the binding works from any program (ADR 0018).
+    global: bool,
+}
+/// The key of a `global:` binding, for the platform to register.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlobalKey {
+    /// A physical key (`key_a`, `f12`): its position on the keyboard.
+    Physical(Key),
+    /// A character on the current layout (`a`, `` ` ``).
+    Unicode(char),
 }
 impl Default for Bindings {
     fn default() -> Self {
@@ -568,7 +585,7 @@ impl Bindings {
         let Some((written, name)) = split_binding(value) else {
             return false;
         };
-        let Some((performable, trigger)) = flags(written) else {
+        let Some((flags, trigger)) = flags(written) else {
             return false;
         };
         let Some(mut action) = Action::parse(name) else {
@@ -577,6 +594,10 @@ impl Bindings {
         let Some((key, mods)) = trigger_key(trigger) else {
             return false;
         };
+        // A global key is a single real key (Ghostty rejects sequences too).
+        if flags.global && key == Trigger::CatchAll {
+            return false;
+        }
         if let Action::Text(_) | Action::SetTitle(..) | Action::Search(_) = action {
             let bytes = if let Action::SetTitle(..) | Action::Search(_) = action {
                 name.split_once(':')
@@ -608,7 +629,7 @@ impl Bindings {
                 return false;
             }
             self.table
-                .push((key, mods, action, written.into(), performable));
+                .push((key, mods, action, written.into(), flags));
         }
         true
     }
@@ -630,7 +651,7 @@ impl Bindings {
             self.table
                 .iter()
                 .find(|(k, m, ..)| *k == trigger && *m == mods)
-                .map(|(_, _, a, _, performable)| (*a, *performable))
+                .map(|(_, _, a, _, flags)| (*a, flags.performable))
         };
         let mods = event.mods & 15;
         if let Some(action) = lookup(Trigger::Physical(event.key), mods) {
@@ -654,6 +675,21 @@ impl Bindings {
     /// included, so a listing reads back as the same configuration.
     pub fn entries(&self) -> impl Iterator<Item = (&str, Action)> {
         self.table.iter().map(|(_, _, a, t, _)| (t.as_str(), *a))
+    }
+    /// The `global:` bindings: key, modifiers (shift 1, ctrl 2, alt 4,
+    /// super 8), action and the trigger as written.
+    pub fn globals(&self) -> impl Iterator<Item = (GlobalKey, u16, Action, &str)> {
+        self.table
+            .iter()
+            .filter(|(.., flags)| flags.global)
+            .filter_map(|(trigger, mods, action, written, _)| {
+                let key = match *trigger {
+                    Trigger::Physical(key) => GlobalKey::Physical(key),
+                    Trigger::Unicode(c) => GlobalKey::Unicode(c),
+                    Trigger::CatchAll => return None,
+                };
+                Some((key, *mods, *action, written.as_str()))
+            })
     }
     /// The bytes a `text:`, `csi:` or `esc:` action sends.
     #[must_use]
@@ -1018,6 +1054,7 @@ impl Action {
         Self::ToggleFullscreen,
         Self::ToggleFloatOnTop,
         Self::ToggleMouseReporting,
+        Self::ToggleQuickTerminal,
         Self::NewSplit(None),
         Self::GotoSplit(Goto::Next),
         Self::ToggleSplitZoom,
@@ -1103,6 +1140,7 @@ impl Action {
             Self::Text(_) => "text",
             Self::ToggleMaximize => "toggle_maximize",
             Self::ToggleFullscreen => "toggle_fullscreen",
+            Self::ToggleQuickTerminal => "toggle_quick_terminal",
             Self::ToggleFloatOnTop => "toggle_window_float_on_top",
             Self::ToggleMouseReporting => "toggle_mouse_reporting",
             Self::WriteFile(w) => w.name(),
@@ -1160,21 +1198,23 @@ fn ordinal(value: &str) -> Option<u16> {
     value.parse::<u16>().ok().filter(|n| *n > 0)
 }
 /// Ghostty's binding flags before the trigger. Voyager7 implements
-/// `performable:`; `all:`, `global:` and `unconsumed:` are not supported yet
-/// and reject the binding. Returns the flag and the trigger after it.
-fn flags(trigger: &str) -> Option<(bool, &str)> {
-    let mut performable = false;
+/// `performable:` and `global:` (ADR 0018); `all:` and `unconsumed:` are not
+/// supported yet and reject the binding, as does a repeated flag. Returns the
+/// flags and the trigger after them.
+fn flags(trigger: &str) -> Option<(Flags, &str)> {
+    let mut flags = Flags::default();
     let mut rest = trigger;
     while let Some((prefix, after)) = rest.split_once(':') {
         match prefix {
-            "performable" if !performable => performable = true,
+            "performable" if !flags.performable => flags.performable = true,
+            "global" if !flags.global => flags.global = true,
             "performable" | "all" | "global" | "unconsumed" => return None,
             // Not a flag: `physical:` and keys are the trigger's own.
             _ => break,
         }
         rest = after;
     }
-    Some((performable, rest))
+    Some((flags, rest))
 }
 /// `prompt_*_title` or `set_*_title` for `target`.
 fn title_name(kind: &str, target: TitleTarget) -> &'static str {

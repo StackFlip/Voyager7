@@ -20,7 +20,7 @@ pub enum State {
     Added,
     /// A default shortcut the user removed (`trigger=unbind`).
     Removed,
-    /// A line Voyager7 cannot read (a flag such as `global:`, a sequence,
+    /// A line Voyager7 cannot read (a flag such as `unconsumed:`, a sequence,
     /// an unknown action); kept as written.
     Invalid,
 }
@@ -440,13 +440,19 @@ mod tests {
         assert_eq!(state("ctrl+page_up=previous_tab"), State::Changed);
         // The same keys spelled differently are still the default.
         assert_eq!(state("shift+ctrl+t=new_tab"), State::Default);
-        assert_eq!(state("global:ctrl+a=new_tab"), State::Invalid);
-        let entries = effective("global:ctrl+a=new_tab");
+        assert_eq!(state("unconsumed:ctrl+a=new_tab"), State::Invalid);
+        let entries = effective("unconsumed:ctrl+a=new_tab");
         assert_eq!(
             entries.last().map(String::as_str),
-            Some("global:ctrl+a=new_tab")
+            Some("unconsumed:ctrl+a=new_tab")
         );
-        assert_eq!(value(&entries), "global:ctrl+a=new_tab");
+        assert_eq!(value(&entries), "unconsumed:ctrl+a=new_tab");
+        // `global:` reads (ADR 0018) and keeps its flag.
+        assert_eq!(state("global:ctrl+a=new_tab"), State::Added);
+        assert_eq!(
+            value(&effective("global:ctrl+a=new_tab")),
+            "global:ctrl+a=new_tab"
+        );
     }
     #[test]
     fn titles_and_parts() {

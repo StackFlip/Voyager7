@@ -21,7 +21,7 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<String>> {
     }
     if !matches!(
         args.first().map(String::as_str),
-        Some("+new-window" | "+new-tab")
+        Some("+new-window" | "+new-tab" | "+toggle-quick-terminal")
     ) {
         return None;
     }
@@ -35,6 +35,7 @@ mod tests {
         for bytes in [
             b"V7IPC2\0+new-window\0".as_slice(),
             b"V7IPC1\0+quit\0",
+            b"V7IPC1\0+toggle-quick-terminal",
             b"V7IPC1\0+new-tab",
             b"V7IPC1\0+new-tab\0\0",
             b"V7IPC1\0+new-tab\0\xff\0",
@@ -44,6 +45,13 @@ mod tests {
         assert!(decode(&alloc::vec![b'x'; LIMIT + 1]).is_none());
         let many = alloc::format!("V7IPC1\0+new-tab\0{}", "--title=x\0".repeat(64));
         assert!(decode(many.as_bytes()).is_none());
+    }
+    #[test]
+    fn accepts_the_quick_terminal_toggle() {
+        assert_eq!(
+            decode(b"V7IPC1\0+toggle-quick-terminal\0").unwrap(),
+            ["+toggle-quick-terminal"]
+        );
     }
     #[test]
     fn preserves_unicode_and_windows_paths() {

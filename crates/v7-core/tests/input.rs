@@ -103,3 +103,37 @@ fn pause_distinguishes_e1_scan_code_from_numlock() {
     assert_eq!(translate(key(0x13, 0x45)).key, Key::PAUSE);
     assert_eq!(translate(key(0x90, 0x45)).key, Key::NUM_LOCK);
 }
+
+#[test]
+fn win32_keys_name_the_same_physical_key() {
+    use v7_core::input::{Win32Key, physical, win32_key};
+    for key in [
+        Key::A,
+        Key::F12,
+        Key::F13,
+        Key::BACKQUOTE,
+        Key::DIGIT_1,
+        Key::SPACE,
+        Key::HOME,
+        Key::ARROW_LEFT,
+        Key::NUMPAD_HOME,
+        Key::NUMPAD_0,
+        Key::NUMPAD_9,
+        Key::NUMPAD_DECIMAL,
+        Key::NUMPAD_ENTER,
+        Key::CONTROL_RIGHT,
+        Key::PAUSE,
+        Key::INTL_BACKSLASH,
+    ] {
+        let found = match win32_key(key) {
+            Some(Win32Key::Scan(scan, extended)) => physical(0, scan, extended),
+            Some(Win32Key::Virtual(vk)) => physical(vk, 0, false),
+            None => Key::UNIDENTIFIED,
+        };
+        assert_eq!(found, key, "{key:?}");
+    }
+    assert_eq!(win32_key(Key::A), Some(Win32Key::Scan(0x1e, false)));
+    assert_eq!(win32_key(Key::NUMPAD_0), Some(Win32Key::Virtual(0x60)));
+    assert_eq!(win32_key(Key::DELETE), Some(Win32Key::Scan(0x53, true)));
+    assert_eq!(win32_key(Key::UNIDENTIFIED), None);
+}
