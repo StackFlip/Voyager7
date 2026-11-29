@@ -106,10 +106,22 @@ pub fn paste(
     terminal: &v7_vt::Terminal,
     settings: &v7_core::interaction::Interaction,
 ) -> Result<bool, alloc::string::String> {
-    use alloc::format;
-    let Ok(mut text) = crate::platform::clipboard_bytes() else {
+    let Ok(text) = crate::platform::clipboard_bytes() else {
         return Ok(false);
     };
+    paste_text(window, backend, terminal, settings, text)
+}
+
+/// Paste `text` as the clipboard's would be (a drop's paths or text):
+/// Ghostty's paste protection, then bracketed when the program asked.
+pub fn paste_text(
+    window: &crate::platform::Window,
+    backend: &mut dyn Backend,
+    terminal: &v7_vt::Terminal,
+    settings: &v7_core::interaction::Interaction,
+    mut text: alloc::vec::Vec<u8>,
+) -> Result<bool, alloc::string::String> {
+    use alloc::format;
     if settings.paste_trim {
         let line = v7_core::interaction::trim_single_line(&text).len();
         text.truncate(line);
@@ -123,21 +135,19 @@ pub fn paste(
     {
         return Ok(false);
     }
-    let too_large = || format!("The clipboard text ({} bytes) is too large.", text.len());
+    let too_large = || format!("The text ({} bytes) is too large to paste.", text.len());
     let capacity = text.len().checked_add(16).ok_or_else(too_large)?;
     let mut bytes = alloc::vec::Vec::new();
     bytes.try_reserve_exact(capacity).map_err(|_| too_large())?;
     bytes.resize(capacity, 0);
     let count = v7_vt::paste::encode(terminal, &mut text, &mut bytes)
-        .map_err(|_| alloc::string::String::from("The clipboard text could not be encoded."))?;
+        .map_err(|_| alloc::string::String::from("The pasted text could not be encoded."))?;
     let bytes = bytes.get(..count).unwrap_or_default();
     let sent = if terminal.mode(9001) && !backend.console_input() {
         let encoded = core::str::from_utf8(bytes)
             .ok()
             .and_then(|paste| v7_core::win32_input::encode_paste(paste).ok())
-            .ok_or_else(|| {
-                alloc::string::String::from("The clipboard text could not be encoded.")
-            })?;
+            .ok_or_else(|| alloc::string::String::from("The pasted text could not be encoded."))?;
         backend.write(encoded.as_bytes())
     } else {
         backend.write(bytes)

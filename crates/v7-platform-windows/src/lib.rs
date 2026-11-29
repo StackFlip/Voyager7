@@ -7,6 +7,8 @@ mod dpi;
 #[cfg(windows)]
 pub use dpi::Scope as DpiScope;
 #[cfg(windows)]
+mod drop_target;
+#[cfg(windows)]
 mod heap;
 #[cfg(windows)]
 mod input;
@@ -16,6 +18,8 @@ mod memory;
 mod modal;
 #[cfg(windows)]
 mod runtime;
+#[cfg(windows)]
+pub use drop_target::{DropContent, Dropped};
 #[cfg(windows)]
 mod tab_drag;
 #[cfg(any(windows, test))]

@@ -61,6 +61,9 @@ struct Surface {
     profile: Option<String>,
     /// Its profile's own font, None for the main one (`surface_fonts`).
     font: super::surface_fonts::SurfaceFont,
+    /// How dropped paths are written for the shell it started, unless its
+    /// profile says (`v7-profile-path-style`).
+    path_style: v7_core::drop_paths::Style,
 }
 impl Surface {
     /// A surface laid out at `size` (its pane), or the Presentation's grid
@@ -141,6 +144,12 @@ impl Surface {
             tab_look: (session.tab_icon.cloned(), session.tab_color),
             profile: session.profile.map(String::from),
             font: session.font.cloned().map(alloc::rc::Rc::new),
+            // A console handed over runs a program nobody named here.
+            path_style: if session.handoff.is_some() {
+                v7_core::drop_paths::Style::Windows
+            } else {
+                v7_core::drop_paths::Style::detect(session.shell.unwrap_or_default())
+            },
         }
     }
     /// Fill `pane` with this surface's own cell size: resize its Backend
@@ -2121,6 +2130,8 @@ fn dispatch(
             tabs.reload(window, scene, session)?;
         }
     }
+    // Files or text dropped from another program.
+    changed |= tabs.drop_in(window, scene)?;
     // Splits: a divider drag, or a mouse event for another split.
     changed |= tabs.route_pointer(window, scene)?;
     if tabs.capture {

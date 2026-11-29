@@ -1158,7 +1158,20 @@ impl Window {
             }
         }
         self.state.damage.fetch_and(!EXPOSED, Ordering::Relaxed);
-        self.state.presented.store(true, Ordering::Relaxed);
+        // Drops are accepted once the window shows a terminal to paste into.
+        if !self.state.presented.swap(true, Ordering::Relaxed)
+            && !self.state.smoke.load(Ordering::Relaxed)
+        {
+            crate::drop_target::register(self.handle);
+        }
+    }
+    /// What was dropped on this window since the last call, at a point in
+    /// `mouse` coordinates (`drop_target`).
+    #[must_use]
+    pub fn take_drop(&self) -> Option<crate::Dropped> {
+        let mut dropped = crate::drop_target::take(self.handle)?;
+        dropped.point.1 -= i32::try_from(self.strip.top()).unwrap_or(0);
+        Some(dropped)
     }
     /// Uncloak a window `open` cloaked, once a complete frame (terminal and
     /// strip) is presented: it never shows a frame of anything else. Cheap
@@ -2513,6 +2526,7 @@ unsafe fn window_message(
                 0
             }
             WM_DESTROY => {
+                crate::drop_target::revoke(window);
                 state.tray.withdraw(window, None);
                 state.tray.close_sound(window);
                 state.closed.store(true, Ordering::Relaxed);
@@ -2520,6 +2534,14 @@ unsafe fn window_message(
             }
             crate::notify::WM_TRAY => {
                 state.tray.message(window, long);
+                0
+            }
+            // Files from Explorer on an elevated window (`drop_target`).
+            0x0233 => {
+                crate::drop_target::dropped_files(
+                    window,
+                    word as windows_sys::Win32::UI::Shell::HDROP,
+                );
                 0
             }
             WM_TIMER if word == crate::notify::EXPIRE_TIMER => {

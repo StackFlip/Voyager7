@@ -542,6 +542,58 @@ fn present_one(
     Ok((presented?, wake))
 }
 impl Tabs {
+    /// A drop from another program: the split under it takes focus, as a
+    /// click would, and pastes the dropped paths written for its shell (or
+    /// the dropped text) as a paste of the clipboard would be.
+    pub(super) fn drop_in(
+        &mut self,
+        window: &mut platform::Window,
+        scene: &mut Presentation,
+    ) -> Result<bool, ()> {
+        let Some(dropped) = window.take_drop() else {
+            return Ok(false);
+        };
+        let (x, y) = dropped.point;
+        let under = self
+            .items
+            .get(self.active)
+            .and_then(|tab| tab.panes.pane_at(x, y));
+        if let Some(target) = under {
+            self.focus(scene, target)?;
+        }
+        let profiles = scene.settings.profiles();
+        let Some(surface) = self.surface_mut() else {
+            return Ok(false);
+        };
+        let text = match dropped.content {
+            platform::DropContent::Text(text) => Ok(text),
+            platform::DropContent::Paths(paths) => {
+                let style = surface
+                    .profile
+                    .as_deref()
+                    .and_then(|key| profiles.find(key))
+                    .and_then(|profile| profile.path_style.clone())
+                    .unwrap_or_else(|| surface.path_style.clone());
+                v7_core::drop_paths::format(&paths, &style).map_err(refused)
+            }
+        };
+        let pasted = text.and_then(|text| {
+            surface.input.backend.as_mut().map_or(Ok(false), |backend| {
+                crate::backend::paste_text(
+                    window,
+                    backend,
+                    &surface.terminal,
+                    &surface.input.settings,
+                    text.into_bytes(),
+                )
+            })
+        });
+        if let Err(error) = pasted {
+            // Shown with the paste failures (`Presentation::paste_failed`).
+            surface.mouse.paste_failure = Some(error);
+        }
+        Ok(true)
+    }
     /// Mouse input with splits: drag a divider, or give the event, in its
     /// pane's pixels, to the split under the pointer (the split a button
     /// went down in keeps a drag). A press focuses its split; motion does
@@ -694,4 +746,17 @@ pub(super) fn tab_bitmap(
     let frames: Vec<_> = built.iter().map(|(rect, frame)| (*rect, frame)).collect();
     let renderer = offscreen.target(target)?;
     Some((scene.draw_tab(renderer, &frames)?, background))
+}
+
+/// Why a drop pasted nothing, for its notice.
+fn refused(refused: v7_core::drop_paths::Refused) -> alloc::string::String {
+    match refused {
+        v7_core::drop_paths::Refused::TooMany => alloc::format!(
+            "Nothing was pasted: Voyager7 pastes at most {} dropped items.",
+            v7_core::drop_paths::DROPPED_ITEMS_MAX
+        ),
+        v7_core::drop_paths::Refused::Unquotable => {
+            "Nothing was pasted: a dropped name cannot be quoted safely for this shell.".into()
+        }
+    }
 }
