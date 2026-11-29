@@ -265,6 +265,10 @@ impl Settings {
             Some(self.command_finish.set(key, value))
         } else if v7_core::profiles::KEYS.contains(&key) {
             Some(self.profile_config.set(key, value))
+        } else if key == "image-storage-limit" {
+            let limit = storage_limit(value);
+            self.image_storage_limit = limit.unwrap_or(self.image_storage_limit);
+            Some(limit.is_ok())
         } else {
             None
         }
@@ -287,7 +291,6 @@ impl Settings {
             (v7_core::themes::KEY, value) => {
                 self.theme = v7_core::themes::Theme::parse(value).map_err(|_| ())?;
             }
-            ("image-storage-limit", value) => self.image_storage_limit = storage_limit(value)?,
             ("v7-tab-animations", "true" | "") => self.tab_animations = true,
             ("v7-tab-animations", "false") => self.tab_animations = false,
             (v7_core::window_theme::KEY, value) => {
