@@ -31,7 +31,9 @@ extern crate alloc;
 #[cfg(windows)]
 mod files;
 #[cfg(windows)]
-pub use files::{Trace, create_file, delete_file, read_file, write_file};
+pub use files::{
+    Trace, create_directory, create_file, delete_file, read_file, replace_file, write_file,
+};
 #[cfg(windows)]
 pub use heap::{allocation_bytes, allocation_count};
 #[cfg(windows)]
@@ -96,6 +98,8 @@ pub use input::clipboard_bytes;
 #[cfg(windows)]
 pub use input::{confirm_clipboard, set_clipboard_owner};
 
+#[cfg(windows)]
+pub mod child;
 #[cfg(windows)]
 pub mod cli;
 

@@ -5,6 +5,8 @@ mod help;
 mod inventory;
 mod list_themes;
 mod presentation;
+mod ssh;
+mod terminfo;
 pub mod version;
 use crate::platform;
 use alloc::{format, string::String};
@@ -31,6 +33,9 @@ pub fn dispatch(arguments: &[String]) -> Option<u32> {
     } else {
         return None;
     };
+    if matches!(action, "ssh" | "ssh-cache") {
+        return Some(ssh::run(action, args));
+    }
     platform::cli::attach();
     let result = execute(action, args);
     if let Err(message) = &result {

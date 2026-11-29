@@ -135,43 +135,89 @@ Options:
 
 For an action's full documentation, use voyager7 +explain-config <action>.
 [ssh] Run ssh with terminal setup
-Usage: voyager7 +ssh [options] [ssh arguments] <destination>
+Usage: voyager7 +ssh [options] [--] <ssh arguments>
 
-Not yet supported in Voyager7: running it prints an error, exits with status
-1 and does not start ssh.
+Run ssh after preparing the remote host for the terminal, as Ghostty's +ssh
+does. +ssh's options come first; the first argument that is not one of them,
+or --, starts ssh's arguments, which are passed to ssh unchanged.
 
-When implemented, +ssh will run ssh and prepare the remote host for the
-terminal: it forwards the COLORTERM, TERM_PROGRAM and TERM_PROGRAM_VERSION
-variables, and installs a terminfo entry on the first connection to each
-host. Arguments it does not recognize are passed to ssh unchanged.
+Before ssh starts, +ssh:
 
-Planned options:
+  1. Forwards the terminal's identity (--forward-env): ssh is asked to send
+     COLORTERM, TERM_PROGRAM and TERM_PROGRAM_VERSION. The server accepts
+     them only if its sshd_config has
+       AcceptEnv COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION
+  2. Installs the xterm-ghostty terminfo entry (--terminfo) the first time
+     it connects to a destination: the entry Ghostty ships is sent to the
+     remote host and compiled there with tic into ~/.terminfo. Each success
+     is recorded in %LOCALAPPDATA%\Voyager7\ssh_cache (see +ssh-cache), so
+     later connections skip this step. The install is a connection of its
+     own, so the first connection asks for a password twice.
+
+TERM on the remote host is xterm-ghostty where the entry is installed or
+recorded, and xterm-256color otherwise: with --terminfo=false, or when the
+install fails, for example because the host has no tic (a warning says so,
+and the session still starts). With both options false, TERM and the
+environment are left alone.
+
+The ssh program is the first ssh.exe on PATH (Windows 10's built-in OpenSSH
+is in C:\Windows\System32\OpenSSH), or the one --ssh names, such as Git for
+Windows' usr\bin\ssh.exe or a portable Win32-OpenSSH on Windows 7. The exit
+status is ssh's; it is 2 for a usage error and 1 if ssh cannot start.
+
+Options:
 
   --forward-env=<bool>  Forward the terminal variables (default: true).
   --terminfo=<bool>     Install the terminfo entry (default: true).
-  --cache=<bool>        Skip hosts that already have it (default: true).
+  --cache=<bool>        Skip destinations already set up and record new
+                        ones; false installs on every connection
+                        (default: true).
   --ssh=<path>          The ssh program to run (default: ssh on PATH).
-  --verbose             Report each setup step on stderr.
+  --verbose             Report each setup step on stderr, including the
+                        remote installer's errors.
 
-Example:
+With shell-integration-features including ssh-env or ssh-terminfo, the ssh
+command in PowerShell runs voyager7 +ssh, with --forward-env=false or
+--terminfo=false for the feature that is missing. cmd has no functions; run
+voyager7 +ssh there, or define a macro: doskey ssh=voyager7 +ssh -- $*
 
-  voyager7 +ssh -p 2222 user@example.com
+Examples:
+
+  voyager7 +ssh user@example.com
+  voyager7 +ssh --terminfo=false -p 2222 user@example.com
+  voyager7 +ssh --ssh="C:\Program Files\Git\usr\bin\ssh.exe" user@example.com
 [ssh-cache] Manage the hosts +ssh has set up
-Usage: voyager7 +ssh-cache [option | <host>]
+Usage: voyager7 +ssh-cache [option | <destination>]
 
-Not yet supported in Voyager7: running it prints an error and exits with
-status 1.
+List or change the destinations where +ssh has installed its terminfo entry.
+They are kept in %LOCALAPPDATA%\Voyager7\ssh_cache, one
+destination|seconds|version line each, as Ghostty keeps them. A destination
+is a host name or user@host; on a port other than 22 it ends in :port, and
+an IPv6 address is bracketed: user@[2001:db8::1]:2222.
 
-When implemented, +ssh-cache will manage the list of hosts where +ssh has
-installed its terminfo entry. With no arguments it lists every host; with a
-host name it shows the matching entries.
+With no arguments, every destination is listed with the time it was set up.
+A destination argument lists the matching entries: user@host that one, a
+bare host every user and port on it, and host:port every user on that port.
+Nothing matching exits with status 1.
 
-Planned options (use at most one):
+Options (at most one, and not with a destination):
 
-  --add=<host>        Add a host, such as user@example.com.
-  --remove=<host>     Remove a host, so the next +ssh installs terminfo again.
-  --prune=<duration>  Remove hosts older than <duration>, such as 30d or 6h.
-  --clear             Remove every host.
+  --add=<destination>     Record a destination by hand.
+  --remove=<destination>  Forget a destination, so the next +ssh installs
+                          the entry again.
+  --prune=<duration>      Forget destinations set up longer ago than
+                          <duration>, such as 30d, 6h or 1y.
+  --clear                 Forget every destination.
+
+Usage errors exit with status 2, and errors reading or writing the file
+with status 1.
+
+Examples:
+
+  voyager7 +ssh-cache
+  voyager7 +ssh-cache example.com
+  voyager7 +ssh-cache --remove=user@example.com
+  voyager7 +ssh-cache --prune=30d
 [edit-config] Open the config file in an editor
 Usage: voyager7 +edit-config
 
