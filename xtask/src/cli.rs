@@ -182,9 +182,9 @@ fn extension_probes(script: &mut String) -> TaskResult {
         "v7-bidi = implicit",
         "v7-bidi-base = auto",
         "v7-conpty = auto",
-        "# Voyager7 ConPTY",
-        "# Voyager7 bidirectional",
-        "# Voyager7 paragraph",
+        "# Choose the backend that runs console programs.",
+        "# Reorder right-to-left text",
+        "# Set the base reading direction",
     ] {
         writeln!(
             script,

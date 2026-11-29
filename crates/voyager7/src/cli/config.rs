@@ -362,7 +362,7 @@ fn explain(args: &[String]) -> Result<(), String> {
         })
         .ok_or("Usage: voyager7 +explain-config <option>")?;
     if value(args, "keybind").is_none() {
-        if let Some(text) = extension(name) {
+        if let Some(text) = extension(name).or_else(|| profile_extension(name)) {
             return output(text);
         }
         let docs = unpack(include_bytes!("data/config-docs.z"))?;
@@ -397,37 +397,37 @@ fn lookup<'a>(docs: &'a str, key: &str) -> Option<&'a str> {
 fn extension(key: &str) -> Option<&'static str> {
     match key {
         "v7-tab-animations" => Some(
-            "Animate tab opening, scrolling and reordering (true by default). Windows reduced motion also disables these animations.\n",
+            "Animate tab opening, scrolling and reordering. Values: true, false. Default: true. Windows reduced motion also disables them.\n",
         ),
         "v7-taskbar-progress" => Some(
-            "Mirror program progress (OSC 9;4, or a [N%] title with v7-title-progress) on the taskbar button (true by default), as ConEmu and Windows Terminal do on Windows 7 and later. The button follows the active tab, else the most urgent background tab: an error, then one running, then one paused. Off when progress-style is false. Reload applies it. Empty resets to true.\n",
+            "Show program progress on the Windows taskbar button. Values: true, false. Default: true. Follows the active tab, or the most urgent background tab (error, running, then paused). Disabled when progress-style is false.\n",
         ),
         "v7-taskbar-tabs" => Some(
-            "Give each tab its own taskbar thumbnail (true by default), as ConEmu does on Windows 7 and later: hovering the Voyager7 taskbar button shows one thumbnail per tab, in tab order, titled like the tab. Clicking one switches to that tab, hovering one previews the window with that tab shown (Aero Peek), and its close button closes that tab. A background tab's thumbnail draws its cursor hollow, like an unfocused window. A window with one tab keeps the usual whole-window thumbnail; the per-tab thumbnails come with the second tab. Each thumbnail's progress follows its tab where the taskbar shows it; the window's button keeps the combined progress. Needs desktop composition: the Windows 7 Basic and Classic themes keep the single button. false keeps one thumbnail per window. Reload applies it. Empty resets to true.\n",
+            "Show a separate Windows taskbar thumbnail for each tab when a window has two or more tabs. Values: true, false. Default: true. Click a thumbnail to switch tabs, hover to preview, or close it from the thumbnail. Requires Windows desktop composition (Aero on Windows 7).\n",
         ),
         "v7-title-progress" => Some(
-            "Read ConEmu's title progress (true by default): a title that starts or ends with [N%] or {N%}, N a whole number from 0 to 100, set apart from the rest of the title by a space, shows as that percentage, like OSC 9;4;1;N. An OSC 9;4 report wins over the title; the progress ends when the title loses the marker. Off when progress-style is false. Reload applies it. Empty resets to true.\n",
+            "Show progress bars when a program puts a percentage in the window title, such as [35%] or {35%}. Values: true, false. Default: true. The percentage must be from 0 to 100 at the start or end of the title, separated by a space. Disabled when progress-style is false.\n",
         ),
         "v7-legacy-default-colors" => Some(
-            "Voyager7 legacy PSReadLine compatibility: true (default) rewrites exactly ESC[37m immediately followed by ESC[40m to SGR 39;49, only for the active bundled ConPTY provider. false preserves all bytes. Empty resets to true.\n",
+            "Fix default text and background colors for older PowerShell (PSReadLine) prompts on bundled ConPTY. Values: true, false. Default: true. Turn off to leave program color output untouched.\n",
         ),
         "v7-win7-vt" => Some(
-            "Interpret VT escape sequences from hooked Windows 7 console output (true by default). False is scraper-only: the hook never takes VT ownership, even for programs that enable VT, and native console cells are shown, escape characters included. Applies to new tabs. ConPTY and the Windows 10 scraper are unaffected.\n",
+            "Interpret ANSI/VT color and formatting codes from console programs on Windows 7. Values: true, false. Default: true. Set to false to read only the plain console buffer (for troubleshooting). Applies to new tabs; ignored on Windows 10+.\n",
         ),
         "v7-nostalgia" => Some(
-            "Nostalgia mode (false by default): draw the terminal with a real bitmap font, like the classic Windows console. Every font pixel becomes a square block of whole device pixels: cells are 8x12 times a whole number chosen from font-size and the display DPI (12 pt at 100% DPI is 8x12, at 150-200% it is 16x24; font-size steps it). Characters the bitmap font lacks use the normal fonts, drawn on the same pixel grid (Arabic keeps full resolution from 2x); colour emoji are unchanged; bold and italic draw the same glyphs. v7-nostalgia-font picks the bitmap font. Window chrome is unchanged. Reload applies it. Empty resets to false.\n",
+            "Draw terminal text with a crisp bitmap font, like the classic Windows console. Values: true, false. Default: false. Scales in whole pixels from font-size and display DPI; missing characters fall back to normal fonts. Pick the font with v7-nostalgia-font.\n",
         ),
         "v7-nostalgia-font" => Some(
-            "The bitmap font for v7-nostalgia: anakron (default) is ANAKRON 8x12 (SIL Open Font License 1.1), read from fonts\\anakron-8x12.v7bf.z beside voyager7.exe when nostalgia turns on; it ships with the ZIP and as the Setup component \"Nostalgia pixel font (ANAKRON)\" (checked by default), and its licence is fonts\\ANAKRON-OFL.txt. terminal is the Windows \"Terminal\" raster font that conhost uses (8x12, the system OEM code page), read from Windows at start-up. If the chosen font is unavailable (the ANAKRON file missing, as with the standalone executable, which ships without it, or corrupt; or no exact Terminal 8x12 raster strike), Voyager7 uses the other one and says so once in the debug log and the inspector; with neither, nostalgia stays off. Empty resets to anakron.\n",
+            "Choose the bitmap font for v7-nostalgia. Values: anakron, terminal. Default: anakron. anakron is the bundled ANAKRON 8x12 font; terminal is the classic Windows Terminal raster font. If one is unavailable, Voyager7 falls back to the other.\n",
         ),
         "v7-conpty" => Some(
-            "Voyager7 backend: scraper forces the hidden-console agent. auto uses it when the system ConPTY API is absent. ConPTY auto (default) or bundled tries conpty.dll and OpenConsole.exe next to the executable on build 17763+; any startup failure falls back to system. system uses kernel32 only. Flags are zero.\n",
+            "Choose the backend that runs console programs. Values: auto, bundled, system, scraper. Default: auto. auto and bundled try bundled ConPTY on Windows 10+ before Windows ConPTY, system uses Windows ConPTY only, and scraper forces the Windows 7 Scraper. Windows 7 always uses the Scraper; restart to apply.\n",
         ),
         "v7-bidi" => Some(
-            "Voyager7 bidirectional text: implicit (default) applies UAX #9; off preserves logical order.\n",
+            "Reorder right-to-left text (such as Arabic and Hebrew) automatically. Values: implicit, off. Default: implicit. Use off for raw logical order.\n",
         ),
         "v7-bidi-base" => Some(
-            "Voyager7 paragraph base direction: auto (default), ltr or rtl. Used when v7-bidi=implicit.\n",
+            "Set the base reading direction for bidirectional text. Values: auto, ltr, rtl. Default: auto. auto detects direction per line; used when v7-bidi is implicit.\n",
         ),
         _ => None,
     }
@@ -437,29 +437,31 @@ fn extension(key: &str) -> Option<&'static str> {
 fn profile_extension(key: &str) -> Option<&'static str> {
     Some(match key {
         "v7-profiles" => {
-            "Shell profiles (true by default on Windows, false on Linux and macOS): a \u{25be} button beside + lists the installed shells and the profiles in the profiles folder beside the configuration file (one Ghostty-syntax file per profile, NAME.ghostty, loaded after this configuration for that profile's terminals), Ctrl+Shift+1 to 9 open them, and the Command Palette and the right-click menu offer them. false runs command (or the platform shell) in every new terminal, as Ghostty does. Empty resets to the platform default.\n"
+            "Enable shell profiles in the tab bar dropdown, menus and Command Palette. Values: true, false. Default: true on Windows, false elsewhere. When false, every new terminal runs your configured command or default shell.\n"
         }
         "v7-profile-detect" => {
-            "Add the shells installed on this computer to the profiles (true by default): Command Prompt, Windows PowerShell, PowerShell 7 (every install kind), Git Bash, Nushell, MSYS2, Cygwin and WSL distributions. Only files and the registry are read; nothing is started. A profile file with the same name overrides or hides one. false keeps Command Prompt and your profile files. Reload re-detects.\n"
+            "Automatically add installed shells to your profiles list. Values: true, false. Default: true. Detects PowerShell, Git Bash, Nushell, MSYS2, Cygwin and WSL without running them. When false, only Command Prompt and your profile files appear.\n"
         }
         "v7-default-profile" => {
-            "The profile that +, new_tab, new_window, new_split and Voyager7's first window start, by name (case does not matter). Unset: command's profile when command is set, else Command Prompt.\n"
+            "Choose which profile opens for new tabs, windows and splits. Value: a profile name (case-insensitive). Default: unset (uses your configured command, or Command Prompt).\n"
         }
         "v7-profile-order" => {
-            "Profile names to list first, in this order (repeat the key; empty clears the list). The others follow: command's, the installed shells, then profile files by name. Ctrl+Shift+N counts in this order.\n"
+            "Set the order of profiles in menus and Ctrl+Shift+1 to 9 shortcuts. Value: profile name (repeatable; empty clears the list). Default: unset. Named profiles appear first; all others follow.\n"
         }
         "v7-profile-name" => {
-            "In a profile file: the name shown in menus and tabs. Unset: the file name.\n"
+            "Set a profile's display name in menus and tabs (profile files only). Value: any name. Default: the file name.\n"
         }
         "v7-profile-icon" => {
-            "In a profile file: the icon, an .ico, or an .exe or .dll with an optional ,INDEX. Unset: the installed shell's icon, else its program's.\n"
+            "Set a profile's icon (profile files only). Value: path to an .ico, or an .exe/.dll with optional ,INDEX. Default: the shell or program icon.\n"
         }
-        "v7-profile-tab-color" => "In a profile file: the tab colour (#RRGGBB or an X11 name).\n",
+        "v7-profile-tab-color" => {
+            "Set a profile's tab color (profile files only). Value: #RRGGBB or an X11 color name. Default: unset.\n"
+        }
         "v7-profile-elevate" => {
-            "In a profile file: true runs the profile as Administrator. It opens in an Administrator Voyager7 window after the Windows UAC prompt, or in place when Voyager7 already runs as Administrator.\n"
+            "Run a profile as Administrator (profile files only). Values: true, false. Default: false. Prompts for UAC and opens in an Administrator window (or in place if already Administrator).\n"
         }
         "v7-profile-hidden" => {
-            "In a profile file: true keeps the profile out of the menus and Ctrl+Shift+N numbering. Installed shells are hidden this way; they cannot be deleted.\n"
+            "Hide a profile from menus and Ctrl+Shift+1 to 9 shortcuts (profile files only). Values: true, false. Default: false. Use this to hide an auto-detected shell.\n"
         }
         _ => return None,
     })
