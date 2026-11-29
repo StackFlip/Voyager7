@@ -53,14 +53,14 @@ fn tree_order_and_the_all_settings_view() {
             "All settings"
         ]
     );
-    // Every category but All lists something; the profile slot is not custom yet.
+    // Every category but All lists something; Profiles has its own editor.
     for c in TREE {
         assert!(
             defaults_entries().iter().any(|(k, _)| c.contains(k)),
             "{}",
             c.label()
         );
-        assert!(!c.custom());
+        assert_eq!(c.custom(), c == Category::Profiles);
     }
     // The filter searches within the category, or everything under All.
     assert!(shows(Category::Appearance, "background", "back"));

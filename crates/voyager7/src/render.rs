@@ -648,11 +648,7 @@ impl Presentation {
                 }
                 Ok(())
             }
-            Action::Settings => window.open_settings(
-                crate::settings::editor,
-                crate::settings::validate_editor,
-                crate::settings::open_file,
-            ),
+            Action::Settings => open_settings(window),
             Action::Open => crate::cli::config::edit_detached(),
             Action::Reload => self
                 .reload(window, terminal, input, mouse, session)
@@ -2836,6 +2832,16 @@ impl RenderHold {
         }
         Ok(terminal.mode(2026))
     }
+}
+
+/// The native Settings window, with this configuration's loaders.
+fn open_settings(window: &mut platform::Window) -> Result<(), String> {
+    window.open_settings(
+        crate::settings::editor,
+        crate::settings::validate_editor,
+        crate::settings::open_file,
+        crate::settings::profile_snapshot,
+    )
 }
 
 fn rgba([r, g, b]: [u8; 3]) -> [f32; 4] {

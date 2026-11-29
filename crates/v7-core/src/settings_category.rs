@@ -63,11 +63,11 @@ impl Category {
     pub fn contains(self, key: &str) -> bool {
         self == Self::All || category(key) == self
     }
-    /// A category whose pane is a dedicated editor instead of the key list.
-    /// None yet: the shell-profile editor will claim `Profiles` here.
+    /// A category whose pane is a dedicated editor instead of the key list:
+    /// `Profiles`, the shell-profile editor (ADR 0013).
     #[must_use]
     pub const fn custom(self) -> bool {
-        false
+        matches!(self, Self::Profiles)
     }
 }
 

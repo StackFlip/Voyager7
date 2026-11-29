@@ -493,6 +493,7 @@ pub mod default_terminal;
 
 pub mod launch;
 pub mod profile_detect;
+pub mod profile_editor;
 pub mod profile_menu;
 pub mod profiles;
 

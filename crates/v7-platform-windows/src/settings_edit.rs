@@ -492,10 +492,19 @@ struct ChooseColor {
 /// Windows' colour picker, starting at the field's colour; the choice is
 /// written to the field as `#rrggbb`.
 fn pick(w: HWND) -> Change {
+    if pick_into(w, VALUE) {
+        Change::Value
+    } else {
+        Change::None
+    }
+}
+/// Windows' colour picker for the colour in field `id`; true when one was
+/// chosen and written there as `#rrggbb`.
+pub(crate) fn pick_into(w: HWND, id: i32) -> bool {
     use core::sync::atomic::{AtomicU32, Ordering};
     // The picker's 16 custom colours, kept for the process like Paint does.
     static CUSTOM: [AtomicU32; 16] = [const { AtomicU32::new(0x00ff_ffff) }; 16];
-    let start = v7_core::colors::rgb(&crate::look::text_of(w, VALUE)).map_or(0, look::rgb);
+    let start = v7_core::colors::rgb(&crate::look::text_of(w, id)).map_or(0, look::rgb);
     let mut custom: [COLORREF; 16] = core::array::from_fn(|i| {
         CUSTOM
             .get(i)
@@ -518,10 +527,10 @@ fn pick(w: HWND) -> Change {
         use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
         let dll = LoadLibraryW(windows_sys::core::w!("comdlg32.dll"));
         if dll.is_null() {
-            return Change::None;
+            return false;
         }
         let Some(address) = GetProcAddress(dll, c"ChooseColorW".as_ptr().cast()) else {
-            return Change::None;
+            return false;
         };
         let choose: unsafe extern "system" fn(*mut ChooseColor) -> i32 =
             core::mem::transmute(address);
@@ -532,7 +541,7 @@ fn pick(w: HWND) -> Change {
     }
     // SAFETY: A modal dialog can dispatch the destruction of its owner.
     if !chosen || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(w) } == 0 {
-        return Change::None;
+        return false;
     }
     let color = dialog.result;
     let text = alloc::format!(
@@ -541,9 +550,9 @@ fn pick(w: HWND) -> Change {
         (color >> 8) & 0xff,
         (color >> 16) & 0xff
     );
-    crate::look::set_text(w, VALUE, &text);
+    crate::look::set_text(w, id, &text);
     invalidate(w, SWATCH);
-    Change::Value
+    true
 }
 
 /// Fill the installed-font list once: fixed-pitch families first.

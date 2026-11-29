@@ -100,6 +100,8 @@ pub mod settings_ui;
 
 #[cfg(windows)]
 mod settings_edit;
+#[cfg(windows)]
+mod settings_profiles;
 
 #[cfg(windows)]
 mod inspector_ui;

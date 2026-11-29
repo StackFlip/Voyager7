@@ -266,6 +266,15 @@ pub fn editor() -> Result<(v7_core::settings_editor::Editor, String), String> {
     Ok((model, path))
 }
 
+/// The Settings window's Profiles category: every profile as a fresh load
+/// resolves it, and the folder of profile files (ADR 0013).
+#[cfg(windows)]
+pub fn profile_snapshot() -> Result<(v7_core::profiles::Profiles, String), String> {
+    let settings = Settings::load(&crate::platform::arguments())?;
+    let profiles = settings.profiles().clone();
+    Ok((profiles, settings.profiles_dir))
+}
+
 #[cfg(windows)]
 pub fn open_file() -> Result<(), String> {
     let (_, path) = editor()?;

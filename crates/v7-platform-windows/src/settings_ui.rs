@@ -13,6 +13,7 @@
 //! at `custom_pane`.
 use crate::look::{self, Look, wide};
 use crate::settings_edit::{self as edit, Change};
+use crate::settings_profiles as profiles;
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
 use core::{
     cell::RefCell,
@@ -86,6 +87,8 @@ const FOOTER: i32 = 28;
 const FIELD: i32 = 14;
 /// The category last shown, for the next Settings window of this process.
 static CATEGORY: AtomicU8 = AtomicU8::new(0);
+/// The Profiles pane is shown: the key list's frame is not painted.
+static CUSTOM: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 #[derive(Debug)]
 struct State {
     model: Editor,
@@ -106,6 +109,9 @@ struct State {
     defterm_current: usize,
     category: Category,
     editor: edit::Editor,
+    /// The Profiles category's editor, loaded when first shown.
+    profiles: Option<profiles::Pane>,
+    profile_loader: profiles::Loader,
 }
 // A callback retains the model if an owned modal loop destroys its HWND.
 // Painting and color requests can arrive synchronously while the model is
@@ -166,6 +172,7 @@ pub(crate) fn open(
     loader: Loader,
     open_file: OpenFile,
     validate: Validator,
+    profile_loader: profiles::Loader,
 ) -> Result<HWND, String> {
     // SAFETY: Called only on the terminal UI thread; strings are copied by Win32.
     unsafe {
@@ -204,6 +211,8 @@ pub(crate) fn open(
             defterm_current: 0,
             category,
             editor: edit::Editor::default(),
+            profiles: None,
+            profile_loader,
         }));
         let mut shared = Box::new(Shared {
             state,
@@ -416,7 +425,7 @@ fn close(w: HWND, state: &RefCell<State>) {
             PostMessageW(w, WM_CLOSE, 0, 0);
             return;
         };
-        let dirty = model.model.dirty();
+        let dirty = dirty(&model);
         drop(model);
         if !dirty
             || MessageBoxW(
@@ -471,6 +480,7 @@ fn controls(w: HWND, s: &State) {
     edit::create(w, look);
     look::control(w, look.body, "STATIC", "", 0x80, 0, HINT);
     look::control(w, look.body, "STATIC", "", 13, 0, STATUS);
+    profiles::create(w, look);
     buttons(w, look);
     if !s.defterm.is_empty() {
         let label = "Default &terminal:";
@@ -602,6 +612,18 @@ fn layout(w: HWND, s: &State) {
         &[key, value.max(1), source + crate::scroll::width()],
     );
     detail_layout(w, s, &p, &mut positions);
+    let ([pane_left, pane_top, pane_width, pane_height], _) = list_panes(look, &p);
+    let below = profiles::layout(
+        look,
+        [pane_left, pane_top, pane_width, pane_height],
+        p.detail,
+        &mut positions,
+    );
+    if CUSTOM.load(Ordering::Relaxed) {
+        // The outcome text goes under the profile's options.
+        let [left, _, width, _] = p.detail;
+        positions.push((STATUS, [left, below, width, look.unit.1 * 3]));
+    }
     let defterm = footer_layout(look, &p, &mut positions, &s.defterm);
     look::positions(w, &positions);
     if !s.defterm.is_empty() {
@@ -819,7 +841,9 @@ fn background(w: HWND, look: &Look, dc: HDC) {
         right: left + width,
         bottom: top + height,
     };
-    crate::theme::outline(dc, &frame, palette.border, palette.well);
+    if !CUSTOM.load(Ordering::Relaxed) {
+        crate::theme::outline(dc, &frame, palette.border, palette.well);
+    }
     crate::theme::frames(w, dc);
 }
 fn color(look: &Look, dc: HDC, control: HWND) -> LRESULT {
@@ -879,11 +903,48 @@ fn row_text(row: &v7_core::settings_editor::Row) -> (String, usize) {
         flags,
     )
 }
-/// Extension point for a category with its own editor (`Category::custom`):
-/// it would hide the key list and detail pane and show its controls here,
-/// returning true. The shell-profile editor plugs in for `Profiles`.
-fn custom_pane(_w: HWND, _s: &mut State) -> bool {
-    false
+/// Whether Apply has anything to save: keys or profile files.
+fn dirty(s: &State) -> bool {
+    s.model.dirty() || s.profiles.as_ref().is_some_and(|p| p.editor.dirty())
+}
+/// The key list and detail pane, shown or hidden for a custom category.
+fn standard(w: HWND, s: &mut State, visible: bool) {
+    for id in [HEADER, LIST, LEGEND, NAME, SOURCE, DOC] {
+        show(w, id, visible);
+    }
+    if !visible {
+        for id in [VALUE_LABEL, HINT, RESET] {
+            show(w, id, false);
+        }
+        edit::load(w, &mut s.editor, None, "");
+    }
+}
+/// The Profiles category's own editor (`Category::custom`): the profile
+/// list and the selected profile's options instead of the key list.
+fn custom_pane(w: HWND, s: &mut State) -> bool {
+    if s.profiles.is_none() {
+        match profiles::Pane::load(s.profile_loader) {
+            Ok(pane) => s.profiles = Some(pane),
+            Err(error) => {
+                set_status(w, s, error, true);
+                return false;
+            }
+        }
+    }
+    standard(w, s, false);
+    CUSTOM.store(true, Ordering::Relaxed);
+    profiles::visible(w, true);
+    let filter = look::text_of(w, FILTER).to_lowercase();
+    if let Some(pane) = &mut s.profiles {
+        profiles::fill(w, pane, &s.model, &filter);
+        profiles::select(w, pane, &s.model);
+    }
+    // SAFETY: Enabling a live child; repainting the frames' parent.
+    unsafe {
+        EnableWindow(look::child(w, APPLY), i32::from(dirty(s)));
+        InvalidateRect(w, ptr::null(), 1);
+    }
+    true
 }
 /// Refill the key list from the category and the filter.
 fn refresh(w: HWND, s: &mut State) {
@@ -891,6 +952,14 @@ fn refresh(w: HWND, s: &mut State) {
     if s.category.custom() && custom_pane(w, s) {
         s.updating = false;
         return;
+    }
+    if CUSTOM.swap(false, Ordering::Relaxed) {
+        profiles::visible(w, false);
+        standard(w, s, true);
+        // SAFETY: Repaint of the live window: the key list's frame is back.
+        unsafe {
+            InvalidateRect(w, ptr::null(), 1);
+        }
     }
     let filter = look::text_of(w, FILTER).to_lowercase();
     s.visible.clear();
@@ -925,7 +994,7 @@ fn refresh(w: HWND, s: &mut State) {
         InvalidateRect(list, ptr::null(), 1);
         // The tree's match counts follow the filter.
         InvalidateRect(look::child(w, TREE_LIST), ptr::null(), 0);
-        EnableWindow(look::child(w, APPLY), i32::from(s.model.dirty()));
+        EnableWindow(look::child(w, APPLY), i32::from(dirty(s)));
     }
     s.updating = false;
 }
@@ -1026,6 +1095,9 @@ fn set_status(w: HWND, s: &mut State, message: String, error: bool) {
     }
 }
 fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
+    if profile_command(w, s, id, notification) {
+        return;
+    }
     if let Some(change) = edit::command(w, &mut s.editor, id, notification) {
         if change == Change::Value {
             stage(w, s);
@@ -1061,17 +1133,47 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
         _ => {}
     }
 }
+/// A control of the Profiles pane; true when it was one.
+fn profile_command(w: HWND, s: &mut State, id: i32, notification: u32) -> bool {
+    let Some(pane) = s.profiles.as_mut().filter(|_| s.category.custom()) else {
+        return false;
+    };
+    let mut error = None;
+    let outcome = profiles::command(w, pane, &mut s.model, (id, notification), &mut |e| {
+        error = Some(e);
+    });
+    match outcome {
+        profiles::Outcome::None => {}
+        profiles::Outcome::Edited => {
+            // SAFETY: Repaint of the live list; Apply follows the model.
+            unsafe {
+                InvalidateRect(look::child(w, 300), ptr::null(), 0);
+                EnableWindow(look::child(w, APPLY), i32::from(dirty(s)));
+            }
+        }
+        profiles::Outcome::List => refresh(w, s),
+    }
+    if let Some(error) = error {
+        set_status(w, s, error, true);
+    } else if outcome != profiles::Outcome::None && !s.status.0.is_empty() {
+        set_status(w, s, String::new(), false);
+    }
+    // Every id from 300 belongs to the pane.
+    id >= 300
+}
 /// A category picked in the tree: the list shows its keys.
 fn category(w: HWND, s: &mut State) {
     let index = usize::try_from(send(w, TREE_LIST, LB_GETCURSEL, 0, 0)).unwrap_or(0);
     let Some(category) = TREE.get(index).copied() else {
         return;
     };
+    let leaving = s.category.custom() && !category.custom();
     s.category = category;
     CATEGORY.store(u8::try_from(index).unwrap_or(0), Ordering::Relaxed);
     cue(w, category);
     refresh(w, s);
-    if s.selected.is_none() {
+    layout(w, s);
+    if s.selected.is_none() || leaving {
         // The empty detail pane names the category.
         select(w, s);
     }
@@ -1141,6 +1243,10 @@ fn apply(w: HWND, s: &mut State) -> Result<(), String> {
     if let Some((directory, _)) = s.path.rsplit_once('\\') {
         crate::fonts::create_directory(directory);
     }
+    // Profile files first: the reload that follows reads them.
+    if let Some(pane) = &mut s.profiles {
+        profiles::apply(pane)?;
+    }
     crate::files::replace_config(&s.path, text.as_bytes())
         .map_err(|e| format!("Save failed: Windows error {e}"))?;
     let (model, path) = (s.loader)()?;
@@ -1176,6 +1282,11 @@ pub(crate) fn dialog(window: HWND, message: &MSG) -> bool {
 fn draw(w: HWND, s: &mut State, item: &DRAWITEMSTRUCT) {
     let look = s.look.clone();
     if edit::draw(w, &mut s.editor, &look, item) {
+        return;
+    }
+    if let Some(pane) = &s.profiles
+        && profiles::draw(w, pane, &s.model, &look, item)
+    {
         return;
     }
     match i32::try_from(item.CtlID).unwrap_or(0) {
@@ -1389,7 +1500,7 @@ fn draw_status(s: &State, item: &DRAWITEMSTRUCT) {
 }
 
 fn reload_snapshot(w: HWND, s: &mut State) {
-    if !s.model.dirty()
+    if !dirty(s)
         // SAFETY: The modal prompt is owned by this live Settings window.
         || unsafe {
             MessageBoxW(
@@ -1408,6 +1519,7 @@ fn reload_snapshot(w: HWND, s: &mut State) {
             Ok((model, path)) => {
                 s.model = model;
                 s.path = path;
+                s.profiles = None;
                 refresh(w, s);
                 select(w, s);
                 reload(w);

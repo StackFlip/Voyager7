@@ -1027,9 +1027,19 @@ impl Window {
         loader: crate::settings_ui::Loader,
         validate: crate::settings_ui::Validator,
         open_file: fn() -> Result<(), alloc::string::String>,
+        profiles: fn() -> Result<
+            (v7_core::profiles::Profiles, alloc::string::String),
+            alloc::string::String,
+        >,
     ) -> Result<(), alloc::string::String> {
-        self.settings =
-            crate::settings_ui::open(self.handle, self.settings, loader, open_file, validate)?;
+        self.settings = crate::settings_ui::open(
+            self.handle,
+            self.settings,
+            loader,
+            open_file,
+            validate,
+            profiles,
+        )?;
         Ok(())
     }
     /// Ghostty's title prompt over this window, prefilled with `initial`.
