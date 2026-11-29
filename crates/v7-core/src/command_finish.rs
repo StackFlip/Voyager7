@@ -263,26 +263,15 @@ impl CommandFinish {
         per_mille
     }
     /// What a finished command does, as GTK's `Surface.commandFinished`
-    /// decides it. `focused`: its surface has the keyboard focus. A command
-    /// must have run longer than `notify-on-command-finish-after`, and
-    /// `never` and `unfocused` hold it back.
-    ///
-    /// `next`: "Notify on Next Command Finish" was on (the caller turns it
-    /// off for every finished command). Ghostty lets it override only
-    /// `never` and `unfocused`, which with its default action (`bell`) and
-    /// threshold usually shows nothing. In Voyager7 the user asked to be
-    /// told: it always sends a desktop notification, plus the configured
-    /// bell, however short the command was.
+    /// decides it. `focused`: its surface has the keyboard focus. `next`:
+    /// "Notify on Next Command Finish" was on, which overrides `never` and
+    /// `unfocused` (the caller turns it off for every finished command,
+    /// even one too short to notify). A command must have run longer than
+    /// `notify-on-command-finish-after`.
     #[must_use]
     pub fn actions(&self, finished: Finished, focused: bool, next: bool) -> Actions {
-        if next {
-            return Actions {
-                notify: true,
-                ..self.action
-            };
-        }
         let none = Actions::default();
-        if self.when == When::Never || (self.when == When::Unfocused && focused) {
+        if !next && (self.when == When::Never || (self.when == When::Unfocused && focused)) {
             return none;
         }
         if finished.duration_ms <= self.after_ms {

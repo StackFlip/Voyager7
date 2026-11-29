@@ -147,12 +147,7 @@ Action Center toasts, when it gets the focus or closes. `attention` is
 takes whatever GStreamer can play; the path resolves as Ghostty's `Path`
 (relative to its config file, `~/`, optional `?`). `border` is accepted but
 not acted on yet. Before Windows 10 the native caption and taskbar draw a box
-for 🔔 and 🔍, so the title marks stay in the tab strip only there. Differences from Ghostty: "Notify on Next Command
-Finish" always sends a desktop notification, plus the configured bell, and
-ignores `notify-on-command-finish-after`; in GTK it only overrides `never` and
-`unfocused`, so with the default action (`bell`) and threshold (5 s) the owner
-saw nothing and had to change `notify-on-command-finish-action` to learn what it
-does. The configuration defaults stay Ghostty's. A command whose shell sent no
+for 🔔 and 🔍, so the title marks stay in the tab strip only there. Differences from Ghostty: a command whose shell sent no
 exit code (cmd) gets Ghostty's "Command Finished" text instead of "exited with
 code 0". An icon shows one balloon at a time. Windows 10 drops the toast of
 a balloon cut short by the next one, so there each notification waits for the
@@ -189,8 +184,7 @@ Terminal's keys: Windows 10 and later reserve Win+Ctrl+arrows, so Ghostty's
 `super+ctrl+shift+arrow_*`, which stay bound, may never arrive. The terminal
 context menu is Ghostty's GTK `context_menu_model` (Copy, Paste; Clear,
 Reset; Split, Tab and Window submenus; Config), followed by Voyager7's Command
-Palette and Application Menu…; "Notify on Next Command Finish" is left out
-until command-finish notifications exist.
+Palette and Application Menu…, with Ghostty's "Notify on Next Command Finish".
 
 ## Search
 
