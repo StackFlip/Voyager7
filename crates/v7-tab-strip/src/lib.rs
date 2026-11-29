@@ -10,7 +10,7 @@
 )]
 extern crate alloc;
 use alloc::{string::String, vec, vec::Vec};
-use v7_core::tab_strip::{Host, Layout, Motion, Rect, drop_slot};
+use v7_core::tab_strip::{Host, Layout, Motion, Rect, drop_slot, pixels};
 use v7_gpu_d3d11::{ATLAS_SIZE, Instance};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, GlyphRun, UnicodeSegmentation};
 
@@ -870,31 +870,39 @@ impl Widget {
         // (the active tab's colour), narrowed to the "+" slot.
         let tab = self.layout.tab(0, 0.0);
         let slot = Rect::new(right, tab.y, self.layout.button, tab.height);
+        let plate = self.control_plate(slot);
         if self.hover == Hit::New {
-            let unit = self.layout.unit;
-            let height = v7_core::tab_strip::pixels(unit * 2.0);
-            let width = self.layout.button - v7_core::tab_strip::pixels(unit / 3.0);
-            let plate = Rect::new(
-                slot.x + (slot.width - width) * 0.5,
-                libm::floorf(slot.y + slot.height * 0.5) - height * 0.5,
-                width,
-                height,
-            );
             let color = if self.down {
                 self.theme.active
             } else {
                 self.theme.hover
             };
-            rounded_close(&mut self.instances, clip, plate, unit * 7.0 / 12.0, color);
+            let radius = self.layout.unit * 7.0 / 12.0;
+            rounded_close(&mut self.instances, clip, plate, radius, color);
         }
+        // Centred on the plate, so the "+" sits in it whether it shows or not.
         icon(
             &mut self.instances,
             clip,
-            slot,
+            plate,
             '+',
             self.theme.foreground,
             self.layout.unit,
         );
+    }
+    /// The hover plate of the "+" or ▾ in `slot`: two units tall on the
+    /// tabs' centre, a third of a unit narrower than the slot, on whole
+    /// pixels so the glyph centred on it is centred on what shows.
+    pub(crate) fn control_plate(&self, slot: Rect) -> Rect {
+        let unit = self.layout.unit;
+        let height = pixels(unit * 2.0);
+        let width = slot.width - pixels(unit / 3.0);
+        Rect::new(
+            slot.x + libm::floorf((slot.width - width) * 0.5),
+            libm::floorf(slot.y + slot.height * 0.5) - libm::floorf(height * 0.5),
+            width,
+            height,
+        )
     }
     #[allow(clippy::too_many_lines)] // Ordered background, title and close overlays.
     fn draw_tab(&mut self, i: usize) {
@@ -1100,9 +1108,11 @@ fn quad_rgba(
         color,
     });
 }
+/// A one-pixel glyph centred on `rect`: on its middle pixel, or right of
+/// and below its middle when that falls on a pixel edge.
 fn icon(out: &mut Vec<Instance>, clip: Rect, rect: Rect, symbol: char, color: [u8; 3], unit: f32) {
-    let cx = rect.x + rect.width * 0.5;
-    let cy = rect.y + rect.height * 0.5;
+    let cx = libm::floorf(rect.x + rect.width * 0.5);
+    let cy = libm::floorf(rect.y + rect.height * 0.5);
     let radius = (unit / 3.0) as i32;
     for n in -radius..=radius {
         let n = n as f32;

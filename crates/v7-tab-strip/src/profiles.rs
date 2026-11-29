@@ -102,24 +102,16 @@ impl Widget {
         let clip = self.layout.row;
         let unit = self.layout.unit;
         let tab = self.layout.tab(0, 0.0);
-        let middle = libm::floorf(tab.y + tab.height * 0.5);
+        // As `new_tab` draws the "+" and its plate.
+        let plate = self.control_plate(Rect::new(slot.x, tab.y, slot.width, tab.height));
         if self.hover == Hit::Profiles {
-            // As `new_tab` draws the "+" plate.
-            let height = pixels(unit * 2.0);
-            let width = slot.width - pixels(unit / 3.0);
-            let plate = Rect::new(
-                slot.x + (slot.width - width) * 0.5,
-                middle - height * 0.5,
-                width,
-                height,
-            );
             let color = if self.down { pressed } else { hover };
             crate::rounded_close(&mut self.instances, clip, plate, unit * 7.0 / 12.0, color);
         }
         crate::legacy::chevron(
             &mut self.instances,
             clip,
-            (slot.x + slot.width * 0.5, middle),
+            (plate.x + plate.width * 0.5, plate.y + plate.height * 0.5),
             unit / 12.0,
             foreground,
         );

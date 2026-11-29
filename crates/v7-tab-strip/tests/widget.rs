@@ -724,3 +724,173 @@ fn missing_clusters_name_what_no_loaded_face_draws() {
     assert!(missing.is_empty(), "{missing:?}");
     assert!(!v7_tab_strip::needs_symbols(&mut engine, &tabs));
 }
+
+fn latin() -> Engine {
+    Engine::new(
+        &[include_bytes!("../../v7-text/tests/fonts/Latin.ttf")],
+        Limits::default(),
+    )
+    .unwrap_or_else(|_| unreachable!())
+}
+
+// ---- Glyphs centred on their plates, measured on rendered pixels ----
+
+/// The widget's solid quads composed over white, as the quad shader does
+/// (premultiplied colour, coverage by pixel centre).
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn raster(widget: &Widget, width: usize, height: usize) -> Vec<[f32; 3]> {
+    let mut image = vec![[1.0_f32; 3]; width * height];
+    for q in widget
+        .instances
+        .iter()
+        .filter(|q| q.uv == [0.5 / 2048.0; 4])
+    {
+        let [x0, y0, x1, y1] = q.rect;
+        let (cx0, cy0) = ((x0 - 0.5).ceil().max(0.0), (y0 - 0.5).ceil().max(0.0));
+        let mut y = cy0;
+        while y + 0.5 < y1 && (y as usize) < height {
+            let mut x = cx0;
+            while x + 0.5 < x1 && (x as usize) < width {
+                if let Some(p) = image.get_mut(y as usize * width + x as usize) {
+                    for (c, source) in p.iter_mut().zip(q.color) {
+                        *c = source + *c * (1.0 - q.color[3]);
+                    }
+                }
+                x += 1.0;
+            }
+            y += 1.0;
+        }
+    }
+    image
+}
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum()
+}
+/// In `slot` of the rendered row: the plate's inside (left, top, right,
+/// bottom, exclusive) and the centre of the glyph's ink core, both measured
+/// on pixels. The plate is what differs from the row's own colour (at x =
+/// 795, past every control); the ink is what differs from the plate's fill
+/// at its left edge, on the same row, by more than half the most any pixel does.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn measure(
+    widget: &Widget,
+    slot: Rect,
+    height: usize,
+    border: f32,
+    corner: usize,
+) -> ([f32; 4], (f32, f32)) {
+    let width = 800;
+    let image = raster(widget, width, height);
+    let at = |x: usize, y: usize| image.get(y * width + x).copied().unwrap_or_default();
+    let (sx0, sx1) = (slot.x as usize, slot.right() as usize);
+    let mut plate = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for y in 0..height {
+        for x in sx0..sx1 {
+            if distance(at(x, y), at(795, y)) > 0.02 {
+                plate[0] = plate[0].min(x as f32);
+                plate[1] = plate[1].min(y as f32);
+                plate[2] = plate[2].max(x as f32 + 1.0);
+                plate[3] = plate[3].max(y as f32 + 1.0);
+            }
+        }
+    }
+    let inside = [
+        plate[0] + border,
+        plate[1] + border,
+        plate[2] - border,
+        plate[3],
+    ];
+    let reference = (inside[0] + border + 1.0) as usize;
+    // Clear of the plate's rounded corners, which the glyphs never reach.
+    let (x0, x1) = (inside[0] as usize + corner, inside[2] as usize - corner);
+    let (y0, y1) = (inside[1] as usize + corner, inside[3] as usize);
+    let strength = |x: usize, y: usize| distance(at(x, y), at(reference, y));
+    let most = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .map(|(x, y)| strength(x, y))
+        .fold(0.0, f32::max);
+    let mut ink = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if strength(x, y) > most * 0.5 {
+                ink[0] = ink[0].min(x as f32);
+                ink[1] = ink[1].min(y as f32);
+                ink[2] = ink[2].max(x as f32 + 1.0);
+                ink[3] = ink[3].max(y as f32 + 1.0);
+            }
+        }
+    }
+    (inside, ((ink[0] + ink[2]) * 0.5, (ink[1] + ink[3]) * 0.5))
+}
+
+#[test]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn plus_and_chevron_sit_on_their_plates_centre_at_96_120_and_144_dpi() {
+    let mut engine = latin();
+    for chrome in [Chrome::Flat, Chrome::Basic, Chrome::Aero, Chrome::Classic] {
+        for dpi in [96_u32, 120, 144] {
+            let unit = dpi as f32 / 8.0;
+            let height = (dpi * 27 + 40) / 80;
+            let mut centres = Vec::new();
+            for control in [Hit::New, Hit::Profiles] {
+                let mut widget = Widget::new(Theme::terminal(&Colors::default()));
+                widget.chrome = chrome;
+                widget.set_profiles(true, &[]);
+                let tabs = [(1, "One".to_owned(), true), (2, "Two".to_owned(), false)];
+                let row = Rect::new(0.0, 0.0, 800.0, height as f32);
+                widget.update(&tabs, row, unit, &mut engine);
+                widget.frame(0.020, false);
+                let slot = if control == Hit::New {
+                    widget.new_tab_bounds()
+                } else {
+                    widget.dropdown_bounds()
+                };
+                // Hovered, so the Windows 10 plate shows.
+                widget.pointer(slot.x + slot.width * 0.5, height as f32 * 0.6);
+                assert_eq!(widget.hover, control);
+                widget.frame(0.020, false);
+                // A Windows 7 plate's border and inner highlight, Classic's
+                // two-pixel bevel; Windows 10's plate is a flat fill.
+                let one = (unit / 12.0).round().max(1.0);
+                let border = match chrome {
+                    Chrome::Flat => 0.0,
+                    Chrome::Classic => 2.0 * one,
+                    _ => one,
+                };
+                let corner = (unit / 3.0).round() as usize;
+                let (inside, ink) = measure(&widget, slot, height as usize, border, corner);
+                let bottom = if chrome == Chrome::Classic {
+                    inside[3] - border
+                } else {
+                    // The row's bottom line closes the plate: the inside
+                    // runs down to it.
+                    inside[3]
+                };
+                let centre = ((inside[0] + inside[2]) * 0.5, (inside[1] + bottom) * 0.5);
+                let what = format!("{chrome:?} {dpi} {control:?}: ink {ink:?} plate {centre:?}");
+                // Centred to the pixel; a half pixel the grid can't avoid
+                // goes right and down, never left or up.
+                for (ink, centre) in [(ink.0, centre.0), (ink.1, centre.1)] {
+                    assert!(ink - centre >= 0.0 && ink - centre <= 0.5, "{what}");
+                }
+                centres.push(ink.1);
+            }
+            // The "+" and the ▾ share one centre line.
+            let [plus, chevron] = centres.as_slice() else {
+                unreachable!();
+            };
+            assert!(
+                (plus - chevron).abs() <= 0.5,
+                "{chrome:?} {dpi} {centres:?}"
+            );
+        }
+    }
+}
