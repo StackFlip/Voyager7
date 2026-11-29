@@ -531,3 +531,171 @@ fn mark_spans_fill_the_value_or_centre_a_busy_segment() {
     let (_, busy) = mark_spans(10.0, 90.0, mark(None));
     assert_eq!(busy, (40.0, 30.0));
 }
+
+fn emoji_engine() -> Engine {
+    let mut engine = Engine::new(
+        &[
+            include_bytes!("../../v7-text/tests/fonts/Latin.ttf"),
+            include_bytes!("../../v7-text/tests/golden-fixtures/CosmicTestEmoji.ttf"),
+        ],
+        Limits::default(),
+    )
+    .unwrap_or_else(|_| unreachable!());
+    // As the Windows host binds emoji clusters to the colour face.
+    engine
+        .set_cluster_family("\u{26a1}", "CosmicTestEmoji")
+        .unwrap_or_else(|_| unreachable!());
+    engine
+}
+fn emoji_widget(chrome: Chrome) -> Widget {
+    let mut engine = emoji_engine();
+    let mut widget = Widget::new(Theme::terminal(&Colors::default()));
+    widget.chrome = chrome;
+    let tabs = vec![
+        (1, "Shell".to_owned(), true),
+        (2, "\u{26a1} build".to_owned(), false),
+    ];
+    assert!(widget.update(&tabs, Rect::new(0.0, 0.0, 800.0, 32.0), 12.0, &mut engine));
+    widget.frame(0.020, false);
+    widget
+}
+fn artwork(widget: &Widget) -> Vec<v7_gpu_d3d11::Instance> {
+    widget
+        .instances
+        .iter()
+        .filter(|i| i.color[3] < 0.0)
+        .copied()
+        .collect()
+}
+
+#[test]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)] // Atlas texel indices from normalized edges.
+fn color_emoji_keep_their_artwork_premultiplied_in_the_color_atlas() {
+    let widget = emoji_widget(Chrome::Flat);
+    let side = v7_tab_strip::COLOR_ATLAS_SIZE as usize;
+    assert_eq!(widget.colors.len(), side * side * 4);
+    assert_eq!(&widget.colors[..4], &[0; 4], "texel (0,0) stays clear");
+    let pixels: Vec<_> = widget.colors.chunks_exact(4).filter(|p| p[3] > 0).collect();
+    assert!(!pixels.is_empty(), "the ⚡ artwork is in the colour atlas");
+    assert!(
+        pixels
+            .iter()
+            .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]),
+        "premultiplied alpha"
+    );
+    // Not a grey mask: the test face's lightning has distinct channels.
+    assert!(pixels.iter().any(|p| p[0] != p[2]));
+    let drawn = artwork(&widget);
+    assert_eq!(drawn.len(), 1, "one untinted colour quad for ⚡");
+    let uv = drawn[0].uv;
+    assert!(uv.iter().all(|v| (0.0..=1.0).contains(v)) && uv[2] > uv[0] && uv[3] > uv[1]);
+    // The texels under that quad are the colour artwork.
+    let [x0, y0, x1, y1] = uv.map(|v| (v * side as f32) as usize);
+    assert!(
+        (y0..y1).any(|y| (x0..x1).any(|x| widget.colors[(y * side + x) * 4 + 3] > 0)),
+        "{uv:?}"
+    );
+}
+
+#[test]
+fn mask_glyphs_beside_an_emoji_keep_the_text_tint() {
+    let widget = emoji_widget(Chrome::Flat);
+    let foreground = Theme::terminal(&Colors::default()).foreground;
+    let tint = foreground.map(|c| f32::from(c) / 255.0);
+    // Every other textured quad is a coverage mask in the text colour.
+    let masks: Vec<_> = widget
+        .instances
+        .iter()
+        .filter(|i| i.uv != [0.5 / 2048.0; 4] && i.color[3] >= 0.0)
+        .collect();
+    assert!(masks.len() >= 3, "{}", masks.len());
+    assert!(
+        masks
+            .iter()
+            .all(|i| (0..3).all(|c| (i.color[c] - tint[c]).abs() < 1e-4) && i.color[3] == 1.0)
+    );
+    // Without a colour face the same title stays monochrome.
+    let mut engine = Engine::new(
+        &[include_bytes!("../../v7-text/tests/fonts/Latin.ttf")],
+        Limits::default(),
+    )
+    .unwrap_or_else(|_| unreachable!());
+    let mut plain = Widget::new(Theme::terminal(&Colors::default()));
+    plain.update(
+        &[(2, "\u{26a1} build".to_owned(), true)],
+        Rect::new(0.0, 0.0, 800.0, 32.0),
+        12.0,
+        &mut engine,
+    );
+    plain.frame(0.020, false);
+    assert!(artwork(&plain).is_empty());
+    assert!(plain.colors.iter().all(|&b| b == 0));
+}
+
+#[test]
+fn windows_7_chromes_draw_emoji_artwork_without_the_glass_halo() {
+    for chrome in [Chrome::Aero, Chrome::Basic, Chrome::Classic] {
+        let widget = emoji_widget(chrome);
+        // The ⚡ tab is inactive: on Aero its mask glyphs get eight halo
+        // copies each, the colour glyph none.
+        assert_eq!(artwork(&widget).len(), 1, "{chrome:?}");
+        let uv = artwork(&widget)[0].uv;
+        assert!(
+            widget
+                .instances
+                .iter()
+                .all(|i| i.color[3] < 0.0 || i.uv != uv),
+            "{chrome:?}: no tinted quad samples the colour glyph's texels"
+        );
+    }
+}
+
+#[test]
+fn a_full_color_atlas_falls_back_to_tinted_coverage() {
+    let mut engine = emoji_engine();
+    let mut widget = Widget::new(Theme::terminal(&Colors::default()));
+    // Large glyphs: a few dozen fill the 256-texel colour atlas.
+    let tabs: Vec<_> = (0..12).map(|i| (i, "\u{26a1}".repeat(8), i == 0)).collect();
+    widget.update(&tabs, Rect::new(0.0, 0.0, 8000.0, 160.0), 64.0, &mut engine);
+    widget.frame(0.020, false);
+    let colour = artwork(&widget).len();
+    let tinted = widget
+        .instances
+        .iter()
+        .filter(|i| i.uv != [0.5 / 2048.0; 4] && i.color[3] > 0.0)
+        .count();
+    assert!(colour > 0, "some emoji fit");
+    assert!(tinted > 0, "the rest still show, as coverage");
+}
+
+#[test]
+fn emoji_clusters_split_emoji_from_text_presentation() {
+    let tabs = vec![
+        (1, "\u{1f680} build \u{2705} 日本".to_owned(), true),
+        (2, "\u{1f514} \u{2733} Claude Code".to_owned(), false),
+        (
+            3,
+            "\u{2733}\u{fe0f} \u{1f680} plain ascii".to_owned(),
+            false,
+        ),
+        (4, "ascii only".to_owned(), false),
+    ];
+    let mut seen = Vec::new();
+    v7_tab_strip::emoji_clusters(&tabs, |cluster, emoji| {
+        seen.push((cluster.to_owned(), emoji));
+    });
+    assert_eq!(
+        seen,
+        [
+            ("\u{1f680}".to_owned(), true),
+            ("\u{2705}".to_owned(), true),
+            ("\u{1f514}".to_owned(), true),
+            ("\u{2733}".to_owned(), false),
+            ("\u{2733}\u{fe0f}".to_owned(), true),
+        ]
+    );
+}

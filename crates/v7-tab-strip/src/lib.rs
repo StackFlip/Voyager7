@@ -12,11 +12,16 @@ extern crate alloc;
 use alloc::{string::String, vec, vec::Vec};
 use v7_core::tab_strip::{Host, Layout, Motion, Rect, drop_slot};
 use v7_gpu_d3d11::{ATLAS_SIZE, Instance};
-use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, GlyphRun};
+use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, GlyphRun, UnicodeSegmentation};
 
 mod legacy;
 pub use legacy::{App, Chrome, Palette, Shield};
 pub type Model = (u64, String, bool);
+/// Side of the Renderer's premultiplied RGBA colour atlas, in texels.
+pub const COLOR_ATLAS_SIZE: u32 = 256;
+/// Instance alpha that selects the colour atlas: the pixel shader returns the
+/// premultiplied artwork untinted (`v7_gpu_d3d11` quad shader).
+const COLOR_ARTWORK: [f32; 4] = [0.0, 0.0, 0.0, -1.0];
 /// Program progress on a background tab: a colour and a percentage, or
 /// `None` while the program reports progress of unknown length. The active
 /// tab's progress shows along the top of the terminal instead.
@@ -117,6 +122,9 @@ pub struct Widget {
     /// Progress marks by tab index, as in `model`.
     pub marks: Vec<Option<Mark>>,
     pub atlas: Vec<u8>,
+    /// Premultiplied RGBA colour glyphs (emoji), `COLOR_ATLAS_SIZE` square,
+    /// uploaded beside `atlas`. Texel (0,0) stays clear.
+    pub colors: Vec<u8>,
     pub instances: Vec<Instance>,
     pub hover: Hit,
     pub dirty: bool,
@@ -151,6 +159,7 @@ impl Widget {
             model: Vec::new(),
             marks: Vec::new(),
             atlas,
+            colors: vec![0; (COLOR_ATLAS_SIZE * COLOR_ATLAS_SIZE * 4) as usize],
             instances: Vec::with_capacity(v7_gpu_d3d11::INSTANCE_CAP),
             hover: Hit::Empty,
             dirty: true,
@@ -595,6 +604,72 @@ pub fn needs_symbols(engine: &mut Engine, model: &[Model]) -> bool {
         })
 }
 
+/// Each distinct emoji cluster in the titles, as `Widget` reads them, with
+/// whether it asks for emoji presentation (🚀, ✅, 🔔, ✳️) or keeps text
+/// presentation by default (✳, ©). Hosts bind the first kind to a colour face.
+pub fn emoji_clusters(model: &[Model], mut visit: impl FnMut(&str, bool)) {
+    let mut seen: Vec<&str> = Vec::new();
+    for (_, title, _) in model.iter().filter(|(_, title, _)| !title.is_ascii()) {
+        let end = title
+            .char_indices()
+            .nth(256)
+            .map_or(title.len(), |(i, _)| i);
+        for cluster in title.get(..end).unwrap_or(title).graphemes(true) {
+            if seen.len() < 512
+                && !seen.contains(&cluster)
+                && v7_text::discovery::emoji_symbol(cluster)
+            {
+                seen.push(cluster);
+                visit(cluster, v7_text::discovery::emoji_presentation(cluster));
+            }
+        }
+    }
+}
+
+/// Place an RGBA bitmap in the colour atlas row by row; its normalized edges,
+/// or `None` when the atlas is full.
+fn pack_color(
+    colors: &mut [u8],
+    cursor: &mut (u32, u32, u32),
+    bitmap: &Bitmap,
+) -> Option<[f32; 4]> {
+    let (w, h) = (bitmap.width(), bitmap.height());
+    let edge = COLOR_ATLAS_SIZE;
+    if w == 0 || h == 0 || w + 2 >= edge {
+        return None;
+    }
+    if cursor.0 + w + 1 >= edge {
+        *cursor = (1, cursor.1 + cursor.2 + 1, 0);
+    }
+    if cursor.1 + h + 1 >= edge {
+        return None;
+    }
+    copy_color(colors, (cursor.0, cursor.1), bitmap);
+    let at = (cursor.0, cursor.1);
+    cursor.0 += w + 1;
+    cursor.2 = cursor.2.max(h);
+    let n = |v: u32| v as f32 / edge as f32;
+    Some([n(at.0), n(at.1), n(at.0 + w), n(at.1 + h)])
+}
+/// Copy one straight-alpha RGBA bitmap into the colour atlas at `at`,
+/// premultiplied, as the Surface stores colour glyphs.
+fn copy_color(colors: &mut [u8], at: (u32, u32), bitmap: &Bitmap) {
+    let (w, h) = (bitmap.width(), bitmap.height());
+    for y in 0..h {
+        for x in 0..w {
+            let source = ((y * w + x) * 4) as usize;
+            let target = (((at.1 + y) * COLOR_ATLAS_SIZE + at.0 + x) * 4) as usize;
+            if let (Some(&[r, g, b, a]), Some(pixel)) = (
+                bitmap.data().get(source..source + 4),
+                colors.get_mut(target..target + 4),
+            ) {
+                let pm = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
+                pixel.copy_from_slice(&[pm(r), pm(g), pm(b), a]);
+            }
+        }
+    }
+}
+
 impl Widget {
     #[allow(clippy::too_many_lines)] // Bounded atlas packing transaction.
     fn text(&mut self, engine: &mut Engine) {
@@ -602,6 +677,8 @@ impl Widget {
         if let Some(pixel) = self.atlas.first_mut() {
             *pixel = 255;
         }
+        self.colors.fill(0);
+        let mut color_cursor = (1_u32, 1_u32, 0_u32);
         let mut run = GlyphRun::new(512);
         let mut bitmap = Bitmap::new(256 * 256 * 4);
         let attrs = Attrs::new().family(Family::SansSerif);
@@ -629,6 +706,25 @@ impl Widget {
             for glyph in run.glyphs() {
                 engine.rasterize(glyph, size, &mut bitmap);
                 let (w, h) = (bitmap.width(), bitmap.height());
+                let (ox, oy) = glyph.offset();
+                let rect = [
+                    glyph.x() + ox + bitmap.left() as f32,
+                    size * 1.6 - oy - bitmap.top() as f32,
+                    w as f32,
+                    h as f32,
+                ];
+                // Colour artwork keeps its own pixels; once the colour atlas
+                // is full, later colour glyphs fall back to tinted coverage.
+                if bitmap.format() == BitmapFormat::Rgba
+                    && let Some(uv) = pack_color(&mut self.colors, &mut color_cursor, &bitmap)
+                {
+                    tab.glyphs.push(Instance {
+                        rect,
+                        uv,
+                        color: COLOR_ARTWORK,
+                    });
+                    continue;
+                }
                 if cursor.0 + w + 1 >= ATLAS_SIZE {
                     cursor.0 = 1;
                     cursor.1 += cursor.2 + 1;
@@ -658,14 +754,8 @@ impl Widget {
                         }
                     }
                 }
-                let (ox, oy) = glyph.offset();
                 tab.glyphs.push(Instance {
-                    rect: [
-                        glyph.x() + ox + bitmap.left() as f32,
-                        size * 1.6 - oy - bitmap.top() as f32,
-                        w as f32,
-                        h as f32,
-                    ],
+                    rect,
                     uv: [
                         cursor.0 as f32 / 2048.0,
                         cursor.1 as f32 / 2048.0,
@@ -872,7 +962,12 @@ impl Widget {
         );
         for glyph in &tab.glyphs {
             let r = glyph.rect;
-            quad(
+            let color = if glyph.color[3] < 0.0 {
+                COLOR_ARTWORK
+            } else {
+                rgba(foreground)
+            };
+            quad_rgba(
                 &mut self.instances,
                 intersect(clip, text_clip),
                 Rect::new(
@@ -881,7 +976,7 @@ impl Widget {
                     r[2],
                     r[3],
                 ),
-                foreground,
+                color,
                 Some(glyph.uv),
             );
         }
@@ -926,7 +1021,25 @@ fn intersect(a: Rect, b: Rect) -> Rect {
         (a.y + a.height).min(b.y + b.height).max(y) - y,
     )
 }
+fn rgba(color: [u8; 3]) -> [f32; 4] {
+    [
+        f32::from(color[0]) / 255.0,
+        f32::from(color[1]) / 255.0,
+        f32::from(color[2]) / 255.0,
+        1.0,
+    ]
+}
 fn quad(out: &mut Vec<Instance>, clip: Rect, rect: Rect, color: [u8; 3], uv: Option<[f32; 4]>) {
+    quad_rgba(out, clip, rect, rgba(color), uv);
+}
+/// `quad` with a ready instance colour: opaque tint or `COLOR_ARTWORK`.
+fn quad_rgba(
+    out: &mut Vec<Instance>,
+    clip: Rect,
+    rect: Rect,
+    color: [f32; 4],
+    uv: Option<[f32; 4]>,
+) {
     let r = intersect(clip, rect);
     if r.width <= 0.0 || r.height <= 0.0 {
         return;
@@ -942,12 +1055,7 @@ fn quad(out: &mut Vec<Instance>, clip: Rect, rect: Rect, color: [u8; 3], uv: Opt
     out.push(Instance {
         rect: [r.x, r.y, r.right(), r.y + r.height],
         uv,
-        color: [
-            f32::from(color[0]) / 255.0,
-            f32::from(color[1]) / 255.0,
-            f32::from(color[2]) / 255.0,
-            1.0,
-        ],
+        color,
     });
 }
 fn icon(out: &mut Vec<Instance>, clip: Rect, rect: Rect, symbol: char, color: [u8; 3], unit: f32) {

@@ -1160,29 +1160,37 @@ fn tab(w: &mut Widget, look: Look, i: usize) {
     let halo = look.glass() && !active;
     for glyph in &entry.glyphs {
         let mask = glyph.rect;
+        // Colour artwork (emoji) is drawn as it is: no glass halo, no tint.
+        let artwork = glyph.color[3] < 0.0;
         let at = Rect::new(
             rect.x + w.layout.unit * 0.5 + mask[0],
             rect.y + mask[1],
             mask[2],
             mask[3],
         );
-        if halo {
+        if halo && !artwork {
             label_glow(out, text_clip, at, glyph.uv, s, look.focused);
         }
         let area = intersect(text_clip, at);
         if area.width > 0.0 && area.height > 0.0 {
             let uv = glyph.uv;
-            push(
-                out,
-                [area.x, area.y, area.right(), area.y + area.height],
-                [
-                    uv[0] + (uv[2] - uv[0]) * (area.x - at.x) / at.width,
-                    uv[1] + (uv[3] - uv[1]) * (area.y - at.y) / at.height,
-                    uv[0] + (uv[2] - uv[0]) * (area.right() - at.x) / at.width,
-                    uv[1] + (uv[3] - uv[1]) * (area.y + area.height - at.y) / at.height,
-                ],
-                pm(foreground, 1.0),
-            );
+            let rect = [area.x, area.y, area.right(), area.y + area.height];
+            let uv = [
+                uv[0] + (uv[2] - uv[0]) * (area.x - at.x) / at.width,
+                uv[1] + (uv[3] - uv[1]) * (area.y - at.y) / at.height,
+                uv[0] + (uv[2] - uv[0]) * (area.right() - at.x) / at.width,
+                uv[1] + (uv[3] - uv[1]) * (area.y + area.height - at.y) / at.height,
+            ];
+            if artwork {
+                // `push` drops non-positive alpha; this marker selects artwork.
+                out.push(Instance {
+                    rect,
+                    uv,
+                    color: glyph.color,
+                });
+            } else {
+                push(out, rect, uv, pm(foreground, 1.0));
+            }
         }
     }
     if active || hot {
