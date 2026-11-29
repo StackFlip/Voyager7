@@ -221,19 +221,61 @@ pub fn current() -> Choice {
         terminal.as_deref().and_then(Guid::parse),
     )
 }
-/// The entries to offer: Windows Terminal only when installed, and the current
-/// entry even when it is another terminal.
+/// The entries to offer, each with its name, read live: Windows Terminal only
+/// when installed, and the current pair as it really is (another channel or
+/// `Other (…)`) when it is none of them. The second value is the current index.
 #[must_use]
-pub fn choices() -> Vec<Choice> {
-    let mut list = vec![Choice::Windows, Choice::Conhost, Choice::Voyager7];
+pub fn entries() -> (Vec<(Choice, String)>, usize) {
+    let mut list: Vec<(Choice, String)> = [Choice::Windows, Choice::Conhost, Choice::Voyager7]
+        .into_iter()
+        .map(|c| (c, String::from(c.label())))
+        .collect();
     if windows_terminal() {
-        list.push(Choice::WindowsTerminal);
+        let c = Choice::WindowsTerminal;
+        list.push((c, String::from(c.label())));
     }
-    let current = current();
-    if !list.contains(&current) {
-        list.push(current);
+    let (console, terminal) = values();
+    let (console, terminal) = (
+        console.as_deref().and_then(Guid::parse),
+        terminal.as_deref().and_then(Guid::parse),
+    );
+    let current = Choice::of(console, terminal);
+    let index = if let Some(i) = list.iter().position(|(c, _)| *c == current) {
+        i
+    } else {
+        list.push((current, model::describe(console, terminal)));
+        list.len() - 1
+    };
+    (list, index)
+}
+/// When Voyager7 had been chosen here and another app changed the pair since
+/// (Windows Terminal's Settings writes its own choice back on every Save),
+/// forget the remembered values and remove the registrations the new pair no
+/// longer uses. Returns the new default's name when that happened.
+#[must_use]
+pub fn reconcile() -> Option<String> {
+    let remembered = read(HKEY_CURRENT_USER, STATE, Some(PREVIOUS)).is_some();
+    let (console, terminal) = values();
+    let (console, terminal) = (
+        console.as_deref().and_then(Guid::parse),
+        terminal.as_deref().and_then(Guid::parse),
+    );
+    if !model::changed_elsewhere(Choice::of(console, terminal), remembered) {
+        return None;
     }
-    list
+    let unused = model::unused(console, terminal, packaged(OPENCONSOLE));
+    if let Some(owner) =
+        server(VOYAGER7, "LocalServer32").and_then(|path| directory_of(&path).map(String::from))
+    {
+        if unused.terminal && owned_by(VOYAGER7, "LocalServer32", &owner, "voyager7.exe") {
+            delete_tree(&class_key(VOYAGER7));
+        }
+        if unused.console {
+            unregister_console(&owner);
+        }
+    }
+    forget_previous();
+    Some(model::describe(console, terminal))
 }
 fn directory_of(path: &str) -> Option<&str> {
     path.trim_matches('"')

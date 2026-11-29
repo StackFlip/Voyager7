@@ -65,11 +65,13 @@ pub fn diagnostic(arguments: &[String]) -> Option<u32> {
                 )
             })
     };
+    let (entries, current) = platform::defterm::entries();
     let mut text = format!(
-        "supported={} windows-terminal={} current={}\n",
+        "supported={} windows-terminal={} current={} name={}\n",
         platform::defterm::supported(),
         platform::defterm::windows_terminal(),
-        platform::defterm::current().key()
+        platform::defterm::current().key(),
+        entries.get(current).map_or("", |(_, name)| name.as_str())
     );
     if let Err(message) = &result {
         text.push_str("error: ");
