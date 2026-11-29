@@ -390,6 +390,14 @@ impl Strip {
         }
         widget.set_incoming(self.incoming.map(|x| x as f32));
         widget.set_profiles(self.profiles.0, &self.profiles.1);
+        // Windows 10+: the caption is the title bar and stays; with one tab
+        // under `auto` (or always under `never`) it shows that tab's title,
+        // centred, instead of the tabs, as Windows 7 shows it in its native
+        // caption. A tab carried over the window counts, so its slot opens.
+        let titled = caption
+            && !legacy
+            && v7_core::caption::title_bar(mode, tabs.len() + usize::from(self.incoming.is_some()));
+        widget.set_title_bar(titled.then_some(width as f32));
         let mut atlas_changed = widget.update(tabs, row, unit, engine);
         // The ▾ centre in client pixels, read by acceptance probes.
         let slot = widget.dropdown_bounds();
@@ -1027,6 +1035,15 @@ impl Strip {
                         .map_or(0, |w| w.layout.pitch() as usize),
                 ),
                 (windows_sys::w!("V7TabFrames"), self.frames),
+                // The title bar's title left edge plus one; zero with tabs.
+                (
+                    windows_sys::w!("V7TitleLeft"),
+                    self.widget
+                        .as_ref()
+                        .and_then(Widget::title_at)
+                        .filter(|_| self.height > 0)
+                        .map_or(0, |(_, x)| (x as i32 + 1).max(1) as usize),
+                ),
             ] {
                 SetPropW(owner, name, value as _);
             }

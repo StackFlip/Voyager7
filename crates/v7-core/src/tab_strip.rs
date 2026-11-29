@@ -126,6 +126,20 @@ pub fn pixels(value: f32) -> f32 {
     libm::roundf(value)
 }
 
+/// Where the title bar puts a title `text` wide (Windows 10+ with one tab;
+/// `caption::title_bar`): centred on the whole window `[0, width)`, as
+/// Ghostty's GTK header bar centres its title on the bar rather than on the
+/// space its buttons leave. Kept inside `[left, right)`, the span the ☰ and
+/// the "+" ▾ leave: pushed away from the side it would touch, and at `left`
+/// when it is wider than the span (the caller truncates it to `right - left`
+/// with "…" first). Whole pixels, so the text never lands between them.
+#[must_use]
+pub fn centred_title(width: f32, left: f32, right: f32, text: f32) -> f32 {
+    libm::floorf((width - text) * 0.5)
+        .min(libm::floorf(right - text))
+        .max(libm::ceilf(left))
+}
+
 /// The caller excludes the source tab; the result is an insertion index.
 #[must_use]
 pub fn drop_slot(tabs: &[(f32, f32)], pointer: f32) -> usize {

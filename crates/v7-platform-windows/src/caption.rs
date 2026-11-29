@@ -148,6 +148,9 @@ pub fn regions(window: HWND, widget: &v7_tab_strip::Widget) {
         let mut intervals = [(-1, -1); 66];
         let mut count = 0;
         let row = widget.layout;
+        // No tab in the title bar (`tab_bounds` is None): only "+" and ▾
+        // take clicks there; the title and the rest drag, double-click and
+        // snap the window as any caption does.
         for i in 0..widget.model.len() {
             if let Some(rect) = widget.tab_bounds(i)
                 && let Some(slot) = intervals.get_mut(count)
@@ -159,12 +162,16 @@ pub fn regions(window: HWND, widget: &v7_tab_strip::Widget) {
                 count += 1;
             }
         }
-        let plus = widget
-            .model
-            .len()
-            .checked_sub(1)
-            .and_then(|i| widget.tab_bounds(i))
-            .map_or(row.viewport.x, |r| r.right() + row.gap);
+        let plus = if widget.titled() {
+            widget.new_tab_bounds().x
+        } else {
+            widget
+                .model
+                .len()
+                .checked_sub(1)
+                .and_then(|i| widget.tab_bounds(i))
+                .map_or(row.viewport.x, |r| r.right() + row.gap)
+        };
         if let Some(slot) = intervals.get_mut(count) {
             *slot = (
                 plus.max(row.viewport.x) as i32,
@@ -174,6 +181,7 @@ pub fn regions(window: HWND, widget: &v7_tab_strip::Widget) {
             count += 1;
         }
         if row.viewport.x > row.row.x
+            && !widget.titled()
             && let Some(slot) = intervals.get_mut(count)
         {
             *slot = (row.row.x as i32, row.viewport.x as i32);

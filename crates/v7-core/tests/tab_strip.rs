@@ -56,3 +56,22 @@ fn host_owns_empty_space_policy() {
     assert!(Host::Client.new_tab_on_double_click());
     assert!(!Host::Caption.new_tab_on_double_click());
 }
+
+#[test]
+fn a_lone_title_centres_on_the_window_then_shifts_clear_of_the_buttons() {
+    use v7_core::tab_strip::centred_title;
+    // An 800 px window; the ☰ leaves x >= 50, the "+" ▾ leave x < 700.
+    // A short title is centred on the whole window, not on 50..700.
+    assert_eq!(centred_title(800.0, 50.0, 700.0, 100.0), 350.0);
+    // Odd leftovers round left, onto whole pixels.
+    assert_eq!(centred_title(800.0, 50.0, 700.0, 101.0), 349.0);
+    // Centred it would reach under the "+": it moves left until it clears.
+    assert_eq!(centred_title(800.0, 50.0, 700.0, 640.0), 60.0);
+    // The same on the left: a ☰ side wider than the button side.
+    assert_eq!(centred_title(800.0, 360.0, 760.0, 100.0), 360.0);
+    // Exactly as wide as the span: it fills it.
+    assert_eq!(centred_title(800.0, 50.0, 700.0, 650.0), 50.0);
+    // Wider (before truncation): pinned to the left of the span, never
+    // under the ☰; the caller truncates it to `right - left`.
+    assert_eq!(centred_title(800.0, 50.0, 700.0, 900.0), 50.0);
+}

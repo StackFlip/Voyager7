@@ -552,7 +552,7 @@ fn emoji_widget(chrome: Chrome) -> Widget {
     let mut widget = Widget::new(Theme::terminal(&Colors::default()));
     widget.chrome = chrome;
     let tabs = vec![
-        (1, "Shell".to_owned(), true),
+        (1, "title".to_owned(), true),
         (2, "\u{26a1} build".to_owned(), false),
     ];
     assert!(widget.update(&tabs, Rect::new(0.0, 0.0, 800.0, 32.0), 12.0, &mut engine));
@@ -725,12 +725,169 @@ fn missing_clusters_name_what_no_loaded_face_draws() {
     assert!(!v7_tab_strip::needs_symbols(&mut engine, &tabs));
 }
 
+// ---- The title bar (Windows 10+, one tab, window-show-tab-bar = auto) ----
+
+/// The Windows 10 caption's row at 96 DPI in an 800 px window: after the ☰
+/// cell (41 px), before three units and the three caption buttons.
+fn caption_row() -> Rect {
+    Rect::new(41.0, 0.0, 800.0 - 4.0 * 41.0 - 36.0, 32.0)
+}
+fn titled(engine: &mut Engine, tabs: &[(u64, String, bool)]) -> Widget {
+    let mut widget = Widget::new(Theme::terminal(&Colors::default()));
+    widget.set_profiles(true, &[]);
+    widget.set_title_bar(Some(800.0));
+    widget.update(tabs, caption_row(), 12.0, engine);
+    widget.frame(0.020, true);
+    widget
+}
 fn latin() -> Engine {
     Engine::new(
         &[include_bytes!("../../v7-text/tests/fonts/Latin.ttf")],
         Limits::default(),
     )
     .unwrap_or_else(|_| unreachable!())
+}
+/// The horizontal extent of the tinted (mask) glyph quads.
+fn text_span(widget: &Widget) -> Option<(f32, f32)> {
+    widget
+        .instances
+        .iter()
+        .filter(|q| q.uv != [0.5 / 2048.0; 4] && q.color[3] > 0.0)
+        .map(|q| (q.rect[0], q.rect[2]))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
+
+#[test]
+fn the_title_bar_shows_no_tab_and_centres_the_title_on_the_window() {
+    let mut engine = latin();
+    let widget = titled(&mut engine, &[(7, "title".to_owned(), true)]);
+    assert!(widget.titled());
+    // No tab: nothing to hit, close or drag where it was.
+    assert_eq!(widget.tab_bounds(0), None);
+    assert_eq!(widget.hit(80.0, 16.0), Hit::Empty);
+    assert_eq!(widget.hit(400.0, 16.0), Hit::Empty);
+    // "+" ▾ at the row's right end, before the drag margin and the buttons.
+    let row = caption_row();
+    let plus = widget.new_tab_bounds();
+    let drop = widget.dropdown_bounds();
+    assert_eq!(drop.right(), row.right());
+    assert_eq!(plus.right(), drop.x);
+    assert_eq!(widget.hit(plus.x + 5.0, 16.0), Hit::New);
+    assert_eq!(widget.hit(drop.x + 5.0, 16.0), Hit::Profiles);
+    // The title is centred on the whole 800 px window, not on the row.
+    let (i, x) = widget.title_at().unwrap_or_default();
+    assert_eq!(i, 0);
+    // Its advance box, [x, 800 - x], is centred on the window and holds
+    // every glyph (the test face lacks some letters, so the ink alone is not
+    // centred).
+    let (left, right) = text_span(&widget).unwrap_or_default();
+    assert!(x > 360.0 && x < 400.0, "{x}");
+    assert!(
+        left >= x - 1.0 && right <= 800.0 - x + 1.0,
+        "{left}..{right} in {x}"
+    );
+    // On the caption buttons' centre line: the row's middle, 16.
+    assert!(widget.instances.iter().all(|q| q.rect[3] <= 32.0));
+}
+
+#[test]
+fn a_long_title_shifts_clear_of_the_buttons_then_ends_in_an_ellipsis() {
+    let mut engine = latin();
+    let long = "title ".repeat(40);
+    let widget = titled(&mut engine, &[(7, long, true)]);
+    let (span_left, span_right) = widget.title_span();
+    let (_, x) = widget.title_at().unwrap_or_default();
+    assert_eq!(x, libm::ceilf(span_left));
+    let (left, right) = text_span(&widget).unwrap_or_default();
+    assert!(left >= span_left - 1.0, "{left} under the ☰");
+    assert!(right <= span_right, "{right} under the +");
+    // Truncated, so most of the span is used and nothing is clipped mid-glyph.
+    assert!(right - left > (span_right - span_left) * 0.8);
+    // A title a little too long for the middle moves left, whole.
+    let mid = "title ".repeat(16);
+    let widget = titled(&mut engine, &[(7, mid, true)]);
+    let (left, right) = text_span(&widget).unwrap_or_default();
+    assert!(right <= span_right && left >= span_left - 1.0);
+    assert!(
+        (left + right) * 0.5 < 399.0,
+        "shifted left of the window centre"
+    );
+}
+
+#[test]
+fn the_title_bar_draws_emoji_artwork_and_a_coloured_tabs_accent() {
+    let mut engine = emoji_engine();
+    let mut widget = Widget::new(Theme::terminal(&Colors::default()));
+    widget.set_profiles(
+        true,
+        &[v7_tab_strip::TabProfile {
+            icon: None,
+            color: Some([200, 40, 40]),
+        }],
+    );
+    widget.set_title_bar(Some(800.0));
+    widget.update(
+        &[(1, "\u{26a1} build".to_owned(), true)],
+        caption_row(),
+        12.0,
+        &mut engine,
+    );
+    widget.frame(0.020, false);
+    let art = artwork(&widget);
+    assert!(!art.is_empty(), "the emoji keeps its colour artwork");
+    assert!(art.iter().all(|q| q.rect[0] > 300.0 && q.rect[2] < 500.0));
+    // The accent line: the tab's colour under the title, the bar stays neutral.
+    let accent: Vec<_> = widget
+        .instances
+        .iter()
+        .filter(|q| q.color == [200.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0, 1.0])
+        .collect();
+    let [accent] = accent.as_slice() else {
+        unreachable!("one accent line, not {}", accent.len());
+    };
+    assert!(accent.rect[1] >= 26.0 && accent.rect[3] <= 32.0);
+    let background = widget.instances.first().map(|q| q.color);
+    assert_ne!(background, Some(accent.color));
+}
+
+#[test]
+fn leaving_the_title_bar_shows_the_tabs_without_sliding_the_plus_across() {
+    let mut engine = latin();
+    let one = [(7, "title".to_owned(), true)];
+    let mut widget = titled(&mut engine, &one);
+    let titled_plus = widget.new_tab_bounds().x;
+    // A second tab: the tabs come back; the old tab is in place at once and
+    // the "+" starts after it, then follows the new tab as it grows.
+    let two = [(7, "title".to_owned(), false), (8, "Two".to_owned(), true)];
+    widget.set_title_bar(None);
+    widget.update(&two, caption_row(), 12.0, &mut engine);
+    assert!(!widget.titled());
+    let pitch = widget.layout.pitch();
+    let first = widget.new_tab_bounds().x;
+    assert_eq!(first, widget.layout.viewport.x + pitch);
+    assert!(first < titled_plus);
+    while widget.frame(0.016, true) {}
+    assert_eq!(
+        widget.new_tab_bounds().x,
+        widget.layout.viewport.x + 2.0 * pitch
+    );
+    assert!(widget.tab_bounds(0).is_some());
+    let tab = widget.tab_bounds(0).unwrap_or_default();
+    assert_eq!(tab.x, widget.layout.viewport.x);
+    // Back to one tab: the "+" is at the row's end on the first frame.
+    widget.set_title_bar(Some(800.0));
+    widget.update(&one, caption_row(), 12.0, &mut engine);
+    widget.frame(0.016, true);
+    assert_eq!(widget.new_tab_bounds().x, titled_plus);
+    // A window resize moves it with the row's end, never lagging behind.
+    let wide = Rect::new(41.0, 0.0, 1000.0 - 4.0 * 41.0 - 36.0, 32.0);
+    widget.set_title_bar(Some(1000.0));
+    widget.update(&one, wide, 12.0, &mut engine);
+    widget.frame(0.016, true);
+    assert_eq!(
+        widget.new_tab_bounds().right() + widget.dropdown_width(),
+        wide.right()
+    );
 }
 
 // ---- Glyphs centred on their plates, measured on rendered pixels ----
