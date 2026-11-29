@@ -1,7 +1,8 @@
 //! Ghostty's command-finish notifications and bell, with the pinned
 //! Ghostty's names, values and defaults (`Config.zig`):
 //! `notify-on-command-finish`, `notify-on-command-finish-action`,
-//! `notify-on-command-finish-after` and `bell-features`.
+//! `notify-on-command-finish-after`, `bell-features`, `bell-audio-path` and
+//! `bell-audio-volume`.
 //!
 //! A shell marks each command with OSC 133 (`C` when it starts, `D` with its
 //! exit code when it ends). [`Timer`] measures it the way Ghostty's
@@ -13,11 +14,13 @@ use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write;
 
 /// Every key this module implements.
-pub const KEYS: [&str; 4] = [
+pub const KEYS: [&str; 6] = [
     "notify-on-command-finish",
     "notify-on-command-finish-action",
     "notify-on-command-finish-after",
     "bell-features",
+    "bell-audio-path",
+    "bell-audio-volume",
 ];
 
 /// `notify-on-command-finish`.
@@ -59,7 +62,7 @@ impl Actions {
 pub struct Bell {
     /// The system's alert sound.
     pub system: bool,
-    /// A sound file (`bell-audio-path`); accepted, not played.
+    /// Play `bell-audio-path` at `bell-audio-volume`.
     pub audio: bool,
     /// Flash the taskbar button while the window is not active.
     pub attention: bool,
@@ -78,16 +81,24 @@ impl Bell {
     };
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CommandFinish {
     pub when: When,
     pub action: Actions,
     /// `notify-on-command-finish-after`, in milliseconds.
     pub after_ms: u64,
     pub bell: Bell,
+    /// `bell-audio-path`, as the settings loader resolved it
+    /// (`Config::path_value`); a leading `?` marks it optional.
+    pub audio_path: Option<String>,
+    /// `bell-audio-volume`, kept as given; [`Self::volume_per_mille`]
+    /// clamps it to 0..1 as Ghostty does when it plays.
+    pub audio_volume: f64,
 }
 /// Ghostty's default `notify-on-command-finish-after`: five seconds.
 const AFTER_MS: u64 = 5_000;
+/// Ghostty's default `bell-audio-volume`.
+const AUDIO_VOLUME: f64 = 0.5;
 impl Default for CommandFinish {
     fn default() -> Self {
         Self {
@@ -95,6 +106,8 @@ impl Default for CommandFinish {
             action: Actions::DEFAULT,
             after_ms: AFTER_MS,
             bell: Bell::DEFAULT,
+            audio_path: None,
+            audio_volume: AUDIO_VOLUME,
         }
     }
 }
@@ -179,6 +192,19 @@ impl CommandFinish {
                     border,
                 };
             }
+            "bell-audio-path" => {
+                self.audio_path = (!value.is_empty()).then(|| value.into());
+            }
+            "bell-audio-volume" => {
+                let Some(volume) = (if value.is_empty() {
+                    Some(AUDIO_VOLUME)
+                } else {
+                    value.parse::<f64>().ok().filter(|v| v.is_finite())
+                }) else {
+                    return false;
+                };
+                self.audio_volume = volume;
+            }
             _ => return false,
         }
         true
@@ -220,7 +246,21 @@ impl CommandFinish {
                     ("border", b.border),
                 ]),
             ),
+            (
+                "bell-audio-path".into(),
+                self.audio_path.clone().unwrap_or_default(),
+            ),
+            ("bell-audio-volume".into(), format!("{}", self.audio_volume)),
         ]
+    }
+    /// `bell-audio-volume` clamped to 0..1 (Ghostty's `std.math.clamp`), in
+    /// thousandths as MCI's `setaudio volume` takes it.
+    #[must_use]
+    pub fn volume_per_mille(&self) -> u32 {
+        // Clamped to 0..=1000 first, so the cast is exact.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let per_mille = (self.audio_volume.clamp(0.0, 1.0) * 1000.0 + 0.5) as u32;
+        per_mille
     }
     /// What a finished command does, as GTK's `Surface.commandFinished`
     /// decides it. `focused`: its surface has the keyboard focus. A command

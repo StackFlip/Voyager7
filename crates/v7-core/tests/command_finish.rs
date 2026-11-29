@@ -222,3 +222,29 @@ fn the_bell_rings_at_most_every_100_ms() {
     assert!(limit.ring(1_100));
     assert!(!limit.ring(1_150));
 }
+
+#[test]
+fn bell_audio_keys_are_ghosttys() {
+    let mut c = CommandFinish::default();
+    assert_eq!(c.audio_path, None);
+    assert!((c.audio_volume - 0.5).abs() < f64::EPSILON);
+    assert!(c.set("bell-audio-path", r"C:\sounds\bell.wav"));
+    assert_eq!(c.audio_path.as_deref(), Some(r"C:\sounds\bell.wav"));
+    assert!(c.set("bell-audio-volume", "0.25"));
+    assert!((c.audio_volume - 0.25).abs() < f64::EPSILON);
+    // Ghostty keeps any number and clamps it to 0..1 when it plays.
+    assert!(c.set("bell-audio-volume", "3"));
+    assert_eq!(c.volume_per_mille(), 1000);
+    assert!(c.set("bell-audio-volume", "-1"));
+    assert_eq!(c.volume_per_mille(), 0);
+    assert!(!c.set("bell-audio-volume", "loud"));
+    assert!(c.set("bell-audio-volume", ""));
+    assert_eq!(c.volume_per_mille(), 500);
+    assert!(c.set("bell-audio-path", ""));
+    assert_eq!(c.audio_path, None);
+    let entries = c.entries();
+    assert!(entries.contains(&("bell-audio-path".into(), String::new())));
+    assert!(entries.contains(&("bell-audio-volume".into(), "0.5".into())));
+    assert!(v7_core::command_finish::KEYS.contains(&"bell-audio-path"));
+    assert!(v7_core::command_finish::KEYS.contains(&"bell-audio-volume"));
+}

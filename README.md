@@ -554,11 +554,21 @@ replaces the balloon on screen. The notification-area icon stays while any
 notification is outstanding; its tooltip and a click on it are the newest
 one's.
 
-The bell rings for BEL (at most every 100 ms) and for finished commands.
-`bell-features` has Ghostty's defaults: `attention` flashes the taskbar button
-until the window is activated, and `title` puts "🔔 " before the tab title
-until that split has the focus. `system` plays Windows' default beep.
-`audio` and `border` are accepted but do nothing yet.
+The bell rings for BEL (Ctrl+G; at most every 100 ms) and for finished
+commands. `bell-features` has Ghostty's defaults, which make no sound:
+`attention` flashes the taskbar button until the window is activated, and
+`title` puts "🔔 " before the tab title until that split has the focus (on
+Windows 7 only in the tab: the native title bar and taskbar can't draw emoji
+there and would show a box). For a sound, add it to the defaults:
+
+- `bell-features = system` plays Windows' "Default Beep" sound (Control Panel,
+  Sound, Sounds).
+- `bell-features = audio` with `bell-audio-path = C:\sounds\bell.wav` plays a
+  WAV, MP3 or WMA file at `bell-audio-volume` (0 to 1, default 0.5). As in
+  Ghostty, a relative path is relative to the config file that sets it, `~/`
+  is your profile folder, and a leading `?` makes a missing file no error.
+
+`border` is accepted but does nothing yet.
 
 What sends the marks:
 

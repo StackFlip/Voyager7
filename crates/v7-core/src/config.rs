@@ -122,6 +122,34 @@ impl Config {
             *source = path.to_string();
         }
     }
+    /// A path value of entry `index` as Ghostty's `Path` reads it: a leading
+    /// `?` (optional, kept) and quotes stripped, `~/` from the home
+    /// directory, and a relative path from the directory of the file it is
+    /// in (unchanged for a CLI override: the working directory's).
+    #[must_use]
+    pub fn path_value(&self, index: usize, value: &str) -> String {
+        let (path, optional) = value
+            .strip_prefix('?')
+            .map_or((value, false), |p| (p, true));
+        let path = path
+            .strip_prefix('"')
+            .and_then(|p| p.strip_suffix('"'))
+            .unwrap_or(path);
+        if path.is_empty() {
+            return String::new();
+        }
+        let source = self.sources.get(index).map_or("", String::as_str);
+        let directory = source
+            .rfind(['/', '\\'])
+            .and_then(|i| source.get(..=i))
+            .unwrap_or("");
+        let resolved = resolve(directory, path, &self.home);
+        if optional {
+            format!("?{resolved}")
+        } else {
+            resolved
+        }
+    }
     /// Human location of one entry: `path, line N`, or None for a CLI override.
     #[must_use]
     pub fn location(&self, index: usize) -> Option<String> {

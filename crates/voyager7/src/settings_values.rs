@@ -65,6 +65,14 @@ impl Settings {
             .cloned()
             .collect::<alloc::vec::Vec<_>>();
         for (index, (key, value)) in config.entries.iter().enumerate() {
+            // A path is relative to the file it is in (Ghostty's `Path`).
+            let resolved;
+            let value = if key == "bell-audio-path" {
+                resolved = config.path_value(index, value);
+                &resolved
+            } else {
+                value
+            };
             if settings.set(key, value).is_err() {
                 if key == "keybind"
                     && value.rsplit_once('=').is_some_and(|(_, a)| {

@@ -140,8 +140,14 @@ Voyager7 tracks them as GTK's `desktop_notifications.zig` does
 replacing its earlier entry, a full surface dropping its first, three seconds
 for one sent while focused, and all of a surface's withdrawn, including their
 Action Center toasts, when it gets the focus or closes. `attention` is
-`FlashWindowEx`. `system` is `MessageBeep`. `audio` and `border` are accepted
-but not acted on yet. Differences from Ghostty: "Notify on Next Command
+`FlashWindowEx`. `system` is `MessageBeep` (Windows' "Default Beep", as GTK's
+`gdk_surface_beep` is the desktop's alert sound). `audio` plays
+`bell-audio-path` at `bell-audio-volume` (clamped to 0..1) through MCI's
+`DirectShow` device, which takes WAV, MP3 and WMA where GTK's media stream
+takes whatever GStreamer can play; the path resolves as Ghostty's `Path`
+(relative to its config file, `~/`, optional `?`). `border` is accepted but
+not acted on yet. Before Windows 10 the native caption and taskbar draw a box
+for 🔔 and 🔍, so the title marks stay in the tab strip only there. Differences from Ghostty: "Notify on Next Command
 Finish" always sends a desktop notification, plus the configured bell, and
 ignores `notify-on-command-finish-after`; in GTK it only overrides `never` and
 `unfocused`, so with the default action (`bell`) and threshold (5 s) the owner

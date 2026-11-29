@@ -150,3 +150,27 @@ fn nostalgia_keys_are_known_extensions_and_antialias_is_gone() {
         ["nostalgia: unknown key", "v7-font-antialias: unknown key"]
     );
 }
+
+#[test]
+fn paths_resolve_from_their_config_file_as_ghostty_does() {
+    let mut config = v7_core::config::Config::default();
+    config.home(r"C:\Users\Sal");
+    config.file(
+        r"C:\Users\Sal\AppData\Roaming\Voyager7\config",
+        b"bell-audio-path = sounds\\bell.wav\nbell-audio-path = ?~/ding.wav\nbell-audio-path = D:\\x.mp3\nbell-audio-path = \"quoted dir\\y.wav\"\n",
+    );
+    let resolved: Vec<_> = (0..4)
+        .map(|i| config.path_value(i, &config.entries[i].1.clone()))
+        .collect();
+    assert_eq!(
+        resolved,
+        [
+            r"C:\Users\Sal\AppData\Roaming\Voyager7\sounds\bell.wav",
+            r"?C:\Users\Sal/ding.wav",
+            r"D:\x.mp3",
+            r"C:\Users\Sal\AppData\Roaming\Voyager7\quoted dir\y.wav",
+        ]
+    );
+    // An empty value stays empty (the default: no file).
+    assert_eq!(config.path_value(0, ""), "");
+}

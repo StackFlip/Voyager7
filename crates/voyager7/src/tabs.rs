@@ -650,6 +650,11 @@ impl Tabs {
             if settings.bell.system {
                 platform::beep();
             }
+            if settings.bell.audio
+                && let Some(path) = &settings.audio_path
+            {
+                window.bell_audio(path, settings.volume_per_mille());
+            }
             if settings.bell.attention {
                 window.attention();
             }

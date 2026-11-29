@@ -71,6 +71,8 @@ pub(crate) struct Tray {
     asked: Cell<bool>,
     /// A notification the user clicked: show this surface.
     clicked: Cell<Option<u64>>,
+    /// The bell sound MCI has open for this window (`bell-audio-path`).
+    sound: RefCell<alloc::string::String>,
 }
 
 fn copy(target: &mut [u16], text: &str) {
@@ -436,6 +438,77 @@ pub(crate) fn attention(window: HWND) {
             dwTimeout: 0,
         };
         FlashWindowEx(&raw const info);
+    }
+}
+
+impl Tray {
+    /// The bell's `audio`: play `path` (a leading `?` marks it optional) at
+    /// `volume` thousandths of the system volume, as GTK plays
+    /// `bell-audio-path` (`media.playBell`). MCI's `DirectShow` device plays
+    /// WAV, MP3 and WMA; the file stays open until it changes or the window
+    /// goes. winmm is loaded on the first bell.
+    pub(crate) fn play(&self, window: HWND, path: &str, volume: u32) {
+        let (path, optional) = path.strip_prefix('?').map_or((path, false), |p| (p, true));
+        let alias = alloc::format!("v7bell{:x}", window as usize);
+        if self.sound.borrow().as_str() != path {
+            self.close_sound(window);
+            if mci(&alloc::format!(
+                "open \"{path}\" type mpegvideo alias {alias}"
+            )) != 0
+            {
+                if !optional {
+                    crate::debug("Voyager7: bell-audio-path could not be opened\n");
+                }
+                return;
+            }
+            self.sound.replace(path.into());
+        }
+        mci(&alloc::format!("setaudio {alias} volume to {volume}"));
+        mci(&alloc::format!("play {alias} from 0"));
+    }
+    /// Close the bell sound, if one is open.
+    pub(crate) fn close_sound(&self, window: HWND) {
+        if !self.sound.take().is_empty() {
+            mci(&alloc::format!("close v7bell{:x}", window as usize));
+        }
+    }
+}
+
+/// `mciSendStringW` from winmm, loaded once; nonzero is an error.
+fn mci(command: &str) -> u32 {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    type Send = unsafe extern "system" fn(*const u16, *mut u16, u32, HWND) -> u32;
+    // 0: not tried; 1: missing; else the function.
+    static SEND: AtomicUsize = AtomicUsize::new(0);
+    if SEND.load(Ordering::Relaxed) == 0 {
+        // SAFETY: A system DLL loaded for the process lifetime and its
+        // export with the documented signature.
+        let found = unsafe {
+            let module = LoadLibraryW(windows_sys::w!("winmm.dll"));
+            if module.is_null() {
+                None
+            } else {
+                GetProcAddress(module, c"mciSendStringW".as_ptr().cast())
+            }
+        };
+        SEND.store(found.map_or(1, |f| f as usize), Ordering::Relaxed);
+    }
+    let send = SEND.load(Ordering::Relaxed);
+    if send == 1 {
+        return u32::MAX;
+    }
+    // SAFETY: Stored above from mciSendStringW's address.
+    let send: Send = unsafe { core::mem::transmute::<usize, Send>(send) };
+    let wide: alloc::vec::Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: A terminated command; no return buffer or callback window.
+    unsafe {
+        send(
+            wide.as_ptr(),
+            core::ptr::null_mut(),
+            0,
+            core::ptr::null_mut(),
+        )
     }
 }
 

@@ -1868,6 +1868,7 @@ unsafe fn window_message(
             }
             WM_DESTROY => {
                 state.tray.withdraw(window, None);
+                state.tray.close_sound(window);
                 state.closed.store(true, Ordering::Relaxed);
                 0
             }
@@ -2217,6 +2218,11 @@ impl Window {
     #[must_use]
     pub fn notification_clicked(&self) -> Option<u64> {
         self.state.tray.take_clicked()
+    }
+    /// The bell's `audio`: play `bell-audio-path` (resolved; a leading `?`
+    /// marks it optional) at `volume` thousandths.
+    pub fn bell_audio(&self, path: &str, volume: u32) {
+        self.state.tray.play(self.handle, path, volume);
     }
     /// The bell's `attention`: flash the taskbar button while inactive.
     pub fn attention(&self) {
