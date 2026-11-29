@@ -26,8 +26,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         ));
     }
     if !plain {
-        let inside = platform::fonts::environment("TERM_PROGRAM") == "Voyager7";
-        if let Ok(console) = platform::console_tui::Console::open(inside) {
+        // Voyager7 and Windows Terminal fall back to other fonts; conhost
+        // does not.
+        let rich = platform::fonts::environment("TERM_PROGRAM") == "Voyager7"
+            || !platform::fonts::environment("WT_SESSION").is_empty();
+        if let Ok(console) = platform::console_tui::Console::open(rich) {
             return interactive(console, themes, filter);
         }
     }

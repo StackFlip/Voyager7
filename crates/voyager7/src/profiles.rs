@@ -202,7 +202,7 @@ fn report_to(path: &str) -> Result<(), ()> {
             .is_some_and(|icon| !platform::profiles::icon(icon, 16).is_null());
         writeln!(
             text,
-            "{}\t{}\t{:?}\t{}\ticon={} loaded={loaded} hidden={} elevate={} dir={}",
+            "{}\t{}\t{:?}\t{}\ticon={} loaded={loaded} hidden={} elevate={} dir={} colors=[{}]",
             profile.key,
             profile.name,
             profile.source,
@@ -210,7 +210,13 @@ fn report_to(path: &str) -> Result<(), ()> {
             icon.unwrap_or_default(),
             profile.hidden,
             profile.elevate,
-            profile.directory.label()
+            profile.directory.label(),
+            profile
+                .appearance
+                .iter()
+                .map(|(key, value)| format!("{key} = {value}"))
+                .collect::<alloc::vec::Vec<_>>()
+                .join("; ")
         )
         .map_err(|_| ())?;
     }

@@ -65,8 +65,9 @@ pub struct Console {
     /// The private screen buffer (no virtual terminal output).
     buffer: Option<HANDLE>,
     vt: bool,
-    /// Inside Voyager7: every glyph and underline style shows as is.
-    voyager7: bool,
+    /// Voyager7 or Windows Terminal: font fallback shows every glyph, and
+    /// every underline style is understood.
+    rich: bool,
     input_mode: u32,
     output_mode: u32,
     title: Vec<u16>,
@@ -80,10 +81,11 @@ pub struct Console {
 }
 
 impl Console {
-    /// Take over the console standard output is.
+    /// Take over the console standard output is. `rich`: the terminal is
+    /// Voyager7 or Windows Terminal, not conhost.
     /// # Errors
     /// 6 when standard output is not a console; other Windows errors.
-    pub fn open(voyager7: bool) -> Result<Self, u32> {
+    pub fn open(rich: bool) -> Result<Self, u32> {
         attach_parent();
         // SAFETY: Borrowed standard handles and owned CONIN$; output structs
         // are writable locals. Drop restores what this changes.
@@ -110,7 +112,7 @@ impl Console {
                 output,
                 buffer: None,
                 vt: false,
-                voyager7,
+                rich,
                 input_mode: 0,
                 output_mode,
                 title: alloc::vec![0; 1024],
@@ -250,7 +252,7 @@ impl Console {
                     self.sgr(&mut text, cell);
                     last = Some((cell.fg, cell.bg, cell.attrs));
                 }
-                text.push(self.glyph(cell.ch));
+                text.push(char::from_u32(u32::from(self.glyph(cell.ch))).unwrap_or('?'));
             }
         }
         text.push_str("\x1b[0m");
@@ -272,10 +274,10 @@ impl Console {
         // conhost knows single and double underlines only.
         let underline = match cell.attrs {
             a if a & UNDERLINE != 0 => Some("4"),
-            a if a & DOUBLE_UNDERLINE != 0 => Some(if self.voyager7 { "4:2" } else { "21" }),
-            a if a & CURLY_UNDERLINE != 0 => Some(if self.voyager7 { "4:3" } else { "4" }),
-            a if a & DOTTED_UNDERLINE != 0 => Some(if self.voyager7 { "4:4" } else { "4" }),
-            a if a & DASHED_UNDERLINE != 0 => Some(if self.voyager7 { "4:5" } else { "4" }),
+            a if a & DOUBLE_UNDERLINE != 0 => Some(if self.rich { "4:2" } else { "21" }),
+            a if a & CURLY_UNDERLINE != 0 => Some(if self.rich { "4:3" } else { "4" }),
+            a if a & DOTTED_UNDERLINE != 0 => Some(if self.rich { "4:4" } else { "4" }),
+            a if a & DASHED_UNDERLINE != 0 => Some(if self.rich { "4:5" } else { "4" }),
             _ => None,
         };
         if let Some(underline) = underline {
@@ -284,14 +286,27 @@ impl Console {
         }
         text.push('m');
     }
-    /// Glyphs a console font may lack, outside Voyager7: Nerd Font icons
-    /// become spaces; the rest stays.
-    fn glyph(&self, ch: char) -> char {
-        if self.voyager7 || !('\u{e000}'..='\u{f8ff}').contains(&ch) {
-            ch
-        } else {
-            ' '
+    /// The glyph to write. conhost has no font fallback: Nerd Font icons
+    /// become spaces and the preview's other symbols ones every console
+    /// font has (code page 437's box drawing, blocks and arrows).
+    fn glyph(&self, ch: char) -> u16 {
+        if self.rich {
+            return u16::try_from(u32::from(ch)).unwrap_or(u16::from(b'?'));
         }
+        let ch = match ch {
+            '\u{e000}'..='\u{f8ff}' => ' ',
+            '❯' => '>',
+            '❮' => '<',
+            '✦' => '*',
+            '—' => '-',
+            '⏎' => '←',
+            '╭' => '┌',
+            '╮' => '┐',
+            '╰' => '└',
+            '╯' => '┘',
+            other => other,
+        };
+        u16::try_from(u32::from(ch)).unwrap_or(u16::from(b'?'))
     }
     /// Windows 7 conhost: one rectangular write in a 16-colour table.
     fn draw_legacy(&mut self, grid: &Grid) -> Result<(), u32> {
@@ -322,7 +337,7 @@ impl Console {
                     let underline = cell.attrs & (UNDERLINE | DOUBLE_UNDERLINE) != 0;
                     CHAR_INFO {
                         Char: CHAR_INFO_0 {
-                            UnicodeChar: legacy_glyph(self.glyph(cell.ch), self.voyager7),
+                            UnicodeChar: self.glyph(cell.ch),
                         },
                         Attributes: nearest(&table, cell.fg, avoid)
                             | background << 4
@@ -580,27 +595,6 @@ fn nearest(table: &[Rgb; 16], color: Rgb, avoid: Option<u16>) -> u16 {
         .filter(|(i, c)| Some(*i) != avoid || **c == color)
         .min_by_key(|(_, c)| distance(**c, color))
         .map_or(0, |(i, _)| i)
-}
-/// Windows 7 console fonts are code page 437 at best: keep box drawing,
-/// blocks and arrows, and replace the rest of the preview's symbols.
-fn legacy_glyph(ch: char, voyager7: bool) -> u16 {
-    let ch = if voyager7 {
-        ch
-    } else {
-        match ch {
-            '❯' => '>',
-            '❮' => '<',
-            '✦' => '*',
-            '—' => '-',
-            '⏎' => '←',
-            '╭' => '┌',
-            '╮' => '┐',
-            '╰' => '└',
-            '╯' => '┘',
-            other => other,
-        }
-    };
-    u16::try_from(u32::from(ch)).unwrap_or(u16::from(b'?'))
 }
 
 /// The regular files in `folder` (Ghostty's themes folder), at most `max`,
