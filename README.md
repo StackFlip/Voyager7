@@ -261,7 +261,8 @@ field frames and scroll bars there; the native Windows 7 caption stays native.
 Under `light` or `dark`, a tab strip whose terminal background has the other
 brightness takes Windows' neutral title-bar colours instead. High Contrast
 always uses the system colours. A reload restyles open windows. Settings
-offers Windows theme, Dark and Light; the other values still work in the file.
+offers Automatic (`auto`), Windows theme, Dark and Light; `ghostty` still
+works in the file and shows as Automatic.
 
 Settings (Ctrl+,) keeps the compact Key / Value / Source list with a filter and
 adds a category tree on its left (Appearance, Font, Window, Tabs, Splits,

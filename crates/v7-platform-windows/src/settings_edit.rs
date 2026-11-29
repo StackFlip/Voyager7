@@ -251,12 +251,7 @@ fn choice(w: HWND, key: &str, value: &str) {
     }
     // CB_SETMINVISIBLE: every value shows without a scroll bar.
     send(w, CHOICE, 0x1701, options.len().max(1), 0);
-    // A value the list leaves out (`window-theme`'s default, `auto`)
-    // selects nothing; the hint says what it does.
-    let index = options
-        .iter()
-        .position(|(v, _)| *v == value)
-        .unwrap_or(usize::MAX);
+    let index = v7_core::settings_editor::selected(key, value).unwrap_or(usize::MAX);
     send(w, CHOICE, CB_SETCURSEL, index, 0);
 }
 /// Refill the entry list, select `index` and show it in the entry field.

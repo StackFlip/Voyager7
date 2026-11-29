@@ -23,9 +23,11 @@ pub enum WindowTheme {
     Ghostty,
 }
 
-/// What the Settings editor offers, with labels: the three the owner asked
-/// for (2026-11-29). The other values still parse.
-pub const CHOICES: [(&str, &str); 3] = [
+/// What the Settings editor offers, with labels (owner, 2026-11-29):
+/// Automatic (Ghostty's default), Windows theme, Dark and Light. `ghostty`
+/// still parses and shows as Automatic, which it behaves as on Windows.
+pub const CHOICES: [(&str, &str); 4] = [
+    ("auto", "Automatic"),
     ("system", "Windows theme"),
     ("dark", "Dark"),
     ("light", "Light"),

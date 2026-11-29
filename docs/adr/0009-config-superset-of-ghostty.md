@@ -50,7 +50,8 @@ painted drop-down and spin faces, field frames and its own scroll bars),
 because Windows 7 has no dark control theme; Windows 10 1809+ adds dark DWM
 title bars and dark native menus. The native Windows 7 caption is unchanged.
 High Contrast overrides the theme. Settings offers three of the values
-(Windows theme, Dark, Light); all five parse.
+(Automatic, Windows theme, Dark, Light; owner 2026-11-29); all five parse,
+and `ghostty` shows as Automatic.
 
 Diagnostics go to the existing stderr/debug output. `voyager7 +show-config PATH`
 writes the loaded entries and diagnostics into a reviewable UTF-8 file and exits.

@@ -974,9 +974,9 @@ fn editor(w: HWND, s: &mut State, key: &str, value: &str) {
     }
     look::set_text(w, VALUE_LABEL, edit::label(key));
     edit::load(w, &mut s.editor, Some(key), value);
-    look::set_text(w, HINT, &hint(key, value));
+    look::set_text(w, HINT, &hint(key));
 }
-fn hint(key: &str, value: &str) -> String {
+fn hint(key: &str) -> String {
     use v7_core::settings_editor::Kind;
     let kind = v7_core::settings_editor::kind(key);
     let mut hint = match kind {
@@ -997,18 +997,6 @@ fn hint(key: &str, value: &str) -> String {
             hint.push(' ');
         }
         hint.push_str(extra);
-    }
-    let offered = v7_core::settings_editor::options(key);
-    if key == v7_core::window_theme::KEY && !offered.iter().any(|(v, _)| *v == value) {
-        hint = format!(
-            "{}: dark when the terminal background is dark (now {}).",
-            if value.is_empty() { "auto" } else { value },
-            if crate::theme::dark() {
-                "dark"
-            } else {
-                "light"
-            }
-        );
     }
     hint
 }

@@ -148,14 +148,24 @@ pub fn repeatable(key: &str) -> bool {
     .contains(&key)
 }
 /// The drop-down entries Settings offers for `key`: (value, label). Most
-/// keys offer every valid value as is; `window-theme` offers the three the
-/// owner asked for, labelled, while every Ghostty value still parses.
+/// keys offer every valid value as is; `window-theme` offers four, labelled,
+/// while every Ghostty value still parses.
 #[must_use]
 pub fn options(key: &str) -> Vec<(&'static str, &'static str)> {
     if key == crate::window_theme::KEY {
         return crate::window_theme::CHOICES.to_vec();
     }
     choices(key).iter().map(|value| (*value, *value)).collect()
+}
+/// The entry of `options(key)` that shows `value`: `window-theme`'s empty
+/// value and `ghostty` show as Automatic (`auto`), which they act as.
+#[must_use]
+pub fn selected(key: &str, value: &str) -> Option<usize> {
+    let value = match (key, value) {
+        (crate::window_theme::KEY, "" | "ghostty") => "auto",
+        _ => value,
+    };
+    options(key).iter().position(|(option, _)| *option == value)
 }
 /// The typed editor Settings shows for a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

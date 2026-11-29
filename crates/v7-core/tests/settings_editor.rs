@@ -244,11 +244,13 @@ fn source_labels_and_expectations_are_human() {
 }
 
 #[test]
-fn window_theme_offers_three_labelled_choices_and_accepts_all() {
+fn window_theme_offers_four_labelled_choices_and_accepts_all() {
+    use v7_core::settings_editor::selected;
     let options = v7_core::settings_editor::options("window-theme");
     assert_eq!(
         options,
         [
+            ("auto", "Automatic"),
             ("system", "Windows theme"),
             ("dark", "Dark"),
             ("light", "Light")
@@ -258,6 +260,20 @@ fn window_theme_offers_three_labelled_choices_and_accepts_all() {
         assert!(valid("window-theme", value), "{value}");
     }
     assert!(!valid("window-theme", "windows"));
+    // The default, its empty reset and `ghostty` (auto on Windows) show as
+    // Automatic; the rest as themselves.
+    for (value, index) in [
+        ("auto", 0),
+        ("", 0),
+        ("ghostty", 0),
+        ("system", 1),
+        ("dark", 2),
+        ("light", 3),
+    ] {
+        assert_eq!(selected("window-theme", value), Some(index), "{value}");
+    }
+    assert_eq!(selected("window-theme", "windows"), None);
+    assert_eq!(selected("v7-bidi", "off"), Some(1));
     assert_eq!(
         v7_core::settings_editor::options("v7-bidi"),
         [("implicit", "implicit"), ("off", "off")]

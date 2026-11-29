@@ -40,9 +40,9 @@ fn system_light_and_dark() {
 }
 
 #[test]
-fn settings_offers_three_choices_that_all_parse() {
+fn settings_offers_four_choices_that_all_parse() {
     let values: Vec<_> = CHOICES.iter().map(|(value, _)| *value).collect();
-    assert_eq!(values, ["system", "dark", "light"]);
+    assert_eq!(values, ["auto", "system", "dark", "light"]);
     for (value, label) in CHOICES {
         assert!(WindowTheme::parse(value).is_some());
         assert!(!label.is_empty());
