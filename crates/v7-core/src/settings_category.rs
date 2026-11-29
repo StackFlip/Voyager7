@@ -179,6 +179,7 @@ pub const TABLE: [(Category, &[&str]); 10] = [
             "v7-profile-tab-color",
             "v7-profile-elevate",
             "v7-profile-hidden",
+            "v7-profile-path-style",
         ],
     ),
     (

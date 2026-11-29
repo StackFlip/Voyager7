@@ -11,7 +11,7 @@ pub const NAME_BYTES_MAX: usize = 128;
 /// `v7-profiles` defaults to on where several shells are usual (ADR 0013).
 pub const ENABLED_DEFAULT: bool = cfg!(target_os = "windows");
 /// The main file's profile keys and Ghostty's two command keys (ADR 0013).
-pub const KEYS: [&str; 12] = [
+pub const KEYS: [&str; 13] = [
     "v7-profiles",
     "v7-profile-detect",
     "v7-profile-fragments",
@@ -24,14 +24,16 @@ pub const KEYS: [&str; 12] = [
     "v7-profile-tab-color",
     "v7-profile-elevate",
     "v7-profile-hidden",
+    crate::drop_paths::KEY,
 ];
 /// Voyager7's profile metadata: only in a profile file.
-pub const FILE_KEYS: [&str; 5] = [
+pub const FILE_KEYS: [&str; 6] = [
     "v7-profile-name",
     "v7-profile-icon",
     "v7-profile-tab-color",
     "v7-profile-elevate",
     "v7-profile-hidden",
+    crate::drop_paths::KEY,
 ];
 /// The Ghostty keys a profile file may change (ADR 0013, "Profile files").
 pub const SURFACE_KEYS: [&str; 5] = [
@@ -300,6 +302,8 @@ pub struct ProfileFile {
     pub tab_color: Option<[u8; 3]>,
     pub elevate: Option<bool>,
     pub hidden: Option<bool>,
+    /// How dropped paths are written; None: detected from the command.
+    pub path_style: Option<crate::drop_paths::Style>,
     /// `shell-integration` and `shell-integration-features` entries, applied
     /// over the main configuration's when a Surface starts.
     pub integration: Vec<(String, String)>,
@@ -378,6 +382,12 @@ impl ProfileFile {
                 } else {
                     Some(crate::colors::rgb(value).ok_or(Problem::Invalid)?)
                 };
+            }
+            crate::drop_paths::KEY => {
+                if !value.is_empty() && !crate::drop_paths::VALUES.contains(&value.trim()) {
+                    return Err(Problem::Invalid);
+                }
+                self.path_style = crate::drop_paths::Style::named(value);
             }
             "v7-profile-elevate" | "v7-profile-hidden" => {
                 let on = if empty {
@@ -527,6 +537,9 @@ pub struct Profile {
     pub tab_color: Option<[u8; 3]>,
     pub elevate: bool,
     pub hidden: bool,
+    /// `v7-profile-path-style`; None: detected from the command a Surface
+    /// runs.
+    pub path_style: Option<crate::drop_paths::Style>,
     pub source: Source,
     /// The profile file's `shell-integration*` entries.
     pub integration: Vec<(String, String)>,
@@ -740,6 +753,7 @@ fn base(found: &Detected, source: Source) -> Profile {
         tab_color: None,
         elevate: false,
         hidden: found.hidden,
+        path_style: None,
         source,
         integration: Vec::new(),
         appearance: Vec::new(),
@@ -772,6 +786,7 @@ fn apply(profile: &mut Profile, file: &ProfileFile, comspec: &str) {
     if let Some(hidden) = file.hidden {
         profile.hidden = hidden;
     }
+    profile.path_style.clone_from(&file.path_style);
     profile.integration.clone_from(&file.integration);
     profile.appearance.clone_from(&file.appearance);
     profile.surface.clone_from(&file.surface);
@@ -1041,6 +1056,33 @@ mod tests {
         // An empty value resets; the last value wins (Ghostty).
         let (reset, _) = file("Y", "title = One\ntitle = Two\ntitle =\n");
         assert_eq!(reset.title, None);
+    }
+
+    #[test]
+    fn a_profile_names_how_dropped_paths_are_written() {
+        use crate::drop_paths::Style;
+        let (wsl, problems) = file("Box", "command = ssh box\nv7-profile-path-style = wsl\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(wsl.path_style, Some(Style::Wsl(None)));
+        let (auto, _) = file(
+            "A",
+            "v7-profile-path-style = msys2\nv7-profile-path-style = auto\n",
+        );
+        assert_eq!(auto.path_style, None);
+        let (bad, problems) = file("B", "v7-profile-path-style = bash\n");
+        assert_eq!(bad.path_style, None);
+        assert!(
+            problems
+                .join("")
+                .contains("v7-profile-path-style: invalid value")
+        );
+        let profiles = Profiles::resolve(&config(&[]), &detected(), &[wsl], "cmd.exe");
+        let found = profiles.find("Box").unwrap();
+        assert_eq!(found.path_style, Some(Style::Wsl(None)));
+        // In the main file the key is diagnosed, as the other profile keys.
+        let mut main = ProfileConfig::default();
+        assert!(main.set("v7-profile-path-style", "wsl"));
+        assert_eq!(main.misplaced.len(), 1);
     }
 
     #[test]

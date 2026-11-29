@@ -540,6 +540,9 @@ fn profile_extension(key: &str) -> Option<&'static str> {
         "v7-profile-hidden" => {
             "Hide a profile from menus and Ctrl+Shift+1 to 9 shortcuts (profile files only). Values: true, false. Default: false. Use this to hide an auto-detected shell.\n"
         }
+        "v7-profile-path-style" => {
+            "Set how files dropped on a profile's terminals are pasted (profile files only). Values: auto, windows, cmd, powershell, nushell, wsl, cygwin, msys2, mingw. Default: auto (from the profile's command: cmd, PowerShell, Nushell, WSL /mnt/c, Cygwin /cygdrive/c, MSYS2 and Git Bash /c, else quoted Windows paths).\n"
+        }
         _ => return None,
     })
 }

@@ -500,6 +500,7 @@ pub mod app_state;
 
 pub mod default_terminal;
 
+pub mod drop_paths;
 pub mod launch;
 pub mod profile_detect;
 pub mod profile_editor;

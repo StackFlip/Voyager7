@@ -155,6 +155,7 @@ fn surface_choices(key: &str) -> &'static [&'static str] {
         "cursor-style" => &["block", "bar", "underline", "block_hollow"],
         "cursor-style-blink" => &["", "true", "false"],
         "link-previews" => &["true", "false", "osc8"],
+        crate::drop_paths::KEY => &crate::drop_paths::VALUES,
         _ => crate::window_config::choices(key),
     }
 }

@@ -32,6 +32,7 @@ pub const EXTENSION_KEYS: &[&str] = &[
     "v7-profile-tab-color",
     "v7-profile-elevate",
     "v7-profile-hidden",
+    "v7-profile-path-style",
     "v7-default-terminal-exclude",
     crate::window_config::SAVE_SCROLLBACK,
 ];

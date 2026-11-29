@@ -399,6 +399,7 @@ fn bare(name: &str, command: &str) -> Profile {
         tab_color: None,
         elevate: false,
         hidden: false,
+        path_style: None,
         source: Source::Config,
         integration: Vec::new(),
         appearance: Vec::new(),
