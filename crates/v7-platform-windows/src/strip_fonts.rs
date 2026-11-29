@@ -9,11 +9,16 @@
 //! Text-presentation symbols such as Claude Code's ✳ stay on Segoe UI Symbol:
 //! the engine's Windows fallback list would otherwise try Segoe UI Emoji first
 //! once it is loaded and draw them in colour.
+//! Other clusters no loaded face draws (日本, 한국어) take the Surface's
+//! platform order too (`platform_families`: the CJK faces Windows ships).
 use crate::fonts::{Mapping, environment, map, sidecar_folder};
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use v7_tab_strip::Model;
 use v7_text::Engine;
-use v7_text::discovery::{Index, candidates, inspect, supports, supports_emoji, supports_text};
+use v7_text::discovery::{
+    Index, candidates, emoji_presentation, emoji_symbol, inspect, supports, supports_emoji,
+    supports_text,
+};
 
 /// Clusters resolved per strip; the engine allows 4096 cluster bindings.
 const CLUSTERS_MAX: usize = 512;
@@ -24,14 +29,16 @@ pub(crate) struct Fonts {
     /// Segoe UI Symbol, once mapped and added; `symbols_tried` after the one attempt.
     symbols: Option<Arc<Mapping>>,
     symbols_tried: bool,
-    emoji: Option<Emoji>,
+    fallback: Option<Fallback>,
     checked: Vec<String>,
     /// Text-presentation clusters Segoe UI lacks, until Segoe UI Symbol joins.
     text: Vec<String>,
 }
 
+/// The few faces the strip may fall back to, indexed as the Surface's
+/// discovery indexes every installed face.
 #[derive(Debug)]
-struct Emoji {
+struct Fallback {
     index: Index,
     files: Vec<(String, Arc<Mapping>)>,
     loaded: Vec<String>,
@@ -40,20 +47,25 @@ struct Emoji {
     strict: bool,
 }
 
-impl Emoji {
+impl Fallback {
     fn discover() -> Self {
+        let fonts = format!("{}\\Fonts", environment("WINDIR"));
         let mut index = Index {
             signature: 0,
             faces: Vec::new(),
         };
         let mut files = Vec::new();
-        for (path, sidecar) in [
-            (
-                format!("{}\\Fonts\\seguiemj.ttf", environment("WINDIR")),
-                false,
-            ),
-            (format!("{}\\NotoColorEmoji.ttf", sidecar_folder()), true),
-        ] {
+        let system = [
+            "seguiemj.ttf",
+            "msyh.ttc",
+            "msyh.ttf",
+            "simsun.ttc",
+            "msgothic.ttc",
+            "malgun.ttf",
+        ]
+        .map(|name| (format!("{fonts}\\{name}"), false));
+        let sidecar = (format!("{}\\NotoColorEmoji.ttf", sidecar_folder()), true);
+        for (path, sidecar) in system.into_iter().chain([sidecar]) {
             if let Ok(data) = map(&path) {
                 index
                     .faces
@@ -72,7 +84,8 @@ impl Emoji {
             strict,
         }
     }
-    fn bind(&mut self, engine: &mut Engine, cluster: &str) {
+    /// Bind `cluster` to the first candidate face that covers it.
+    fn bind(&mut self, engine: &mut Engine, cluster: &str) -> bool {
         for i in candidates(&self.index, cluster, "Segoe UI", &[]) {
             let Some(face) = self.index.faces.get(i) else {
                 continue;
@@ -81,8 +94,10 @@ impl Emoji {
                 continue;
             };
             let bytes = data.as_ref().as_ref();
-            let covered = if self.strict {
+            let covered = if self.strict && emoji_presentation(cluster) {
                 supports_emoji(bytes, face.index, cluster)
+            } else if self.strict && emoji_symbol(cluster) {
+                supports_text(bytes, face.index, cluster)
             } else {
                 supports(bytes, face.index, cluster)
             };
@@ -96,9 +111,10 @@ impl Emoji {
                 self.loaded.push(face.path.clone());
             }
             if engine.set_cluster_family(cluster, &face.family).is_ok() {
-                return;
+                return true;
             }
         }
+        false
     }
 }
 
@@ -106,14 +122,19 @@ impl Fonts {
     /// Segoe UI, shared from its mapping, and the engine built on it.
     pub fn load() -> Result<(Self, Engine), u32> {
         let primary = map(&format!("{}\\Fonts\\segoeui.ttf", environment("WINDIR")))?;
-        let engine =
-            Engine::from_shared(primary.clone(), v7_text::Limits::default()).map_err(|_| 8_u32)?;
+        // Mapped, never copied: the CJK collections alone pass the default
+        // 32 MB byte cap.
+        let limits = v7_text::Limits {
+            font_bytes: 160 * 1024 * 1024,
+            ..v7_text::Limits::default()
+        };
+        let engine = Engine::from_shared(primary.clone(), limits).map_err(|_| 8_u32)?;
         Ok((
             Self {
                 primary,
                 symbols: None,
                 symbols_tried: false,
-                emoji: None,
+                fallback: None,
                 checked: Vec::new(),
                 text: Vec::new(),
             },
@@ -133,12 +154,28 @@ impl Fonts {
         });
         for (cluster, emoji) in fresh {
             if emoji {
-                self.emoji
-                    .get_or_insert_with(Emoji::discover)
+                self.fallback
+                    .get_or_insert_with(Fallback::discover)
                     .bind(engine, &cluster);
             } else if !supports(self.primary.as_ref().as_ref(), 0, &cluster) {
                 self.text.push(cluster.clone());
             }
+            self.checked.push(cluster);
+        }
+        let mut missing: Vec<String> = Vec::new();
+        v7_tab_strip::missing_clusters(engine, tabs, |cluster| {
+            if self.checked.len() + missing.len() < CLUSTERS_MAX
+                && !emoji_symbol(cluster)
+                && !self.checked.iter().any(|c| c == cluster)
+                && !missing.iter().any(|c| c == cluster)
+            {
+                missing.push(cluster.into());
+            }
+        });
+        for cluster in missing {
+            self.fallback
+                .get_or_insert_with(Fallback::discover)
+                .bind(engine, &cluster);
             self.checked.push(cluster);
         }
         if !self.symbols_tried

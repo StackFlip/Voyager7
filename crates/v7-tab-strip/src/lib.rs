@@ -592,16 +592,25 @@ impl Widget {
 /// symbols such as Claude Code's ✳; they add a symbol face once when this is true.
 #[must_use]
 pub fn needs_symbols(engine: &mut Engine, model: &[Model]) -> bool {
+    let mut any = false;
+    missing_clusters(engine, model, |_| any = true);
+    any
+}
+
+/// Each cluster of the titles that no face in `engine` draws, shaped as
+/// `Widget` shapes titles (repeats included).
+pub fn missing_clusters(engine: &mut Engine, model: &[Model], mut visit: impl FnMut(&str)) {
     let mut run = GlyphRun::new(512);
     let attrs = Attrs::new().family(Family::SansSerif);
-    model
-        .iter()
-        .filter(|(_, title, _)| !title.is_ascii())
-        .any(|(_, title, _)| {
-            let text: String = title.chars().take(256).collect();
-            engine.shape(&text, &attrs, 12.0, &mut run);
-            !run.missing_clusters().is_empty()
-        })
+    for (_, title, _) in model.iter().filter(|(_, title, _)| !title.is_ascii()) {
+        let text: String = title.chars().take(256).collect();
+        engine.shape(&text, &attrs, 12.0, &mut run);
+        for range in run.missing_clusters() {
+            if let Some(cluster) = text.get(range.start as usize..range.end as usize) {
+                visit(cluster);
+            }
+        }
+    }
 }
 
 /// Each distinct emoji cluster in the titles, as `Widget` reads them, with

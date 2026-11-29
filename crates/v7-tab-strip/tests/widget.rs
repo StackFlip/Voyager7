@@ -699,3 +699,28 @@ fn emoji_clusters_split_emoji_from_text_presentation() {
         ]
     );
 }
+
+#[test]
+fn missing_clusters_name_what_no_loaded_face_draws() {
+    let mut engine = Engine::new(
+        &[include_bytes!("../../v7-text/tests/fonts/Latin.ttf")],
+        Limits::default(),
+    )
+    .unwrap_or_else(|_| unreachable!());
+    let tabs = vec![
+        (1, "日本".to_owned(), true),
+        (2, "Tab title".to_owned(), false),
+    ];
+    let mut missing = Vec::new();
+    v7_tab_strip::missing_clusters(&mut engine, &tabs, |c| missing.push(c.to_owned()));
+    assert_eq!(missing, ["日", "本"]);
+    engine
+        .add_font(std::sync::Arc::new(
+            include_bytes!("../../v7-text/tests/fonts/CJK.otf").to_vec(),
+        ))
+        .unwrap_or_else(|_| unreachable!());
+    missing.clear();
+    v7_tab_strip::missing_clusters(&mut engine, &tabs, |c| missing.push(c.to_owned()));
+    assert!(missing.is_empty(), "{missing:?}");
+    assert!(!v7_tab_strip::needs_symbols(&mut engine, &tabs));
+}
