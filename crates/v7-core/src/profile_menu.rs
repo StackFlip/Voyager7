@@ -44,30 +44,12 @@ pub fn rows(
     }
     items
 }
-/// The ▾ beside + (Windows Terminal's new-tab dropdown): the profiles, then
-/// Settings, Command Palette and About.
+/// The ▾ beside + (Windows Terminal's new-tab dropdown): the profiles only.
+/// Settings, Command Palette and About are in the ☰ menu; Windows Terminal
+/// lists them here only because it has no ☰.
 #[must_use]
 pub fn dropdown(bindings: &Bindings, profiles: &Profiles) -> Vec<Item> {
-    let mut items = rows(bindings, profiles, Action::NewTabProfile, true);
-    items.push(Item {
-        action: None,
-        label: String::new(),
-        enabled: false,
-        checked: false,
-    });
-    for (action, title) in [
-        (Action::Settings, "&Settings…"),
-        (Action::Palette, "Co&mmand Palette"),
-        (Action::About, "&About Voyager7"),
-    ] {
-        items.push(Item {
-            action: Some(action),
-            label: bindings.menu_label(title, action),
-            enabled: true,
-            checked: false,
-        });
-    }
-    items
+    rows(bindings, profiles, Action::NewTabProfile, true)
 }
 /// End the context menu's Tab and Split submenus with one row per profile.
 pub fn extend_context(menu: &mut Menu, bindings: &Bindings, profiles: &Profiles) {
@@ -200,14 +182,12 @@ mod tests {
         let items = dropdown(&b, &profiles());
         assert_eq!(
             labels(&items),
-            [
-                "Command Prompt\tCtrl+Shift+1",
-                "R&&D\tCtrl+Shift+2",
-                "",
-                "&Settings…\tCtrl+,",
-                "Co&mmand Palette\tCtrl+Shift+P",
-                "&About Voyager7",
-            ]
+            ["Command Prompt\tCtrl+Shift+1", "R&&D\tCtrl+Shift+2",]
+        );
+        assert!(
+            items
+                .iter()
+                .all(|i| matches!(i.action, Some(Action::NewTabProfile(_))))
         );
         assert_eq!(items[1].action, Some(Action::NewTabProfile(2)));
         let p = profiles();

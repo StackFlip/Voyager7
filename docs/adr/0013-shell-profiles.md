@@ -171,8 +171,13 @@ on first draw, kept for the process; a missing icon draws Voyager7's.
 ## Interface
 
 - **New-tab dropdown**: ▾ right of + lists the visible profiles (icon, name,
-  Ctrl+Shift+N; the default in bold), then Settings, Command Palette and About.
-  Click: new tab; Shift+click: new window; Alt+click: split (WT).
+  Ctrl+Shift+N; the default in bold), and nothing else: Settings, Command
+  Palette and About are in the ☰ menu (owner feedback 2026-11-29; WT lists
+  them here only because it has no ☰). The ▾ is the + button's twin: the same
+  size, plate, hover and pressed looks, with a DPI-scaled chevron.
+  Click: new tab; Shift+click: new window; Alt+click: split (WT); Shift+Enter
+  and Alt+Enter do the same from the keyboard. A message filter keeps the menu
+  open while Alt is down (a Win32 menu loop otherwise ends on Alt).
   `v7_open_profile_menu` opens it from the keyboard: Ctrl+Shift+Space, Windows Terminal's key (owner decision 2026-11-29; pinned Ghostty binds nothing to it).
 - **+**, `new_tab`, `new_window`, `new_split` use the default profile.
 - **Palette**: "New Tab…" and "Split…" list the profiles; Backspace on an

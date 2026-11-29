@@ -467,8 +467,9 @@ yet. `goto_tab:N` past the last tab goes to the last tab, as in Ghostty.
 
 On Windows, Voyager7 lists the shells you have installed, as Windows Terminal
 and VS Code do ([ADR 0013](docs/adr/0013-shell-profiles.md)). The ▾ beside +
-opens them, with Settings, the Command Palette and About below. Click a profile
-for a new tab, Shift+click for a new window, Alt+click for a split. Ctrl+Shift+1
+lists them; Settings, the Command Palette and About stay in the ☰ menu. Click a
+profile for a new tab, Shift+click for a new window, Alt+click for a split
+(Shift+Enter and Alt+Enter from the keyboard). Ctrl+Shift+1
 to 9 open the first nine, and Ctrl+Shift+Space opens the ▾ list. The palette's **New Tab…** and **Split…** list them
 too, and so do the Tab and Split submenus of the terminal's right-click menu.
 Each tab shows its profile's icon.
