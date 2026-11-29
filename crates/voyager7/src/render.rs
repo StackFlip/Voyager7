@@ -106,6 +106,10 @@ fn prepare(
     let font_size =
         font_size.unwrap_or_else(|| v7_core::font_size::FontSize::configured(settings.font.size));
     let geometry = geometry_size(&screen, &mut engine, &attrs, pixels(font_size))?;
+    if cell_pixels(terminal, geometry)? {
+        state.update(terminal).map_err(|_| ())?;
+        screen = Screen::capture(&mut state)?;
+    }
     let rect = geometry.grid_rect();
     let width =
         u32::try_from(rect.right.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
@@ -161,6 +165,7 @@ fn prepare(
     renderer
         .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
         .map_err(|_| ())?;
+    sync_images(&mut renderer, &screen, terminal);
     state.clean().map_err(|_| ())?;
     renderer
         .paint()
@@ -530,6 +535,7 @@ impl Presentation {
             let limits = v7_vt::Options::parse("scrollback-max-bytes 10000000").map_err(|_| ())?;
             terminal.configure(&limits).map_err(|_| ())?;
         }
+        configure_images(terminal, &self.settings)?;
         let integration = session.integration.unwrap_or(&self.settings.integration);
         let plan = session
             .shell
@@ -608,6 +614,8 @@ impl Presentation {
         visibility: (bool, bool),
     ) -> Result<u64, ()> {
         let mut builds = 0;
+        // Kitty images are measured in cells of this size (ADR 0016).
+        let changed = cell_pixels(terminal, self.geometry)? || changed;
         let resized = self.resize(size, terminal, session)?;
         if resized {
             mouse.refresh(terminal, &self.screen)?;
@@ -615,10 +623,12 @@ impl Presentation {
             builds += 1;
         }
         let grid = (self.screen.cols, self.screen.rows);
-        let dirty = self.update(terminal, changed, visibility.1, session)?;
+        let mut dirty = self.update(terminal, changed, visibility.1, session)?;
         if dirty {
             builds += 1;
         }
+        // New images, and every image after a lost device, need textures.
+        dirty |= sync_images(&mut self.renderer, &self.screen, terminal);
         if grid != (self.screen.cols, self.screen.rows) {
             // The VT changed its own grid (DECCOLM); re-map the selection as a resize does.
             mouse.refresh(terminal, &self.screen)?;
@@ -1080,7 +1090,8 @@ impl Presentation {
                 return Ok(true);
             }
         }
-        let rows_changed = changed && self.screen.dirty.iter().any(|row| *row);
+        let rows_changed =
+            changed && (self.screen.dirty.iter().any(|row| *row) || self.screen.images_changed);
         if rows_changed && self.fallback.refresh(&self.screen, &mut self.engine)? {
             let (selection, dim) = (self.frame.selection, self.frame.dim);
             let highlights = core::mem::take(&mut self.frame.highlights);
@@ -1177,6 +1188,68 @@ impl Presentation {
             )
             .map_err(|_| ())
     }
+}
+
+/// Give the terminal the cell size kitty images are measured in; whether it
+/// changed (a font size or DPI change), which redraws the images.
+fn cell_pixels(terminal: &mut v7_vt::Terminal, geometry: Geometry) -> Result<bool, ()> {
+    let width = u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?;
+    let height = u32::try_from(geometry.cell_height_px().0).map_err(|_| ())?;
+    terminal.set_cell_pixels(width, height).map_err(|_| ())
+}
+
+/// Upload, from terminal storage, every texture the screen's images need
+/// and the device lacks; whether any was uploaded. Pixels are read only
+/// here, so the Renderer keeps no copy (ADR 0016).
+fn sync_images(renderer: &mut Renderer, screen: &Screen, terminal: &v7_vt::Terminal) -> bool {
+    let mut uploaded = false;
+    let side = renderer.max_texture_side();
+    for placement in &screen.images {
+        if renderer.has_image(placement.generation) {
+            continue;
+        }
+        let Some(image) = terminal
+            .image(placement.image_id)
+            .filter(|i| i.generation == placement.generation)
+        else {
+            continue;
+        };
+        let Some((width, height, rgba)) = v7_gpu_d3d11::images::texture(
+            image.pixels,
+            image.format.bytes_per_pixel(),
+            [image.width, image.height],
+            side,
+        ) else {
+            continue;
+        };
+        match renderer.upload_image(placement.generation, width, height, &rgba) {
+            Ok(()) => uploaded = true,
+            Err(code) => platform::debug(&format!("Voyager7: image upload failed: {code}\n")),
+        }
+    }
+    uploaded
+}
+
+/// `image-storage-limit` and the kitty media (ADR 0016): temporary files
+/// must be in the user's temporary directory, as `GetTempPathW` finds it.
+fn configure_images(
+    terminal: &mut v7_vt::Terminal,
+    settings: &crate::settings::Settings,
+) -> Result<(), ()> {
+    terminal
+        .set_image_storage_limit(settings.image_storage_limit)
+        .map_err(|_| ())?;
+    let temporary = ["TMP", "TEMP", "USERPROFILE"]
+        .into_iter()
+        .map(platform::fonts::environment)
+        .find(|value| !value.is_empty());
+    terminal
+        .set_image_media(v7_vt::graphics::Media {
+            file: true,
+            temporary_directory: temporary.as_deref(),
+            shared_memory: true,
+        })
+        .map_err(|_| ())
 }
 
 fn resized_grid(width: u32, height: u32, geometry: Geometry) -> Result<(u16, u16), ()> {
@@ -1497,22 +1570,55 @@ impl Frame {
             .copied()
             .unwrap_or(0)
     }
+    /// Pixel edges (left, top, right, bottom) as normalized device coordinates.
+    fn ndc(&self, [left, top, right, bottom]: [i32; 4]) -> [f32; 4] {
+        [
+            f32::from(i16::try_from(left).unwrap_or(i16::MAX)) * 2.0
+                / f32::from(u16::try_from(self.width).unwrap_or(u16::MAX))
+                - 1.0,
+            1.0 - f32::from(i16::try_from(top).unwrap_or(i16::MAX)) * 2.0
+                / f32::from(u16::try_from(self.height).unwrap_or(u16::MAX)),
+            f32::from(i16::try_from(right).unwrap_or(i16::MAX)) * 2.0
+                / f32::from(u16::try_from(self.width).unwrap_or(u16::MAX))
+                - 1.0,
+            1.0 - f32::from(i16::try_from(bottom).unwrap_or(i16::MAX)) * 2.0
+                / f32::from(u16::try_from(self.height).unwrap_or(u16::MAX)),
+        ]
+    }
+    /// The kitty images of one layer, clipped to the grid (ADR 0016).
+    fn image_quads(&mut self, screen: &Screen, geometry: Geometry, layer: v7_vt::render::Layer) {
+        let grid = geometry.grid_rect();
+        let clip = [grid.left.0, grid.top.0, grid.right.0, grid.bottom.0];
+        let cell = [geometry.cell_width_px().0, geometry.cell_height_px().0];
+        for p in screen.images.iter().filter(|p| p.layer == layer) {
+            if self.instances.len() >= self.instances.capacity() {
+                return;
+            }
+            let edge = |origin: i32, index: i32, size: i32, offset: u32| {
+                origin
+                    .saturating_add(index.saturating_mul(size))
+                    .saturating_add(i32::try_from(offset).unwrap_or(i32::MAX))
+            };
+            let left = edge(clip[0], p.column, cell[0], p.offset[0]);
+            let top = edge(clip[1], p.row, cell[1], p.offset[1]);
+            let right = left.saturating_add(i32::try_from(p.size[0]).unwrap_or(i32::MAX));
+            let bottom = top.saturating_add(i32::try_from(p.size[1]).unwrap_or(i32::MAX));
+            if let Some((rect, uv)) = v7_gpu_d3d11::images::place(
+                [left, top, right, bottom],
+                p.source,
+                p.image_size,
+                clip,
+            ) {
+                let ndc = self.ndc(rect);
+                self.instances.push(Instance::image(ndc, uv, p.generation));
+            }
+        }
+    }
     fn quad(&mut self, rect: [i32; 4], uv: [f32; 4], color: [u8; 3]) {
         assert!(self.instances.len() < self.instances.capacity());
-        let [left, top, right, bottom] = rect;
+        let rect = self.ndc(rect);
         self.instances.push(Instance {
-            rect: [
-                f32::from(i16::try_from(left).unwrap_or(i16::MAX)) * 2.0
-                    / f32::from(u16::try_from(self.width).unwrap_or(u16::MAX))
-                    - 1.0,
-                1.0 - f32::from(i16::try_from(top).unwrap_or(i16::MAX)) * 2.0
-                    / f32::from(u16::try_from(self.height).unwrap_or(u16::MAX)),
-                f32::from(i16::try_from(right).unwrap_or(i16::MAX)) * 2.0
-                    / f32::from(u16::try_from(self.width).unwrap_or(u16::MAX))
-                    - 1.0,
-                1.0 - f32::from(i16::try_from(bottom).unwrap_or(i16::MAX)) * 2.0
-                    / f32::from(u16::try_from(self.height).unwrap_or(u16::MAX)),
-            ],
+            rect,
             uv,
             color: [
                 f32::from(color[0]) / 255.0,
@@ -1758,8 +1864,14 @@ impl Frame {
             [0.5 / 2048.0; 4],
             screen.background,
         );
+        // Kitty images go where Ghostty draws them: below the backgrounds,
+        // between backgrounds and text, and above the text (ADR 0016).
+        self.image_quads(screen, geometry, v7_vt::render::Layer::BelowBackground);
         // All backgrounds precede glyphs, preserving overhang across row boundaries.
         for backgrounds in [true, false] {
+            if !backgrounds {
+                self.image_quads(screen, geometry, v7_vt::render::Layer::BelowText);
+            }
             for row_index in 0..usize::from(screen.rows) {
                 let row = self.rows.get(row_index).ok_or(())?;
                 let split = usize::from(screen.cols);
@@ -1806,6 +1918,7 @@ impl Frame {
         }
         self.link_underlines(screen, geometry)?;
         self.cursor(screen, geometry);
+        self.image_quads(screen, geometry, v7_vt::render::Layer::AboveText);
         self.dim_quad()
     }
     fn link_underlines(&mut self, screen: &Screen, geometry: Geometry) -> Result<(), ()> {

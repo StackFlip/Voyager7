@@ -36,6 +36,15 @@ struct Layer {
     damage: RefCell<crate::damage::Damage>,
     /// x, y, width, height on the target; None fills it (one layer).
     rect: Option<[u32; 4]>,
+    /// The image quads among the instances: index and texture key, in order.
+    images: Vec<(u32, u64)>,
+}
+/// One kitty image's texture (ADR 0016), shared by every layer.
+#[derive(Debug)]
+struct Image {
+    key: u64,
+    _texture: Com,
+    view: Com,
 }
 /// All resources remain alive until after submission and readback.
 #[derive(Debug)]
@@ -59,6 +68,9 @@ pub struct GpuObjects {
     pixel: Com,
     blend: Com,
     sampler: Com,
+    /// Bilinear sampling for scaled images.
+    linear: Com,
+    images: Vec<Image>,
     scissor: Com,
     width: u32,
     height: u32,
@@ -94,6 +106,8 @@ impl GpuObjects {
             pixel: Com::default(),
             blend: Com::default(),
             sampler: Com::default(),
+            linear: Com::default(),
+            images: Vec::new(),
             scissor: Com::default(),
             width,
             height,
@@ -307,6 +321,14 @@ impl GpuObjects {
             check(
                 com!(self.device.0,23,fn(*const Sampler,*mut Raw)->i32;&raw const sampler,&raw mut self.sampler.0),
             )?;
+            // D3D11_FILTER_MIN_MAG_MIP_LINEAR, clamped.
+            let linear = Sampler {
+                filter: 0x15,
+                ..sampler
+            };
+            check(
+                com!(self.device.0,23,fn(*const Sampler,*mut Raw)->i32;&raw const linear,&raw mut self.linear.0),
+            )?;
             let blend = Blend {
                 coverage: 0,
                 independent: 0,
@@ -412,7 +434,95 @@ impl GpuObjects {
         self.backdrop = backdrop;
         self.selected = self.selected.min(self.layers.len() - 1);
         self.placement_dirty.set(true);
+        self.evict_images();
         Ok(())
+    }
+    /// Whether the texture for image `key` is uploaded.
+    #[must_use]
+    pub fn has_image(&self, key: u64) -> bool {
+        self.images.iter().any(|image| image.key == key)
+    }
+    /// The largest texture side this device takes (feature level 11: 16384).
+    #[must_use]
+    pub fn max_texture_side(&self) -> u32 {
+        if self.feature_level >= 0xb000 {
+            16384
+        } else {
+            8192
+        }
+    }
+    /// Upload image `key`: premultiplied RGBA8, `width * height * 4` bytes.
+    /// # Errors
+    /// Returns -1 for a size mismatch, too large a side or too many images,
+    /// else the creation HRESULT.
+    pub fn upload_image(
+        &mut self,
+        key: u64,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<(), i32> {
+        let side = self.max_texture_side();
+        if width == 0 || height == 0 || width > side || height > side {
+            return Err(-1);
+        }
+        let len = usize::try_from(u64::from(width) * u64::from(height) * 4).map_err(|_| -1)?;
+        if rgba.len() != len || self.images.len() >= crate::IMAGES_MAX {
+            return Err(-1);
+        }
+        if self.has_image(key) {
+            return Ok(());
+        }
+        let texture = self.texture(
+            &Texture {
+                width,
+                height,
+                mips: 1,
+                arrays: 1,
+                format: 28,
+                sample: Sample {
+                    count: 1,
+                    quality: 0,
+                },
+                // Immutable, shader resource.
+                usage: 1,
+                bind: 8,
+                ..Texture::default()
+            },
+            Some(&Data {
+                pixels: rgba.as_ptr().cast(),
+                pitch: width * 4,
+                slice: 0,
+            }),
+        )?;
+        let mut view = Com::default();
+        // SAFETY: A default SRV matches the owned RGBA texture.
+        unsafe {
+            check(
+                com!(self.device.0,7,fn(Raw,*const c_void,*mut Raw)->i32;texture.0,ptr::null(),&raw mut view.0),
+            )?;
+        }
+        self.images.push(Image {
+            key,
+            _texture: texture,
+            view,
+        });
+        // A layer drawing this image changed pixels without changing instances.
+        for layer in &mut self.layers {
+            if layer.images.iter().any(|(_, k)| *k == key) {
+                layer.damage.get_mut().invalidate();
+            }
+        }
+        Ok(())
+    }
+    /// Release the textures no layer draws.
+    fn evict_images(&mut self) {
+        let layers = &self.layers;
+        self.images.retain(|image| {
+            layers
+                .iter()
+                .any(|l| l.images.iter().any(|(_, k)| *k == image.key))
+        });
     }
     /// Route `configure` and `update_instances` to layer `index`.
     /// # Errors
@@ -511,6 +621,7 @@ impl GpuObjects {
         if let Some(slot) = self.layers.get_mut(self.selected) {
             *slot = layer;
         }
+        self.evict_images();
         result
     }
     fn upload(
@@ -566,6 +677,14 @@ impl GpuObjects {
         self.metrics.set(metrics);
         layer.count = u32::try_from(instances.len()).map_err(|_| -1)?;
         layer.clear_color = clear_color;
+        layer.images.clear();
+        for (index, instance) in instances.iter().enumerate() {
+            if let Some(key) = instance.image_key() {
+                layer
+                    .images
+                    .push((u32::try_from(index).map_err(|_| -1)?, key));
+            }
+        }
         let (width, height) = self.layer_size(layer);
         layer
             .damage
@@ -666,7 +785,11 @@ impl GpuObjects {
                 };
                 self.bind(layer, stride, rect)?;
                 let damage = layer.damage.borrow();
-                if full || !damage.initialized() || layer.clear_color.is_none() {
+                if full
+                    || !damage.initialized()
+                    || layer.clear_color.is_none()
+                    || !layer.images.is_empty()
+                {
                     if !full {
                         let scissor = [
                             i32::try_from(rect[0]).map_err(|_| -1)?,
@@ -676,7 +799,7 @@ impl GpuObjects {
                         ];
                         com!(self.context.0,45,fn(u32,*const i32)->();1,scissor.as_ptr());
                     }
-                    self.draw_range(0, layer.count);
+                    self.draw_span(layer, 0, layer.count);
                     continue;
                 }
                 let origin = [rect[0].cast_signed(), rect[1].cast_signed()];
@@ -699,8 +822,10 @@ impl GpuObjects {
     unsafe fn draw_damage(&self, layer: &Layer, clear: &[f32; 4]) {
         let damage = layer.damage.borrow();
         let full = [0, 0, self.width.cast_signed(), self.height.cast_signed()];
+        // Damage follows instances, not texture contents: images draw in full.
         let partial = self.warp
             && layer.clear_color.is_some()
+            && layer.images.is_empty()
             && damage.initialized()
             && damage.rectangles() != [full];
         // SAFETY: All state, instance ranges and scissors belong to this target.
@@ -718,7 +843,37 @@ impl GpuObjects {
                 com!(self.context.0,43,fn(Raw)->();ptr::null_mut());
                 com!(self.context.0,50,fn(Raw,*const f32)->();self.view.0,clear.as_ptr());
                 let first = u32::from(layer.clear_color.is_some());
-                self.draw_range(first, layer.count.saturating_sub(first));
+                self.draw_span(layer, first, layer.count.saturating_sub(first));
+            }
+        }
+    }
+    /// Draw `count` instances from `first`, binding each image quad's own
+    /// texture and the linear sampler for that quad alone. An image whose
+    /// texture is missing (after a lost device, until it is uploaded again)
+    /// is skipped.
+    unsafe fn draw_span(&self, layer: &Layer, first: u32, count: u32) {
+        let end = first.saturating_add(count);
+        let mut at = first;
+        // SAFETY: The caller bound this layer; every range is within its prefix.
+        unsafe {
+            for &(index, key) in &layer.images {
+                if index < at || index >= end {
+                    continue;
+                }
+                if index > at {
+                    self.draw_range(at, index - at);
+                }
+                if let Some(image) = self.images.iter().find(|image| image.key == key) {
+                    com!(self.context.0,8,fn(u32,u32,*const Raw)->();1,1,&raw const image.view.0);
+                    com!(self.context.0,10,fn(u32,u32,*const Raw)->();0,1,&raw const self.linear.0);
+                    self.draw_range(index, 1);
+                    com!(self.context.0,8,fn(u32,u32,*const Raw)->();1,1,&raw const layer.color_resource.0);
+                    com!(self.context.0,10,fn(u32,u32,*const Raw)->();0,1,&raw const self.sampler.0);
+                }
+                at = index + 1;
+            }
+            if end > at {
+                self.draw_range(at, end - at);
             }
         }
     }

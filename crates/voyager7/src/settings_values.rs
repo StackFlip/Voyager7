@@ -60,6 +60,8 @@ pub struct Settings {
     pub theme_problems: String,
     /// The built-in themes, unpacked on first use.
     pub themes: core::cell::OnceCell<Option<v7_core::themes::Collection>>,
+    /// `image-storage-limit`: kitty image bytes per screen; 0 turns images off.
+    pub image_storage_limit: u64,
 }
 const INHERIT_KEYS: &[&str] = &[
     "tab-inherit-working-directory",
@@ -92,6 +94,7 @@ impl Settings {
             "title",
             "quit-after-last-window-closed",
             v7_core::themes::KEY,
+            "image-storage-limit",
         ]);
         implemented
     }
@@ -226,6 +229,7 @@ impl Settings {
             dark: false,
             theme_problems: String::new(),
             themes: core::cell::OnceCell::new(),
+            image_storage_limit: v7_vt::graphics::STORAGE_LIMIT,
         }
     }
     fn inherit(&mut self, key: &str, value: &str) -> Result<(), ()> {
@@ -283,6 +287,7 @@ impl Settings {
             (v7_core::themes::KEY, value) => {
                 self.theme = v7_core::themes::Theme::parse(value).map_err(|_| ())?;
             }
+            ("image-storage-limit", value) => self.image_storage_limit = storage_limit(value)?,
             ("v7-tab-animations", "true" | "") => self.tab_animations = true,
             ("v7-tab-animations", "false") => self.tab_animations = false,
             (v7_core::window_theme::KEY, value) => {
@@ -337,4 +342,12 @@ impl Settings {
         }
         Ok(())
     }
+}
+
+/// Ghostty's `image-storage-limit`: a u32 byte count; empty is the default.
+fn storage_limit(value: &str) -> Result<u64, ()> {
+    if value.is_empty() {
+        return Ok(v7_vt::graphics::STORAGE_LIMIT);
+    }
+    value.parse::<u32>().map(u64::from).map_err(|_| ())
 }

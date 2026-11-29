@@ -250,6 +250,39 @@ impl Renderer {
         s.selected = index;
         self.run(|d, _| d.select(index))
     }
+    /// Whether image `key`'s texture is on the device. After a lost device it
+    /// is not, and the caller uploads it again from terminal storage: the
+    /// Renderer keeps no CPU copy of any image (ADR 0016).
+    #[must_use]
+    pub fn has_image(&self, key: u64) -> bool {
+        self.state
+            .borrow()
+            .device
+            .as_ref()
+            .is_some_and(|d| d.has_image(key))
+    }
+    /// The largest image side the device takes; larger images are reduced
+    /// before upload.
+    #[must_use]
+    pub fn max_texture_side(&self) -> u32 {
+        self.state
+            .borrow()
+            .device
+            .as_ref()
+            .map_or(8192, GpuObjects::max_texture_side)
+    }
+    /// Upload image `key` as premultiplied RGBA8 for every layer to draw.
+    /// # Errors
+    /// Returns invalid sizes and non-device-loss creation failures.
+    pub fn upload_image(
+        &mut self,
+        key: u64,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<(), i32> {
+        self.run(|d, _| d.upload_image(key, width, height, rgba))
+    }
     /// The number of placed layers.
     #[must_use]
     pub fn layers(&self) -> usize {

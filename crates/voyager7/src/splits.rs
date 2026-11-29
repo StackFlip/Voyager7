@@ -50,6 +50,11 @@ impl Presentation {
         screen.cursor.shape = super::cursor_shape(false, state.cursor.shape);
         self.fallback.refresh(&screen, &mut self.engine)?;
         let geometry = geometry_size(&screen, &mut self.engine, &self.attrs, pixels(font_size))?;
+        if super::cell_pixels(terminal, geometry)? {
+            state.update(terminal).map_err(|_| ())?;
+            screen = Screen::capture(&mut state)?;
+            screen.cursor.shape = super::cursor_shape(false, state.cursor.shape);
+        }
         let mut frame = Frame::new(size.0, size.1, self.settings.implicit, &screen);
         frame.base_setting = self.settings.base;
         frame.selection = selection;
@@ -60,6 +65,7 @@ impl Presentation {
         self.renderer
             .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
             .map_err(|_| ())?;
+        super::sync_images(&mut self.renderer, &screen, terminal);
         self.renderer.select(self.layer).map_err(|_| ())?;
         Ok(View {
             frame,

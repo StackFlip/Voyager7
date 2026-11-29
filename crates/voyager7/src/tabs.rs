@@ -1796,6 +1796,11 @@ impl Presentation {
             &self.attrs,
             pixels(self.font_size),
         )?;
+        if super::cell_pixels(terminal, self.geometry)? {
+            self.state.update(terminal).map_err(|_| ())?;
+            self.screen = Screen::capture(&mut self.state)?;
+        }
+        super::sync_images(&mut self.renderer, &self.screen, terminal);
         // The rebuilt frame keeps these highlights if they fit its grid.
         self.frame.highlights.clear();
         self.frame

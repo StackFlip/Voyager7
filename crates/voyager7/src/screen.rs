@@ -21,6 +21,10 @@ pub struct Screen {
     pub alternate: bool,
     pub dirty: Vec<bool>,
     pub cursor: v7_vt::render::Cursor,
+    /// Kitty images to draw, in drawing order (ADR 0016).
+    pub images: Vec<v7_vt::render::Placement>,
+    /// The last update changed `images`.
+    pub images_changed: bool,
 }
 impl Screen {
     pub fn capture(state: &mut v7_vt::render::RenderState) -> Result<Self, ()> {
@@ -49,9 +53,14 @@ impl Screen {
             row_flags: alloc::vec![0; usize::from(rows)],
             alternate: state.alternate,
             dirty: alloc::vec![true; usize::from(rows)],
+            images: Vec::new(),
+            images_changed: true,
         };
         screen.update(state)?;
         screen.dirty.fill(true);
+        // A fresh screen draws the current list even if it did not change.
+        screen.images.clone_from(&state.placements);
+        screen.images_changed = true;
         Ok(screen)
     }
     /// Copy dirty rows from the render state. Returns true when the VT grid
@@ -72,6 +81,10 @@ impl Screen {
         self.cursor_color = state.cursor_color;
         self.cursor = state.cursor;
         self.alternate = state.alternate;
+        self.images_changed = state.placements_changed;
+        if state.placements_changed {
+            self.images.clone_from(&state.placements);
+        }
         self.dirty.fill(surface_changed);
         while let Some(row) = state.next_dirty_row().map_err(|_| ())? {
             let flags = state.row_flags().map_err(|_| ())?;
@@ -86,6 +99,12 @@ impl Screen {
                     .get_mut(usize::from(row) * usize::from(self.cols) + usize::from(column))
                     .ok_or(())?;
                 let text = core::str::from_utf8(text.get(..len).ok_or(())?).map_err(|_| ())?;
+                // A kitty placeholder cell shows part of an image, not a glyph.
+                let text = if text.starts_with('\u{10EEEE}') {
+                    ""
+                } else {
+                    text
+                };
                 let wide = u8::try_from(wide).map_err(|_| ())?;
                 if cell.text != text || cell.wide != wide || cell.style != style {
                     changed = true;
