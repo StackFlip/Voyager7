@@ -52,6 +52,27 @@ const ELEVATE: i32 = 331;
 const HIDDEN: i32 = 332;
 const PICK: i32 = 333;
 const SWATCH: i32 = 334;
+/// "Profiles menu": the heading over the page-level switches.
+const MENU_HEADING: i32 = 335;
+/// The rule between the switches and the selected profile.
+const RULE: i32 = 336;
+/// The selected profile's file, opened in Explorer.
+pub(crate) const LINK: i32 = 337;
+const ICON_PREVIEW: i32 = 338;
+const COMMAND_BROWSE: i32 = 339;
+const DIRECTORY_BROWSE: i32 = 340;
+const ICON_BROWSE: i32 = 341;
+const CLEAR: i32 = 342;
+/// The buttons beside the fields, one width.
+const SIDE_BUTTONS: [(i32, &str); 5] = [
+    (COMMAND_BROWSE, "&Browse…"),
+    (DIRECTORY_BROWSE, "Bro&wse…"),
+    (ICON_BROWSE, "C&hange…"),
+    (PICK, "Pic&k…"),
+    (CLEAR, "Cl&ear"),
+];
+/// Width of the source text, where the file link starts.
+static SOURCE_WIDTH: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 /// The text fields: (label, field, its option, label text).
 const FIELDS: [(i32, i32, Field, &str); 6] = [
     (310, 311, Field::Name, "&Name:"),
@@ -63,11 +84,13 @@ const FIELDS: [(i32, i32, Field, &str); 6] = [
 ];
 const COLOR_FIELD: i32 = 321;
 const DIRECTORY_FIELD: i32 = 315;
+const COMMAND_FIELD: i32 = 313;
+const ICON_FIELD: i32 = 317;
 const BUTTONS: [(i32, &str); 5] = [
-    (NEW, "&New profile"),
+    (NEW, "&New"),
     (REMOVE, "De&lete"),
     (UP, "Move &Up"),
-    (DOWN, "Move Do&wn"),
+    (DOWN, "Move Dow&n"),
     (DEFAULT, "Set as de&fault"),
 ];
 const CHECKS: [(i32, &str); 5] = [
@@ -113,18 +136,29 @@ fn checked(w: HWND, id: i32) -> bool {
 }
 /// Every control of the pane, for showing and hiding.
 fn ids() -> impl Iterator<Item = i32> {
-    [LIST, HEADING, SOURCE, PICK, SWATCH]
-        .into_iter()
-        .chain(BUTTONS.iter().map(|(id, _)| *id))
-        .chain(CHECKS.iter().map(|(id, _)| *id))
-        .chain(
-            FIELDS
-                .iter()
-                .flat_map(|(label, field, ..)| [*label, *field]),
-        )
+    [
+        LIST,
+        HEADING,
+        SOURCE,
+        SWATCH,
+        MENU_HEADING,
+        RULE,
+        LINK,
+        ICON_PREVIEW,
+    ]
+    .into_iter()
+    .chain(SIDE_BUTTONS.iter().map(|(id, _)| *id))
+    .chain(BUTTONS.iter().map(|(id, _)| *id))
+    .chain(CHECKS.iter().map(|(id, _)| *id))
+    .chain(
+        FIELDS
+            .iter()
+            .flat_map(|(label, field, ..)| [*label, *field]),
+    )
 }
 
 /// Create the pane's controls, hidden, after the Settings controls.
+#[allow(clippy::too_many_lines)] // One control after another.
 pub(crate) fn create(w: HWND, look: &Look) {
     let list = WS_TABSTOP | (LBS_NOTIFY | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT) as u32;
     let list = crate::native::field(
@@ -139,8 +173,24 @@ pub(crate) fn create(w: HWND, look: &Look) {
     for (id, label) in BUTTONS {
         look::control(w, look.body, "BUTTON", label, WS_TABSTOP, 0, id);
     }
+    look::control(
+        w,
+        look.heading,
+        "STATIC",
+        "Profiles menu",
+        0,
+        0,
+        MENU_HEADING,
+    );
     look::control(w, look.title, "STATIC", "", 0x80 | 0x4000, 0, HEADING);
-    look::control(w, look.body, "STATIC", "", 0x80 | 0x8000, 0, SOURCE);
+    // SS_LEFTNOWORDWRAP | SS_NOPREFIX: one line, the link right after it.
+    look::control(w, look.body, "STATIC", "", 0x0c | 0x80, 0, SOURCE);
+    let link = look::control(w, look.body, "SysLink", "", WS_TABSTOP, 0, LINK);
+    // In dark, the link takes the colour `WM_CTLCOLORSTATIC` gives it.
+    link_colors(link);
+    // SS_OWNERDRAW: the rule and the icon preview.
+    look::control(w, look.body, "STATIC", "", 13, 0, RULE);
+    look::control(w, look.body, "STATIC", "", 13, 0, ICON_PREVIEW);
     for (id, label) in CHECKS.iter().take(2) {
         look::control(
             w,
@@ -161,6 +211,14 @@ pub(crate) fn create(w: HWND, look: &Look) {
             look.body
         };
         crate::native::field(w, font, "EDIT", edit, field, false);
+        if let Some((id, label)) = SIDE_BUTTONS.iter().find(|(id, _)| match field {
+            COMMAND_FIELD => *id == COMMAND_BROWSE,
+            DIRECTORY_FIELD => *id == DIRECTORY_BROWSE,
+            ICON_FIELD => *id == ICON_BROWSE,
+            _ => false,
+        }) {
+            look::control(w, look.body, "BUTTON", label, WS_TABSTOP, 0, *id);
+        }
         if field == DIRECTORY_FIELD {
             look::control(
                 w,
@@ -174,7 +232,8 @@ pub(crate) fn create(w: HWND, look: &Look) {
         }
         if field == COLOR_FIELD {
             look::control(w, look.body, "STATIC", "", 13, 0, SWATCH);
-            look::control(w, look.body, "BUTTON", "Pic&k colour…", WS_TABSTOP, 0, PICK);
+            look::control(w, look.body, "BUTTON", "Pic&k…", WS_TABSTOP, 0, PICK);
+            look::control(w, look.body, "BUTTON", "Cl&ear", WS_TABSTOP, 0, CLEAR);
         }
     }
     for (id, label) in CHECKS.iter().skip(3) {
@@ -188,10 +247,42 @@ pub(crate) fn create(w: HWND, look: &Look) {
             *id,
         );
     }
+    // EM_SETCUEBANNER: what an empty starting directory means.
+    let cue = wide("Where it opens from");
+    send(w, DIRECTORY_FIELD, 0x1501, 1, cue.as_ptr() as isize);
+    let cue = wide("None");
+    send(w, COLOR_FIELD, 0x1501, 1, cue.as_ptr() as isize);
     let row = isize::try_from(look.unit.1 + look.y(8)).unwrap_or(22);
     send(w, LIST, 0x01a0, 0, row); // LB_SETITEMHEIGHT
     for id in ids() {
         show(w, id, false);
+    }
+}
+
+/// A link in the dark theme takes the text colour its window gives it
+/// (`LIS_DEFAULTCOLORS`); in light, Windows' link blue.
+fn link_colors(link: HWND) {
+    use windows_sys::Win32::UI::Controls::{LIF_ITEMINDEX, LIF_STATE, LIS_DEFAULTCOLORS, LITEM};
+    let item = LITEM {
+        mask: LIF_ITEMINDEX | LIF_STATE,
+        iLink: 0,
+        state: if crate::theme::dark() {
+            LIS_DEFAULTCOLORS
+        } else {
+            0
+        },
+        stateMask: LIS_DEFAULTCOLORS,
+        // SAFETY: The identifier and URL buffers are plain arrays.
+        ..unsafe { core::mem::zeroed() }
+    };
+    // SAFETY: LM_SETITEM; the live link copies the item synchronously.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+            link,
+            0x0702,
+            0,
+            (&raw const item) as isize,
+        );
     }
 }
 
@@ -303,8 +394,20 @@ pub(crate) fn select(w: HWND, pane: &mut Pane, model: &Editor) {
             show(w, field, false);
         }
         for id in [
-            PARENT, ELEVATE, HIDDEN, PICK, SWATCH, REMOVE, UP, DOWN, DEFAULT,
-        ] {
+            PARENT,
+            ELEVATE,
+            HIDDEN,
+            SWATCH,
+            REMOVE,
+            UP,
+            DOWN,
+            DEFAULT,
+            LINK,
+            ICON_PREVIEW,
+        ]
+        .into_iter()
+        .chain(SIDE_BUTTONS.iter().map(|(id, _)| *id))
+        {
             show(w, id, false);
         }
         return;
@@ -322,17 +425,18 @@ pub(crate) fn select(w: HWND, pane: &mut Pane, model: &Editor) {
         name
     };
     look::set_text(w, HEADING, &heading);
-    look::set_text(w, SOURCE, &source_line(pane, index));
+    source(w, pane, index);
     for (_, field, option, _) in FIELDS {
         look::set_text(w, field, &editor.value(index, option));
     }
     let inherit = editor.value(index, Field::Directory).is_empty();
     check(w, PARENT, inherit);
     enable(w, DIRECTORY_FIELD, !inherit);
+    enable(w, DIRECTORY_BROWSE, !inherit);
     check(w, ELEVATE, editor.value(index, Field::Elevate) == "true");
     check(w, HIDDEN, editor.value(index, Field::Hidden) == "true");
     let base = entry.is_some_and(|e| e.base);
-    look::set_text(w, REMOVE, if base { "&Hide" } else { "De&lete" });
+    look::set_text(w, REMOVE, if base { "Hi&de" } else { "De&lete" });
     enable(
         w,
         REMOVE,
@@ -349,34 +453,107 @@ fn repaint(w: HWND) {
     // SAFETY: Repaint requests for this live window and its child.
     unsafe {
         windows_sys::Win32::Graphics::Gdi::InvalidateRect(w, core::ptr::null(), 1);
-        windows_sys::Win32::Graphics::Gdi::InvalidateRect(
-            look::child(w, SWATCH),
-            core::ptr::null(),
-            1,
-        );
+        for id in [SWATCH, ICON_PREVIEW] {
+            windows_sys::Win32::Graphics::Gdi::InvalidateRect(
+                look::child(w, id),
+                core::ptr::null(),
+                1,
+            );
+        }
     }
 }
-fn source_line(pane: &Pane, index: usize) -> String {
+/// The selected profile's kind and file: a sentence, then the file's name
+/// as a link to it (the whole path never fits).
+fn source_line(pane: &Pane, index: usize) -> (String, String) {
     let Some(entry) = pane.editor.entries.get(index) else {
-        return String::new();
+        return (String::new(), String::new());
     };
-    let file = format!(
-        "{}\\{}{}",
-        pane.folder,
-        entry.key,
-        v7_core::profiles::FILE_EXTENSION
-    );
     let kind = match entry.effective.source {
         v7_core::profiles::Source::Detected => "Installed shell",
         v7_core::profiles::Source::Command => "Ghostty's command",
         v7_core::profiles::Source::Config => "Your profile",
     };
-    if pane.editor.modified(index) {
-        format!("{kind}. Changed; Apply saves {file}")
+    let sentence = if pane.editor.modified(index) {
+        format!("{kind}. Apply saves it to")
     } else if entry.text.is_some() {
-        format!("{kind}, set in {file}")
+        format!("{kind}, set in")
     } else {
-        format!("{kind}. Changes are saved to {file}")
+        format!("{kind}. Changes go to")
+    };
+    let file = format!("{}{}", entry.key, v7_core::profiles::FILE_EXTENSION);
+    (sentence, file)
+}
+/// Show the source sentence and, right after it, the link to the file.
+fn source(w: HWND, pane: &Pane, index: usize) {
+    let (sentence, file) = source_line(pane, index);
+    look::set_text(w, SOURCE, &sentence);
+    look::set_text(w, LINK, &format!("<a>{file}</a>"));
+    let font = send(w, SOURCE, 0x0031, 0, 0) as windows_sys::Win32::Graphics::Gdi::HFONT;
+    let width = Look::width(font, &sentence);
+    SOURCE_WIDTH.store(width, core::sync::atomic::Ordering::Relaxed);
+    // SAFETY: Moves children of this live window on its thread.
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos};
+        let mut rect = RECT::default();
+        GetWindowRect(look::child(w, SOURCE), &raw mut rect);
+        // The link keeps the right edge `layout` gave it.
+        let mut link = RECT::default();
+        GetWindowRect(look::child(w, LINK), &raw mut link);
+        let mut corner = windows_sys::Win32::Foundation::POINT {
+            x: rect.left,
+            y: rect.top,
+        };
+        windows_sys::Win32::Graphics::Gdi::ScreenToClient(w, &raw mut corner);
+        let full = link.right - rect.left;
+        let gap = Look::width(font, " ") + 2;
+        SetWindowPos(
+            look::child(w, SOURCE),
+            core::ptr::null_mut(),
+            0,
+            0,
+            width + gap,
+            rect.bottom - rect.top,
+            0x0016,
+        );
+        SetWindowPos(
+            look::child(w, LINK),
+            core::ptr::null_mut(),
+            corner.x + width + gap,
+            corner.y,
+            (full - width - gap).max(1),
+            rect.bottom - rect.top,
+            0x0014,
+        );
+    }
+}
+/// Show the selected profile's file in Explorer (its folder when it has
+/// no file yet).
+pub(crate) fn open_file(w: HWND, pane: &Pane) {
+    let Some(entry) = pane.selected.and_then(|i| pane.editor.entries.get(i)) else {
+        return;
+    };
+    let path = format!(
+        "{}\\{}{}",
+        pane.folder,
+        entry.key,
+        v7_core::profiles::FILE_EXTENSION
+    );
+    let parameters = if crate::read_file(&path).is_ok() {
+        format!("/select,\"{path}\"")
+    } else {
+        crate::fonts::create_directory(&pane.folder);
+        format!("\"{}\"", pane.folder)
+    };
+    // SAFETY: Terminated strings that outlive the synchronous call.
+    unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            w,
+            windows_sys::core::w!("open"),
+            windows_sys::core::w!("explorer.exe"),
+            wide(&parameters).as_ptr(),
+            core::ptr::null(),
+            1,
+        );
     }
 }
 
@@ -392,6 +569,7 @@ pub(crate) enum Outcome {
 }
 
 /// A control of the pane was used. Errors go to `status`.
+#[allow(clippy::too_many_lines)] // One control after another.
 pub(crate) fn command(
     w: HWND,
     pane: &mut Pane,
@@ -402,6 +580,9 @@ pub(crate) fn command(
     if let Some((_, _, field, _)) = FIELDS.iter().find(|(_, f, ..)| *f == id) {
         if code != EN_CHANGE {
             return Outcome::None;
+        }
+        if id == ICON_FIELD {
+            invalidate(w, ICON_PREVIEW);
         }
         return edited(w, pane, model, *field, &look::text_of(w, id), status);
     }
@@ -432,6 +613,7 @@ pub(crate) fn command(
         PARENT => {
             let inherit = checked(w, PARENT);
             enable(w, DIRECTORY_FIELD, !inherit);
+            enable(w, DIRECTORY_BROWSE, !inherit);
             let value = if inherit {
                 String::new()
             } else {
@@ -455,7 +637,75 @@ pub(crate) fn command(
             }
             Outcome::None
         }
+        CLEAR => {
+            look::set_text(w, COLOR_FIELD, "");
+            invalidate(w, SWATCH);
+            edited(w, pane, model, Field::TabColor, "", status)
+        }
+        COMMAND_BROWSE | DIRECTORY_BROWSE | ICON_BROWSE => {
+            let Some((field, value)) = browse(w, id) else {
+                return Outcome::None;
+            };
+            let target = match field {
+                Field::Command => COMMAND_FIELD,
+                Field::Directory => DIRECTORY_FIELD,
+                _ => ICON_FIELD,
+            };
+            look::set_text(w, target, &value);
+            invalidate(w, ICON_PREVIEW);
+            edited(w, pane, model, field, &value, status)
+        }
         _ => list_command(pane, model, id, status),
+    }
+}
+fn invalidate(w: HWND, id: i32) {
+    // SAFETY: Repaint request for a live child.
+    unsafe {
+        windows_sys::Win32::Graphics::Gdi::InvalidateRect(look::child(w, id), core::ptr::null(), 1);
+    }
+}
+/// A Browse… or Change… button: Windows' picker for that field, and the
+/// value it gives.
+fn browse(w: HWND, id: i32) -> Option<(Field, String)> {
+    match id {
+        COMMAND_BROWSE => {
+            let path = crate::pickers::open(
+                w,
+                "Choose the program this profile runs",
+                &[
+                    ("Programs", "*.exe;*.com;*.cmd;*.bat"),
+                    ("All files", "*.*"),
+                ],
+                "",
+            )?;
+            let quoted = if path.contains(' ') {
+                format!("\"{path}\"")
+            } else {
+                path
+            };
+            Some((Field::Command, quoted))
+        }
+        DIRECTORY_BROWSE => {
+            let path = crate::pickers::folder(w, "Choose the directory this profile starts in.")?;
+            Some((Field::Directory, path))
+        }
+        _ => {
+            let current = v7_core::profiles::Icon::parse(&look::text_of(w, ICON_FIELD));
+            let (path, index) = current.map_or((String::new(), 0), |i| (i.path, i.index));
+            let path = if path.is_empty() {
+                crate::profiles::expand("%SystemRoot%\\System32\\shell32.dll")
+            } else {
+                crate::profiles::expand(&path)
+            };
+            let (path, index) = crate::pickers::icon(w, &path, index)?;
+            let path = crate::profiles::expand(&path);
+            let value = if index == 0 && !path.to_lowercase().ends_with(".dll") {
+                path
+            } else {
+                format!("{path},{index}")
+            };
+            Some((Field::Icon, value))
+        }
     }
 }
 /// The buttons under the list.
@@ -554,7 +804,7 @@ fn edited(
             if renames {
                 renamed(pane, model, before.as_deref().unwrap_or(""), index);
             }
-            look::set_text(w, SOURCE, &source_line(pane, index));
+            source(w, pane, index);
             if field == Field::TabColor {
                 // SAFETY: Repaint request for a live child.
                 unsafe {
@@ -617,9 +867,10 @@ fn delete(path: &str) -> Result<(), u32> {
     }
 }
 
-/// Lay the pane out: the list and its buttons where the key list is, the
-/// options where the detail pane is.
-/// Returns where the options end: the outcome text goes below them.
+/// Lay the pane out: the list and a row of buttons under it where the key
+/// list is, the switches and the selected profile's options where the
+/// detail pane is. Returns where the options end: the outcome text goes
+/// below them.
 pub(crate) fn layout(
     look: &Look,
     list: [i32; 4],
@@ -629,33 +880,27 @@ pub(crate) fn layout(
     let field = look.y(14);
     let gap = look.y(4);
     let [left, top, width, height] = list;
-    let buttons = field * 2 + gap * 2;
-    positions.push((LIST, [left, top, width, (height - buttons).max(field)]));
-    let row = top + height - buttons + gap;
-    let half = (width - look.x(4)) / 2;
-    let small = (width - look.x(8)) / 3;
-    positions.push((NEW, [left, row, half, field]));
-    positions.push((
-        REMOVE,
-        [
-            left + half + look.x(4),
-            row,
-            width - half - look.x(4),
-            field,
-        ],
-    ));
-    let row = row + field + gap;
-    for (n, id) in [UP, DOWN, DEFAULT].into_iter().enumerate() {
-        let x = left + (small + look.x(4)) * n as i32;
-        let w = if n == 2 {
-            width - (small + look.x(4)) * 2
-        } else {
-            small
-        };
-        positions.push((id, [x, row, w, field]));
+    // One row of equal buttons when they fit, else as wide as their text.
+    let count = BUTTONS.len() as i32;
+    let space = look.x(3);
+    let texts: Vec<i32> = BUTTONS
+        .iter()
+        .map(|(_, label)| Look::width(look.body, &label.replace('&', "")) + look.x(12))
+        .collect();
+    // The row's spare width is shared out, so the buttons fill the row
+    // with even padding.
+    let used: i32 = texts.iter().sum::<i32>() + space * (count - 1);
+    let extra = ((width - used) / count).max(0);
+    positions.push((LIST, [left, top, width, (height - field - gap).max(field)]));
+    let row = top + height - field;
+    let mut x = left;
+    for ((id, _), text) in BUTTONS.iter().zip(&texts) {
+        positions.push((*id, [x, row, text + extra, field]));
+        x += text + extra + space;
     }
     detail_layout(look, detail, positions)
 }
+#[allow(clippy::too_many_lines)] // One control after another.
 fn detail_layout(
     look: &Look,
     [left, top, width, _]: [i32; 4],
@@ -663,15 +908,24 @@ fn detail_layout(
 ) -> i32 {
     let field = look.y(14);
     let line = look.unit.1;
+    let check = line + look.y(2);
     let mut y = top;
+    // The switches for every profile, under their own heading.
+    positions.push((MENU_HEADING, [left, y, width, line]));
+    y += line + look.y(3);
     for id in [ENABLED, DETECT] {
-        positions.push((id, [left, y, width, line + look.y(2)]));
-        y += line + look.y(4);
+        positions.push((id, [left, y, width, check]));
+        y += check + look.y(1);
     }
-    y += look.y(4);
+    y += look.y(5);
+    positions.push((RULE, [left, y, width, look.line.max(1)]));
+    y += look.y(6);
     positions.push((HEADING, [left, y, width, look.title_height]));
     y += look.title_height + look.y(2);
-    positions.push((SOURCE, [left, y, width, line]));
+    let source =
+        SOURCE_WIDTH.load(core::sync::atomic::Ordering::Relaxed) + Look::width(look.body, " ") + 2;
+    positions.push((SOURCE, [left, y, source.min(width), line + 2]));
+    positions.push((LINK, [left + source, y, (width - source).max(1), line + 2]));
     y += line + look.y(8);
     let label = FIELDS
         .iter()
@@ -679,41 +933,64 @@ fn detail_layout(
         .max()
         .unwrap_or(0)
         + look.x(6);
+    let button = SIDE_BUTTONS
+        .iter()
+        .map(|(_, text)| Look::width(look.body, &text.replace('&', "")))
+        .max()
+        .unwrap_or(0)
+        + look.x(12);
+    let x = left + label;
+    let rest = (width - label).max(look.x(20));
+    let side = |id: i32, y: i32, positions: &mut Vec<(i32, [i32; 4])>| {
+        positions.push((id, [left + width - button, y, button, field]));
+    };
+    let beside = rest - button - look.x(3);
     for (label_id, field_id, option, _) in FIELDS {
         positions.push((label_id, [left, y + (field - line) / 2, label, line]));
-        let mut width = width - label;
-        if option == Field::TabColor {
-            let pick = Look::width(look.body, "Pick colour…") + look.x(16);
-            positions.push((SWATCH, [left + label, y, field, field]));
-            positions.push((PICK, [left + width + label - pick, y, pick, field]));
-            positions.push((
-                field_id,
-                [
-                    left + label + field + look.x(4),
-                    y,
-                    width - pick - field - look.x(8),
-                    field,
-                ],
-            ));
-        } else {
-            width = width.max(look.x(20));
-            positions.push((field_id, [left + label, y, width, field]));
+        match option {
+            Field::Command => {
+                positions.push((field_id, [x, y, beside, field]));
+                side(COMMAND_BROWSE, y, positions);
+            }
+            Field::Directory => {
+                // The choice first: the folder applies only without it.
+                positions.push((PARENT, [x, y + (field - check) / 2, rest, check]));
+                y += field + look.y(2);
+                positions.push((field_id, [x, y, beside, field]));
+                side(DIRECTORY_BROWSE, y, positions);
+            }
+            Field::Icon => {
+                // The icon as it shows in menus, then its file.
+                let preview = field;
+                positions.push((ICON_PREVIEW, [x, y, preview, field]));
+                let start = x + preview + look.x(3);
+                positions.push((field_id, [start, y, beside - preview - look.x(3), field]));
+                side(ICON_BROWSE, y, positions);
+            }
+            Field::TabColor => {
+                // A swatch (or "None"), the colour as written, Pick and Clear.
+                let swatch = field * 2;
+                positions.push((SWATCH, [x, y, swatch, field]));
+                let start = x + swatch + look.x(3);
+                let hex = (beside - swatch - look.x(3) - button - look.x(3)).max(look.x(30));
+                positions.push((field_id, [start, y, hex, field]));
+                positions.push((PICK, [start + hex + look.x(3), y, button, field]));
+                side(CLEAR, y, positions);
+            }
+            _ => positions.push((field_id, [x, y, rest, field])),
         }
         y += field + look.y(5);
-        if option == Field::Directory {
-            positions.push((PARENT, [left + label, y, width, line + look.y(2)]));
-            y += line + look.y(6);
-        }
     }
     y += look.y(2);
     for id in [ELEVATE, HIDDEN] {
-        positions.push((id, [left, y, width, line + look.y(2)]));
-        y += line + look.y(4);
+        positions.push((id, [left, y, width, check]));
+        y += check + look.y(1);
     }
     y + look.y(4)
 }
 
-/// Draw a profile row (icon, name, default and source) or the colour swatch.
+/// Draw a profile row (icon, name, default and source), the colour swatch,
+/// the icon preview or the rule.
 pub(crate) fn draw(
     w: HWND,
     pane: &Pane,
@@ -721,21 +998,70 @@ pub(crate) fn draw(
     look: &Look,
     item: &DRAWITEMSTRUCT,
 ) -> bool {
+    let p = crate::theme::palette();
     match item.CtlID as i32 {
-        LIST => {
-            draw_row(pane, model, look, item);
-            true
-        }
+        LIST => draw_row(pane, model, look, item),
         SWATCH => {
-            let p = crate::theme::palette();
             look::fill(item.hDC, &item.rcItem, p.window);
             if let Some(rgb) = v7_core::colors::rgb(&look::text_of(w, COLOR_FIELD)) {
                 look::swatch(item.hDC, &item.rcItem, rgb);
+            } else {
+                no_colour(item.hDC, &item.rcItem);
             }
-            true
         }
-        _ => false,
+        ICON_PREVIEW => {
+            look::fill(item.hDC, &item.rcItem, p.window);
+            let size = crate::app_ui::px(16);
+            let r = item.rcItem;
+            if let Some(icon) = v7_core::profiles::Icon::parse(&look::text_of(w, ICON_FIELD)) {
+                let handle = crate::profiles::icon(&icon, size);
+                if !handle.is_null() {
+                    // SAFETY: The cache's live icon, drawn into this item's DC.
+                    unsafe {
+                        DrawIconEx(
+                            item.hDC,
+                            i32::midpoint(r.left, r.right) - size / 2,
+                            i32::midpoint(r.top, r.bottom) - size / 2,
+                            handle,
+                            size,
+                            size,
+                            0,
+                            core::ptr::null_mut(),
+                            DI_NORMAL,
+                        );
+                    }
+                }
+            }
+        }
+        RULE => look::fill(
+            item.hDC,
+            &item.rcItem,
+            look::sys(windows_sys::Win32::Graphics::Gdi::COLOR_3DLIGHT),
+        ),
+        _ => return false,
     }
+    true
+}
+/// No colour: an empty sample crossed by a diagonal, as Windows' own
+/// "no colour" swatches.
+#[allow(clippy::cast_precision_loss)] // Bounded pixel geometry.
+fn no_colour(dc: windows_sys::Win32::Graphics::Gdi::HDC, rect: &RECT) {
+    look::frame(dc, rect);
+    let scale = crate::app_ui::scale();
+    let inner = RECT {
+        left: rect.left + 1,
+        top: rect.top + 1,
+        right: rect.right - 1,
+        bottom: rect.bottom - 1,
+    };
+    let width = (inner.right - inner.left) as f32;
+    let height = (inner.bottom - inner.top) as f32;
+    let ink = crate::theme::palette().error;
+    let under = look::sys(windows_sys::Win32::Graphics::Gdi::COLOR_WINDOW);
+    look::raster(dc, &inner, under, &|x, y| {
+        let distance = look::segment_distance(x, y, (0.0, height), (width, 0.0));
+        ((0.6 * scale + 0.5 - distance).clamp(0.0, 1.0), ink)
+    });
 }
 /// A profile's icon at `size` pixels, when it can be read.
 fn draw_icon(
@@ -809,16 +1135,14 @@ fn draw_row(pane: &Pane, model: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
     x += size + look.x(4);
     let ink = if hidden { p.muted } else { ink };
     let default = entry.key == default_key(pane, model);
-    let mut name = pane.editor.value(index, Field::Name);
-    if default {
-        name.push_str("  (default)");
-    }
+    let name = pane.editor.value(index, Field::Name);
     let label = RECT { left: x, ..r };
     look::text(item.hDC, look.body, ink, &label, &name, look::LINE);
+    // Only what sets a row apart is tagged.
     let tag = if hidden {
         "hidden"
-    } else if entry.base {
-        "installed"
+    } else if default {
+        "default"
     } else {
         ""
     };

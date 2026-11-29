@@ -445,6 +445,14 @@ fn notify(w: HWND, s: &mut State, lp: LPARAM) -> LRESULT {
         }
         return 1;
     }
+    // NM_CLICK, NM_RETURN on the selected profile's file.
+    if header.idFrom == profiles::LINK as usize
+        && matches!(header.code, 0xffff_fffe | 0xffff_fffc)
+        && let Some(pane) = &s.profiles
+    {
+        profiles::open_file(w, pane);
+        return 0;
+    }
     crate::grid::notify(w, lp, LIST);
     0
 }
@@ -974,6 +982,8 @@ fn color(look: &Look, dc: HDC, control: HWND) -> LRESULT {
     let ink = match id {
         NAME => look.instruction(),
         SOURCE | HINT => look::ink(true),
+        // A dark link takes this colour (`LIS_DEFAULTCOLORS`).
+        profiles::LINK => crate::theme::palette().link,
         _ => look::ink(false),
     };
     // Read-only documentation keeps an opaque background so it scrolls cleanly.

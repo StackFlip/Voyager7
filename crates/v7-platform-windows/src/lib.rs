@@ -103,6 +103,8 @@ mod defterm_list;
 #[cfg(windows)]
 mod doc_view;
 #[cfg(windows)]
+mod pickers;
+#[cfg(windows)]
 mod settings_edit;
 #[cfg(windows)]
 mod settings_keys;
