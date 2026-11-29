@@ -17,15 +17,15 @@ use windows_sys::Win32::{
         Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED},
         Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled, SetFocus},
         WindowsAndMessaging::{
-            BS_DEFPUSHBUTTON, CB_ADDSTRING, CB_RESETCONTENT, CB_SETCURSEL, CBN_SELCHANGE,
-            CBS_DROPDOWNLIST, CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
-            DestroyWindow, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY,
-            ES_WANTRETURN, GW_OWNER, GWLP_USERDATA, GetClientRect, GetDlgItem, GetWindow,
-            GetWindowLongPtrW, IDC_ARROW, IDYES, IsDialogMessageW, IsWindow, LB_ADDSTRING,
-            LB_GETCURSEL, LB_GETTOPINDEX, LB_RESETCONTENT, LB_SETITEMDATA, LB_SETITEMHEIGHT,
-            LB_SETTOPINDEX, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
-            LBS_OWNERDRAWFIXED, LoadCursorW, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MSG,
-            MessageBoxW, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SendDlgItemMessageW,
+            BS_DEFPUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL,
+            CBN_SELCHANGE, CBS_DROPDOWNLIST, CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW,
+            DefWindowProcW, DestroyWindow, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
+            ES_READONLY, ES_WANTRETURN, GW_OWNER, GWLP_USERDATA, GetClientRect, GetDlgItem,
+            GetWindow, GetWindowLongPtrW, IDC_ARROW, IDYES, IsDialogMessageW, IsWindow,
+            LB_ADDSTRING, LB_GETCURSEL, LB_GETTOPINDEX, LB_RESETCONTENT, LB_SETITEMDATA,
+            LB_SETITEMHEIGHT, LB_SETTOPINDEX, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT,
+            LBS_NOTIFY, LBS_OWNERDRAWFIXED, LoadCursorW, MB_ICONQUESTION, MB_YESNO, MINMAXINFO,
+            MSG, MessageBoxW, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SendDlgItemMessageW,
             SendMessageW, SetDlgItemTextW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
             WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM,
             WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MEASUREITEM, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY,
@@ -58,6 +58,10 @@ const NAME: i32 = 115;
 const SOURCE: i32 = 116;
 const ENTRIES: i32 = 117;
 const HEADER: i32 = 118;
+/// Windows' default terminal application (ADR 0014): not a configuration
+/// key, applied when chosen. Absent where Windows has no such setting.
+const DEFTERM_LABEL: i32 = 119;
+const DEFTERM: i32 = 120;
 /// Controls of the detail pane, hidden while no key is selected.
 const DETAIL: [i32; 7] = [VALUE_LABEL, VALUE, ENTRIES, CHOICE, SWATCH, HINT, RESET];
 // Row flags stored as list item data.
@@ -83,6 +87,8 @@ struct State {
     /// Last Apply/Reload/Open outcome, and whether it is an error.
     status: (String, bool),
     key_width: i32,
+    /// The default-terminal entries offered, empty where unsupported.
+    defterm: Vec<v7_core::default_terminal::Choice>,
 }
 // A callback retains the model if an owned modal loop destroys its HWND.
 // Painting and color requests can arrive synchronously while the model is
@@ -195,6 +201,11 @@ pub(crate) fn open(
             look: look.clone(),
             status: (String::new(), false),
             key_width,
+            defterm: if crate::defterm::supported() {
+                crate::defterm::choices()
+            } else {
+                Vec::new()
+            },
         }));
         let mut shared = Box::new(Shared {
             state,
@@ -421,6 +432,19 @@ fn controls(w: HWND, s: &State) {
     look::control(w, look.body, "STATIC", "", 0x80, 0, HINT);
     look::control(w, look.body, "STATIC", "", 13, 0, STATUS);
     buttons(w, look);
+    if !s.defterm.is_empty() {
+        look::control(
+            w,
+            look.body,
+            "STATIC",
+            "Default &terminal:",
+            0,
+            0,
+            DEFTERM_LABEL,
+        );
+        look::control(w, look.body, "COMBOBOX", "", combo, 0, DEFTERM);
+        defterm_choices(w, s);
+    }
     crate::grid::columns(w, HEADER, look, "Key:20\tValue:20\tSource:10");
     let row = isize::try_from(look.unit.1 + look.y(4)).unwrap_or(20);
     // SAFETY: Fixed owner-drawn rows; WM_MEASUREITEM arrived while the state was borrowed.
@@ -505,7 +529,7 @@ fn layout(w: HWND, s: &State) {
     let value = width - key - source;
     crate::grid::widths(w, HEADER, &[key, value.max(1), source]);
     detail_layout(w, s, &p, &mut positions);
-    footer_layout(look, &p, &mut positions);
+    footer_layout(look, &p, &mut positions, !s.defterm.is_empty());
     look::positions(w, &positions);
 }
 fn detail_layout(w: HWND, s: &State, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>) {
@@ -595,7 +619,7 @@ fn reflow(documentation: &str) -> String {
     }
     text
 }
-fn footer_layout(look: &Look, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>) {
+fn footer_layout(look: &Look, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>, defterm: bool) {
     let field = look.y(FIELD);
     let y = p.footer + (look.y(FOOTER) - field) / 2;
     let button = |label: &str| (Look::width(look.body, label) + look.x(16)).max(look.x(50));
@@ -612,6 +636,68 @@ fn footer_layout(look: &Look, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>) {
         right -= button(label);
         place(positions, id, [right, y, button(label), field]);
         right -= look.x(4);
+    }
+    if defterm {
+        // Between the configuration buttons and Apply, when it fits.
+        let label = Look::width(look.body, "Default terminal:") + look.x(4);
+        let combo = look.x(100);
+        let x = x + look.x(8);
+        let fits = x + label + combo <= right - look.x(8);
+        let (label, combo) = if fits { (label, combo) } else { (0, 0) };
+        let text = y + (field - look.unit.1) / 2;
+        place(positions, DEFTERM_LABEL, [x, text, label, look.unit.1]);
+        place(positions, DEFTERM, [x + label, y, combo, look.y(120)]);
+    }
+}
+fn defterm_choices(w: HWND, s: &State) {
+    let current = crate::defterm::current();
+    // SAFETY: The live combo box copies each terminated label synchronously.
+    unsafe {
+        SendDlgItemMessageW(w, DEFTERM, CB_RESETCONTENT, 0, 0);
+        for choice in &s.defterm {
+            SendDlgItemMessageW(
+                w,
+                DEFTERM,
+                CB_ADDSTRING,
+                0,
+                wide(choice.label()).as_ptr() as LPARAM,
+            );
+        }
+        let index = s.defterm.iter().position(|c| *c == current).unwrap_or(0);
+        SendDlgItemMessageW(w, DEFTERM, CB_SETCURSEL, index, 0);
+    }
+}
+/// Make the chosen entry Windows' default terminal now.
+fn defterm_select(w: HWND, s: &mut State) {
+    use v7_core::default_terminal::Choice;
+    // SAFETY: Selection query of the live combo box.
+    let index = unsafe { SendDlgItemMessageW(w, DEFTERM, CB_GETCURSEL, 0, 0) };
+    let Some(&choice) = usize::try_from(index).ok().and_then(|i| s.defterm.get(i)) else {
+        return;
+    };
+    if choice == crate::defterm::current() || choice == Choice::Other {
+        return;
+    }
+    let result = crate::ipc::executable_path()
+        .map_err(|e| format!("Voyager7's location is unknown (error {e})."))
+        .and_then(|exe| {
+            let directory = exe.rsplit_once('\\').map_or("", |(d, _)| d);
+            crate::defterm::set(choice, directory, "", false)
+        });
+    match result {
+        Ok(()) => {
+            let message = match choice {
+                Choice::Voyager7 => "Console programs started from now on open in Voyager7.",
+                Choice::Conhost => "Console programs open in Windows Console Host.",
+                Choice::WindowsTerminal => "Console programs open in Windows Terminal.",
+                Choice::Windows | Choice::Other => "Windows decides where console programs open.",
+            };
+            set_status(w, s, message.into(), false);
+        }
+        Err(error) => {
+            defterm_choices(w, s);
+            set_status(w, s, error, true);
+        }
     }
 }
 /// White content, a gray command bar under a hairline, and a hairline
@@ -883,6 +969,7 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
                 Err(error) => set_status(w, s, error, true),
             }
         }
+        DEFTERM if notification == CBN_SELCHANGE => defterm_select(w, s),
         RELOAD => reload_snapshot(w, s),
         OPEN => {
             if let Err(e) = (s.open_file)() {
