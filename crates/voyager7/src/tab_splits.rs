@@ -513,6 +513,10 @@ fn present_one(
         scene.swap_view(&mut view)?;
         surface.view = Some(view);
         surface.dirty = false;
+    } else if window.focused()
+        && let Some(due) = scene.blink_due()
+    {
+        wake = Some(wake.map_or(due, |w| w.min(due)));
     }
     Ok((presented?, wake))
 }

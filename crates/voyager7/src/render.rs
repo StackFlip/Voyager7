@@ -213,6 +213,7 @@ fn prepare(
                 state,
                 engine,
                 fallback,
+                blink_epoch: platform::fonts::milliseconds(),
             },
         )));
     }
@@ -427,6 +428,9 @@ struct Presentation {
     state: v7_vt::render::RenderState,
     engine: Engine,
     fallback: crate::fonts::Fallback,
+    /// When the focused cursor's blink last restarted visible (typing,
+    /// focus), in `platform::fonts::milliseconds`.
+    blink_epoch: u64,
 }
 #[path = "actions.rs"]
 mod actions;
@@ -632,6 +636,16 @@ impl Presentation {
     }
 
     #[allow(clippy::too_many_arguments)] // All inputs belong to this single presentation transaction.
+    /// Milliseconds to the focused cursor's next blink edge; None when it
+    /// does not blink now.
+    fn blink_due(&self) -> Option<u32> {
+        let cursor = self.state.cursor;
+        (cursor.blinking && cursor.visible && cursor.positioned).then(|| {
+            v7_core::cursor_config::blink_due(
+                platform::fonts::milliseconds().saturating_sub(self.blink_epoch),
+            )
+        })
+    }
     fn present_changes(
         &mut self,
         size: (u32, u32),
@@ -1000,6 +1014,9 @@ impl Presentation {
                 .map_err(|_| ())?;
         }
         let (updated, exited) = input.tick(window, terminal, skip_key)?;
+        if input.typed {
+            self.blink_epoch = platform::fonts::milliseconds();
+        }
         if input.typed && mouse.settings.clear_typing {
             terminal.select(None, self.screen.cols).map_err(|_| ())?;
         }
@@ -1137,6 +1154,14 @@ impl Presentation {
         }
         let shape = cursor_shape(focused, self.state.cursor.shape);
         self.screen.cursor.shape = shape;
+        // Ghostty blinks only the focused cursor, and restarts it visible.
+        let now = platform::fonts::milliseconds();
+        if !focused {
+            self.blink_epoch = now;
+        }
+        self.screen.cursor.visible = self.state.cursor.visible
+            && (!self.state.cursor.blinking
+                || v7_core::cursor_config::blink_visible(now.saturating_sub(self.blink_epoch)));
         let cursor_changed = previous_cursor
             != (
                 cursor_appearance(self.screen.cursor),
