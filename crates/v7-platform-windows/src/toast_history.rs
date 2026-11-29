@@ -155,6 +155,11 @@ fn contains(haystack: &[u16], needle: &[u16]) -> bool {
     needle.is_empty() || haystack.windows(needle.len()).any(|w| w == needle)
 }
 
+/// Whether Windows has the Action Center (8 and later: `WinRT`).
+pub(crate) fn available() -> bool {
+    api().is_some()
+}
+
 /// Remove Voyager7's Action Center toasts whose text holds `title` and
 /// `body`, except the newest `keep` of them (other notifications with the
 /// same text still shown). Nothing before Windows 8 or when `WinRT` fails.

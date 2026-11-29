@@ -143,7 +143,10 @@ Action Center toasts, when it gets the focus or closes. `attention` is
 `FlashWindowEx`. `system` is `MessageBeep`. `audio` and `border` are accepted
 but not acted on yet. Differences from Ghostty: a command whose shell sent no
 exit code (cmd) gets Ghostty's "Command Finished" text instead of "exited with
-code 0". Windows 7 shows one balloon per notification-area icon, so a new
+code 0". An icon shows one balloon at a time. Windows 10 drops the toast of
+a balloon cut short by the next one, so there each notification waits for the
+previous pop-up to time out (`NIN_BALLOONTIMEOUT`, about six seconds) and every
+one reaches the Action Center. Windows 7 has no Action Center: a new
 notification replaces the balloon on screen while the others stay tracked
 under the icon, whose tooltip and click are the newest one's. Windows doesn't
 say which toast was clicked: Voyager7 takes the newest notification whose

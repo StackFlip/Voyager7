@@ -1879,6 +1879,10 @@ unsafe fn window_message(
                 state.tray.expire(window);
                 0
             }
+            WM_TIMER if word == crate::notify::QUEUE_TIMER => {
+                state.tray.queue_timeout(window);
+                0
+            }
             _ if message == crate::notify::taskbar_created_message() => {
                 state.tray.taskbar_created(window);
                 0

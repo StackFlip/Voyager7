@@ -541,10 +541,14 @@ replaces the earlier one. A split's notifications all go when you focus that
 split, when you click one of them (which shows that tab and split), and when
 the split or window closes; one sent to a focused split goes after three
 seconds. On Windows 10 and 11 each toast stays in the Action Center until then
-and is removed from it when its notification goes. Windows 7 shows one balloon
-at a time, so a new notification replaces the balloon on screen; the
-notification-area icon stays while any notification is outstanding, and its
-tooltip and a click on it are the newest one's.
+and is removed from it when its notification goes. Windows pops up one toast at
+a time for Voyager7's icon and drops one cut short by the next, so a
+notification that comes while another is on screen pops up when that one has
+gone (about six seconds); one withdrawn while it waits never shows. Windows 7
+shows one balloon at a time and has no Action Center, so a new notification
+replaces the balloon on screen. The notification-area icon stays while any
+notification is outstanding; its tooltip and a click on it are the newest
+one's.
 
 The bell rings for BEL (at most every 100 ms) and for finished commands.
 `bell-features` has Ghostty's defaults: `attention` flashes the taskbar button

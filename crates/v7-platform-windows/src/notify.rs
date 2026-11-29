@@ -11,11 +11,16 @@
 //! a focused surface goes after three seconds. Withdrawing one removes its
 //! toast from the Action Center (`toast_history`).
 //!
-//! One icon per window, there while any notification is tracked. Windows 7
-//! shows one balloon per icon: a new notification replaces the balloon, and
-//! when the notification the balloon shows is withdrawn the balloon goes
-//! while the icon stays for the others (its tooltip and a click on it are
-//! the newest one's). Nothing runs while no notification is shown.
+//! One icon per window, there while any notification is tracked; its
+//! tooltip and a click on it are the newest one's. An icon shows one balloon
+//! at a time. Windows 10 files a balloon's toast in the Action Center only
+//! when it leaves the screen by itself or is clicked: one cut short by the
+//! next balloon is lost. So there the next notification waits for the
+//! balloon on screen to go (`NIN_BALLOONTIMEOUT`, about six seconds), and
+//! one withdrawn while waiting is never shown. Windows 7 has no Action
+//! Center: a new notification replaces the balloon at once. When the
+//! notification a balloon shows is withdrawn, the balloon goes and the icon
+//! stays for the others. Nothing runs while no notification is shown.
 //!
 //! The bell's `attention` flashes the taskbar button until the window is
 //! activated (`FlashWindowEx`), and `system` plays the default beep.
@@ -26,8 +31,8 @@ use v7_core::desktop_notifications::{Notification, Notifications};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_LARGE_ICON, NIIF_USER, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4,
-    NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONSHOW, NIN_BALLOONTIMEOUT,
+    NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GetSystemMetrics, HICON, IMAGE_ICON, KillTimer, LoadImageW, SM_CXICON,
@@ -38,6 +43,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 pub(crate) const WM_TRAY: u32 = 0x8063;
 /// Withdraws notifications sent while their surface had the focus.
 pub(crate) const EXPIRE_TIMER: usize = 0x5752;
+/// Shows the next waiting notification if Windows never said the balloon
+/// on screen went.
+pub(crate) const QUEUE_TIMER: usize = 0x5753;
+/// Longer than a Windows 10 balloon toast stays (about six seconds).
+const QUEUE_FALLBACK_MS: u32 = 15_000;
 /// Enter or Space on the focused icon (`shellapi.h`, `NOTIFYICON_VERSION_4`).
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const ICON_ID: u32 = 1;
@@ -52,6 +62,13 @@ pub(crate) struct Tray {
     icons: Cell<[usize; 2]>,
     /// The notification the balloon shows (its sequence), until withdrawn.
     balloon: Cell<Option<u64>>,
+    /// The last notification given a balloon; later ones wait their turn.
+    last_shown: Cell<u64>,
+    /// Windows said a balloon is on the screen (`NIN_BALLOONSHOW`) and not
+    /// yet that it went (Windows 10 and later only).
+    on_screen: Cell<bool>,
+    /// A balloon was asked for and Windows hasn't said it is showing yet.
+    asked: Cell<bool>,
     /// A notification the user clicked: show this surface.
     clicked: Cell<Option<u64>>,
 }
@@ -147,17 +164,72 @@ impl Tray {
             }
             self.shown.set(true);
         }
-        let mut data = self.data(window, NIF_INFO | NIF_TIP);
-        copy(&mut data.szTip, title);
-        copy(&mut data.szInfoTitle, title);
-        copy(&mut data.szInfo, body);
-        data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
-        // SAFETY: A complete struct for the icon added above.
-        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const data) } == 0 {
-            crate::debug("Voyager7: the notification could not be shown\n");
+        if self.busy() {
+            // Its turn comes when the balloon on screen goes; meanwhile the
+            // tooltip names it.
+            let mut data = self.data(window, NIF_TIP);
+            copy(&mut data.szTip, title);
+            // SAFETY: A complete struct for the icon added above.
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const data) };
+        } else {
+            self.display(window, sent.sequence);
         }
-        self.balloon.set(Some(sent.sequence));
         self.arm(window);
+    }
+    /// Give notification `sequence` the balloon.
+    fn display(&self, window: HWND, sequence: u64) {
+        let notes = self.notes.borrow();
+        let Some(entry) = notes.get(sequence) else {
+            return;
+        };
+        let mut data = self.data(window, NIF_INFO | NIF_TIP);
+        copy(&mut data.szTip, &entry.title);
+        copy(&mut data.szInfoTitle, &entry.title);
+        copy(&mut data.szInfo, &entry.body);
+        data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
+        // SAFETY: A complete struct for this window's icon; the timer is
+        // this window's own.
+        unsafe {
+            if Shell_NotifyIconW(NIM_MODIFY, &raw const data) == 0 {
+                crate::debug("Voyager7: the notification could not be shown\n");
+            }
+            if crate::toast_history::available() {
+                self.asked.set(true);
+                SetTimer(window, QUEUE_TIMER, QUEUE_FALLBACK_MS, None);
+            }
+        }
+        self.balloon.set(Some(sequence));
+        self.last_shown.set(sequence);
+    }
+    /// A balloon is on the screen or on its way: the next one waits
+    /// (Windows 10 and later).
+    fn busy(&self) -> bool {
+        (self.on_screen.get() || self.asked.get()) && crate::toast_history::available()
+    }
+    /// Windows never said the balloon went: show the next one anyway.
+    pub(crate) fn queue_timeout(&self, window: HWND) {
+        self.on_screen.set(false);
+        self.asked.set(false);
+        self.next(window);
+    }
+    /// The oldest waiting notification gets the balloon, when it's free.
+    fn next(&self, window: HWND) {
+        if self.busy() {
+            return;
+        }
+        // SAFETY: This window's own timer.
+        unsafe { KillTimer(window, QUEUE_TIMER) };
+        let last = self.last_shown.get();
+        let next = self
+            .notes
+            .borrow()
+            .iter()
+            .map(|e| e.sequence)
+            .filter(|&s| s > last)
+            .min();
+        if let Some(sequence) = next {
+            self.display(window, sequence);
+        }
     }
     /// A withdrawn notification's toast leaves the Action Center, unless
     /// `pending` more of the shown ones have its text than have a toast.
@@ -245,9 +317,12 @@ impl Tray {
             }
         }
         self.balloon.set(None);
-        // SAFETY: The timer is this window's; the images are ours.
+        self.on_screen.set(false);
+        self.asked.set(false);
+        // SAFETY: The timers are this window's; the images are ours.
         unsafe {
             KillTimer(window, EXPIRE_TIMER);
+            KillTimer(window, QUEUE_TIMER);
             for image in self.icons.replace([0; 2]) {
                 if image != 0 {
                     DestroyIcon(image as HICON);
@@ -256,9 +331,20 @@ impl Tray {
         }
     }
     /// The icon's callback: a click on a notification or on the icon shows
-    /// its surface and withdraws that surface's notifications.
+    /// its surface and withdraws that surface's notifications. A balloon
+    /// leaving the screen lets the next one show.
     pub(crate) fn message(&self, window: HWND, long: isize) {
         let event = (long as usize & 0xFFFF) as u32;
+        match event {
+            NIN_BALLOONSHOW => {
+                self.on_screen.set(true);
+                self.asked.set(false);
+            }
+            NIN_BALLOONTIMEOUT | NIN_BALLOONHIDE | NIN_BALLOONUSERCLICK => {
+                self.on_screen.set(false);
+            }
+            _ => {}
+        }
         let surface = match event {
             NIN_BALLOONUSERCLICK => self.clicked_balloon(),
             NIN_SELECT | NIN_KEYSELECT => self.notes.borrow().newest().map(|e| e.surface),
@@ -268,13 +354,19 @@ impl Tray {
             self.clicked.set(Some(surface));
             self.withdraw(window, Some(surface));
         }
+        if self.shown.get() {
+            self.next(window);
+        }
     }
     /// The surface of the notification the user clicked. Windows doesn't say
     /// which: a clicked Windows 10 toast has left the Action Center, so it is
-    /// the newest one without a toast; else the balloon's, else the newest.
+    /// the newest one shown without a toast; else the balloon's, else the
+    /// newest.
     fn clicked_balloon(&self) -> Option<u64> {
         let notes = self.notes.borrow();
-        let mut entries: alloc::vec::Vec<&Notification> = notes.iter().collect();
+        let last = self.last_shown.get();
+        let mut entries: alloc::vec::Vec<&Notification> =
+            notes.iter().filter(|e| e.sequence <= last).collect();
         entries.sort_by_key(|e| core::cmp::Reverse(e.sequence));
         let texts: alloc::vec::Vec<_> = entries
             .iter()
