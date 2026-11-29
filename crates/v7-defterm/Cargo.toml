@@ -16,6 +16,9 @@ crate-type = ["rlib"]
 
 [features]
 dll = []
+# Test builds only: the DLL notes each decision step in the file named by
+# the host's V7_DEFTERM_TRACE environment variable.
+trace = []
 
 [[example]]
 name = "v7_defterm_dll"

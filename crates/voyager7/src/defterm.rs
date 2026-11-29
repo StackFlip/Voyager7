@@ -51,7 +51,7 @@ fn forwarded(arguments: &[String], watcher: bool) -> String {
 /// `--v7-defterm-hosts=a.exe,b.exe` names others (tests).
 pub fn watch() -> Option<u32> {
     let arguments = platform::arguments();
-    if arguments.get(1).is_none_or(|a| a != "--v7-defterm-watch") {
+    if !arguments.iter().skip(1).any(|a| a == "--v7-defterm-watch") {
         return None;
     }
     let settings = crate::settings::Settings::load(&arguments).ok()?;

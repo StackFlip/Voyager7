@@ -63,10 +63,17 @@ pub(super) fn run(args: &[String]) -> Result<u32, u32> {
             ));
         }
     }
+    // Never closed: the input wake thread may still be blocked in a
+    // synchronous ReadFile on it when the program has exited, and closing a
+    // synchronous handle waits for that read, which waits for Voyager7, which
+    // waits for this process to end. The process exit closes both.
+    let (raw_input, raw_output) = (input.0, output.0);
+    core::mem::forget(input);
+    core::mem::forget(output);
     crate::scraper::serve(&crate::scraper::Served {
         size: (80, 24),
-        input: input.0,
-        output: output.0,
+        input: raw_input,
+        output: raw_output,
         command,
         application: Some(image),
         prepare: false,

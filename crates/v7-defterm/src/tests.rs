@@ -31,14 +31,29 @@ fn explorer_starting_a_program_is_a_candidate() {
 }
 
 #[test]
+fn windows_7_shell_execute_starts_are_candidates() {
+    // Seen from ShellExecuteExW on Windows 7 SP1: suspended, an attribute
+    // list, a new console, a Unicode environment, the default error mode.
+    assert!(candidate(Call {
+        flags: 0x0408_0414,
+        startup: STARTF_USESHOWWINDOW,
+        show: 1,
+        ..EXPLORER
+    }));
+    assert_eq!(
+        agent_flags(0x0408_0414),
+        0x0408_0404,
+        "everything but CREATE_NEW_CONSOLE"
+    );
+}
+
+#[test]
 fn starts_without_a_new_console_window_are_left_alone() {
     for flags in [
         DETACHED_PROCESS,
         CREATE_NO_WINDOW,
-        CREATE_SUSPENDED,
         DEBUG_PROCESS,
         DEBUG_ONLY_THIS_PROCESS,
-        EXTENDED_STARTUPINFO_PRESENT,
         CREATE_PROTECTED_PROCESS,
         CREATE_NEW_CONSOLE | CREATE_NO_WINDOW,
     ] {

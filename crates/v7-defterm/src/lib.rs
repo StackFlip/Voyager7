@@ -41,15 +41,17 @@ use flags::{
 };
 
 /// Flags that make a start something other than "a console program opening its
-/// own window": no console, no window, a debugger, a caller that resumes the
-/// process itself, an attribute list (parent process, pseudoconsole, handle
-/// list), or a protected process.
+/// own window": no console, no window, a debugger, or a protected process.
+///
+/// `CREATE_SUSPENDED` and `EXTENDED_STARTUPINFO_PRESENT` are not among them:
+/// Windows 7's `ShellExecuteEx` (Explorer, the Run box) starts every program
+/// with both (`0x04080414`: also `CREATE_NEW_CONSOLE`,
+/// `CREATE_UNICODE_ENVIRONMENT`, `CREATE_DEFAULT_ERROR_MODE`) and resumes it
+/// itself. The agent gets both from the caller instead ([`agent_flags`]).
 const LEAVE_ALONE: u32 = DEBUG_PROCESS
     | DEBUG_ONLY_THIS_PROCESS
-    | CREATE_SUSPENDED
     | DETACHED_PROCESS
     | CREATE_NO_WINDOW
-    | EXTENDED_STARTUPINFO_PRESENT
     | CREATE_PROTECTED_PROCESS
     | CREATE_SECURE_PROCESS;
 
@@ -90,15 +92,18 @@ pub const fn candidate(call: Call) -> bool {
 }
 
 /// The creation flags the agent is started with: the caller's environment
-/// encoding, priority, error mode and job breakaway, never its console or
-/// process-group flags.
+/// encoding, priority, error mode, job breakaway, suspension (the caller
+/// resumes the process it gets back) and attribute list, never its console
+/// or process-group flags.
 #[must_use]
 pub const fn agent_flags(caller: u32) -> u32 {
     caller
         & (CREATE_UNICODE_ENVIRONMENT
             | PRIORITY_CLASSES
             | CREATE_DEFAULT_ERROR_MODE
-            | CREATE_BREAKAWAY_FROM_JOB)
+            | CREATE_BREAKAWAY_FROM_JOB
+            | CREATE_SUSPENDED
+            | EXTENDED_STARTUPINFO_PRESENT)
 }
 
 /// `IMAGE_SUBSYSTEM_WINDOWS_CUI`.

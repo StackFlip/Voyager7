@@ -23,7 +23,7 @@ use windows_sys::{
             Memory::{GetProcessHeap, HeapAlloc, HeapFree},
             Threading::{
                 PROCESS_INFORMATION, PROCESS_NAME_WIN32, QueryFullProcessImageNameW, ResumeThread,
-                STARTUPINFOA, STARTUPINFOW, TerminateProcess,
+                STARTUPINFOA, STARTUPINFOEXW, STARTUPINFOW, TerminateProcess,
             },
         },
     },
@@ -55,6 +55,68 @@ type CreateA = unsafe extern "system" fn(
     *mut PROCESS_INFORMATION,
 ) -> BOOL;
 
+/// Test builds (`trace` feature): note a decision step in the file the
+/// host's `V7_DEFTERM_TRACE` names.
+#[cfg(feature = "trace")]
+pub fn trace(step: &[u8], value: u32) {
+    use windows_sys::Win32::{
+        Storage::FileSystem::{FILE_APPEND_DATA, OPEN_ALWAYS, WriteFile},
+        System::Environment::GetEnvironmentVariableW,
+    };
+    let mut path = [0_u16; 260];
+    // SAFETY: Bounded output; terminated name.
+    let n = unsafe { GetEnvironmentVariableW(w!("V7_DEFTERM_TRACE"), path.as_mut_ptr(), 259) };
+    if n == 0 || n >= 259 {
+        return;
+    }
+    let mut line = [0_u8; 96];
+    let mut at = 0;
+    let digits = (0..8).rev().map(|shift| {
+        b"0123456789abcdef"
+            .get(((value >> (shift * 4)) & 15) as usize)
+            .copied()
+            .unwrap_or(b'?')
+    });
+    for b in step
+        .iter()
+        .copied()
+        .take(80)
+        .chain(digits)
+        .chain([b'\r', b'\n'])
+    {
+        if let Some(slot) = line.get_mut(at) {
+            *slot = b;
+            at += 1;
+        }
+    }
+    // SAFETY: Terminated path; local buffer; handle closed here.
+    unsafe {
+        let file = CreateFileW(
+            path.as_ptr(),
+            FILE_APPEND_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            null(),
+            OPEN_ALWAYS,
+            0,
+            null_mut(),
+        );
+        if file != INVALID_HANDLE_VALUE {
+            let mut written = 0;
+            WriteFile(
+                file,
+                line.as_ptr(),
+                u32::try_from(at).unwrap_or(0),
+                &raw mut written,
+                null_mut(),
+            );
+            CloseHandle(file);
+        }
+    }
+}
+#[cfg(not(feature = "trace"))]
+#[inline(always)]
+pub fn trace(_: &[u8], _: u32) {}
+
 /// The caller's arguments the agent is started with.
 struct Start {
     attributes: (*const SECURITY_ATTRIBUTES, *const SECURITY_ATTRIBUTES),
@@ -63,7 +125,44 @@ struct Start {
     environment: *const c_void,
     directory: PCWSTR,
     desktop: PWSTR,
+    /// The caller's `STARTUPINFOEX.lpAttributeList` (with
+    /// `EXTENDED_STARTUPINFO_PRESENT`), passed on to the agent unchanged.
+    attribute_list: *mut c_void,
 }
+
+/// The attribute list of a `STARTUPINFOEXW`/`STARTUPINFOEXA` (same layout
+/// after the `STARTUPINFO` part) when the flags say there is one.
+/// # Safety
+/// With `EXTENDED_STARTUPINFO_PRESENT`, `startup` points to a `STARTUPINFOEX`.
+unsafe fn attribute_list(flags: u32, startup: *const c_void) -> *mut c_void {
+    if flags & flags::EXTENDED_STARTUPINFO_PRESENT == 0 {
+        return null_mut();
+    }
+    // SAFETY: Caller contract.
+    let list = unsafe { (*startup.cast::<STARTUPINFOEXW>()).lpAttributeList };
+    trace_attributes(list);
+    list
+}
+
+/// Test builds: the attribute ids in a list (undocumented layout, traced only).
+#[cfg(feature = "trace")]
+fn trace_attributes(list: *mut c_void) {
+    if list.is_null() {
+        return;
+    }
+    // SAFETY: Test builds only; reads the caller's live attribute list.
+    unsafe {
+        let words = list.cast::<u32>();
+        trace(b"attributes present ", *words);
+        trace(b"attributes count ", *words.add(2));
+        let entries = list.cast::<u8>().add(24).cast::<usize>();
+        for i in 0..(*words.add(2)).min(4) as usize {
+            trace(b"attribute ", *entries.add(i * 3) as u32);
+        }
+    }
+}
+#[cfg(not(feature = "trace"))]
+fn trace_attributes(_: *mut c_void) {}
 
 fn caller_console() -> bool {
     // SAFETY: Queries this process's console; no arguments.
@@ -96,6 +195,8 @@ pub unsafe extern "system" fn create_process_w(
         }
     });
     let take = patch::on() && !information.is_null() && call.is_some_and(v7_defterm::candidate);
+    trace(b"W flags ", flags);
+    trace(b"W take ", u32::from(take));
     // SAFETY: The caller's own arguments, forwarded (with CREATE_SUSPENDED
     // added only when the start may be taken over).
     let created = unsafe {
@@ -128,6 +229,7 @@ pub unsafe extern "system" fn create_process_w(
                     environment,
                     directory,
                     desktop: (*startup).lpDesktop,
+                    attribute_list: attribute_list(flags, startup.cast()),
                 },
             );
         }
@@ -206,6 +308,7 @@ pub unsafe extern "system" fn create_process_a(
                     environment,
                     directory: pointer(&mut wide_directory, !directory.is_null()),
                     desktop: pointer(&mut wide_desktop, !(*startup).lpDesktop.is_null()),
+                    attribute_list: attribute_list(flags, startup.cast()),
                 },
             );
         }
@@ -278,10 +381,12 @@ unsafe fn hand_over(information: &mut PROCESS_INFORMATION, start: &Start) {
             }
             *information = agent;
         }
-        None => {
-            // SAFETY: The caller did not ask for a suspended process.
+        None if start.flags & flags::CREATE_SUSPENDED == 0 => {
+            // SAFETY: Suspended by us only; the caller expects it running.
             unsafe { ResumeThread(program.hThread) };
         }
+        // The caller resumes it, as it asked.
+        None => {}
     }
 }
 
@@ -291,13 +396,13 @@ unsafe fn agent(program: &PROCESS_INFORMATION, start: &Start) -> Option<PROCESS_
     let (command, rest) = buffer.slice().split_at_mut(COMMAND);
     let (image, line) = rest.split_at_mut(IMAGE);
     let image = image_path(program.hProcess, image)?;
+    trace(b"image ", u32::try_from(image.len()).unwrap_or(0));
     // SAFETY: A live process handle with full access.
     let command = unsafe { command_line(program.hProcess, command) }?;
-    if !v7_defterm::takes(
-        subsystem(image)?,
-        image,
-        v7_defterm::terminated(&config.exclude),
-    ) {
+    trace(b"command ", u32::try_from(command.len()).unwrap_or(0));
+    let system = subsystem(image)?;
+    trace(b"subsystem ", u32::from(system));
+    if !v7_defterm::takes(system, image, v7_defterm::terminated(&config.exclude)) {
         return None;
     }
     let exe = v7_defterm::terminated(&config.exe);
@@ -305,12 +410,19 @@ unsafe fn agent(program: &PROCESS_INFORMATION, start: &Start) -> Option<PROCESS_
     let mut terminated_exe = [0_u16; 521];
     terminated_exe.get_mut(..exe.len())?.copy_from_slice(exe);
     v7_defterm::agent_command(exe, image, command, arguments, line)?;
-    // SAFETY: STARTUPINFOW is plain data; a hidden console, no busy cursor.
-    let mut startup: STARTUPINFOW = unsafe { zeroed() };
-    startup.cb = u32::try_from(size_of::<STARTUPINFOW>()).ok()?;
-    startup.lpDesktop = start.desktop;
-    startup.dwFlags = flags::STARTF_USESHOWWINDOW | flags::STARTF_FORCEOFFFEEDBACK;
-    startup.wShowWindow = 0;
+    // SAFETY: STARTUPINFOEXW is plain data; a hidden console, no busy
+    // cursor, and the caller's attribute list when it gave one.
+    let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
+    startup.StartupInfo.cb = u32::try_from(if start.attribute_list.is_null() {
+        size_of::<STARTUPINFOW>()
+    } else {
+        size_of::<STARTUPINFOEXW>()
+    })
+    .ok()?;
+    startup.StartupInfo.lpDesktop = start.desktop;
+    startup.StartupInfo.dwFlags = flags::STARTF_USESHOWWINDOW | flags::STARTF_FORCEOFFFEEDBACK;
+    startup.StartupInfo.wShowWindow = 0;
+    startup.lpAttributeList = start.attribute_list;
     // SAFETY: PROCESS_INFORMATION is plain data, filled on success.
     let mut agent: PROCESS_INFORMATION = unsafe { zeroed() };
     // SAFETY: The caller's environment, directory, attributes and
@@ -325,10 +437,19 @@ unsafe fn agent(program: &PROCESS_INFORMATION, start: &Start) -> Option<PROCESS_
             v7_defterm::agent_flags(start.flags),
             start.environment,
             start.directory,
-            &raw const startup,
+            &raw const startup.StartupInfo,
             &raw mut agent,
         )
     } != 0;
+    // SAFETY: Thread-local read.
+    trace(
+        b"agent error ",
+        if created {
+            0
+        } else {
+            unsafe { windows_sys::Win32::Foundation::GetLastError() }
+        },
+    );
     created.then_some(agent)
 }
 
