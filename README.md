@@ -616,6 +616,21 @@ draw through the console API, including Cygwin on Windows 7, which emulates
 escape sequences itself and drops DECCOLM as plain conhost does, stay at 80
 columns. With `v7-win7-vt = false` the sequence is shown as text.
 
+## Default terminal
+
+On Windows 11 and Windows 10 22H2, Settings > **Default terminal** makes
+Voyager7 the terminal that console programs open in when started from Run,
+Explorer or the Start menu, like Windows Terminal's "Default terminal
+application". The choices are Let Windows decide, Windows Console Host,
+Voyager7 and, when installed, Windows Terminal. The setting is per user, is
+written only when you pick an entry, and uninstalling Voyager7 puts back what
+was there before. Each console opens in a new Voyager7 window. Windows hands
+the console to Microsoft's OpenConsole first, so Voyager7 needs the newer
+ConPTY component (installed by default) or Windows Terminal. "Let Windows
+decide" means the console window on Windows 10 and Windows Terminal on
+Windows 11. Unpackaged programs cannot appear in Windows Terminal's or
+Windows Settings' own lists. See [ADR 0014](docs/adr/0014-default-terminal.md).
+
 ## Windows alpha packages
 
 Build release packages with `cargo xtask package` (Rust, Zig, LLVM resource tools,
