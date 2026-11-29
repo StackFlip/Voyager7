@@ -18,6 +18,7 @@ mod progress;
 mod render;
 mod scraper_smoke;
 mod screen;
+mod scrollbar;
 mod search;
 mod selection;
 mod session_files;

@@ -171,6 +171,22 @@ impl SurfaceSearch {
         }
         Some(&self.cells)
     }
+    /// What the scrollbar's search marks follow: when the search last read
+    /// the terminal, its count and its selection. None without a search.
+    pub fn generation(&self) -> Option<(u64, Option<usize>, Option<usize>)> {
+        self.search.as_ref()?;
+        Some((self.fed_ms, self.total, self.selected))
+    }
+    /// The matches' screen rows for the scrollbar (`Search::match_rows`)
+    /// and the selected match's row; nothing without a search.
+    pub fn match_rows(&mut self, terminal: &v7_vt::Terminal, out: &mut Vec<u64>) -> Option<u64> {
+        out.clear();
+        let search = self.search.as_mut()?;
+        search.match_rows(terminal, out).unwrap_or_else(|_| {
+            out.clear();
+            None
+        })
+    }
     /// The current highlights, whether or not they changed.
     pub fn cells(&self) -> &[u8] {
         &self.cells

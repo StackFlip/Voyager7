@@ -484,6 +484,24 @@ fn present_one(
             .max(ANIMATION_FRAME_MS);
         wake = Some(wake.map_or(due, |w| w.min(due)));
     }
+    let pass = crate::scrollbar::Pass {
+        mode: scene.settings.scrollbar,
+        pane,
+        pointer: window
+            .pointer()
+            .filter(|(x, y)| rect.contains(*x, *y))
+            .map(|(x, y)| (x - rect.left, y - rect.top)),
+        changed: dirty,
+        now,
+    };
+    if let Some(due) =
+        surface
+            .mouse
+            .scrollbar
+            .observe(pass, &mut surface.terminal, &mut surface.search)
+    {
+        wake = Some(wake.map_or(due, |w| w.min(due)));
+    }
     let mut view = if focused {
         None
     } else {

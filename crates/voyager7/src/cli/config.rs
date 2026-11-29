@@ -197,6 +197,7 @@ fn validated_keys() -> Vec<&'static str> {
         "app-notifications",
         "progress-style",
         "image-storage-limit",
+        v7_core::scrollbar::KEY,
     ]);
     keys.extend_from_slice(v7_core::font_config::KEYS);
     keys.extend_from_slice(&v7_core::scrollback::KEYS);
@@ -227,6 +228,7 @@ fn validate(config: &mut Config) {
             "class" => val.len() <= 96 && !val.contains('\0'),
             "window-show-tab-bar" => ["", "auto", "always", "never"].contains(&val.as_str()),
             "image-storage-limit" => val.is_empty() || val.parse::<u32>().is_ok(),
+            v7_core::scrollbar::KEY => v7_core::scrollbar::Mode::parse(&val).is_some(),
             k if v7_core::font_config::KEYS.contains(&k)
                 || v7_core::font_config::NOSTALGIA_KEYS.contains(&k) =>
             {

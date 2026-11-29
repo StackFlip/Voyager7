@@ -20,6 +20,8 @@ pub struct Input {
     mods: u16,
     /// `click-repeat-interval`; 0 is Windows' double-click time.
     pub click_repeat_ms: u32,
+    /// This surface's scrollbar (`crate::scrollbar`).
+    pub scrollbar: crate::scrollbar::Bar,
 }
 impl Input {
     pub fn new(
@@ -41,6 +43,7 @@ impl Input {
             link: None,
             link_at: None,
             mods: 0,
+            scrollbar: crate::scrollbar::Bar::default(),
         })
     }
     pub fn refresh(&mut self, terminal: &v7_vt::Terminal, screen: &Screen) -> Result<(), ()> {

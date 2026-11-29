@@ -793,6 +793,11 @@ impl Presentation {
             builds += 1;
         }
         let grid = (self.screen.cols, self.screen.rows);
+        let bar = mouse.scrollbar.drawing();
+        if bar.serial != self.frame.scrollbar.serial {
+            self.frame.scrollbar.copy_from(bar);
+            self.frame.selection_dirty = true;
+        }
         let mut dirty = self.update(terminal, changed, visibility.1, session)?;
         if dirty {
             builds += 1;
@@ -994,11 +999,13 @@ impl Presentation {
         selection: crate::selection::Selection,
     ) -> Result<(), String> {
         let (highlights, dim) = (core::mem::take(&mut self.frame.highlights), self.frame.dim);
+        let scrollbar = core::mem::take(&mut self.frame.scrollbar);
         self.frame = Frame::new(size.0, size.1, self.settings.implicit, &self.screen);
         self.frame.base_setting = self.settings.base;
         self.frame.cursor_opacity = self.settings.terminal.cursor_opacity;
         self.frame.selection = selection;
         self.frame.dim = dim;
+        self.frame.scrollbar = scrollbar;
         self.frame.set_highlights(&highlights, &self.screen);
         self.frame
             .build(
@@ -1077,6 +1084,9 @@ impl Presentation {
         }
         if event.action == 2 {
             window.show_pointer();
+        }
+        if let Some(scrolled) = mouse.scrollbar.pointer(event, terminal) {
+            return Ok(scrolled);
         }
         mouse.event(event, cell, window, &self.screen, terminal, input)
     }
@@ -1298,6 +1308,7 @@ impl Presentation {
         if rows_changed && self.fallback.refresh(&self.screen, &mut self.engine)? {
             let (selection, dim) = (self.frame.selection, self.frame.dim);
             let highlights = core::mem::take(&mut self.frame.highlights);
+            let scrollbar = core::mem::take(&mut self.frame.scrollbar);
             self.frame = Frame::new(
                 self.frame.width,
                 self.frame.height,
@@ -1308,6 +1319,7 @@ impl Presentation {
             self.frame.cursor_opacity = self.settings.terminal.cursor_opacity;
             self.frame.selection = selection;
             self.frame.dim = dim;
+            self.frame.scrollbar = scrollbar;
             self.frame.set_highlights(&highlights, &self.screen);
             self.screen.dirty.fill(true);
         }
@@ -1694,6 +1706,8 @@ struct Frame {
     /// whole frame, drawn last (`unfocused-split-fill`, `-opacity`).
     dim: Option<[f32; 4]>,
     selection_dirty: bool,
+    /// The scrollbar drawn over the grid, as its surface's `Bar` left it.
+    scrollbar: crate::scrollbar::Drawing,
     /// Search highlights per viewport cell (`v7_vt::search::MATCH`,
     /// `SELECTED`), sized with the grid; `searching` while any is set.
     highlights: Vec<u8>,
@@ -1754,6 +1768,7 @@ impl Frame {
             selection: crate::selection::Selection::default(),
             dim: None,
             selection_dirty: false,
+            scrollbar: crate::scrollbar::Drawing::default(),
             highlights: vec![0; usize::from(screen.cols) * usize::from(screen.rows)],
             searching: false,
             links: Vec::new(),
@@ -1802,7 +1817,9 @@ impl Frame {
             color_atlas: vec![0; 256 * 256 * 4],
             color_position: [1, 1, 0],
             instances: Vec::with_capacity(
-                usize::from(screen.cols) * usize::from(screen.rows) * 32 + 512,
+                usize::from(screen.cols) * usize::from(screen.rows) * 32
+                    + 512
+                    + crate::scrollbar::QUADS_MAX,
             ),
             x: 1,
             y: 1,
@@ -1829,9 +1846,11 @@ impl Frame {
     fn resize(&mut self, width: u32, height: u32, screen: &mut Screen, bidi: bool) {
         let (setting, dim) = (self.base_setting, self.dim);
         let highlights = core::mem::take(&mut self.highlights);
+        let scrollbar = core::mem::take(&mut self.scrollbar);
         *self = Self::new(width, height, bidi, screen);
         self.base_setting = setting;
         self.dim = dim;
+        self.scrollbar = scrollbar;
         self.set_highlights(&highlights, screen);
         screen.dirty.fill(true);
     }
@@ -2306,7 +2325,23 @@ impl Frame {
         self.link_underlines(screen, geometry)?;
         self.cursor(screen, geometry);
         self.image_quads(screen, geometry, v7_vt::render::Layer::AboveText);
+        self.scrollbar_quads(screen);
         self.dim_quad()
+    }
+    /// The scrollbar over the grid and images, under an unfocused split's
+    /// dimming (`crate::scrollbar`).
+    fn scrollbar_quads(&mut self, screen: &Screen) {
+        let drawing = core::mem::take(&mut self.scrollbar);
+        for quad in &drawing.quads {
+            if self.instances.len() >= self.instances.capacity() {
+                break;
+            }
+            self.quad(quad.rect, [0.5 / 2048.0; 4], [0; 3]);
+            if let Some(last) = self.instances.last_mut() {
+                last.color = crate::scrollbar::rgba(quad.paint, drawing.alpha, screen);
+            }
+        }
+        self.scrollbar = drawing;
     }
     fn link_underlines(&mut self, screen: &Screen, geometry: Geometry) -> Result<(), ()> {
         let cols = u32::from(screen.cols);

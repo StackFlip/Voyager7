@@ -73,6 +73,8 @@ pub struct Settings {
     /// Padding, initial size and position, decorations, opacity, close
     /// confirmation and saved window state (`v7_core::window_config`).
     pub window: v7_core::window_config::WindowConfig,
+    /// Ghostty's `scrollbar`.
+    pub scrollbar: v7_core::scrollbar::Mode,
 }
 const INHERIT_KEYS: &[&str] = &[
     "tab-inherit-working-directory",
@@ -111,6 +113,7 @@ impl Settings {
             "quit-after-last-window-closed",
             v7_core::themes::KEY,
             "image-storage-limit",
+            v7_core::scrollbar::KEY,
         ]);
         implemented
     }
@@ -251,6 +254,7 @@ impl Settings {
             env: v7_core::env::Env::default(),
             terminal: v7_core::terminal_options::TerminalOptions::default(),
             window: v7_core::window_config::WindowConfig::default(),
+            scrollbar: v7_core::scrollbar::Mode::System,
         }
     }
     fn inherit(&mut self, key: &str, value: &str) -> Result<(), ()> {
@@ -296,6 +300,10 @@ impl Settings {
             Some(self.terminal.set(key, value))
         } else if v7_core::window_config::KEYS.contains(&key) {
             Some(self.window.set(key, value))
+        } else if key == v7_core::scrollbar::KEY {
+            let mode = v7_core::scrollbar::Mode::parse(value);
+            self.scrollbar = mode.unwrap_or(self.scrollbar);
+            Some(mode.is_some())
         } else if key == "image-storage-limit" {
             let limit = storage_limit(value);
             self.image_storage_limit = limit.unwrap_or(self.image_storage_limit);
