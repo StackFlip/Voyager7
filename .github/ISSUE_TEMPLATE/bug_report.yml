@@ -1,0 +1,53 @@
+name: Bug report
+description: Something in Voyager7 does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please search the existing issues first.
+  - type: textarea
+    id: version
+    attributes:
+      label: "`voyager7 +version` output"
+      description: |
+        Run `voyager7 +version | clip` in cmd or PowerShell and paste the
+        result here. `| clip` copies it to the clipboard; without it the text
+        prints in the console. If `voyager7` is not on your PATH, run it from
+        its folder (for example `.\voyager7.com +version`, or the standalone
+        exe's full name). In a Voyager7 window, the Command Palette's "Copy
+        Version Info to Clipboard" copies the same text.
+        The output carries no user name: paths are shown relative to
+        %LOCALAPPDATA%, %APPDATA% or %USERPROFILE%.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shell or program you ran (cmd, PowerShell, WSL, ssh, an editor, a TUI…), and what you did.
+      placeholder: |
+        1. Open a new tab with PowerShell
+        2. Run `...`
+        3. Resize the window
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: The relevant lines of your config file (`voyager7 +show-config` prints the changed settings). Leave empty if you use the defaults.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, recordings, or whether Windows Terminal or Ghostty behave the same.

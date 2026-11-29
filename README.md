@@ -742,7 +742,23 @@ Python 3 and curl). Outputs go to `dist/`:
   bundled fonts or ConPTY. The standalone-full executable is still pending.
 
 Use `voyager7 +version` through the `.com` helper for synchronous cmd and
-PowerShell output, exit codes, pipes and redirection. Ordinary `voyager7` GUI
+PowerShell output, exit codes, pipes and redirection.
+
+`voyager7 +version` (or `--version`) prints what a bug report needs, in
+Ghostty's `+version` layout: the version, channel and commit; the Rust
+toolchain, build mode, cosmic-text, the D3D11 device the Renderer would get
+(hardware or WARP, feature level, adapter), and libghostty-vt with its Ghostty
+pin, patch count and Zig version; the Windows product, release, build.UBR,
+edition, architecture, DWM composition, theme (Aero, Basic or Classic on
+Windows 7) and DPI; the Backend a new tab would start with (bundled OpenConsole
+or system ConPTY, or the Windows 7 Hook and Scraper), `v7-conpty` and the
+default terminal; and the install: installer scope, portable ZIP or
+standalone-min, each installer checkbox against the files actually beside the
+exe, and the configuration files in use. It only reads (registry, files, one
+device-only D3D11 probe), starts no process, and prints paths relative to
+`%LOCALAPPDATA%`, `%APPDATA%` or `%USERPROFILE%`, so the output can be pasted
+into an issue as is. The Command Palette's "Copy Version Info to Clipboard"
+(`v7_copy_version_info`) copies the same text. Ordinary `voyager7` GUI
 startup returns immediately. CLI actions also support Nushell and Git Bash,
 including mintty pipes. Direct exe CLI use still supports `start /wait`.
 New shells see the installer-updated PATH; already-open shells retain their

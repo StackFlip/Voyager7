@@ -25,7 +25,7 @@ and the MIT notice next to the data.
 
 | Action | State |
 | --- | --- |
-| `+version` | Implemented; Voyager7 build identity |
+| `+version` | Implemented; Ghostty's layout with Windows bug-report facts (below) |
 | `+help` | Implemented; our own Windows help for the program and every action |
 | `+list-fonts` | Implemented; discovery family/style/bold/italic filters |
 | `+list-keybinds` | Implemented; today's four copy/paste keyboard bindings |
@@ -64,6 +64,22 @@ The executable retains its GUI subsystem. Interactive cmd may display its next
 prompt before a GUI program finishes; `start /wait` is the Windows mechanism
 when synchronous prompt ordering is required. Scripts and pipelines wait normally.
 This OS limitation cannot be fixed by attaching after process startup.
+
+`+version` keeps upstream's shape (`src/cli/version.zig`): `Voyager7
+<version>`, a blank line, an unaligned Version block, then aligned blocks.
+Voyager7 adds a commit row to Version and replaces the GTK rows with Windows
+ones: Build Config (Rust, build mode, Text Engine, a device-only D3D11 probe
+for hardware/WARP, libghostty-vt's own `ghostty_build_info` with the Ghostty
+pin and Zig version), Windows (product, release and build.UBR, edition,
+architecture, composition, theme, DPI), Backend (the one a new Surface would
+get, `v7-conpty`, the default terminal) and Install (installer registration
+or package flavour, recorded Choices against the files present, config
+files). It reads only, spawns nothing at run time (build facts come from build
+scripts), and prints paths relative to `%LOCALAPPDATA%`, `%APPDATA%` or
+`%USERPROFILE%` with any other `\Users\<name>` masked. It emits no OSC 8 link,
+unlike upstream on a TTY, because Windows 7 conhost would print it raw. The
+palette's `v7_copy_version_info` copies the same text. The issue template asks
+for it.
 
 The temporary animation player has one dispatch arm and its own module and data;
 no global playback state. A redirected stream gets one complete cycle without
