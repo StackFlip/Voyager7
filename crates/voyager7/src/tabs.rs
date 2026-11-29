@@ -1214,10 +1214,9 @@ pub(super) fn run(
     // one had the launch options, `initial-command` or that profile.
     let mut shared = scene.settings.clone();
     let mut base = crate::profiles::Launch::default_for(&shared);
-    let template = session;
     let mut windows = vec![LiveWindow::new(window, terminal, scene, session)?];
     // A received console belongs to the first surface only (ADR 0014).
-    let session = Session {
+    let template = Session {
         handoff: None,
         ..session
     };

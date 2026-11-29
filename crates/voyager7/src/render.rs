@@ -33,6 +33,28 @@ pub struct Session<'a> {
     /// first surface created with this session only.
     pub handoff: Option<&'a str>,
 }
+impl<'a> Session<'a> {
+    /// A session from `settings` that names no command, directory, title or
+    /// profile yet.
+    #[must_use]
+    pub fn new(settings: &'a crate::settings::Settings, sprites: bool) -> Self {
+        Self {
+            interaction: &settings.interaction,
+            sprites,
+            bidi: settings.implicit,
+            bidi_base: settings.base,
+            shell: None,
+            cwd: None,
+            directory: None,
+            title: None,
+            tab_icon: None,
+            tab_color: None,
+            integration: None,
+            conpty: settings.conpty,
+            handoff: None,
+        }
+    }
+}
 
 #[allow(clippy::too_many_lines)] // One initial presentation transaction.
 pub fn render(

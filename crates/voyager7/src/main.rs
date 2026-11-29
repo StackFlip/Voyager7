@@ -158,20 +158,10 @@ fn interactive(
     }
     let session = launch.session(render::Session {
         cwd: options.cwd.as_deref(),
-        directory: None,
-        title: None,
-        integration: None,
-        tab_icon: None,
-        tab_color: None,
-        conpty: settings.conpty,
-        interaction: &settings.interaction,
-        sprites: !arguments.iter().any(|a| a == "--no-sprites"),
-        bidi: settings.implicit,
-        bidi_base: settings.base,
-        shell: None,
         handoff: handoff
             .as_deref()
             .and_then(|a| a.strip_prefix(v7_core::default_terminal::HANDOFF_PREFIX)),
+        ..render::Session::new(&settings, !arguments.iter().any(|a| a == "--no-sprites"))
     });
     let failed = render::render(
         &mut terminal,
@@ -256,21 +246,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
             warp,
             smoke,
             start,
-            render::Session {
-                conpty: settings.conpty,
-                interaction: &settings.interaction,
-                sprites,
-                bidi: settings.implicit,
-                bidi_base: settings.base,
-                shell: None,
-                cwd: None,
-                directory: None,
-                title: None,
-                handoff: None,
-                integration: None,
-                tab_icon: None,
-                tab_color: None,
-            },
+            render::Session::new(&settings, sprites),
         );
     };
     let actual = terminal.dump().map_err(|_| ())?;
