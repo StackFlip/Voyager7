@@ -21,7 +21,7 @@ A modern terminal emulator for Windows 7 and later, built on
 - The same binary runs fully on **Windows 10 1809+** by using ConPTY there.
 - Is **small, fast, and standalone**, in the way [File Pilot](docs/filepilot.md) is: one
   executable, in-box system DLLs only, zero idle CPU, one draw call per frame.
-- Later: the kitty graphics protocol drawn on screen, and Linux and macOS ports.
+- Later: Linux and macOS ports.
 
 ## The core problem
 
@@ -163,11 +163,9 @@ Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](do
   (`v7-taskbar-tabs`); Ghostty splits (`new_split`, `goto_split`, `toggle_split_zoom`,
   `resize_split`, `equalize_splits`), each split with its own Backend; search in the screen
   and scrollback (`start_search` and its find bar); `adjust_selection`,
-  `copy_url_to_clipboard` and `move_tab_to_new_window`; and Windows 7 SSH and TUI fixes.
-- **Deferred:** kitty graphics protocol drawn on screen (compiled out of libghostty-vt for
-  size via `patches/ghostty/0004-voyager7-optional-kitty-graphics.patch`; the APC Glyph
-  Protocol remains enabled in libghostty-vt, see [Known limits](#known-limits)); Linux
-  (`wgpu`) and macOS ports.
+  `copy_url_to_clipboard` and `move_tab_to_new_window`; Windows 7 SSH and TUI fixes; and
+  the [kitty graphics protocol](#kitty-graphics) (images, placeholders, animation).
+- **Deferred:** Linux (`wgpu`) and macOS ports.
 - **Dropped:** CRT/scanline shader.
 
 ## Open questions
@@ -180,7 +178,40 @@ Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](do
   2026-11-15).
 - Does the hook DLL coexist with common antivirus on a stock Windows 7 SP1 machine?
 
+## Kitty graphics
+
+Programs can show images with the
+[kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), as in
+Ghostty ([ADR 0016](docs/adr/0016-kitty-graphics.md)): PNG, RGB and RGBA, zlib
+compression, placement at a cell or relative to another image, scaling to cells,
+cropping, z-order below the cell backgrounds, below the text or above it, Unicode
+placeholders (U+10EEEE), deletes, and animation. Images scroll
+with their text, stay with their screen (main or alternate) and are redrawn after a
+resize. Ghostty's `image-storage-limit` (bytes per screen, default 320000000) caps the
+memory; `0` turns the protocol off. Images can be sent inline, as a file, as a temporary
+file (in `%TMP%`, named `*tty-graphics-protocol*`) or by shared memory, which on Windows
+is a named file mapping (`CreateFileMappingW`), as in WezTerm.
+
+Where images work:
+
+| Backend | Images | Why |
+|---|---|---|
+| Windows 10+, bundled ConPTY (default) | yes | OpenConsole 1.25 passes APC through |
+| Windows 10+, `v7-conpty = system` | no | inbox conhost has no APC parser: it prints the data as text and answers no query |
+| Windows 7, x64 programs that write VT (checked: cmd's `type` and a native test tool) | yes | the hook streams their output to libghostty-vt |
+| Windows 7, programs the Scraper reads (32-bit, MSYS/Cygwin, `v7-win7-vt = false`) | no | only console cells reach Voyager7 |
+
+A program detects support with a query (`a=q`): it gets an answer only where images
+work. Try `tests\visual\demo.bat kitty-graphics` and `kitty-animation`, or Yazi's
+preview on Windows 10.
+
 ## Known limits
+
+- **Kitty graphics and the console host.** On Windows the console host between the
+  program and Voyager7 does not know that an image moved the cursor (`a=T` or `a=p`
+  without `C=1`). On Windows 7 the next text can start where the console's cursor is,
+  as many rows higher as the image moved the cursor down. Programs that place images with `C=1`, or move the
+  cursor themselves, as Yazi does, are not affected.
 
 - **APC Glyph Protocol (`ESC _ 25a1 ; ... ESC \`).** libghostty-vt's Glyph Protocol is still
   compiled in and enabled: Voyager7 answers the support query (`ESC _ 25a1 ; s ESC \`) with
