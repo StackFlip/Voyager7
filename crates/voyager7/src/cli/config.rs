@@ -64,7 +64,11 @@ fn edit_path_with(path: &str, wait: bool) -> Result<(), String> {
     match platform::read_file(path) {
         Ok(_) => {}
         Err(2 | 3) => {
-            platform::write_file(path, b"").map_err(|e| format!("create config: {e}"))?;
+            // Ghostty's template, never over a file that appeared meanwhile.
+            match platform::create_file(path, template(path).as_bytes()) {
+                Ok(()) | Err(80) => {}
+                Err(e) => return Err(format!("create config: {e}")),
+            }
         }
         Err(e) => return Err(format!("read config: {e}")),
     }
@@ -83,6 +87,10 @@ fn edit_path_with(path: &str, wait: bool) -> Result<(), String> {
         path,
     )
     .map_err(|e| format!("editor: Windows error {e}"))
+}
+/// The commented template for a new configuration file at `path`.
+pub fn template(path: &str) -> String {
+    v7_core::config_template::text(path, true)
 }
 pub fn load(args: &[String], defaults: bool) -> Result<Config, String> {
     load_using(args, defaults, platform::read_file)

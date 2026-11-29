@@ -2,8 +2,8 @@ use alloc::{vec, vec::Vec};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, GetLastError, INVALID_HANDLE_VALUE},
     Storage::FileSystem::{
-        CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, GetFileSizeEx,
-        OPEN_EXISTING, ReadFile, WriteFile,
+        CREATE_ALWAYS, CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+        GetFileSizeEx, OPEN_EXISTING, ReadFile, WriteFile,
     },
 };
 const FILE_BYTES_MAX: usize = 16 * 1024 * 1024;
@@ -18,6 +18,17 @@ impl Drop for File {
     }
 }
 fn open(path: &str, write: bool) -> Result<File, u32> {
+    open_with(
+        path,
+        write,
+        if write { CREATE_ALWAYS } else { OPEN_EXISTING },
+    )
+}
+fn open_with(
+    path: &str,
+    write: bool,
+    disposition: windows_sys::Win32::Storage::FileSystem::FILE_CREATION_DISPOSITION,
+) -> Result<File, u32> {
     if path.contains('\0') {
         return Err(1);
     }
@@ -29,7 +40,7 @@ fn open(path: &str, write: bool) -> Result<File, u32> {
             if write { GENERIC_WRITE } else { GENERIC_READ },
             FILE_SHARE_READ,
             core::ptr::null(),
-            if write { CREATE_ALWAYS } else { OPEN_EXISTING },
+            disposition,
             FILE_ATTRIBUTE_NORMAL,
             core::ptr::null_mut(),
         )
@@ -74,10 +85,24 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, u32> {
 /// # Errors
 /// Returns an error for I/O failure or output exceeding the replay limit.
 pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), u32> {
+    write_with(path, bytes, CREATE_ALWAYS)
+}
+/// Write a new file; an existing file is left as it is (error 80,
+/// `ERROR_FILE_EXISTS`).
+/// # Errors
+/// Returns an error when the file exists, for I/O failure or output over the limit.
+pub fn create_file(path: &str, bytes: &[u8]) -> Result<(), u32> {
+    write_with(path, bytes, CREATE_NEW)
+}
+fn write_with(
+    path: &str,
+    bytes: &[u8],
+    disposition: windows_sys::Win32::Storage::FileSystem::FILE_CREATION_DISPOSITION,
+) -> Result<(), u32> {
     if bytes.len() > FILE_BYTES_MAX {
         return Err(1);
     }
-    let file = open(path, true)?;
+    let file = open_with(path, true, disposition)?;
     let mut written = 0;
     // SAFETY: Input covers the bounded request and remains live for synchronous I/O.
     if unsafe {

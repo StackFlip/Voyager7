@@ -65,6 +65,10 @@ fn normalized(key: &str, value: &str) -> String {
 pub struct Editor {
     pub rows: Vec<Row>,
     pub original: Option<Vec<u8>>,
+    /// What Apply starts from when there is no file yet: the configuration
+    /// template (`config_template`), so a file Settings creates explains
+    /// itself like one created at start-up.
+    pub template: Option<String>,
 }
 #[must_use]
 pub fn choices(key: &str) -> &'static [&'static str] {
@@ -326,7 +330,11 @@ impl Editor {
         booleans(&mut rows);
         effective_lists(config, &mut rows);
         rows.sort_by(|a, b| a.key.cmp(&b.key));
-        Self { rows, original }
+        Self {
+            rows,
+            original,
+            template: None,
+        }
     }
     #[must_use]
     pub fn dirty(&self) -> bool {
@@ -339,9 +347,12 @@ impl Editor {
     /// # Errors
     /// Returns invalid staged values, UTF-8 or output exceeding the config limit.
     pub fn render(&self) -> Result<String, String> {
-        let mut text: String = core::str::from_utf8(self.original.as_deref().unwrap_or_default())
-            .map_err(|_| String::from("Invalid UTF-8"))?
-            .into();
+        let mut text: String = match (&self.original, &self.template) {
+            (None, Some(template)) => template.clone(),
+            (original, _) => core::str::from_utf8(original.as_deref().unwrap_or_default())
+                .map_err(|_| String::from("Invalid UTF-8"))?
+                .into(),
+        };
         for row in &self.rows {
             let Some(value) = &row.staged else {
                 continue;

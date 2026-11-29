@@ -27,6 +27,13 @@ are preserved in order. Comments occupy whole lines, so `#RRGGBB` is a value.
 CLI `--key=value` uses the same keys. The documented space-separated bidi CLI
 forms are `--v7-bidi VALUE` and `--v7-bidi-base VALUE`. The developer override `--no-bidi` remains unchanged.
 
+Like Ghostty, Voyager7 writes a commented template (Ghostty's
+`config-template`, adapted: Voyager7's path, CLI, README and reload key) to
+`%APPDATA%\Voyager7\config` at start-up when neither default file exists,
+and Open configuration file and Settings' Apply start a missing file from it.
+It sets nothing and is never written over an existing file
+(`v7_core::config_template`, owner request 2026-11-29).
+
 `window-theme` is implemented with Ghostty's values, default and `auto` rule
 (dark unless the configured background's perceived luminance is above one
 half) for Voyager7's own windows: Settings, the Inspector, About, the command

@@ -13,6 +13,10 @@ mod platform {
         pub fn environment(_: &str) -> String {
             String::new()
         }
+        pub fn create_directory(_: &str) {}
+    }
+    pub fn create_file(_: &str, _: &[u8]) -> Result<(), u32> {
+        Err(1)
     }
     pub fn read_file(path: &str) -> Result<Vec<u8>, u32> {
         // Profile paths are joined with Windows separators.

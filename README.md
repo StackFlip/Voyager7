@@ -241,6 +241,11 @@ See [the font manifest](docs/emoji-sidecars.md) for upstream pins, hashes, forma
 and the monochrome version difference from Ghostty.
 
 Configuration loads `%APPDATA%\Voyager7\config`, then `config.ghostty`.
+When neither exists, Voyager7 creates `config` from Ghostty's commented
+template, adapted (it sets nothing; it points at `voyager7 +show-config
+--default --docs`, Ghostty's option docs, this README and the reload key), as
+Ghostty does at start-up; Open configuration file and Settings' Apply start a
+missing file from it too. An existing file is never overwritten.
 Use `--config PATH` to select another file and `--key=value` for Ghostty-style
 overrides. All pinned Ghostty keys are accepted; unsupported settings warn.
 Ghostty's `window-theme` sets the theme of Voyager7's own windows (Settings,

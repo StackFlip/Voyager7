@@ -440,6 +440,7 @@ pub fn logical_hit(
 pub mod bindings;
 pub mod config;
 pub mod config_edit;
+pub mod config_template;
 pub mod inspector;
 pub mod interaction;
 

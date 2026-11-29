@@ -138,17 +138,7 @@ fn load_config(
         let bytes = read(path).map_err(|e| format!("config: {e}"))?;
         config.file(path, &bytes);
     } else {
-        let root = crate::platform::fonts::environment("APPDATA");
-        if !root.is_empty() {
-            for name in ["config", "config.ghostty"] {
-                let path = format!("{root}\\Voyager7\\{name}");
-                match read(&path) {
-                    Ok(bytes) => config.file(&path, &bytes),
-                    Err(2 | 3) => {}
-                    Err(_) => config.diagnostic(format!("{path}: cannot read config")),
-                }
-            }
-        }
+        default_files(&mut config, &mut read);
     }
     let mut args = arguments.iter();
     while let Some(arg) = args.next() {
@@ -191,6 +181,39 @@ fn load_config(
     Ok(config)
 }
 
+/// `%APPDATA%\\Voyager7\\config`, then `config.ghostty`; with neither, write
+/// the commented template as Ghostty does (it sets nothing, never overwrites).
+fn default_files(
+    config: &mut v7_core::config::Config,
+    read: &mut impl FnMut(&str) -> Result<alloc::vec::Vec<u8>, u32>,
+) {
+    let root = crate::platform::fonts::environment("APPDATA");
+    if root.is_empty() {
+        return;
+    }
+    let mut found = false;
+    for name in ["config", "config.ghostty"] {
+        let path = format!("{root}\\Voyager7\\{name}");
+        match read(&path) {
+            Ok(bytes) => {
+                config.file(&path, &bytes);
+                found = true;
+            }
+            Err(2 | 3) => {}
+            Err(_) => {
+                config.diagnostic(format!("{path}: cannot read config"));
+                found = true;
+            }
+        }
+    }
+    if !found {
+        crate::platform::fonts::create_directory(&format!("{root}\\Voyager7"));
+        let path = format!("{root}\\Voyager7\\config");
+        let text = v7_core::config_template::text(&path, true);
+        let _ = crate::platform::create_file(&path, text.as_bytes());
+    }
+}
+
 fn report(config: &v7_core::config::Config, arguments: &[String]) -> Result<(), String> {
     use core::fmt::Write;
     if let Some(i) = arguments.iter().position(|a| a == "+show-config") {
@@ -220,17 +243,23 @@ pub fn editor() -> Result<(v7_core::settings_editor::Editor, String), String> {
         .and_then(|i| args.get(i + 1))
         .cloned()
         .map_or_else(crate::cli::config::default_path, Ok)?;
+    // Loading first may create the default file from the template; the
+    // snapshot is taken after, so Apply never sees that as a conflict.
+    let config = load_config(&args, crate::platform::read_file)?;
     let original = match crate::platform::read_file(&path) {
         Ok(b) => Some(b),
         Err(2 | 3) => None,
         Err(e) => return Err(format!("read config: {e}")),
     };
-    let config = load_config(&args, crate::platform::read_file)?;
+    let missing = original.is_none();
     let mut model = v7_core::settings_editor::Editor::new(
         &config,
         crate::cli::config::defaults_entries(),
         original,
     );
+    if missing {
+        model.template = Some(crate::cli::config::template(&path));
+    }
     for row in &mut model.rows {
         row.documentation = crate::cli::config::documentation(&row.key)?;
     }
