@@ -26,6 +26,14 @@ pub fn attach() {
         attach_parent();
     }
 }
+/// Whether standard output is a console, not a file or pipe (Ghostty's
+/// `isTty`).
+#[must_use]
+pub fn stdout_is_console() -> bool {
+    let mut mode = 0;
+    // SAFETY: Borrowed process handle; mode is writable.
+    unsafe { GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &raw mut mode) != 0 }
+}
 /// Write UTF-8 to pipes and UTF-16 to consoles.
 /// # Errors
 /// Returns the Windows error when output fails.

@@ -27,7 +27,22 @@ use alloc::{format, string::String};
 use v7_platform_windows as platform;
 use v7_vt::{Options, Terminal};
 platform::entry!(run);
+/// The build, for the first lines of a crash report (ADR 0010). Every role
+/// of this executable installs crash reports, helpers included.
+const BUILD: &str = concat!(
+    "Voyager7 ",
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("V7_CHANNEL"),
+    "), commit ",
+    env!("V7_COMMIT"),
+    ", ",
+    env!("V7_BUILD_MODE"),
+    " build, ",
+    env!("V7_RUSTC")
+);
 fn run() -> u32 {
+    platform::crash::install(BUILD);
     // A Win7 console agent, or the default-terminal hook's watcher (ADR 0015).
     if let Some(code) = v7_backend_conpty::agent().or_else(defterm::watch) {
         return code;
@@ -88,9 +103,13 @@ fn run() -> u32 {
         }
         return interactive(&arguments, start, received);
     }
+    smoke_window()
+}
+/// `--smoke`: the platform checks, then an empty window until it closes.
+fn smoke_window() -> u32 {
     platform::smoke_check();
     let mut window =
-        match platform::Window::open(smoke, v7_core::colors::Colors::default().background) {
+        match platform::Window::open(true, v7_core::colors::Colors::default().background) {
             Ok(window) => window,
             Err(code) => return code,
         };

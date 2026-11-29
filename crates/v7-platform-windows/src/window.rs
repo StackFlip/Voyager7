@@ -1975,7 +1975,11 @@ unsafe fn window_message(
                 crate::session_end::end(word != 0);
                 0
             }
-            WM_PAINT => paint_damage(state, window),
+            WM_PAINT => {
+                #[cfg(feature = "crash-test")]
+                crate::crash::test::paint();
+                paint_damage(state, window)
+            }
             0x0014 => erase(state, window, word as HDC),
             WM_SIZE => {
                 let minimized = word == SIZE_MINIMIZED as usize;

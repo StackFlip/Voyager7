@@ -1,6 +1,8 @@
 #![no_std]
 
 #[cfg(windows)]
+pub mod crash;
+#[cfg(windows)]
 mod heap;
 #[cfg(windows)]
 mod input;

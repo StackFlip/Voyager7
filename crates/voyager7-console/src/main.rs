@@ -45,6 +45,11 @@ mod windows {
             )
     }
     fn run() -> u32 {
+        v7_platform_windows::crash::install(concat!(
+            "voyager7.com ",
+            env!("CARGO_PKG_VERSION"),
+            ", the console launcher"
+        ));
         launch().unwrap_or_else(|code| code)
     }
     fn launch() -> Result<u32, u32> {

@@ -28,3 +28,5 @@ workspace = true
 
 [features]
 conpty-experiment = ["v7-backend-conpty/experiment"]
+# Crash triggers for testing crash reports; never in packages.
+crash-test = ["v7-platform-windows/crash-test"]

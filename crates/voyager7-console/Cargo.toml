@@ -14,5 +14,9 @@ bench = false
 v7-platform-windows = { path = "../v7-platform-windows" }
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Environment", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
 
+[features]
+# Crash triggers for testing crash reports; never in packages.
+crash-test = ["v7-platform-windows/crash-test"]
+
 [lints]
 workspace = true

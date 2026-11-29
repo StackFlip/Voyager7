@@ -508,6 +508,7 @@ pub mod progress;
 pub mod toast;
 
 pub mod command_finish;
+pub mod crash_report;
 pub mod desktop_notifications;
 pub mod resize_overlay;
 pub mod session;
