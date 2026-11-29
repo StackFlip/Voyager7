@@ -6,7 +6,8 @@ pub struct Options {
     pub command: Option<String>,
     pub cwd: Option<String>,
     pub title: Option<String>,
-    /// A console handed over by Windows' default-terminal handoff.
+    /// A console handed over by Windows' default-terminal handoff or the
+    /// hook's agent (`v7_core::default_terminal::Console`'s text).
     pub handoff: Option<String>,
     /// `--v7-profile=NAME`: the profile the Surface starts with (ADR 0013).
     pub profile: Option<String>,
@@ -35,6 +36,10 @@ impl Options {
                 v7_core::default_terminal::Handoff::parse(value)
                     .ok_or_else(|| format!("invalid console handoff: {value}"))?;
                 result.handoff = Some(value.into());
+            } else if let Some(value) = arg.strip_prefix(v7_core::default_terminal::AGENT_PREFIX) {
+                v7_core::default_terminal::Agent::parse(value)
+                    .ok_or_else(|| format!("invalid console agent: {value}"))?;
+                result.handoff = Some(format!("agent,{value}"));
             } else if let Some(value) = arg.strip_prefix("--v7-profile=") {
                 result.profile = (!value.is_empty()).then(|| value.into());
             } else if arg.starts_with('+') || arg.starts_with("--class=") || arg == "--surface-id=0"

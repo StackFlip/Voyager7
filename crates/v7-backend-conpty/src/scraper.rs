@@ -170,10 +170,14 @@ pub(super) fn spawn(
 #[must_use]
 pub fn agent() -> Option<u32> {
     let args = v7_platform_windows::arguments();
-    if args.get(1).is_none_or(|s| s != "--v7-console-agent") {
+    let mode = args.get(1)?;
+    let result = if mode == "--v7-console-agent" {
+        run(&args)
+    } else if mode == v7_defterm::AGENT_SWITCH {
+        crate::scraper_defterm::run(&args)
+    } else {
         return None;
-    }
-    let result = run(&args);
+    };
     // A closed pipe is the app ending the tab; anything else ended the shell's
     // session from here, which the owner otherwise sees only as a closed tab.
     if let Err(error) = result
@@ -201,6 +205,19 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
         .get(5)
         .and_then(|s| s.parse::<usize>().ok())
         .ok_or(87_u32)? as HANDLE;
+    allocate()?;
+    serve(&Served {
+        size: (cols, rows),
+        input,
+        output,
+        command: args.get(6).ok_or(87_u32)?,
+        application: None,
+        prepare: true,
+        vt: args.get(7).map(alloc::string::String::as_str),
+    })
+}
+/// Give this GUI-subsystem process its console.
+pub(super) fn allocate() -> Result<(), u32> {
     // SAFETY: A GUI-subsystem executable has no console even with CREATE_NEW_CONSOLE.
     // AllocConsole honors the parent's STARTF_USESHOWWINDOW / SW_HIDE startup settings.
     unsafe {
@@ -210,6 +227,24 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
             return Err(GetLastError());
         }
     }
+    Ok(())
+}
+/// One console session the agent serves: the pipes to Voyager7 and the
+/// program to start in the console.
+pub(super) struct Served<'a> {
+    pub(super) size: (u16, u16),
+    pub(super) input: HANDLE,
+    pub(super) output: HANDLE,
+    pub(super) command: &'a str,
+    /// The image to start (`lpApplicationName`), when known exactly.
+    pub(super) application: Option<&'a str>,
+    /// Add the PowerShell prompt hook to an interactive shell launch.
+    pub(super) prepare: bool,
+    pub(super) vt: Option<&'a str>,
+}
+pub(super) fn serve(session: &Served<'_>) -> Result<u32, u32> {
+    let (cols, rows) = session.size;
+    let (input, output) = (session.input, session.output);
     crate::scraper_hidden::start();
     diagnostic_host();
     let console = console_file(w!("CONOUT$"))?;
@@ -233,16 +268,13 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
         SetConsoleCtrlHandler(Some(ignore_control), 1);
     }
     let diff = startup_diff(console.0)?;
-    crate::scraper_metadata::initialize_title(args.get(6).ok_or(87_u32)?)?;
+    crate::scraper_metadata::initialize_title(session.command)?;
     let child = start_shell(
-        args.get(6).ok_or(87_u32)?,
+        session,
         keyboard.0,
         console.0,
         (diff.startup_attributes(), diff.startup_cursor_size()),
-        v7_hook::modes::Output::from_agent(
-            args.get(7).map(alloc::string::String::as_str),
-            crate::windows::is_win7(),
-        ),
+        v7_hook::modes::Output::from_agent(session.vt, crate::windows::is_win7()),
     )?;
     pump(
         input,
@@ -255,19 +287,23 @@ fn run(args: &[alloc::string::String]) -> Result<u32, u32> {
     )
 }
 fn start_shell(
-    command: &str,
+    session: &Served<'_>,
     keyboard: HANDLE,
     console: HANDLE,
     defaults: (u16, Option<u32>),
     output: v7_hook::modes::Output,
 ) -> Result<(Handle, Option<crate::scraper_hook::Hook>), u32> {
-    let mut line: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
+    let mut line: Vec<u16> = session.command.encode_utf16().chain(Some(0)).collect();
     let mut prepared = [0_u16; 4096];
-    if let Some(count) =
-        v7_hook::shell::prepare(line.get(..line.len() - 1).ok_or(87_u32)?, &mut prepared)
+    if session.prepare
+        && let Some(count) =
+            v7_hook::shell::prepare(line.get(..line.len() - 1).ok_or(87_u32)?, &mut prepared)
     {
         line = prepared.get(..count).ok_or(87_u32)?.to_vec();
     }
+    let application: Option<Vec<u16>> = session
+        .application
+        .map(|a| a.encode_utf16().chain(Some(0)).collect());
     // SAFETY: Mutable terminated command and initialized startup/process outputs.
     let child = unsafe {
         let mut startup: STARTUPINFOW = zeroed();
@@ -278,7 +314,7 @@ fn start_shell(
         startup.cb = u32::try_from(size_of::<STARTUPINFOW>()).map_err(|_| 87_u32)?;
         let mut process: PROCESS_INFORMATION = zeroed();
         if CreateProcessW(
-            ptr::null(),
+            application.as_ref().map_or(ptr::null(), Vec::as_ptr),
             line.as_mut_ptr(),
             ptr::null(),
             ptr::null(),
@@ -2119,7 +2155,7 @@ fn read_rows(console: HANDLE, snapshot: &mut Snapshot, first: u16, last: u16) ->
     Ok(())
 }
 
-fn create_job() -> Result<Handle, u32> {
+pub(super) fn create_job() -> Result<Handle, u32> {
     // SAFETY: Anonymous non-inheritable job with a POD limits structure.
     unsafe {
         let job = Handle(CreateJobObjectW(ptr::null(), ptr::null()));

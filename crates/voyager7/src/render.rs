@@ -29,8 +29,9 @@ pub struct Session<'a> {
     /// A profile's shell integration, over the configuration's.
     pub integration: Option<&'a v7_core::shell_integration::Integration>,
     pub conpty: &'a str,
-    /// A console Windows handed over (`--v7-handoff=`, ADR 0014), for the
-    /// first surface created with this session only.
+    /// A console handed over (`--v7-handoff=`, ADR 0014, or the hook's
+    /// `--v7-agent=`, ADR 0015), for the first surface created with this
+    /// session only.
     pub handoff: Option<&'a str>,
 }
 impl<'a> Session<'a> {
@@ -505,7 +506,7 @@ impl Presentation {
     ) -> Result<(crate::backend::SurfaceInput, crate::mouse::Input), ()> {
         let handoff = session
             .handoff
-            .and_then(v7_core::default_terminal::Handoff::parse);
+            .and_then(v7_core::default_terminal::Console::parse);
         // A received console already runs its program: no shell integration.
         let session = if handoff.is_some() {
             Session {

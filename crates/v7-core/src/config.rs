@@ -30,6 +30,7 @@ pub const EXTENSION_KEYS: &[&str] = &[
     "v7-profile-tab-color",
     "v7-profile-elevate",
     "v7-profile-hidden",
+    "v7-default-terminal-exclude",
 ];
 /// Startup bounds: at most 128 files, 1 MiB each, 4096 entries/diagnostics.
 pub const FILE_BYTES_MAX: usize = 1024 * 1024;

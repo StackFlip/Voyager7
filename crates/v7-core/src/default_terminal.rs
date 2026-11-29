@@ -284,6 +284,70 @@ impl Handoff {
     }
 }
 
+/// The argument naming a console agent started by the default-terminal hook
+/// (ADR 0015): its process id and, in that process's handle table, the event
+/// to signal once adopted and the pipe ends this side takes.
+pub const AGENT_PREFIX: &str = "--v7-agent=";
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Agent {
+    pub pid: u32,
+    /// Signalled by the adopting Voyager7 once it holds the pipe ends.
+    pub event: u64,
+    /// The agent's input pipe, written by Voyager7.
+    pub input: u64,
+    /// The agent's output pipe, read by Voyager7.
+    pub output: u64,
+}
+impl Agent {
+    #[must_use]
+    pub fn argument(&self) -> String {
+        format!(
+            "{AGENT_PREFIX}{:x},{:x},{:x},{:x}",
+            self.pid, self.event, self.input, self.output
+        )
+    }
+    /// The value after [`AGENT_PREFIX`]; no field may be zero.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        let values: Vec<u64> = value
+            .split(',')
+            .map(|v| {
+                (!v.is_empty() && v.len() <= 16 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .then(|| u64::from_str_radix(v, 16).ok())
+                    .flatten()
+                    .filter(|&v| v != 0)
+            })
+            .collect::<Option<_>>()?;
+        let &[pid, event, input, output] = values.as_slice() else {
+            return None;
+        };
+        Some(Self {
+            pid: u32::try_from(pid).ok()?,
+            event,
+            input,
+            output,
+        })
+    }
+}
+
+/// A console another process hands to Voyager7: Windows' handoff (ADR 0014)
+/// or the hook's agent (ADR 0015). Its text form is the `--v7-handoff=` value,
+/// or `agent,` and the `--v7-agent=` value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Console {
+    Handoff(Handoff),
+    Agent(Agent),
+}
+impl Console {
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.strip_prefix("agent,") {
+            Some(agent) => Agent::parse(agent).map(Self::Agent),
+            None => Handoff::parse(text).map(Self::Handoff),
+        }
+    }
+}
+
 /// The `%%Startup` values as they were before Voyager7 became the default;
 /// `None` is a value that did not exist.
 #[derive(Clone, Debug, Eq, PartialEq)]

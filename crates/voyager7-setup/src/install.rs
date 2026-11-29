@@ -121,10 +121,23 @@ pub fn execute(
     if !uninstall && options.scope == Scope::AllUsers {
         registry::check_user_installs()?;
     }
-    unlocked(path)?;
-    if uninstall {
-        return remove(options);
+    // The default-terminal watcher runs voyager7.exe from this directory
+    // (ADR 0015): stop it for the files to be replaced, start it after.
+    let watching = v7_platform_windows::defterm_hook::pause(path);
+    let result = unlocked(path).and_then(|()| {
+        if uninstall {
+            remove(options)
+        } else {
+            replace(options, progress)
+        }
+    });
+    if watching && !uninstall {
+        v7_platform_windows::defterm_hook::resume();
     }
+    result
+}
+fn replace(options: &Options, progress: &mut dyn FnMut(u32)) -> Result<(), u32> {
+    let path = &options.directory;
     let own = util::own_path();
     let bytes = v7_platform_windows::read_file(&own)?;
     let (stub, compressed) = payload(&bytes)?;
@@ -307,11 +320,14 @@ fn remove(options: &Options) -> Result<(), u32> {
     }
     // Voyager7 as the default terminal (ADR 0014): give the choice back.
     v7_platform_windows::defterm::uninstall(path);
+    // The hook in Explorer where Windows has no delegation (ADR 0015).
+    v7_platform_windows::defterm_hook::uninstall(path);
     for name in [
         "voyager7.exe",
         "voyager7.com",
         "conpty.dll",
         "v7-hook.dll",
+        "v7-defterm.dll",
         "OpenConsole.exe",
         "OpenConsoleProxy.dll",
         "Microsoft-ConPTY-MIT.txt",

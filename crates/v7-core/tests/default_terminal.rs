@@ -265,3 +265,51 @@ fn registrations_go_once_nothing_refers_to_them() {
         }
     );
 }
+
+#[test]
+fn a_received_console_is_a_handoff_or_an_agent() {
+    use v7_core::default_terminal::{Agent, Console};
+    assert_eq!(
+        Console::parse("agent,10,1,2,3"),
+        Some(Console::Agent(Agent {
+            pid: 16,
+            event: 1,
+            input: 2,
+            output: 3
+        }))
+    );
+    assert!(matches!(
+        Console::parse("1,2,3,4,5,6"),
+        Some(Console::Handoff(_))
+    ));
+    assert_eq!(Console::parse("agent,1,2,3"), None);
+    assert_eq!(Console::parse("1,2,3,4"), None);
+}
+
+#[test]
+fn an_agent_argument_round_trips_and_rejects_bad_values() {
+    use v7_core::default_terminal::{AGENT_PREFIX, Agent};
+    let agent = Agent {
+        pid: 4242,
+        event: 0x1c4,
+        input: 0x1c8,
+        output: 0x1cc,
+    };
+    let argument = agent.argument();
+    assert_eq!(argument, "--v7-agent=1092,1c4,1c8,1cc");
+    let value = argument.strip_prefix(AGENT_PREFIX).unwrap();
+    assert_eq!(Agent::parse(value), Some(agent));
+    for bad in [
+        "",
+        "1,2,3",
+        "1,2,3,4,5",
+        "0,2,3,4",
+        "1,0,3,4",
+        "1,2,,4",
+        "1,2,3,x",
+        "100000000,2,3,4",
+        "1,2,3,11112222333344445",
+    ] {
+        assert_eq!(Agent::parse(bad), None, "{bad}");
+    }
+}

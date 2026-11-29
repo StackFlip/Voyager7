@@ -163,11 +163,22 @@ impl SurfaceInput {
         shell: Option<&str>,
         preference: &str,
         settings: &crate::settings::Settings,
-        handoff: Option<&v7_core::default_terminal::Handoff>,
+        handoff: Option<&v7_core::default_terminal::Console>,
     ) -> Result<Self, ()> {
+        use v7_core::default_terminal::Console;
         let mut backend = if let Some(handoff) = handoff {
             terminal.set_resize_pull_scrollback(false).map_err(|_| ())?;
-            Some(ConPty::adopt(handoff, cols, rows, window.handle()).map_err(|_| ())?)
+            Some(
+                match handoff {
+                    Console::Handoff(handoff) => {
+                        ConPty::adopt(handoff, cols, rows, window.handle())
+                    }
+                    Console::Agent(agent) => {
+                        ConPty::adopt_agent(agent, cols, rows, window.handle())
+                    }
+                }
+                .map_err(|_| ())?,
+            )
         } else if let Some(shell) = shell {
             terminal.set_resize_pull_scrollback(false).map_err(|_| ())?;
             Some(

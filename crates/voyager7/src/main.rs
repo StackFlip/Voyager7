@@ -26,7 +26,8 @@ use v7_platform_windows as platform;
 use v7_vt::{Options, Terminal};
 platform::entry!(run);
 fn run() -> u32 {
-    if let Some(code) = v7_backend_conpty::agent() {
+    // A Win7 console agent, or the default-terminal hook's watcher (ADR 0015).
+    if let Some(code) = v7_backend_conpty::agent().or_else(defterm::watch) {
         return code;
     }
     platform::app_id::initialize();
@@ -151,16 +152,19 @@ fn interactive(
     }
     // `--shell` arrives as `options.command` through `surface_arguments`.
     let launch = first_launch(&settings, &options);
-    if launch.elsewhere() && handoff.is_none() {
+    if launch.elsewhere() && handoff.is_none() && options.handoff.is_none() {
         // An elevated default profile opens in an Administrator window.
         launch.run_elevated(None, &settings.class, options.cwd.as_deref());
         return 0;
     }
     let session = launch.session(render::Session {
         cwd: options.cwd.as_deref(),
+        // COM's console, else one named on the command line (the hook's
+        // agent starts this process with `--v7-agent=`, ADR 0015).
         handoff: handoff
             .as_deref()
-            .and_then(|a| a.strip_prefix(v7_core::default_terminal::HANDOFF_PREFIX)),
+            .and_then(|a| a.strip_prefix(v7_core::default_terminal::HANDOFF_PREFIX))
+            .or(options.handoff.as_deref()),
         ..render::Session::new(&settings, !arguments.iter().any(|a| a == "--no-sprites"))
     });
     let failed = render::render(

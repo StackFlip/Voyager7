@@ -203,7 +203,7 @@ pub(crate) fn open(
             look: look.clone(),
             status: (String::new(), false),
             key_width,
-            defterm: if crate::defterm::supported() {
+            defterm: if crate::defterm::available() {
                 crate::defterm::entries().0
             } else {
                 Vec::new()
@@ -789,12 +789,12 @@ fn defterm_select(w: HWND, s: &mut State) {
         });
     match result {
         Ok(()) => {
-            let message = match choice {
+            let message = defterm_hook_message(choice).unwrap_or(match choice {
                 Choice::Voyager7 => "Console programs started from now on open in Voyager7.",
                 Choice::Conhost => "Console programs open in Windows Console Host.",
                 Choice::WindowsTerminal => "Console programs open in Windows Terminal.",
                 Choice::Windows | Choice::Other => "Windows decides where console programs open.",
-            };
+            });
             defterm_refresh(w, s);
             set_status(w, s, message.into(), false);
         }
@@ -803,6 +803,20 @@ fn defterm_select(w: HWND, s: &mut State) {
             set_status(w, s, error, true);
         }
     }
+}
+/// The status after a choice where the hook stands in for delegation (ADR
+/// 0015, Windows 7/8.1/older Windows 10); `None` elsewhere.
+fn defterm_hook_message(choice: v7_core::default_terminal::Choice) -> Option<&'static str> {
+    use v7_core::default_terminal::Choice;
+    if crate::defterm::supported() {
+        return None;
+    }
+    Some(match choice {
+        Choice::Voyager7 => {
+            "Console programs started from Explorer now open in Voyager7. Voyager7 loads a hook into Explorer for this; some antivirus programs report or block that. If they do, consoles keep opening in console windows."
+        }
+        _ => "Console programs open in Windows Console Host. The hook was removed from Explorer.",
+    })
 }
 /// The content colour, a gray command bar under a hairline, a hairline
 /// between the list and the detail pane, and the frames of the key list

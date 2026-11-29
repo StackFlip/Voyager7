@@ -48,6 +48,8 @@ files = [('voyager7.exe', 0, app),
          ('LICENSE', 0, (root / 'licenses/Distribution.txt').read_bytes()),
          ('NOTICE', 0, (root / 'licenses/Ghostty-MIT.txt').read_bytes())]
 files.append(('v7-hook.dll', 0, (root / 'build/h8/v7-hook.dll').read_bytes()))
+# The default-terminal hook Explorer loads where Windows has no delegation (ADR 0015).
+files.append(('v7-defterm.dll', 0, (root / 'build/h8/v7-defterm.dll').read_bytes()))
 conpty = root / 'build/sidecar/conpty'
 for name, expected in [('conpty.dll', 'feeef341d891643c62d30b6b07800bc70f0bc148f44cb8c3bee84aa557ae805a'), ('OpenConsole.exe', '3d66b23d0a71bb8eed2b77edc8b9df9bf54ce6c8fb74c863a30e760997f80586'), ('OpenConsoleProxy.dll', 'c83f033fa96c4f16eeed838df4379b61b7330d2334db02f21da8bb69ca98b30a')]:
     data = (conpty / name).read_bytes()

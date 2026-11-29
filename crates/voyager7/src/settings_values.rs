@@ -30,6 +30,9 @@ pub struct Settings {
     pub splits: v7_core::splits::Splits,
     pub implicit: bool,
     pub legacy_default_colors: bool,
+    /// `v7-default-terminal-exclude`: programs the default-terminal hook
+    /// leaves in their console window (ADR 0015).
+    pub default_terminal_exclude: String,
     pub win7_vt: bool,
     pub conpty: &'static str,
     pub base: BaseSetting,
@@ -140,6 +143,7 @@ impl Settings {
             base: BaseSetting::Auto,
             conpty: "auto",
             legacy_default_colors: true,
+            default_terminal_exclude: String::new(),
             win7_vt: true,
             profile_config: v7_core::profiles::ProfileConfig::default(),
             profiles: core::cell::OnceCell::new(),
@@ -219,6 +223,9 @@ impl Settings {
             ("window-show-tab-bar", "always" | "") => self.tab_bar = "always",
             ("window-show-tab-bar", "never") => self.tab_bar = "never",
             ("v7-legacy-default-colors", "" | "true") => self.legacy_default_colors = true,
+            ("v7-default-terminal-exclude", value) => {
+                self.default_terminal_exclude = String::from(value);
+            }
             ("v7-legacy-default-colors", "false") => self.legacy_default_colors = false,
             ("v7-win7-vt", "" | "true") => self.win7_vt = true,
             ("v7-win7-vt", "false") => self.win7_vt = false,

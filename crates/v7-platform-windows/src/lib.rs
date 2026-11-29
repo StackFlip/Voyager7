@@ -177,6 +177,8 @@ mod tab_strip;
 #[cfg(windows)]
 pub mod defterm;
 #[cfg(windows)]
+pub mod defterm_hook;
+#[cfg(windows)]
 pub mod ipc;
 
 #[cfg(windows)]

@@ -8,11 +8,13 @@ extern crate alloc;
 use alloc::{format, string::String, vec::Vec};
 
 /// Prefixes of `--key=value` options that travel with the surface.
-const SURFACE_PREFIXES: [&str; 4] = [
+const SURFACE_PREFIXES: [&str; 5] = [
     "--command=",
     "--working-directory=",
     "--title=",
     "--v7-profile=",
+    // The default-terminal hook's console agent (ADR 0015).
+    "--v7-agent=",
 ];
 
 /// Surface options from a full argument list (program name first), ready for

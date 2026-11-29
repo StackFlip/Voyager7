@@ -142,7 +142,7 @@ impl Drop for Handle {
         }
     }
 }
-fn pipe() -> Result<(Handle, Handle), u32> {
+pub(super) fn pipe() -> Result<(Handle, Handle), u32> {
     let (mut read, mut write) = (Handle::default(), Handle::default());
     // SAFETY: Writable handle outputs, non-inheritable synchronous pipe.
     unsafe {
@@ -339,6 +339,58 @@ impl ConPty {
         };
         backend.start_reader()?;
         backend.child = child;
+        backend.watch_child()?;
+        backend.resize(cols, rows)?;
+        Ok(backend)
+    }
+    /// Take over a console agent the default-terminal hook started (ADR
+    /// 0015): duplicate its pipe ends out of it, signal it, and run it as a
+    /// Win7 tab whose child is the agent.
+    /// # Errors
+    /// Returns open, duplication, thread creation or resize failures.
+    #[inline(never)] // Rare path: one copy, not one per surface-creation site.
+    pub fn adopt_agent(
+        agent: &v7_core::default_terminal::Agent,
+        cols: u16,
+        rows: u16,
+        window: HWND,
+    ) -> Result<Self, u32> {
+        let (process, input, output) = crate::scraper_defterm::take(agent)?;
+        let mut backend = Self {
+            legacy_colors: false,
+            flags: 0,
+            command: image_name(&process),
+            colors: crate::legacy_colors::LegacyColors::default(),
+            inbox: None,
+            queued: [0; crate::inbox_output::InboxOutput::MAX_OUTPUT],
+            queued_count: 0,
+            queued_read: 0,
+            api: scraper_api(),
+            console: 0,
+            input_trace: v7_platform_windows::Trace::argument("--diag-input")?,
+            #[cfg(feature = "experiment")]
+            output_trace: None,
+            job: Handle::default(),
+            input,
+            child: Handle::default(),
+            reader: Handle::default(),
+            waiter: Handle::default(),
+            shared: Box::new(Shared {
+                scraper: true,
+                barrier: AtomicU8::new(0),
+                bytes: (0..CAP).map(|_| AtomicU8::new(0)).collect(),
+                read: AtomicUsize::new(0),
+                write: AtomicUsize::new(0),
+                stop: AtomicBool::new(false),
+                pending: AtomicBool::new(false),
+                done: AtomicBool::new(false),
+                process: AtomicUsize::new(0),
+                output,
+                window: AtomicPtr::new(window),
+            }),
+        };
+        backend.start_reader()?;
+        backend.child = process;
         backend.watch_child()?;
         backend.resize(cols, rows)?;
         Ok(backend)

@@ -37,6 +37,13 @@ mod scraper_hook;
 #[cfg(windows)]
 mod hook_cache;
 
+#[cfg(windows)]
+mod defterm_watch;
+#[cfg(windows)]
+mod scraper_defterm;
+#[cfg(windows)]
+pub use defterm_watch::{Watch, run as defterm_watch};
+
 #[cfg(any(windows, test))]
 mod hook_overlay;
 

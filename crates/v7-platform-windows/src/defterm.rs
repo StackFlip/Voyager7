@@ -52,7 +52,7 @@ fn interface_key(guid: Guid) -> String {
 }
 
 /// One string value: `None` when it does not exist.
-fn read(root: HKEY, key: &str, name: Option<&str>) -> Option<String> {
+pub(crate) fn read(root: HKEY, key: &str, name: Option<&str>) -> Option<String> {
     let mut data = vec![0_u16; 2048];
     let mut size = 4096_u32;
     let name = name.map(wide);
@@ -75,7 +75,7 @@ fn read(root: HKEY, key: &str, name: Option<&str>) -> Option<String> {
         )
     })
 }
-fn write(key: &str, name: Option<&str>, value: &str) -> Result<(), String> {
+pub(crate) fn write(key: &str, name: Option<&str>, value: &str) -> Result<(), String> {
     let mut handle = ptr::null_mut();
     let value = wide(value);
     let name = name.map(wide);
@@ -114,7 +114,7 @@ fn write(key: &str, name: Option<&str>, value: &str) -> Result<(), String> {
         Err(format!("HKCU\\{key}: registry error {status}"))
     }
 }
-fn delete_value(key: &str, name: &str) {
+pub(crate) fn delete_value(key: &str, name: &str) {
     let mut handle = ptr::null_mut();
     // SAFETY: Terminated strings and a writable handle output, closed here.
     unsafe {
@@ -190,6 +190,13 @@ fn exists(root: HKEY, key: &str) -> bool {
     }
 }
 
+/// Whether Settings offers a default terminal: console delegation (this
+/// module), or the hook where Windows has none (ADR 0015, `defterm_hook`).
+#[must_use]
+pub fn available() -> bool {
+    supported() || crate::defterm_hook::available()
+}
+
 /// Whether this Windows hands consoles to another terminal (never Windows 7).
 #[must_use]
 pub fn supported() -> bool {
@@ -215,6 +222,9 @@ fn values() -> (Option<String>, Option<String>) {
 /// The current per-user choice.
 #[must_use]
 pub fn current() -> Choice {
+    if !supported() {
+        return crate::defterm_hook::current();
+    }
     let (console, terminal) = values();
     Choice::of(
         console.as_deref().and_then(Guid::parse),
@@ -226,6 +236,9 @@ pub fn current() -> Choice {
 /// `Other (…)`) when it is none of them. The second value is the current index.
 #[must_use]
 pub fn entries() -> (Vec<(Choice, String)>, usize) {
+    if !supported() {
+        return crate::defterm_hook::entries();
+    }
     let mut list: Vec<(Choice, String)> = [Choice::Windows, Choice::Conhost, Choice::Voyager7]
         .into_iter()
         .map(|c| (c, String::from(c.label())))
@@ -254,6 +267,9 @@ pub fn entries() -> (Vec<(Choice, String)>, usize) {
 /// longer uses. Returns the new default's name when that happened.
 #[must_use]
 pub fn reconcile() -> Option<String> {
+    if !supported() {
+        return None;
+    }
     let remembered = read(HKEY_CURRENT_USER, STATE, Some(PREVIOUS)).is_some();
     let (console, terminal) = values();
     let (console, terminal) = (
@@ -314,7 +330,7 @@ fn owned_by(class: Guid, kind: &str, directory: &str, file: &str) -> bool {
 /// Returns why the choice cannot be made or the registry error.
 pub fn set(choice: Choice, directory: &str, arguments: &str, local: bool) -> Result<(), String> {
     if !supported() {
-        return Err("This version of Windows has no default terminal setting.".into());
+        return crate::defterm_hook::set(choice, directory, arguments);
     }
     let (console, terminal) = choice
         .pair()

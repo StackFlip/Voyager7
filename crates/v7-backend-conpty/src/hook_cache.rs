@@ -38,6 +38,18 @@ pub(super) fn image(exe: &str) -> Result<Image, u32> {
         return Err(23);
     }
     drop(bytes);
+    cache(&payload, hash, "Voyager7Hook", "v7-hook.dll")
+}
+/// Copy `payload` (whose SHA-256 is `hash`) to
+/// `%LOCALAPPDATA%\<prefix>-<hash>\<file>`, in a directory only this user can
+/// open, unless that directory exists already; then verify the copy and keep
+/// it and its directory open so neither can be replaced while in use.
+pub(super) fn cache(
+    payload: &[u8],
+    hash: [u8; 32],
+    prefix: &str,
+    file: &str,
+) -> Result<Image, u32> {
     let mut local = [0_u16; 260];
     // SAFETY: SHGetFolderPathW writes at most MAX_PATH units to this caller-owned buffer.
     if unsafe { SHGetFolderPathW(ptr::null_mut(), 28, ptr::null_mut(), 0, local.as_mut_ptr()) } < 0
@@ -50,7 +62,7 @@ pub(super) fn image(exe: &str) -> Result<Image, u32> {
     for byte in hash {
         write!(digest, "{byte:02x}").map_err(|_| 8_u32)?;
     }
-    let directory = format!("{local}\\Voyager7Hook-{digest}");
+    let directory = format!("{local}\\{prefix}-{digest}");
     let security = v7_hook::security::UserSecurity::current()?;
     let directory_wide = wide(&directory);
     // SAFETY: New cache directories get a protected DACL permitting only this user.
@@ -59,10 +71,10 @@ pub(super) fn image(exe: &str) -> Result<Image, u32> {
         return Err(unsafe { GetLastError() });
     }
     let directory_handle = open(&directory_wide, FILE_FLAG_BACKUP_SEMANTICS)?;
-    let file = format!("{directory}\\v7-hook.dll");
+    let file = format!("{directory}\\{file}");
     // Never write in an existing directory: its ACL and contents may belong to someone else.
     if created {
-        v7_platform_windows::write_file(&file, &payload)?;
+        v7_platform_windows::write_file(&file, payload)?;
     }
     let path = wide(&file);
     let file_handle = open(&path, 0)?;
@@ -112,7 +124,7 @@ fn open(path: &[u16], flags: u32) -> Result<Handle, u32> {
     }
     Ok(handle)
 }
-fn sha256(bytes: &[u8]) -> Result<[u8; 32], u32> {
+pub(super) fn sha256(bytes: &[u8]) -> Result<[u8; 32], u32> {
     let mut algorithm: BCRYPT_ALG_HANDLE = ptr::null_mut();
     let mut hash: BCRYPT_HASH_HANDLE = ptr::null_mut();
     let mut digest = [0; 32];
