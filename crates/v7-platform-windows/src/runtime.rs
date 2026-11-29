@@ -44,7 +44,34 @@ pub fn debug(message: &str) {
     }
 }
 
+/// Work that must end before the process does, such as a closed tab whose
+/// shell is still saving its history: `exit` waits for it.
+static EXIT_HOLDS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// The longest `exit` waits for held work.
+const EXIT_HOLD_MS: u64 = 10_000;
+
+/// Keep the process alive until `release_exit` (bounded by `exit`).
+pub fn hold_exit() {
+    EXIT_HOLDS.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+}
+/// End one `hold_exit`.
+pub fn release_exit() {
+    EXIT_HOLDS.fetch_sub(1, core::sync::atomic::Ordering::AcqRel);
+}
+
 pub fn exit(code: u32) -> ! {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+    // SAFETY: The system clock is always available.
+    let deadline = unsafe { GetTickCount64() } + EXIT_HOLD_MS;
+    while EXIT_HOLDS.load(core::sync::atomic::Ordering::Acquire) != 0
+        && unsafe { GetTickCount64() } < deadline
+    {
+        pause_ms(10);
+    }
+    terminate(code)
+}
+
+fn terminate(code: u32) -> ! {
     // SAFETY: No cleanup is required after the process has been terminated.
     unsafe { ExitProcess(code) }
 }
@@ -57,7 +84,7 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // No message or location: reading them keeps every panic site's strings
     // in the executable (crash.rs).
     super::crash::panic();
-    exit(101)
+    terminate(101)
 }
 
 /// Append one line to `%LOCALAPPDATA%\Voyager7\voyager7.log`, for an error that

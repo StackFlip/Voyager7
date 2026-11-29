@@ -39,7 +39,7 @@ pub use files::{
 #[cfg(windows)]
 pub use heap::{allocation_bytes, allocation_count};
 #[cfg(windows)]
-pub use runtime::{arguments, debug, exit, pause_ms, shell, trace};
+pub use runtime::{arguments, debug, exit, hold_exit, pause_ms, release_exit, shell, trace};
 #[cfg(windows)]
 pub use window::{
     Events, Message, Window, cursor, next_window_placed, place_next_window, system_dpi,

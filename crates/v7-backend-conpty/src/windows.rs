@@ -10,6 +10,7 @@ use windows_sys::Win32::{
         Console::COORD,
         LibraryLoader::{GetModuleHandleW, GetProcAddress},
         Pipes::CreatePipe,
+        SystemInformation::GetTickCount64,
         Threading::{
             CreateProcessW, CreateThread, DeleteProcThreadAttributeList,
             EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
@@ -30,6 +31,11 @@ type Resize = unsafe extern "system" fn(isize, COORD) -> i32;
 // Microsoft conpty-static.h: HRESULT WINAPI (HPCON, BOOL).
 type Clear = unsafe extern "system" fn(isize, i32) -> i32;
 type Close = unsafe extern "system" fn(isize);
+// Microsoft conpty.dll (winconpty.h): HRESULT WINAPI (HPCON), (HPCON, BOOL),
+// (HPCON, HWND). The system kernel32 provider exports none of them.
+type Release = unsafe extern "system" fn(isize) -> i32;
+type ShowHide = unsafe extern "system" fn(isize, i32) -> i32;
+type Reparent = unsafe extern "system" fn(isize, HWND) -> i32;
 #[derive(Debug)]
 struct Api {
     scraper: bool,
@@ -40,7 +46,33 @@ struct Api {
     resize: Resize,
     close: Close,
     clear: Option<Clear>,
+    /// Lets `OpenConsole` exit once its last program has (after the child
+    /// starts), instead of when the console is closed.
+    release: Option<Release>,
+    /// Tells `OpenConsole` whether the terminal window is shown, so
+    /// `IsIconic(GetConsoleWindow())` and `ShowWindow` on it agree.
+    show_hide: Option<ShowHide>,
+    /// Makes the terminal window the owner of `GetConsoleWindow()`.
+    reparent: Option<Reparent>,
     module: Option<Module>,
+}
+/// Resolve one optional export.
+/// # Safety
+/// `T` must be the export's `extern "system"` function pointer type.
+unsafe fn export<T: Copy>(
+    module: windows_sys::Win32::Foundation::HMODULE,
+    name: &core::ffi::CStr,
+) -> Option<T> {
+    const { assert!(core::mem::size_of::<T>() == core::mem::size_of::<usize>()) };
+    // SAFETY: The caller names the export's real signature; GetProcAddress
+    // only reads the terminated name.
+    unsafe {
+        let address = GetProcAddress(module, name.as_ptr().cast())?;
+        Some(core::mem::transmute_copy::<
+            unsafe extern "system" fn() -> isize,
+            T,
+        >(&address))
+    }
 }
 impl Api {
     fn load() -> Option<Self> {
@@ -57,6 +89,15 @@ impl Api {
                 module: None,
                 scraper: false,
                 adopted: false,
+                release: sidecar
+                    .then(|| export::<Release>(module, c"ConptyReleasePseudoConsole"))
+                    .flatten(),
+                show_hide: sidecar
+                    .then(|| export::<ShowHide>(module, c"ConptyShowHidePseudoConsole"))
+                    .flatten(),
+                reparent: sidecar
+                    .then(|| export::<Reparent>(module, c"ConptyReparentPseudoConsole"))
+                    .flatten(),
                 clear: GetProcAddress(
                     module,
                     if sidecar {
@@ -169,6 +210,40 @@ struct Shared {
     window: AtomicPtr<core::ffi::c_void>,
 }
 impl Shared {
+    // Boxed: the reader and waiter threads hold its address.
+    #[allow(clippy::unnecessary_box_returns)]
+    fn new(scraper: bool, output: Handle, window: HWND) -> Box<Self> {
+        Box::new(Self {
+            scraper,
+            barrier: AtomicU8::new(0),
+            bytes: (0..CAP).map(|_| AtomicU8::new(0)).collect(),
+            read: AtomicUsize::new(0),
+            write: AtomicUsize::new(0),
+            stop: AtomicBool::new(false),
+            pending: AtomicBool::new(false),
+            done: AtomicBool::new(false),
+            process: AtomicUsize::new(0),
+            output,
+            window: AtomicPtr::new(window),
+        })
+    }
+    /// What a dropped `ConPty` keeps once its teardown owns the real one.
+    #[allow(clippy::unnecessary_box_returns)]
+    fn empty() -> Box<Self> {
+        Box::new(Self {
+            scraper: false,
+            barrier: AtomicU8::new(0),
+            bytes: Box::default(),
+            read: AtomicUsize::new(0),
+            write: AtomicUsize::new(0),
+            stop: AtomicBool::new(true),
+            pending: AtomicBool::new(false),
+            done: AtomicBool::new(true),
+            process: AtomicUsize::new(0),
+            output: Handle::default(),
+            window: AtomicPtr::new(ptr::null_mut()),
+        })
+    }
     fn wake(&self) {
         let window = self.window.load(Ordering::Acquire);
         if !self.pending.swap(true, Ordering::AcqRel) && !window.is_null() {
@@ -212,6 +287,8 @@ pub struct ConPty {
     queued_read: usize,
     api: Api,
     console: isize,
+    /// The window state last told to the console (`ConptyShowHidePseudoConsole`).
+    visible: Option<bool>,
     job: Handle,
     input: Handle,
     child: Handle,
@@ -293,7 +370,7 @@ impl ConPty {
         let command = image_name(&child);
         let console = Box::into_raw(Box::new(Adopted {
             signal: handle(handoff.signal),
-            _reference: handle(handoff.reference),
+            reference: handle(handoff.reference),
             _server: handle(handoff.server),
         })) as isize;
         let mut backend = Self {
@@ -312,9 +389,13 @@ impl ConPty {
                 resize: adopted_resize,
                 close: adopted_close,
                 clear: Some(adopted_clear),
+                release: Some(adopted_release),
+                show_hide: Some(adopted_show_hide),
+                reparent: Some(adopted_reparent),
                 module: None,
             },
             console,
+            visible: None,
             input_trace: v7_platform_windows::Trace::argument("--diag-input")?,
             #[cfg(feature = "experiment")]
             output_trace: None,
@@ -323,24 +404,14 @@ impl ConPty {
             child: Handle::default(),
             reader: Handle::default(),
             waiter: Handle::default(),
-            shared: Box::new(Shared {
-                scraper: false,
-                barrier: AtomicU8::new(0),
-                bytes: (0..CAP).map(|_| AtomicU8::new(0)).collect(),
-                read: AtomicUsize::new(0),
-                write: AtomicUsize::new(0),
-                stop: AtomicBool::new(false),
-                pending: AtomicBool::new(false),
-                done: AtomicBool::new(false),
-                process: AtomicUsize::new(0),
-                output,
-                window: AtomicPtr::new(window),
-            }),
+            shared: Shared::new(false, output, window),
         };
         backend.start_reader()?;
         backend.child = child;
         backend.watch_child()?;
         backend.resize(cols, rows)?;
+        backend.follow_window(window);
+        backend.release();
         Ok(backend)
     }
     /// Take over a console agent the default-terminal hook started (ADR
@@ -367,6 +438,7 @@ impl ConPty {
             queued_read: 0,
             api: scraper_api(),
             console: 0,
+            visible: None,
             input_trace: v7_platform_windows::Trace::argument("--diag-input")?,
             #[cfg(feature = "experiment")]
             output_trace: None,
@@ -375,19 +447,7 @@ impl ConPty {
             child: Handle::default(),
             reader: Handle::default(),
             waiter: Handle::default(),
-            shared: Box::new(Shared {
-                scraper: true,
-                barrier: AtomicU8::new(0),
-                bytes: (0..CAP).map(|_| AtomicU8::new(0)).collect(),
-                read: AtomicUsize::new(0),
-                write: AtomicUsize::new(0),
-                stop: AtomicBool::new(false),
-                pending: AtomicBool::new(false),
-                done: AtomicBool::new(false),
-                process: AtomicUsize::new(0),
-                output,
-                window: AtomicPtr::new(window),
-            }),
+            shared: Shared::new(true, output, window),
         };
         backend.start_reader()?;
         backend.child = process;
@@ -473,9 +533,17 @@ impl ConPty {
             return Self::start_api(command, cols, rows, window, flags, scraper_api(), win7_vt);
         }
         if preference != Preference::System {
-            match bundled_api()
-                .and_then(|api| Self::start_api(command, cols, rows, window, flags, api, false))
-            {
+            match bundled_api().and_then(|api| {
+                Self::start_api(
+                    command,
+                    cols,
+                    rows,
+                    window,
+                    crate::bundled_flags(flags),
+                    api,
+                    false,
+                )
+            }) {
                 Ok(backend) => {
                     v7_platform_windows::debug("ConPTY: bundled Microsoft 1.25.260930003\n");
                     return Ok(backend);
@@ -559,6 +627,7 @@ impl ConPty {
             queued_read: 0,
             api,
             console,
+            visible: None,
             input_trace,
             #[cfg(feature = "experiment")]
             output_trace,
@@ -567,21 +636,11 @@ impl ConPty {
             child: Handle::default(),
             reader: Handle::default(),
             waiter: Handle::default(),
-            shared: Box::new(Shared {
-                scraper,
-                barrier: AtomicU8::new(0),
-                bytes: (0..CAP).map(|_| AtomicU8::new(0)).collect(),
-                read: AtomicUsize::new(0),
-                write: AtomicUsize::new(0),
-                stop: AtomicBool::new(false),
-                pending: AtomicBool::new(false),
-                done: AtomicBool::new(false),
-                process: AtomicUsize::new(0),
-                output,
-                window: AtomicPtr::new(window),
-            }),
+            shared: Shared::new(scraper, output, window),
         };
         backend.start_reader()?;
+        // Before the program connects, as `OpenConsole` expects (GH#12515).
+        backend.follow_window(window);
         let child = if backend.api.scraper {
             crate::scraper::spawn(command, cols, rows, input_read.0, output_write.0, win7_vt).map(
                 |(child, job)| {
@@ -595,8 +654,63 @@ impl ConPty {
         drop(input_read);
         drop(output_write);
         backend.child = child?;
+        // The program holds its own reference to the console now.
+        backend.release();
         backend.watch_child()?;
         Ok(backend)
+    }
+    /// Let the console host exit after its last program instead of when the
+    /// tab closes (`ConptyReleasePseudoConsole`): the output pipe then ends
+    /// once everything `OpenConsole` drew has been read.
+    fn release(&mut self) {
+        if let Some(release) = self.api.release
+            && self.console != 0
+        {
+            // SAFETY: Resolved from this console's module; the console is live.
+            unsafe {
+                release(self.console);
+            }
+        }
+    }
+    /// Make `window` the owner of `GetConsoleWindow()`, so dialogs a program
+    /// opens over its console window open over Voyager7's, and send it the
+    /// window's state.
+    fn follow_window(&mut self, window: HWND) {
+        if self.console == 0 || window.is_null() {
+            return;
+        }
+        if let Some(reparent) = self.api.reparent {
+            // SAFETY: Resolved from this console's module; the console is live.
+            unsafe {
+                reparent(self.console, window);
+            }
+        }
+        self.visible = None;
+        self.sync_visibility();
+    }
+    /// Keep `OpenConsole`'s window state (`IsIconic(GetConsoleWindow())`)
+    /// that of the terminal window. Checked as output drains: two cheap
+    /// window-state reads, a signal only on change.
+    fn sync_visibility(&mut self) {
+        let Some(show_hide) = self.api.show_hide else {
+            return;
+        };
+        let window = self.shared.window.load(Ordering::Acquire);
+        if window.is_null() || self.console == 0 {
+            return;
+        }
+        // SAFETY: Window-state queries validate the handle.
+        let shown = unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(window) != 0
+                && windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(window) == 0
+        };
+        if self.visible != Some(shown) {
+            self.visible = Some(shown);
+            // SAFETY: Resolved from this console's module; the console is live.
+            unsafe {
+                show_hide(self.console, i32::from(shown));
+            }
+        }
     }
     fn start_reader(&mut self) -> Result<(), u32> {
         // SAFETY: Shared stays at this boxed address until the reader joins in Drop.
@@ -733,6 +847,7 @@ impl ConPty {
     }
     /// Drain at most the caller's capacity. Acknowledge the wake once per UI tick.
     pub fn drain(&mut self, output: &mut [u8]) -> usize {
+        self.sync_visibility();
         let mut read = self.shared.read.load(Ordering::Relaxed);
         let finished = self.finished();
         let write = self.shared.write.load(Ordering::Acquire);
@@ -795,6 +910,7 @@ impl ConPty {
         self.shared.window.store(window, Ordering::Release);
         self.shared.pending.store(false, Ordering::Release);
         self.shared.wake();
+        self.follow_window(window);
     }
     /// Acknowledge a delivered UI wake after the whole bounded batch has drained.
     pub fn rearm(&mut self) {
@@ -878,26 +994,162 @@ impl ConPty {
         self.shared.done.load(Ordering::Acquire)
     }
 }
+/// Closes the tab instantly: the program is asked to end and given time on
+/// a thread of its own (`Teardown`).
 impl Drop for ConPty {
     fn drop(&mut self) {
+        // No wake reaches the window any more, and output is discarded.
+        self.shared.window.store(ptr::null_mut(), Ordering::Release);
         self.shared.stop.store(true, Ordering::Release);
-        // SAFETY: Reader discards output while closing, preventing ClosePseudoConsole deadlock.
+        Teardown {
+            api: core::mem::replace(&mut self.api, scraper_api()),
+            console: core::mem::take(&mut self.console),
+            job: core::mem::take(&mut self.job),
+            input: core::mem::take(&mut self.input),
+            child: core::mem::take(&mut self.child),
+            reader: core::mem::take(&mut self.reader),
+            waiter: core::mem::take(&mut self.waiter),
+            _shared: core::mem::replace(&mut self.shared, Shared::empty()),
+        }
+        .start();
+    }
+}
+/// What a closed `ConPty` hands to its teardown thread.
+struct Teardown {
+    api: Api,
+    console: isize,
+    job: Handle,
+    input: Handle,
+    child: Handle,
+    reader: Handle,
+    waiter: Handle,
+    /// Freed only after both threads that read it are joined.
+    _shared: Box<Shared>,
+}
+impl Teardown {
+    fn start(self) {
+        // The app's exit waits for this tab's shell (a Win7 tab's job would
+        // otherwise end it with the process).
+        v7_platform_windows::hold_exit();
+        let context = Box::into_raw(Box::new(self));
+        // SAFETY: The thread takes the boxed Teardown back exactly once.
+        let thread = unsafe {
+            CreateThread(
+                ptr::null(),
+                64 * 1024,
+                Some(teardown),
+                context.cast(),
+                windows_sys::Win32::System::Threading::STACK_SIZE_PARAM_IS_A_RESERVATION,
+                ptr::null_mut(),
+            )
+        };
+        if thread.is_null() {
+            // No thread: close here, still bounded by the grace period.
+            // SAFETY: The thread was not created, so the box is still ours.
+            unsafe { teardown(context.cast()) };
+        } else {
+            drop(Handle(thread));
+        }
+    }
+    /// As Windows Terminal: close the console first, so its host sends
+    /// `CTRL_CLOSE_EVENT` to the programs (PowerShell, bash and zsh save
+    /// their history then); terminate only what outlives the grace period.
+    fn run(mut self) {
+        if self.api.scraper {
+            // The Win7 agent sees its input end and closes its console's
+            // programs itself (`scraper_close`).
+            self.input = Handle::default();
+        } else {
+            // SAFETY: Sole owner of the console; the reader discards output,
+            // so a host flushing on its way out cannot block this.
+            unsafe { (self.api.close)(core::mem::take(&mut self.console)) };
+            self.input = Handle::default();
+        }
+        let deadline = Deadline::after(crate::CLOSE_GRACE_MS);
+        // SAFETY: Owned process and job handles; each call only waits or ends them.
         unsafe {
-            if !self.child.0.is_null() && self.exit_code().is_none() {
-                TerminateProcess(self.child.0, 1);
+            if !self.child.0.is_null() {
+                WaitForSingleObject(self.child.0, deadline.left());
             }
             if !self.job.0.is_null() {
+                // Programs the shell started may still be closing.
+                while job_processes(&self.job) > 0 && deadline.left() > 0 {
+                    Sleep(20);
+                }
                 windows_sys::Win32::System::JobObjects::TerminateJobObject(self.job.0, 1);
             }
-            (self.api.close)(self.console);
+            if !self.child.0.is_null() && WaitForSingleObject(self.child.0, 0) != WAIT_OBJECT_0 {
+                TerminateProcess(self.child.0, 1);
+            }
             if !self.waiter.0.is_null() {
                 WaitForSingleObject(self.waiter.0, INFINITE);
             }
-            if !self.reader.0.is_null() {
-                WaitForSingleObject(self.reader.0, INFINITE);
-            }
+        }
+        if !join_reader(&self.reader) {
+            // A read that never returns still uses the ring and the module.
+            core::mem::forget(self);
         }
     }
+}
+unsafe extern "system" fn teardown(context: *mut core::ffi::c_void) -> u32 {
+    // SAFETY: `Teardown::start` boxed it and passes it to exactly one call.
+    let teardown = unsafe { Box::from_raw(context.cast::<Teardown>()) };
+    teardown.run();
+    v7_platform_windows::release_exit();
+    0
+}
+/// A bounded wait shared by several steps.
+struct Deadline(u64);
+impl Deadline {
+    fn after(milliseconds: u32) -> Self {
+        // SAFETY: The system clock is always available.
+        Self(unsafe { GetTickCount64() } + u64::from(milliseconds))
+    }
+    fn left(&self) -> u32 {
+        // SAFETY: The system clock is always available.
+        let now = unsafe { GetTickCount64() };
+        u32::try_from(self.0.saturating_sub(now)).unwrap_or(u32::MAX - 1)
+    }
+}
+/// Processes still running in a tab's job.
+fn job_processes(job: &Handle) -> u32 {
+    use windows_sys::Win32::System::JobObjects::{
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+        QueryInformationJobObject,
+    };
+    // SAFETY: Plain output structure with its exact size; the job is owned.
+    unsafe {
+        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = core::mem::zeroed();
+        if QueryInformationJobObject(
+            job.0,
+            JobObjectBasicAccountingInformation,
+            ptr::from_mut(&mut info).cast(),
+            u32::try_from(core::mem::size_of_val(&info)).unwrap_or(0),
+            ptr::null_mut(),
+        ) == 0
+        {
+            return 0;
+        }
+        info.ActiveProcesses
+    }
+}
+/// Join the output reader. Its pipe ends once the console host (or the Win7
+/// agent) is gone; a read still blocked after that is cancelled. False when
+/// it could not be joined.
+fn join_reader(reader: &Handle) -> bool {
+    if reader.0.is_null() {
+        return true;
+    }
+    for _ in 0..10 {
+        // SAFETY: Owned thread handle; cancelling only fails its pending read.
+        unsafe {
+            if WaitForSingleObject(reader.0, 500) == WAIT_OBJECT_0 {
+                return true;
+            }
+            windows_sys::Win32::System::IO::CancelSynchronousIo(reader.0);
+        }
+    }
+    false
 }
 fn size(cols: u16, rows: u16) -> Result<COORD, u32> {
     if cols == 0 || rows == 0 {
@@ -1153,6 +1405,9 @@ fn scraper_api() -> Api {
         resize: scraper_resize,
         close: scraper_close,
         clear: None,
+        release: None,
+        show_hide: None,
+        reparent: None,
         module: None,
     }
 }
@@ -1201,25 +1456,30 @@ fn image_name(process: &Handle) -> alloc::string::String {
 /// to close its clients; the reference keeps the session alive until then.
 struct Adopted {
     signal: Handle,
-    _reference: Handle,
+    reference: Handle,
     _server: Handle,
 }
 /// `PTY_SIGNAL_*` packets: little-endian u16 words on the signal pipe.
 fn signal(console: isize, words: &[u16]) -> i32 {
-    // SAFETY: `console` is the boxed Adopted record, live until `adopted_close`.
-    let pipe = unsafe { &*(console as *const Adopted) }.signal.0;
     let mut bytes = [0_u8; 6];
     for (chunk, word) in bytes.chunks_exact_mut(2).zip(words) {
         chunk.copy_from_slice(&word.to_le_bytes());
     }
-    let length = words.len().min(3) * 2;
+    signal_bytes(
+        console,
+        bytes.get(..words.len().min(3) * 2).unwrap_or_default(),
+    )
+}
+fn signal_bytes(console: isize, bytes: &[u8]) -> i32 {
+    // SAFETY: `console` is the boxed Adopted record, live until `adopted_close`.
+    let pipe = unsafe { &*(console as *const Adopted) }.signal.0;
     let mut written = 0;
     // SAFETY: Synchronous write of a bounded local buffer to our signal pipe.
     if unsafe {
         WriteFile(
             pipe,
             bytes.as_ptr(),
-            u32::try_from(length).unwrap_or(0),
+            u32::try_from(bytes.len()).unwrap_or(0),
             &raw mut written,
             ptr::null_mut(),
         )
@@ -1240,6 +1500,30 @@ unsafe extern "system" fn adopted_resize(console: isize, size: COORD) -> i32 {
 unsafe extern "system" fn adopted_clear(console: isize, keep_cursor_row: i32) -> i32 {
     // PTY_SIGNAL_CLEAR_WINDOW.
     signal(console, &[2, u16::from(keep_cursor_row != 0)])
+}
+unsafe extern "system" fn adopted_show_hide(console: isize, show: i32) -> i32 {
+    // PTY_SIGNAL_SHOWHIDE_WINDOW.
+    signal(console, &[1, u16::from(show != 0)])
+}
+unsafe extern "system" fn adopted_reparent(console: isize, owner: HWND) -> i32 {
+    // PTY_SIGNAL_REPARENT_WINDOW: the id, then the HWND as a packed u64.
+    let mut bytes = [0_u8; 10];
+    let packet = 3_u16
+        .to_le_bytes()
+        .into_iter()
+        .chain((owner as u64).to_le_bytes());
+    for (slot, byte) in bytes.iter_mut().zip(packet) {
+        *slot = byte;
+    }
+    signal_bytes(console, &bytes)
+}
+unsafe extern "system" fn adopted_release(console: isize) -> i32 {
+    // SAFETY: The boxed Adopted record is live until `adopted_close`; only
+    // the owning ConPty calls into it.
+    let adopted = unsafe { &mut *(console as *mut Adopted) };
+    // As ConptyReleasePseudoConsole: the host exits after its last client.
+    adopted.reference = Handle::default();
+    0
 }
 unsafe extern "system" fn adopted_close(console: isize) {
     if console != 0 {

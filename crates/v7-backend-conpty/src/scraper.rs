@@ -263,28 +263,36 @@ pub(super) fn serve(session: &Served<'_>) -> Result<u32, u32> {
             console.0,
         );
     }
-    // SAFETY: Ignore broadcast Ctrl+C in the agent; the child resets this handler state.
+    // SAFETY: Ignore broadcast Ctrl+C in the agent; the child resets this handler
+    // state. On close the handler waits for the shell (`scraper_close`).
     unsafe {
-        SetConsoleCtrlHandler(Some(ignore_control), 1);
+        SetConsoleCtrlHandler(Some(crate::scraper_close::control), 1);
     }
     let diff = startup_diff(console.0)?;
     crate::scraper_metadata::initialize_title(session.command)?;
-    let child = start_shell(
+    let (child, hook) = start_shell(
         session,
         keyboard.0,
         console.0,
         (diff.startup_attributes(), diff.startup_cursor_size()),
         v7_hook::modes::Output::from_agent(session.vt, crate::windows::is_win7()),
     )?;
-    pump(
+    crate::scraper_close::watch(child.0);
+    let result = pump(
         input,
         output,
         keyboard.0,
         console.0,
-        child,
+        (&child, hook),
         (cols, rows),
         diff,
-    )
+    );
+    if result.is_err() {
+        crate::scraper_close::finish(child.0);
+    }
+    // The close handler may still be waiting on the shell's handle.
+    core::mem::forget(child);
+    result
 }
 fn start_shell(
     session: &Served<'_>,
@@ -367,9 +375,6 @@ fn startup_diff(console: HANDLE) -> Result<Diff, u32> {
     }
     diff.set_startup_cursor_size(cursor.dwSize);
     Ok(diff)
-}
-unsafe extern "system" fn ignore_control(_: u32) -> i32 {
-    1
 }
 fn console_file(name: *const u16) -> Result<Handle, u32> {
     let security = windows_sys::Win32::Security::SECURITY_ATTRIBUTES {
@@ -559,7 +564,7 @@ fn pump(
     output: HANDLE,
     keyboard: HANDLE,
     console: HANDLE,
-    child: (Handle, Option<crate::scraper_hook::Hook>),
+    child: (&Handle, Option<crate::scraper_hook::Hook>),
     size: (u16, u16),
     diff: Diff,
 ) -> Result<u32, u32> {
@@ -595,6 +600,8 @@ fn pump(
         clock.set_bulk_ms(bulk);
     }
     let wake = crate::scraper_wake::Wake::new(input)?;
+    // The tab closed at this tick deadline (`scraper_close`).
+    let mut closing: Option<u64> = None;
     // Intentional process lifetime loop: one bounded command batch and snapshot per frame.
     loop {
         assert!(old.cells.len() <= v7_backend_scraper::CELLS_MAX);
@@ -689,7 +696,21 @@ fn pump(
         let mut active = false;
         let mut resume_producers = false;
         for _ in 0..32 {
-            match command(input, keyboard, &wake, &mut snapshot_request)? {
+            if closing.is_some() {
+                break;
+            }
+            let next = match command(input, keyboard, &wake, &mut snapshot_request) {
+                // Voyager7 closed the tab: close the console's programs and
+                // keep serving it until they have ended.
+                Err(error) if crate::scraper_close::tab_closed(error) => {
+                    crate::scraper_close::close_window();
+                    // SAFETY: The system clock is always available.
+                    closing = Some(unsafe { GetTickCount64() } + crate::scraper_close::GRACE_MS);
+                    Command::None
+                }
+                next => next?,
+            };
+            match next {
                 Command::None => break,
                 Command::Pause | Command::Snapshot => {
                     pause_requested = true;
@@ -873,14 +894,20 @@ fn pump(
                 GetExitCodeProcess(child.0, &raw mut code);
                 return Ok(code);
             }
-            wake.wait(
-                hook.as_ref().map(crate::scraper_hook::Hook::event),
-                if paused {
-                    256
-                } else {
-                    clock.wait_ms(GetTickCount64())
-                },
-            );
+            let mut wait = if paused {
+                256
+            } else {
+                clock.wait_ms(GetTickCount64())
+            };
+            if let Some(deadline) = closing {
+                let now = GetTickCount64();
+                if now >= deadline {
+                    // The shell outlived the grace period; Voyager7 ends it.
+                    return Err(109);
+                }
+                wait = crate::scraper_close::closing_wait_ms(now, deadline, wait);
+            }
+            wake.wait(hook.as_ref().map(crate::scraper_hook::Hook::event), wait);
             diff.stages.mark(1);
         }
     }
