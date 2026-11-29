@@ -75,6 +75,7 @@ try {
  Copy-Item "$target\uninstall.exe" "$base\uninstall.exe" -Force
  Check ((Test-Path "$target\conpty.dll") -eq $modern) 'OS-gated ConPTY DLL'
  Check ((Test-Path "$target\OpenConsole.exe") -eq $modern) 'OS-gated modern console host'
+ Check ((Test-Path "$target\OpenConsoleProxy.dll") -eq $modern) 'OS-gated handoff proxy'
  Check (Test-Path $shortcut) 'shortcut exists'
  $shell = New-Object -ComObject WScript.Shell
  Check ($shell.CreateShortcut($shortcut).TargetPath -eq "$target\voyager7.exe") 'shortcut resolves to executable'
@@ -144,6 +145,7 @@ try {
  Check (!(Test-Path $shortcut)) 'shortcut opt out'
  Check (!(Test-Path "$target\conpty.dll")) '/noconpty DLL absent'
  Check (!(Test-Path "$target\OpenConsole.exe")) '/noconpty host absent'
+ Check (!(Test-Path "$target\OpenConsoleProxy.dll")) '/noconpty proxy absent'
  Check ((Get-ItemProperty $key).Choices -eq '0000000') 'options saved'
  Setup "/S /D=$target\"
  Check ((Get-ItemProperty $key).InstallLocation.EndsWith('\')) 'trailing separator destination retained'

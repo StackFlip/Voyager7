@@ -160,10 +160,16 @@ fn anakron() -> TaskResult {
 }
 
 /// Pinned unmodified Microsoft binaries and the MIT notice for redistribution.
+/// The `ConPTY` package has no handoff proxy/stub; Windows Terminal's release
+/// archive of the same build (its `OpenConsole.exe` is byte-identical) has
+/// `OpenConsoleProxy.dll`, which the default-terminal handoff needs (ADR 0014).
 fn conpty() -> TaskResult {
     const URL: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/1.25.260930003/microsoft.windows.console.conpty.1.25.260930003.nupkg";
     const PACKAGE: &str = "build/Microsoft.Windows.Console.ConPTY.1.25.260930003.nupkg";
+    const TERMINAL_URL: &str = "https://github.com/microsoft/terminal/releases/download/v1.25.2733.0/Microsoft.WindowsTerminal_1.25.2733.0_x64.zip";
+    const TERMINAL: &str = "build/Microsoft.WindowsTerminal_1.25.2733.0_x64.zip";
     fetch(URL, PACKAGE)?;
+    fetch(TERMINAL_URL, TERMINAL)?;
     run(Command::new("python3").args([
         "-c",
         r"
@@ -182,7 +188,19 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
             sys.exit(f'ConPTY member SHA-256 mismatch: {name}')
         (output / name).write_bytes(data)
         print(f'{output / name}: {len(data)} bytes; SHA-256 {expected}')
+terminal = pathlib.Path(sys.argv[2]).read_bytes()
+if hashlib.sha256(terminal).hexdigest() != 'bf3ef2012f6c44d8340a4c58125acc9498d19b580f9890dc043cdf831852e796':
+    sys.exit('Windows Terminal archive SHA-256 mismatch; refusing extraction')
+with zipfile.ZipFile(sys.argv[2]) as archive:
+    # Same build as the ConPTY package: its OpenConsole.exe matches byte for byte.
+    if hashlib.sha256(archive.read('terminal-1.25.2733.0/OpenConsole.exe')).hexdigest() != '3d66b23d0a71bb8eed2b77edc8b9df9bf54ce6c8fb74c863a30e760997f80586':
+        sys.exit('Windows Terminal OpenConsole.exe is not the ConPTY package build')
+    data = archive.read('terminal-1.25.2733.0/OpenConsoleProxy.dll')
+    if hashlib.sha256(data).hexdigest() != 'c83f033fa96c4f16eeed838df4379b61b7330d2334db02f21da8bb69ca98b30a':
+        sys.exit('OpenConsoleProxy.dll SHA-256 mismatch')
+    (output / 'OpenConsoleProxy.dll').write_bytes(data)
+    print(f'{output}/OpenConsoleProxy.dll: {len(data)} bytes')
 (output / 'LICENSE.txt').write_bytes(pathlib.Path('licenses/ConPTY-MIT.txt').read_bytes())
-", PACKAGE,
+", PACKAGE, TERMINAL,
     ]))
 }

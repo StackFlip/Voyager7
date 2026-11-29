@@ -49,12 +49,13 @@ files = [('voyager7.exe', 0, app),
          ('NOTICE', 0, (root / 'licenses/Ghostty-MIT.txt').read_bytes())]
 files.append(('v7-hook.dll', 0, (root / 'build/h8/v7-hook.dll').read_bytes()))
 conpty = root / 'build/sidecar/conpty'
-for name, expected in [('conpty.dll', 'feeef341d891643c62d30b6b07800bc70f0bc148f44cb8c3bee84aa557ae805a'), ('OpenConsole.exe', '3d66b23d0a71bb8eed2b77edc8b9df9bf54ce6c8fb74c863a30e760997f80586')]:
+for name, expected in [('conpty.dll', 'feeef341d891643c62d30b6b07800bc70f0bc148f44cb8c3bee84aa557ae805a'), ('OpenConsole.exe', '3d66b23d0a71bb8eed2b77edc8b9df9bf54ce6c8fb74c863a30e760997f80586'), ('OpenConsoleProxy.dll', 'c83f033fa96c4f16eeed838df4379b61b7330d2334db02f21da8bb69ca98b30a')]:
     data = (conpty / name).read_bytes()
     if hashlib.sha256(data).hexdigest() != expected: raise SystemExit('ConPTY hash mismatch: ' + name)
     files.append((name, 3, data))
 files.append(('Microsoft-ConPTY-MIT.txt', 3, (conpty / 'LICENSE.txt').read_bytes()))
 notice = files[3][2] + b'\nMicrosoft.Windows.Console.ConPTY 1.25.260930003: Copyright (c) Microsoft Corporation, MIT. See Microsoft-ConPTY-MIT.txt.\n'
+notice += b'\nOpenConsoleProxy.dll from Windows Terminal 1.25.2733.0 (the same build as the ConPTY package): Copyright (c) Microsoft Corporation, MIT. See Microsoft-ConPTY-MIT.txt.\n'
 notice += b'\nANAKRON 8x12 bitmap font (v7-nostalgia; optional nostalgia pixel font component, fonts/anakron-8x12.v7bf.z): Copyright 2025 The ANAKRON Project Authors (https://github.com/molarmanful/anakron), SIL Open Font License 1.1; see fonts/ANAKRON-OFL.txt.\n'
 # The Nerd Font component's own notice: the Symbols Only font Ghostty embeds.
 notice += b'\nSymbols Nerd Font 3.4.0 (optional Nerd Font symbols component): Copyright (c) 2014 Ryan L McIntyre, MIT; see fonts/SymbolsNerdFont-LICENSE.txt. Its symbols come from the Nerd Fonts project (https://github.com/ryanoasis/nerd-fonts) and the icon sets it collects.\n'
