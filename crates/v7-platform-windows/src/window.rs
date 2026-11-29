@@ -2198,7 +2198,7 @@ impl Window {
             .tray
             .show(self.handle, surface, title, body, focused);
     }
-    /// `surface` got the focus or closed: withdraw its notification.
+    /// `surface` got the focus or closed: withdraw its notifications.
     pub fn withdraw_notification(&self, surface: u64) {
         self.state.tray.withdraw(self.handle, Some(surface));
     }

@@ -135,13 +135,21 @@ Voyager7 copies to the system clipboard there without the copy toast, which
 surface (`commandFinished`, `setBellRinging`) with its values, defaults and
 text. Windows has no notification daemon, so a notification is a
 notification-area balloon (Windows 7) that Windows 10 and 11 show as a toast.
-Like GTK's withdrawals, Voyager7 removes it, including its Action Center toast,
-when its split gets the focus or closes. `attention` is `FlashWindowEx`.
-`system` is `MessageBeep`. `audio` and `border` are accepted but not acted on
-yet. Two differences from Ghostty: a command whose shell sent no exit code
-(cmd) gets Ghostty's "Command Finished" text instead of "exited with code 0".
-And a window shows one balloon at a time, where GTK keeps up to 64
-notifications per surface.
+Voyager7 tracks them as GTK's `desktop_notifications.zig` does
+(`v7_core::desktop_notifications`): up to 64 per surface, the same text
+replacing its earlier entry, a full surface dropping its first, three seconds
+for one sent while focused, and all of a surface's withdrawn, including their
+Action Center toasts, when it gets the focus or closes. `attention` is
+`FlashWindowEx`. `system` is `MessageBeep`. `audio` and `border` are accepted
+but not acted on yet. Differences from Ghostty: a command whose shell sent no
+exit code (cmd) gets Ghostty's "Command Finished" text instead of "exited with
+code 0". Windows 7 shows one balloon per notification-area icon, so a new
+notification replaces the balloon on screen while the others stay tracked
+under the icon, whose tooltip and click are the newest one's. Windows doesn't
+say which toast was clicked: Voyager7 takes the newest notification whose
+toast has left the Action Center, else the balloon's. And toasts can only be
+found by their text, so two windows showing the same text at once can remove
+each other's toast.
 
 Splits use Ghostty's keys with Ghostty's semantics and defaults:
 `unfocused-split-opacity` (0.7, clamped to 0.15..1), `unfocused-split-fill`

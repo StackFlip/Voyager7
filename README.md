@@ -535,11 +535,16 @@ defaults:
 
 The notification reads like Ghostty's: "Command Succeeded" or "Command Failed"
 and "Command took 1m 5s 230ms and exited with code 2." It is a notification
-area balloon on Windows 7 and a toast on Windows 10 and 11. The icon is there
-only while a notification is: it goes when you focus that split (on Windows
-10 the toast leaves the Action Center too), when you click the notification
-(which shows that tab and split), when the split or window closes, and three
-seconds after a notification sent to a focused split.
+area balloon on Windows 7 and a toast on Windows 10 and 11. As in Ghostty, each
+split keeps up to 64: a full split drops its first one, and the same text again
+replaces the earlier one. A split's notifications all go when you focus that
+split, when you click one of them (which shows that tab and split), and when
+the split or window closes; one sent to a focused split goes after three
+seconds. On Windows 10 and 11 each toast stays in the Action Center until then
+and is removed from it when its notification goes. Windows 7 shows one balloon
+at a time, so a new notification replaces the balloon on screen; the
+notification-area icon stays while any notification is outstanding, and its
+tooltip and a click on it are the newest one's.
 
 The bell rings for BEL (at most every 100 ms) and for finished commands.
 `bell-features` has Ghostty's defaults: `attention` flashes the taskbar button

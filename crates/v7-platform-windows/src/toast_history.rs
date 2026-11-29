@@ -156,17 +156,49 @@ fn contains(haystack: &[u16], needle: &[u16]) -> bool {
 }
 
 /// Remove Voyager7's Action Center toasts whose text holds `title` and
-/// `body`. Nothing before Windows 8 or when `WinRT` fails.
-pub(crate) fn remove(title: &str, body: &str) {
+/// `body`, except the newest `keep` of them (other notifications with the
+/// same text still shown). Nothing before Windows 8 or when `WinRT` fails.
+pub(crate) fn remove(title: &str, body: &str, keep: usize) {
     let Some(api) = api() else {
         return;
     };
-    if withdraw(api, title, body).is_none() {
+    if withdraw(api, title, body, keep).is_none() {
         crate::debug("Voyager7: a notification could not be removed from the Action Center\n");
     }
 }
 
-fn withdraw(api: &Api, title: &str, body: &str) -> Option<()> {
+/// Which of these notifications (title, body) still have a toast in the
+/// Action Center. None before Windows 8 or when `WinRT` fails.
+pub(crate) fn present(texts: &[(&str, &str)]) -> Option<alloc::vec::Vec<bool>> {
+    let api = api()?;
+    let (_, toasts) = history(api)?;
+    Some(
+        texts
+            .iter()
+            .map(|(title, body)| {
+                let (title, body) = (wide(title), wide(body));
+                toasts.iter().any(|t| matches(&t.text, &title, &body))
+            })
+            .collect(),
+    )
+}
+
+/// A toast's text, and the tag and group the shell gave it.
+struct Toast<'a> {
+    text: alloc::vec::Vec<u16>,
+    names: Option<(Text<'a>, Text<'a>)>,
+}
+
+fn wide(text: &str) -> alloc::vec::Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+fn matches(text: &[u16], title: &[u16], body: &[u16]) -> bool {
+    contains(text, title) && contains(text, body)
+}
+
+/// The history and Voyager7's toasts in it, in its order.
+fn history(api: &Api) -> Option<(Com, alloc::vec::Vec<Toast<'_>>)> {
     let class = Text::new(api, MANAGER)?;
     let app = Text::new(api, APP_ID)?;
     let mut factory = ptr::null_mut();
@@ -196,18 +228,10 @@ fn withdraw(api: &Api, title: &str, body: &str) -> Option<()> {
     if unsafe { count(view.0, &raw mut size) } < 0 {
         return None;
     }
-    let (title, body): (alloc::vec::Vec<u16>, alloc::vec::Vec<u16>) = (
-        title.encode_utf16().collect(),
-        body.encode_utf16().collect(),
-    );
     // SAFETY: IVectorView<ToastNotification>::GetAt(index, out).
     let get_at: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32 =
         unsafe { core::mem::transmute(view.slot(VIEW_GET_AT)) };
-    // SAFETY: RemoveGroupedTagWithId(tag, group, appId).
-    let remove: unsafe extern "system" fn(*mut c_void, Hstring, Hstring, Hstring) -> i32 =
-        unsafe { core::mem::transmute(history.slot(HISTORY_REMOVE_GROUPED_TAG_WITH_ID)) };
-    // Matches first: removing changes the history under the view.
-    let mut found = alloc::vec::Vec::new();
+    let mut toasts = alloc::vec::Vec::new();
     for index in 0..size {
         let mut item = ptr::null_mut();
         // SAFETY: Index below the view's size; out receives an owned toast.
@@ -223,18 +247,33 @@ fn withdraw(api: &Api, title: &str, body: &str) -> Option<()> {
         else {
             continue;
         };
-        if contains(text.units(), &title)
-            && contains(text.units(), &body)
-            && let Some(names) = toast.query(&IID_TOAST2)
-        {
+        let names = toast.query(&IID_TOAST2).and_then(|names| {
             let tag = names.get(TOAST2_TAG).map(|h| Text(api, h));
             let group = names.get(TOAST2_GROUP).map(|h| Text(api, h));
-            if let (Some(tag), Some(group)) = (tag, group) {
-                found.push((tag, group));
-            }
-        }
+            tag.zip(group)
+        });
+        toasts.push(Toast {
+            text: text.units().into(),
+            names,
+        });
     }
-    for (tag, group) in &found {
+    Some((history, toasts))
+}
+
+fn withdraw(api: &Api, title: &str, body: &str, keep: usize) -> Option<()> {
+    let app = Text::new(api, APP_ID)?;
+    let (history, toasts) = history(api)?;
+    let (title, body) = (wide(title), wide(body));
+    let found: alloc::vec::Vec<_> = toasts
+        .iter()
+        .filter(|t| matches(&t.text, &title, &body))
+        .filter_map(|t| t.names.as_ref())
+        .collect();
+    // SAFETY: RemoveGroupedTagWithId(tag, group, appId).
+    let remove: unsafe extern "system" fn(*mut c_void, Hstring, Hstring, Hstring) -> i32 =
+        unsafe { core::mem::transmute(history.slot(HISTORY_REMOVE_GROUPED_TAG_WITH_ID)) };
+    // Listed first: removing changes the history under the view.
+    for (tag, group) in found.iter().take(found.len().saturating_sub(keep)) {
         // SAFETY: Live interface and HSTRINGs.
         if unsafe { remove(history.0, tag.1, group.1, app.1) } < 0 {
             return None;

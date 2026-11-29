@@ -600,7 +600,7 @@ impl Tabs {
     }
     /// Command-finish notifications and the bell for every surface (GTK's
     /// `commandFinished` and `ringBell`). A surface that gets the focus or
-    /// closes takes its notification with it; a clicked one shows its
+    /// closes takes its notifications with it; a clicked one shows its
     /// surface.
     fn alerts(&mut self, window: &platform::Window, scene: &Presentation) {
         if let Some(id) = window.notification_clicked() {
