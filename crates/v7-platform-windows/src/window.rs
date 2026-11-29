@@ -5,7 +5,7 @@ use core::{
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, COLOR_WINDOW, EndPaint, HBRUSH, PAINTSTRUCT, UpdateWindow,
+    BeginPaint, EndPaint, HBRUSH, HDC, PAINTSTRUCT, UpdateWindow,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -41,6 +41,13 @@ struct WindowState {
     restored: core::cell::RefCell<Option<crate::taskbar_tabs::Restored>>,
     /// Command-finish notifications (`notify::Tray`).
     tray: crate::notify::Tray,
+    /// The theme background (COLORREF) that erases the client instead of
+    /// the class's white (`erase`).
+    background: AtomicU32,
+    /// DWM-cloaked from `Window::open` until `Window::reveal`.
+    cloaked: AtomicBool,
+    /// The first frame was presented (`Window::presented`).
+    presented: AtomicBool,
 }
 /// The window a dropped tab looks through (`Window::window_below`); it and
 /// its children answer hit tests with HTTRANSPARENT meanwhile.
@@ -100,6 +107,9 @@ const CARET_SETTLE_MS: u32 = 80;
 /// `Window::wake`: a pass of the message loop with nothing else to do.
 pub(crate) const WM_WAKE: u32 = 0x8062;
 const WAKE_TIMER: usize = 0x5751;
+/// Uncloaks a window whose first frame never came (`Window::reveal`).
+const REVEAL_TIMER: usize = 0x5752;
+const REVEAL_FALLBACK_MS: u32 = 2000;
 /// Program progress: bounce frames and the report timeout.
 const PROGRESS_TIMER: usize = 0x5750;
 const EXPOSED: u32 = 1;
@@ -249,6 +259,9 @@ impl Window {
         colors: &v7_core::colors::Colors,
         animations: bool,
     ) -> Result<u32, u32> {
+        self.state
+            .background
+            .store(colorref(colors.background), Ordering::Relaxed);
         let previous_height = self.strip.height;
         let previous_top = self.top();
         let width = self.client_size().map_or(800, |s| s.0);
@@ -698,15 +711,21 @@ impl Window {
         }
         Ok(())
     }
+    /// A window whose client erases to `background` (the theme's), never to
+    /// white. From Windows 8 it stays DWM-cloaked until `reveal`, after its
+    /// first complete frame, as Windows Terminal does.
     /// # Errors
     /// Returns the failed window setup stage.
     #[allow(clippy::too_many_lines)] // One native terminal-window creation transaction.
-    pub fn open(smoke: bool) -> Result<Self, u32> {
+    pub fn open(smoke: bool, background: v7_core::colors::Rgb) -> Result<Self, u32> {
         // SAFETY: Class strings are static; the callback follows the Win32 ABI. Window
         // ownership and message dispatch stay on this thread for the entire lifetime.
         unsafe {
             let state = Box::new(WindowState::default());
             state.smoke.store(smoke, Ordering::Relaxed);
+            state
+                .background
+                .store(colorref(background), Ordering::Relaxed);
             state
                 .custom_frame
                 .store(crate::caption::supported(), Ordering::Relaxed);
@@ -720,7 +739,8 @@ impl Window {
                 hInstance: instance,
                 lpszClassName: w!("Voyager7Window"),
                 hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
-                hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
+                // No class brush: `erase` paints the theme background.
+                hbrBackground: ptr::null_mut(),
                 ..core::mem::zeroed()
             };
             if crate::look::register(&class) == 0
@@ -760,6 +780,12 @@ impl Window {
             // The Aero custom frame's band is glass from the first paint.
             if crate::aero7::on(window) {
                 crate::glass::refresh(window, 0);
+            }
+            // Shown cloaked, the window sizes, lays out and presents its first
+            // frame unseen (Windows 8+; Windows 7 relies on `erase`).
+            if !smoke && crate::caption::cloak(window, true) {
+                state.cloaked.store(true, Ordering::Relaxed);
+                SetTimer(window, REVEAL_TIMER, REVEAL_FALLBACK_MS, None);
             }
             ShowWindow(window, SW_SHOW);
             UpdateWindow(window);
@@ -867,6 +893,36 @@ impl Window {
             }
         }
         self.state.damage.fetch_and(!EXPOSED, Ordering::Relaxed);
+        self.state.presented.store(true, Ordering::Relaxed);
+    }
+    /// Uncloak a window `open` cloaked, once a complete frame (terminal and
+    /// strip) is presented: it never shows a frame of anything else. Cheap
+    /// to call after every present.
+    pub fn reveal(&self) {
+        if !self.state.cloaked.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        // SAFETY: Scalar paint and DWM calls on this thread's live windows.
+        unsafe {
+            use windows_sys::Win32::Graphics::Gdi::{
+                MapWindowPoints, RDW_ALLCHILDREN, RDW_UPDATENOW, RedrawWindow, ValidateRect,
+            };
+            // Paint what GDI still owes (the strip, the DWM border row) first,
+            // but never erase over the terminal the swap chain just presented.
+            let mut rect = windows_sys::Win32::Foundation::RECT::default();
+            windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(self.surface, &raw mut rect);
+            MapWindowPoints(ptr::null_mut(), self.handle, (&raw mut rect).cast(), 2);
+            ValidateRect(self.handle, &raw const rect);
+            RedrawWindow(
+                self.handle,
+                ptr::null(),
+                ptr::null_mut(),
+                RDW_UPDATENOW | RDW_ALLCHILDREN,
+            );
+            windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(self.handle, REVEAL_TIMER);
+            windows_sys::Win32::Graphics::Gdi::GdiFlush();
+            crate::caption::cloak(self.handle, false);
+        }
     }
     /// Whether another queued message can be drained without blocking.
     #[must_use]
@@ -1626,11 +1682,10 @@ unsafe extern "system" fn window_proc(
             return 1;
         }
         if crate::caption::legacy() {
-            // The strip DIB and terminal child paint the complete client. Avoid
-            // the class brush's intermediate white erase during native resize;
-            // nonclient frame painting still belongs entirely to Windows.
+            // The strip DIB and terminal child paint the complete client
+            // (`erase`); nonclient frame painting belongs entirely to Windows.
             if message == 0x0014 {
-                return 1;
+                return erase(&*data, window, word as HDC);
             }
             if let Some(result) = crate::title7::message(window, message, word, long) {
                 return result;
@@ -1753,6 +1808,7 @@ unsafe fn window_message(
                 0
             }
             WM_PAINT => paint_damage(state, window),
+            0x0014 => erase(state, window, word as HDC),
             WM_SIZE => {
                 let minimized = word == SIZE_MINIMIZED as usize;
                 if !minimized && let Ok(mut record) = state.restored.try_borrow_mut() {
@@ -1851,6 +1907,13 @@ unsafe fn window_message(
             WM_TIMER if word == crate::taskbar_tabs::IDLE_TIMER => {
                 windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(window, word);
                 state.damage.fetch_or(ICONIC_IDLE, Ordering::Relaxed);
+                0
+            }
+            WM_TIMER if word == REVEAL_TIMER => {
+                windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(window, REVEAL_TIMER);
+                if state.cloaked.swap(false, Ordering::Relaxed) {
+                    crate::caption::cloak(window, false);
+                }
                 0
             }
             WM_TIMER if word == WAKE_TIMER => {
@@ -1976,6 +2039,47 @@ unsafe fn place_ime(state: &WindowState, window: HWND) {
     }
 }
 
+/// `0x00RRGGBB` order for GDI: COLORREF is `0x00BBGGRR`.
+fn colorref([red, green, blue]: v7_core::colors::Rgb) -> u32 {
+    u32::from(red) | u32::from(green) << 8 | u32::from(blue) << 16
+}
+/// `WM_ERASEBKGND`: the client in the theme background, never the white a
+/// class brush would show before the first frame or while a resize waits
+/// for the next one. Windows 7's strip and terminal paint the whole client
+/// once presented, so it erases only the terminal rows, and only until then
+/// (an erase during its native resize would flicker under them).
+unsafe fn erase(state: &WindowState, window: HWND, dc: HDC) -> LRESULT {
+    // SAFETY: WndProc supplies the live HWND and the DC of its erase request.
+    unsafe {
+        use windows_sys::Win32::Graphics::Gdi::{
+            BLACK_BRUSH, DC_BRUSH, FillRect, GetStockObject, SetDCBrushColor,
+        };
+        let mut client = windows_sys::Win32::Foundation::RECT::default();
+        windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(window, &raw mut client);
+        if crate::caption::legacy() {
+            if state.presented.load(Ordering::Relaxed) {
+                return 1;
+            }
+            // The Aero band (glass) and the strip paint themselves.
+            let strip =
+                windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(window, w!("V7TabHeight"))
+                    as usize;
+            client.top = i32::try_from(strip).unwrap_or(0)
+                + i32::try_from(crate::aero7::band(window)).unwrap_or(0);
+        } else if crate::caption::enabled(window) {
+            // The exposed DWM border row stays black (`paint_damage`).
+            let border = windows_sys::Win32::Foundation::RECT {
+                bottom: client.top + 1,
+                ..client
+            };
+            FillRect(dc, &raw const border, GetStockObject(BLACK_BRUSH) as HBRUSH);
+            client.top += 1;
+        }
+        SetDCBrushColor(dc, state.background.load(Ordering::Relaxed));
+        FillRect(dc, &raw const client, GetStockObject(DC_BRUSH) as HBRUSH);
+    }
+    1
+}
 unsafe fn paint_damage(state: &WindowState, window: HWND) -> LRESULT {
     // SAFETY: WndProc supplies the live HWND; BeginPaint initializes the struct.
     unsafe {
@@ -2007,8 +2111,9 @@ unsafe fn paint_damage(state: &WindowState, window: HWND) -> LRESULT {
 /// Exercise actual HWND ownership on both guest versions in --smoke.
 pub(crate) fn smoke_check() -> Result<(), u32> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{PeekMessageW, SendMessageW, WM_QUIT};
-    let first = Window::open(false)?;
-    let second = Window::open(false)?;
+    let background = v7_core::colors::Colors::default().background;
+    let first = Window::open(false, background)?;
+    let second = Window::open(false, background)?;
     let _ = first.events();
     let _ = second.events();
     // SAFETY: Both windows belong to this thread and remain alive throughout.

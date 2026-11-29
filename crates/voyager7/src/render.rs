@@ -73,7 +73,7 @@ fn prepare(
     let height =
         u32::try_from(rect.bottom.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
     let mut window = if output.is_none() {
-        Some(platform::Window::open(smoke).map_err(|_| ())?)
+        Some(platform::Window::open(smoke, settings.colors.background).map_err(|_| ())?)
     } else {
         None
     };

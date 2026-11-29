@@ -1107,6 +1107,8 @@ impl LiveWindow {
             tabs.dump_thumbnails(scene, offscreen, session);
         }
         *events = platform::Events::default();
+        // A new window shows once this first full frame (its tab included) is up.
+        window.reveal();
         Ok(())
     }
     /// Lay out, retitle and draw the active tab's visible splits.

@@ -672,7 +672,32 @@ pub fn frame(window: HWND) {
         FreeLibrary(dll);
     }
 }
-
+/// Cloak (hide from the screen, still laid out and painted) or uncloak
+/// `window` with `DWMWA_CLOAK`; false where that does not exist (before
+/// Windows 8) or failed. Resolved dynamically, like `frame`.
+pub(crate) fn cloak(window: HWND, on: bool) -> bool {
+    if build() < 9200 {
+        return false;
+    }
+    // SAFETY: The DLL stays loaded across the synchronous documented call.
+    unsafe {
+        use windows_sys::Win32::Foundation::FreeLibrary;
+        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        let dll = LoadLibraryW(w!("dwmapi.dll"));
+        if dll.is_null() {
+            return false;
+        }
+        let mut done = false;
+        if let Some(address) = GetProcAddress(dll, c"DwmSetWindowAttribute".as_ptr().cast()) {
+            let set: unsafe extern "system" fn(HWND, u32, *const i32, u32) -> i32 =
+                core::mem::transmute(address);
+            let value = i32::from(on);
+            done = set(window, 13, &raw const value, 4) >= 0; // DWMWA_CLOAK
+        }
+        FreeLibrary(dll);
+        done
+    }
+}
 #[derive(Debug)]
 pub struct Glyphs(alloc::vec::Vec<v7_text::Bitmap>);
 impl Glyphs {

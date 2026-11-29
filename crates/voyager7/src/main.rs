@@ -78,10 +78,11 @@ fn run() -> u32 {
         return interactive(&arguments, start);
     }
     platform::smoke_check();
-    let mut window = match platform::Window::open(smoke) {
-        Ok(window) => window,
-        Err(code) => return code,
-    };
+    let mut window =
+        match platform::Window::open(smoke, v7_core::colors::Colors::default().background) {
+            Ok(window) => window,
+            Err(code) => return code,
+        };
     // The application owns the intentionally unbounded OS message loop.
     loop {
         match window.dispatch() {
