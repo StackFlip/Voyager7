@@ -1,4 +1,4 @@
-//! Ghostty's `theme` where files are read (ADR 0015): the themes folder,
+//! Ghostty's `theme` where files are read (ADR 0016): the themes folder,
 //! loading a theme and the main configuration's theme.
 use crate::platform;
 use alloc::{format, string::String, vec::Vec};

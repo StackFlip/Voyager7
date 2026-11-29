@@ -1,4 +1,4 @@
-//! A full-screen console program for `+list-themes` (ADR 0015): draws a
+//! A full-screen console program for `+list-themes` (ADR 0016): draws a
 //! `v7_core::theme_preview::Grid` and reads keys and the mouse.
 //!
 //! With virtual terminal output (Windows 10 conhost, Windows Terminal,

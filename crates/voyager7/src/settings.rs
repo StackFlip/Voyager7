@@ -7,7 +7,7 @@ impl Settings {
     pub fn load(arguments: &[String]) -> Result<Self, String> {
         let config = load_config(arguments, crate::platform::read_file)?;
         report(&config, arguments)?;
-        // The theme first: the configuration's own keys win over it (ADR 0015).
+        // The theme first: the configuration's own keys win over it (ADR 0016).
         let themes_dir = crate::themes::folder(crate::themes::config_argument(arguments));
         let dark = crate::platform::theme::system_dark();
         let themes = crate::themes::Cache::new();
@@ -35,7 +35,7 @@ impl Settings {
         crate::platform::theme::configure(settings.window_theme, settings.colors.background);
         Ok(settings)
     }
-    /// A profile's colours (ADR 0015): the main configuration's, then the
+    /// A profile's colours (ADR 0016): the main configuration's, then the
     /// profile's theme, then its colour keys. None when it sets none.
     pub fn profile_colors(
         &self,
@@ -163,7 +163,7 @@ impl Settings {
     }
 }
 
-/// The major version in a program's file version resource (ADR 0015).
+/// The major version in a program's file version resource (ADR 0016).
 fn major_version(path: &str) -> Option<u32> {
     crate::platform::file_version(path)
         .split('.')

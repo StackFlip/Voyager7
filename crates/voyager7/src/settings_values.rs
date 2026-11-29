@@ -43,7 +43,7 @@ pub struct Settings {
     pub profiles: core::cell::OnceCell<v7_core::profiles::Profiles>,
     /// The folder of profile files (`profiles\NAME.ghostty`).
     pub profiles_dir: String,
-    /// Ghostty's `theme` (ADR 0015).
+    /// Ghostty's `theme` (ADR 0016).
     pub theme: Option<v7_core::themes::Theme>,
     /// The main configuration's colour entries in order, `theme` excluded:
     /// what a profile's colours start from.
@@ -177,7 +177,7 @@ impl Settings {
             }
         }
     }
-    /// Keep the main configuration's colour entries for profiles (ADR 0015).
+    /// Keep the main configuration's colour entries for profiles (ADR 0016).
     fn note_appearance(&mut self, key: &str, value: &str) {
         if v7_core::profiles::appearance_key(key)
             || v7_core::profiles::APPEARANCE_PENDING.contains(&key)

@@ -40,7 +40,7 @@ pub const SURFACE_KEYS: [&str; 5] = [
     "shell-integration",
     "shell-integration-features",
 ];
-/// The colour keys a profile file may set (ADR 0015): Ghostty's `theme`
+/// The colour keys a profile file may set (ADR 0016): Ghostty's `theme`
 /// and the colours in [`crate::colors::KEYS`].
 #[must_use]
 pub fn appearance_key(key: &str) -> bool {
@@ -55,7 +55,7 @@ pub const APPEARANCE_PENDING: [&str; 5] = [
     "palette-harmonious",
     "faint-opacity",
 ];
-/// The theme a detected PowerShell older than 7 gets by default (ADR 0015).
+/// The theme a detected PowerShell older than 7 gets by default (ADR 0016).
 pub const POWERSHELL_THEME: &str = "Campbell Powershell";
 /// A profile file's extension, as Ghostty's `config.ghostty`.
 pub const FILE_EXTENSION: &str = ".ghostty";
@@ -177,7 +177,7 @@ pub struct ProfileFile {
     /// `shell-integration` and `shell-integration-features` entries, applied
     /// over the main configuration's when a Surface starts.
     pub integration: Vec<(String, String)>,
-    /// `theme` and colour entries, in order (ADR 0015).
+    /// `theme` and colour entries, in order (ADR 0016).
     pub appearance: Vec<(String, String)>,
 }
 impl ProfileFile {
@@ -388,7 +388,7 @@ pub struct Profile {
     pub source: Source,
     /// The profile file's `shell-integration*` entries.
     pub integration: Vec<(String, String)>,
-    /// Its `theme` and colour entries (ADR 0015): the profile file's, else a
+    /// Its `theme` and colour entries (ADR 0016): the profile file's, else a
     /// built-in default theme. Empty: the main configuration's colours.
     pub appearance: Vec<(String, String)>,
 }
@@ -513,7 +513,7 @@ impl Profiles {
         self.list.get(self.default)
     }
     /// Give each detected PowerShell older than 7 [`POWERSHELL_THEME`]
-    /// (ADR 0015), unless it is the default profile, the main configuration
+    /// (ADR 0016), unless it is the default profile, the main configuration
     /// sets a theme or colour (`configured`) or its file does. `version`
     /// reads the major version of a program's file version resource.
     pub fn default_themes(&mut self, configured: bool, version: impl Fn(&str) -> Option<u32>) {
@@ -861,7 +861,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("initial-command: applies to the whole application"));
-        // Colours are profile-scoped (ADR 0015).
+        // Colours are profile-scoped (ADR 0016).
         assert!(!text.contains("background"), "{text}");
         assert_eq!(parsed.appearance, [("background".into(), "#000000".into())]);
         assert!(text.contains("made-up: unknown key"));

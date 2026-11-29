@@ -1,4 +1,4 @@
-//! Pack the built-in themes (ADR 0015) into `crates/v7-core/data/themes.v7t.z`.
+//! Pack the built-in themes (ADR 0016) into `crates/v7-core/data/themes.v7t.z`.
 //!
 //! Sources, SHA-256 checked: the iTerm2-Color-Schemes release Ghostty v1.4.0
 //! pins in its `build.zig.zon` (`iterm2_themes`, Ghostty's theme-file format)

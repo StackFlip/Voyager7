@@ -64,7 +64,7 @@ Profile-scoped keys (the only ones a profile may change):
 | `title` | Fixed tab title (Ghostty semantics). |
 | `shell-integration`, `shell-integration-features` | As in Ghostty, for that profile's Surfaces. |
 | `config-file` | Includes, relative to the profile file, deferred as in Ghostty. |
-| `theme` and the colour keys | For that profile's Surfaces ([ADR 0015](0015-themes.md)), over the main configuration's colours. |
+| `theme` and the colour keys | For that profile's Surfaces ([ADR 0016](0016-themes.md)), over the main configuration's colours. |
 | Other appearance keys (font, cursor style, …) | **Later**. Reported "not supported in a profile yet". |
 
 Voyager7-only metadata, valid only in a profile file:
@@ -256,7 +256,7 @@ opens in place. Declining the UAC prompt does nothing.
 
 ## Seams left for later
 
-Per-profile colours and themes are done ([ADR 0015](0015-themes.md)): a
+Per-profile colours and themes are done ([ADR 0016](0016-themes.md)): a
 Surface keeps its profile name and re-reads them on reload. Fonts and the
 other appearance keys stay application-wide for now. Startup-page items other than the default profile, and the default
 terminal application, are separate work.

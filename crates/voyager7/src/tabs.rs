@@ -49,7 +49,7 @@ struct Surface {
     search: crate::search::SurfaceSearch,
     /// Its profile's tab icon and colour (ADR 0013).
     tab_look: (Option<v7_core::profiles::Icon>, Option<[u8; 3]>),
-    /// The profile it started from: its colours on reload (ADR 0015).
+    /// The profile it started from: its colours on reload (ADR 0016).
     profile: Option<String>,
 }
 impl Surface {
@@ -1230,7 +1230,7 @@ pub(super) fn run(
     // A window carrying a dragged tab, the client point under the pointer
     // and, for a torn-off tab, where it came from.
     let mut drag: Option<tab_drag::Drag> = None;
-    // Windows' app mode as last followed (a light/dark `theme`, ADR 0015).
+    // Windows' app mode as last followed (a light/dark `theme`, ADR 0016).
     let mut mode = platform::theme::mode_changes();
     loop {
         let session = base.session(template);
@@ -1562,7 +1562,7 @@ fn creatable(settings: &crate::settings::Settings, action: v7_core::bindings::Ac
 }
 
 /// Whether the configuration's or a profile's theme is a light/dark pair
-/// whose side differs from Windows' app mode now (ADR 0015).
+/// whose side differs from Windows' app mode now (ADR 0016).
 fn follows_mode(settings: &crate::settings::Settings) -> bool {
     if platform::theme::system_dark() == settings.dark {
         return false;

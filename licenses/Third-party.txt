@@ -28,7 +28,7 @@ Data ported from Ghostty into v7-text (crates/v7-text/src/nerd_font)
       MIT
       Copyright (c) 2014 Ryan L McIntyre
 
-Colour themes built into v7-core (crates/v7-core/data/themes.v7t.z, ADR 0015)
+Colour themes built into v7-core (crates/v7-core/data/themes.v7t.z, ADR 0016)
   iTerm2-Color-Schemes, release-20261019-151001-86a776d, in Ghostty's
   theme-file format: the 819 themes Ghostty v1.4.0 ships
   (https://github.com/mbadolato/iTerm2-Color-Schemes):

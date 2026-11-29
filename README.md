@@ -264,7 +264,7 @@ always uses the system colours. A reload restyles open windows. Settings
 offers Automatic (`auto`), Windows theme, Dark and Light; `ghostty` still
 works in the file and shows as Automatic.
 
-Ghostty's `theme` works as in Ghostty ([ADR 0015](docs/adr/0015-themes.md)):
+Ghostty's `theme` works as in Ghostty ([ADR 0016](docs/adr/0016-themes.md)):
 a theme name, an absolute path, or `light:NAME,dark:NAME`, which follows
 Windows' app mode and switches live when it changes (Windows 7 is always
 light). Names are looked up in the `themes` folder beside the configuration

@@ -1,4 +1,4 @@
-//! Ghostty's `theme` key (ADR 0015): the value, where a named theme is found
+//! Ghostty's `theme` key (ADR 0016): the value, where a named theme is found
 //! and the built-in collection, Ghostty v1.4.0's themes plus Windows
 //! Terminal's two Campbell schemes, packed by `cargo xtask themes`.
 //!

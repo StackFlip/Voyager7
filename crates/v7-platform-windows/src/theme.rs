@@ -117,7 +117,7 @@ static SYSTEM_DARK: AtomicU8 = AtomicU8::new(2);
 /// How many times Windows' app mode changed while Voyager7 ran.
 static MODE_CHANGES: AtomicU32 = AtomicU32::new(0);
 /// A counter that moves when Windows' app mode changes (a light/dark
-/// `theme` follows it, ADR 0015).
+/// `theme` follows it, ADR 0016).
 #[must_use]
 pub fn mode_changes() -> u32 {
     MODE_CHANGES.load(Ordering::Relaxed)

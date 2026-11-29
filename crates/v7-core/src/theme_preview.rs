@@ -1,4 +1,4 @@
-//! `+list-themes`' interactive preview (ADR 0015), drawn into a cell grid
+//! `+list-themes`' interactive preview (ADR 0016), drawn into a cell grid
 //! the console layer writes out. Layout, keys and texts follow Ghostty
 //! v1.4.0's `src/cli/list_themes.zig` (MIT, Copyright (c) 2024 Mitchell
 //! Hashimoto, Ghostty contributors): a 32-column list, the selected theme's

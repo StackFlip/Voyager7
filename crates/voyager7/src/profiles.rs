@@ -23,7 +23,7 @@ pub struct Launch {
     /// The tab's icon and colour; none when profiles are off.
     pub icon: Option<v7_core::profiles::Icon>,
     pub tab_color: Option<[u8; 3]>,
-    /// The profile's own colours (ADR 0015); None: the configuration's.
+    /// The profile's own colours (ADR 0016); None: the configuration's.
     pub colors: Option<v7_core::colors::Colors>,
 }
 impl Launch {

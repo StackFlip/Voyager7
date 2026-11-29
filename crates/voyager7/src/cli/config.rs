@@ -145,14 +145,14 @@ pub fn load_using(
         config.entry("v7-bidi=off", "");
     }
     validate(&mut config);
-    // Ghostty reports a theme it cannot load (ADR 0015).
+    // Ghostty reports a theme it cannot load (ADR 0016).
     let (_, problems) = main_theme(args, &config);
     for problem in problems {
         config.diagnostic(problem);
     }
     Ok(config)
 }
-/// Ghostty's defaults with the main configuration's theme (ADR 0015).
+/// Ghostty's defaults with the main configuration's theme (ADR 0016).
 fn theme_colors(args: &[String], config: &Config) -> v7_core::colors::Colors {
     let mut colors = v7_core::colors::Colors::default();
     if let (Some(theme), _) = main_theme(args, config) {

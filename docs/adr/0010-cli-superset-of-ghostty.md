@@ -29,7 +29,7 @@ and the MIT notice next to the data.
 | `+help` | Implemented; our own Windows help for the program and every action |
 | `+list-fonts` | Implemented; discovery family/style/bold/italic filters |
 | `+list-keybinds` | Implemented; today's four copy/paste keyboard bindings |
-| `+list-themes` | Implemented; Ghostty's preview and flags in any Windows console (ADR 0015) |
+| `+list-themes` | Implemented; Ghostty's preview and flags in any Windows console (ADR 0016) |
 | `+list-colors` | Implemented; generated pinned X11 names, plain output |
 | `+list-actions` | Implemented; copy_to_clipboard and paste_from_clipboard |
 | `+ssh` | Pending |

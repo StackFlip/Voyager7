@@ -1,4 +1,4 @@
-//! `+list-themes` (ADR 0015): Ghostty's flags, plain listing and
+//! `+list-themes` (ADR 0016): Ghostty's flags, plain listing and
 //! interactive preview, in any Windows console.
 use super::{flag, output, value};
 use crate::platform;
