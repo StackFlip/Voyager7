@@ -10,3 +10,5 @@ cursor|interactive|cursor.ans|Cursor shapes with pauses; cmd displays instructio
 screen|interactive|screen.ans|Alternate screen and scrolling margins; cmd displays instructions
 sync|interactive|sync.ans|Optional synchronized frames; cmd displays instructions
 palette|interactive|palette.ans|Optional Bash palette queries; other shells show theme samples
+kitty-graphics|static|kitty-graphics.ans|Kitty graphics: z layers, crop, scale, zlib, PNG, delete, placeholders
+kitty-animation|static|kitty-animation.ans|Kitty graphics animation: three frames looping every 400 ms
