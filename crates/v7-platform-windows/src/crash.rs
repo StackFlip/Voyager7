@@ -187,7 +187,10 @@ pub(crate) fn panic(info: &core::panic::PanicInfo<'_>) {
     }
     // Only a literal message: formatting one with arguments would keep every
     // panic site's Debug and Display code in the executable (about 230 KB).
-    let message = info.message().as_str().unwrap_or("(message with arguments)");
+    let message = info
+        .message()
+        .as_str()
+        .unwrap_or("(message with arguments)");
     // SAFETY: CONTEXT and EXCEPTION_RECORD are plain data; zero is valid.
     let mut context: Aligned = unsafe { core::mem::zeroed() };
     // SAFETY: The context is aligned and writable.
