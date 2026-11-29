@@ -511,6 +511,8 @@ pub mod notifications;
 
 pub mod progress;
 
+pub mod quick_terminal;
+
 pub mod toast;
 
 pub mod command_finish;
