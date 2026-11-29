@@ -500,17 +500,28 @@ pub fn executable_path() -> Result<String, u32> {
     Ok(String::from_utf16_lossy(buffer.get(..n).ok_or(87u32)?))
 }
 
-/// Temporarily override one spawn environment variable on the UI thread.
+/// Temporarily override cmd's `PROMPT` for a spawn on the UI thread.
 /// # Errors
 /// Returns Windows environment update errors.
 pub fn with_prompt<T>(prompt: Option<&str>, create: impl FnOnce() -> T) -> Result<T, u32> {
+    with_variable("PROMPT", prompt, create)
+}
+/// Temporarily set one spawn environment variable on the UI thread; the old
+/// value (or its absence) is restored afterwards.
+/// # Errors
+/// Returns Windows environment update errors.
+pub fn with_variable<T>(
+    name: &str,
+    value: Option<&str>,
+    create: impl FnOnce() -> T,
+) -> Result<T, u32> {
     use windows_sys::Win32::System::Environment::{
         GetEnvironmentVariableW, SetEnvironmentVariableW,
     };
-    let Some(prompt) = prompt else {
+    let Some(prompt) = value else {
         return Ok(create());
     };
-    let key = wide("PROMPT");
+    let key = wide(name);
     // SAFETY: Only synchronous UI-thread spawn transactions use this override.
     unsafe {
         let count = GetEnvironmentVariableW(key.as_ptr(), ptr::null_mut(), 0);

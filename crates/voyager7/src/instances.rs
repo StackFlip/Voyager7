@@ -11,6 +11,11 @@ pub struct Options {
     pub handoff: Option<String>,
     /// `--v7-profile=NAME`: the profile the Surface starts with (ADR 0013).
     pub profile: Option<String>,
+    /// Ghostty's `--shell-integration=<mode>` for this Surface only.
+    pub integration: Option<String>,
+    /// `+new-tab --surface-id`: the window holding this Surface gets the
+    /// tab. None (or 0) is the focused window.
+    pub surface: Option<u64>,
 }
 impl Options {
     pub fn parse(args: &[String]) -> Result<Self, String> {
@@ -42,8 +47,19 @@ impl Options {
                 result.handoff = Some(format!("agent,{value}"));
             } else if let Some(value) = arg.strip_prefix("--v7-profile=") {
                 result.profile = (!value.is_empty()).then(|| value.into());
-            } else if arg.starts_with('+') || arg.starts_with("--class=") || arg == "--surface-id=0"
-            {
+            } else if let Some(value) = arg.strip_prefix("--shell-integration=") {
+                let value = value.trim();
+                if !v7_core::shell_integration::Integration::default()
+                    .set("shell-integration", value)
+                {
+                    return Err(format!("invalid --shell-integration value: {value}"));
+                }
+                result.integration = Some(value.into());
+            } else if let Some(value) = arg.strip_prefix("--surface-id=") {
+                let id = v7_core::launch::parse_surface_id(value.trim())
+                    .ok_or_else(|| format!("invalid --surface-id value: {value}"))?;
+                result.surface = (id != 0).then_some(id);
+            } else if arg.starts_with('+') || arg.starts_with("--class=") {
             } else {
                 return Err(format!("not supported yet in Voyager7: {arg}"));
             }
@@ -79,6 +95,20 @@ pub fn quote(value: &str) -> String {
 }
 pub fn action(args: &[String]) -> Result<(), String> {
     let mut options = Options::parse(args)?;
+    let tab = args.iter().any(|a| a == "+new-tab");
+    if !tab
+        && args
+            .iter()
+            .take_while(|a| *a != "-e")
+            .any(|a| a.starts_with("--surface-id="))
+    {
+        return Err("--surface-id: only +new-tab takes a surface, as in Ghostty".into());
+    }
+    // Ghostty's GHOSTTY_SURFACE_ID: run inside a surface, its window.
+    if tab && options.surface.is_none() {
+        let variable = platform::fonts::environment(v7_core::launch::SURFACE_ID_VARIABLE);
+        options.surface = v7_core::launch::parse_surface_id(variable.trim()).filter(|id| *id != 0);
+    }
     if options.cwd.is_none() {
         options.cwd =
             Some(platform::ipc::absolute_directory(".").map_err(|e| format!("cwd: {e}"))?);
@@ -110,6 +140,15 @@ pub fn action(args: &[String]) -> Result<(), String> {
     }
     if let Some(profile) = options.profile {
         request.push(format!("--v7-profile={profile}"));
+    }
+    if let Some(mode) = options.integration {
+        request.push(format!("--shell-integration={mode}"));
+    }
+    if let Some(surface) = options.surface {
+        request.push(format!(
+            "--surface-id={}",
+            v7_core::launch::surface_id_text(surface)
+        ));
     }
     if platform::ipc::send(class, &request).map_err(|e| format!("IPC: {e}"))? {
         return Ok(());

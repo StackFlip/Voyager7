@@ -99,10 +99,12 @@ impl Surface {
         if !v7_backend_conpty::ConPty::available() {
             terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
         }
-        let (input, mouse) = scene.surface_input(window, &mut terminal, session)?;
-        Ok(Self::with(terminal, input, mouse, session, font_size))
+        let id = next_id();
+        let (input, mouse) = scene.surface_input(window, &mut terminal, session, id)?;
+        Ok(Self::with(id, terminal, input, mouse, session, font_size))
     }
     fn with(
+        id: u64,
         terminal: v7_vt::Terminal,
         input: crate::backend::SurfaceInput,
         mouse: crate::mouse::Input,
@@ -110,7 +112,7 @@ impl Surface {
         font_size: FontSize,
     ) -> Self {
         Self {
-            id: next_id(),
+            id,
             terminal,
             input,
             mouse,
@@ -1126,9 +1128,10 @@ impl LiveWindow {
         scene: Presentation,
         session: Session<'_>,
     ) -> Result<Self, ()> {
-        let (input, mouse) = scene.surface_input(&window, terminal, session)?;
+        let id = next_id();
+        let (input, mouse) = scene.surface_input(&window, terminal, session, id)?;
         let terminal = core::mem::replace(terminal, v7_vt::Terminal::new(1, 1).map_err(|_| ())?);
-        let surface = Surface::with(terminal, input, mouse, session, scene.font_size);
+        let surface = Surface::with(id, terminal, input, mouse, session, scene.font_size);
         let tab = Tab::new(surface);
         let tabs = Tabs {
             placed: vec![(tab.focused, Rect::default())],
@@ -1572,9 +1575,18 @@ pub(super) fn run(
                 .is_some_and(|(args, _)| args.first().is_some_and(|a| a == "+new-tab"))
                 && !windows.is_empty()
             {
-                let index = windows
-                    .iter()
-                    .position(|w| w.window.focused())
+                // Ghostty: the window of `--surface-id`'s surface, else the
+                // focused one (an unknown id falls back too).
+                let holds = |w: &LiveWindow, id| {
+                    w.tabs
+                        .items
+                        .iter()
+                        .any(|t| t.surfaces.iter().any(|s| s.id == id))
+                };
+                let index = options
+                    .and_then(|o| o.surface)
+                    .and_then(|id| windows.iter().position(|w| holds(w, id)))
+                    .or_else(|| windows.iter().position(|w| w.window.focused()))
                     .unwrap_or(windows.len() - 1);
                 let w = windows.get_mut(index).ok_or(())?;
                 if w.tabs

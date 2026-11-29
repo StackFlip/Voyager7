@@ -171,6 +171,14 @@ pub fn requested(settings: &Settings, options: &crate::instances::Options) -> La
     if let Some(title) = &options.title {
         launch.title = Some(title.clone());
     }
+    if let Some(mode) = &options.integration {
+        let mut integration = launch
+            .integration
+            .take()
+            .unwrap_or_else(|| settings.integration.clone());
+        integration.set("shell-integration", mode);
+        launch.integration = Some(integration);
+    }
     launch
 }
 

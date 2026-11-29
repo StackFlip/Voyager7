@@ -1,4 +1,4 @@
-use v7_core::launch::surface_arguments;
+use v7_core::launch::{parse_surface_id, surface_arguments, surface_id_text};
 
 fn args(words: &[&str]) -> Vec<String> {
     core::iter::once("voyager7")
@@ -61,4 +61,40 @@ fn a_profile_travels_with_the_surface() {
         ])),
         ["--v7-profile=Git Bash"]
     );
+}
+
+#[test]
+fn shell_integration_travels_with_the_surface() {
+    assert_eq!(
+        surface_arguments(&args(&[
+            "--shell-integration=none",
+            "--shell-integration-features=no-title"
+        ])),
+        ["--shell-integration=none"]
+    );
+}
+
+#[test]
+fn surface_ids_round_trip_as_ghostty_writes_them() {
+    assert_eq!(surface_id_text(0xab), "0x00000000000000ab");
+    assert_eq!(parse_surface_id(&surface_id_text(u64::MAX)), Some(u64::MAX));
+    assert_eq!(parse_surface_id("42"), Some(42));
+    assert_eq!(parse_surface_id("0x2A"), Some(42));
+    assert_eq!(parse_surface_id("0o52"), Some(42));
+    assert_eq!(parse_surface_id("0b101010"), Some(42));
+    assert_eq!(parse_surface_id("1_000"), Some(1000));
+    assert_eq!(parse_surface_id("0"), Some(0));
+    for bad in [
+        "",
+        "0x",
+        "-1",
+        "x",
+        "1__0",
+        "_1",
+        "1_",
+        "0x1g",
+        "18446744073709551616",
+    ] {
+        assert_eq!(parse_surface_id(bad), None, "{bad}");
+    }
 }

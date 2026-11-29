@@ -599,11 +599,14 @@ impl Presentation {
         }
         inspector.cell(c, &report, (cell.foreground, cell.background))
     }
+    /// The Backend and input of Surface `surface`, whose id its program
+    /// sees as `VOYAGER7_SURFACE_ID` (Ghostty's `GHOSTTY_SURFACE_ID`).
     fn surface_input(
         &self,
         window: &platform::Window,
         terminal: &mut v7_vt::Terminal,
         session: Session<'_>,
+        surface: u64,
     ) -> Result<(crate::backend::SurfaceInput, crate::mouse::Input), ()> {
         let handoff = session
             .handoff
@@ -629,33 +632,35 @@ impl Presentation {
         });
         terminal.cmd_directory.enabled = plan.as_ref().is_some_and(|p| p.1.is_some());
         let (cols, rows) = terminal.size().map_err(|_| ())?;
-        let mut input = platform::ipc::with_prompt(
-            plan.as_ref().and_then(|p| {
-                if session.conpty == "scraper" || !v7_backend_conpty::ConPty::available() {
-                    None
-                } else {
-                    p.1.as_deref()
-                }
-            }),
-            || {
+        // The scraper and old Windows run the command as given.
+        let direct = session.conpty == "scraper" || !v7_backend_conpty::ConPty::available();
+        let prompt = plan
+            .as_ref()
+            .and_then(|p| p.1.as_deref())
+            .filter(|_| !direct);
+        let command = if direct {
+            session.shell
+        } else {
+            plan.as_ref().map(|p| p.0.as_str())
+        };
+        let id = v7_core::launch::surface_id_text(surface);
+        let mut input = platform::ipc::with_prompt(prompt, || {
+            platform::ipc::with_variable(v7_core::launch::SURFACE_ID_VARIABLE, Some(&id), || {
                 platform::ipc::in_directory(session.directory.or(session.cwd), || {
                     crate::backend::SurfaceInput::new(
                         window,
                         terminal,
                         cols,
                         rows,
-                        if session.conpty == "scraper" || !v7_backend_conpty::ConPty::available() {
-                            session.shell
-                        } else {
-                            plan.as_ref().map(|p| p.0.as_str())
-                        },
+                        command,
                         session.conpty,
                         &self.settings,
                         handoff.as_ref(),
                     )
                 })
-            },
-        )
+            })
+        })
+        .map_err(|_| ())?
         .map_err(|_| ())?
         .map_err(|_| ())??;
         install_clipboard(
