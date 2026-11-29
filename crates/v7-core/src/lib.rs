@@ -517,6 +517,7 @@ pub mod crash_report;
 pub mod desktop_notifications;
 pub mod resize_overlay;
 pub mod scrollback;
+pub mod scrollbar;
 pub mod session;
 pub mod split_tree;
 pub mod splits;
