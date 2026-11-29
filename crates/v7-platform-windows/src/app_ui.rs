@@ -1079,6 +1079,9 @@ unsafe extern "system" fn procedure(
 ) -> LRESULT {
     // SAFETY: WM_NCCREATE transfers a stable Box to the HWND, reclaimed exactly at WM_NCDESTROY.
     unsafe {
+        if let Some(result) = crate::look::minimize_owner(window, message, word) {
+            return result;
+        }
         if message == WM_NCCREATE {
             let create = &*(long as *const CREATESTRUCTW);
             SetWindowLongPtrW(window, GWLP_USERDATA, create.lpCreateParams as isize);

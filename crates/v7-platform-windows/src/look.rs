@@ -35,6 +35,34 @@ pub(crate) const LINE: DRAW_TEXT_FORMAT =
 pub(crate) const ICON_ERROR: u16 = 32513;
 pub(crate) const ICON_WARNING: u16 = 32515;
 pub(crate) const ICON_INFORMATION: u16 = 32516;
+/// Settings' and the Terminal Inspector's frame: resizable and maximizable,
+/// but with no minimize box. They are owned by their terminal window, so
+/// Windows gives them no taskbar button: minimized alone they would park as
+/// a caption stub above the taskbar. Like other owned modeless windows
+/// (Find, Properties), they minimize and come back with their owner.
+pub(crate) const OWNED_WINDOW: u32 =
+    windows_sys::Win32::UI::WindowsAndMessaging::WS_OVERLAPPEDWINDOW
+        & !windows_sys::Win32::UI::WindowsAndMessaging::WS_MINIMIZEBOX;
+/// An owned window's `SC_MINIMIZE` (Win+Down, a tool) minimizes its owner,
+/// which takes the window along to the taskbar, instead of parking the owned
+/// window alone as a caption stub (`OWNED_WINDOW`).
+pub(crate) fn minimize_owner(window: HWND, message: u32, word: usize) -> Option<isize> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GW_OWNER, GetWindow, SC_MINIMIZE, SW_MINIMIZE, ShowWindow, WM_SYSCOMMAND,
+    };
+    if message != WM_SYSCOMMAND || word & 0xfff0 != SC_MINIMIZE as usize {
+        return None;
+    }
+    // SAFETY: Scalar window queries and a show command on live windows.
+    unsafe {
+        let owner = GetWindow(window, GW_OWNER);
+        if owner.is_null() {
+            return None;
+        }
+        ShowWindow(owner, SW_MINIMIZE);
+    }
+    Some(0)
+}
 
 #[derive(Debug)]
 pub(crate) struct Look {

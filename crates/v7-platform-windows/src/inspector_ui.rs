@@ -32,7 +32,7 @@ use windows_sys::Win32::{
             ShowWindow, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC,
             WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MEASUREITEM, WM_NCCREATE,
             WM_NCDESTROY, WM_NOTIFY, WM_SETREDRAW, WM_SIZE, WM_SYSCOMMAND, WNDCLASSW,
-            WS_CLIPCHILDREN, WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VSCROLL,
+            WS_CLIPCHILDREN, WS_EX_CONTROLPARENT, WS_TABSTOP, WS_VSCROLL,
         },
     },
 };
@@ -161,7 +161,7 @@ pub(crate) fn toggle(owner: HWND, previous: HWND) -> Result<HWND, String> {
             WS_EX_CONTROLPARENT,
             class.lpszClassName,
             windows_sys::core::w!("Voyager7 Terminal Inspector"),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            crate::look::OWNED_WINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             size.0,
@@ -282,6 +282,9 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     // SAFETY: State is installed before child creation, used only on this thread,
     // and reclaimed at WM_NCDESTROY. Reentrant messages fail try_borrow and fall back.
     unsafe {
+        if let Some(result) = crate::look::minimize_owner(w, msg, wp) {
+            return result;
+        }
         if msg == WM_NCCREATE {
             let create = &*(lp as *const CREATESTRUCTW);
             SetWindowLongPtrW(w, GWLP_USERDATA, create.lpCreateParams as isize);

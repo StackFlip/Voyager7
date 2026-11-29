@@ -323,6 +323,9 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     // SAFETY: The state is installed at WM_NCCREATE, used only on this thread,
     // and reclaimed once at WM_NCDESTROY.
     unsafe {
+        if let Some(result) = crate::look::minimize_owner(w, msg, wp) {
+            return result;
+        }
         if msg == WM_NCCREATE {
             let create = &*(lp as *const CREATESTRUCTW);
             SetWindowLongPtrW(w, GWLP_USERDATA, create.lpCreateParams as isize);
