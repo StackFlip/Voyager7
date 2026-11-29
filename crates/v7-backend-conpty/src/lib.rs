@@ -98,3 +98,5 @@ pub const fn bundled_flags(flags: u32) -> u32 {
         flags
     }
 }
+
+pub mod wsl;

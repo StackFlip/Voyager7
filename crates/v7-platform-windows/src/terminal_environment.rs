@@ -11,6 +11,32 @@ const IDENTITY: [(&str, &str); 3] = [
     ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
 ];
 
+/// `WSLENV` names the Windows variables WSL carries into Linux; without these
+/// a shell in WSL sees no `COLORTERM` and falls back to 256 colours.
+const WSL_SHARED: [&str; 3] = ["COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
+
+/// `WSLENV` with Voyager7's identity appended to the user's own entries, or
+/// `None` when it already names them all. An entry is `NAME` or
+/// `NAME/flags`; a name the user listed keeps their flags.
+fn wsl_environment(existing: &str) -> Option<alloc::string::String> {
+    let listed = |name: &str| {
+        existing.split(':').any(|entry| {
+            entry
+                .split('/')
+                .next()
+                .is_some_and(|key| key.eq_ignore_ascii_case(name))
+        })
+    };
+    let mut value = alloc::string::String::from(existing);
+    for name in WSL_SHARED.into_iter().filter(|name| !listed(name)) {
+        if !value.is_empty() && !value.ends_with(':') {
+            value.push(':');
+        }
+        value.push_str(name);
+    }
+    (value != existing).then_some(value)
+}
+
 fn prepare<A, E>(term: &str, mut apply: A) -> Result<(), E>
 where
     A: FnMut(&'static str, Option<&'static str>) -> Result<(), E>,
@@ -54,7 +80,8 @@ pub fn initialize() -> Result<(), u32> {
     };
 
     let term = crate::fonts::environment("TERM");
-    prepare(&term, |name, value| {
+    let wsl = wsl_environment(&crate::fonts::environment("WSLENV"));
+    let apply = |name: &str, value: Option<&str>| {
         let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
         let value = value.map(|text| text.encode_utf16().chain([0]).collect::<Vec<_>>());
         let data = value.as_ref().map_or(ptr::null(), Vec::as_ptr);
@@ -69,12 +96,46 @@ pub fn initialize() -> Result<(), u32> {
             return Ok(());
         }
         Err(error)
-    })
+    };
+    prepare(&term, apply)?;
+    match wsl {
+        Some(value) => apply("WSLENV", Some(&value)),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::prepare;
+    use super::{prepare, wsl_environment};
+
+    #[test]
+    fn wsl_gets_voyager7_identity_after_the_users_own_variables() {
+        assert_eq!(
+            wsl_environment("").as_deref(),
+            Some("COLORTERM:TERM_PROGRAM:TERM_PROGRAM_VERSION")
+        );
+        assert_eq!(
+            wsl_environment("USERPROFILE/p:GOPATH/l").as_deref(),
+            Some("USERPROFILE/p:GOPATH/l:COLORTERM:TERM_PROGRAM:TERM_PROGRAM_VERSION")
+        );
+        // A trailing separator is not doubled.
+        assert_eq!(
+            wsl_environment("WT_SESSION:").as_deref(),
+            Some("WT_SESSION:COLORTERM:TERM_PROGRAM:TERM_PROGRAM_VERSION")
+        );
+    }
+
+    #[test]
+    fn wsl_entries_the_user_already_listed_keep_their_flags() {
+        assert_eq!(
+            wsl_environment("TERM_PROGRAM/u:colorterm").as_deref(),
+            Some("TERM_PROGRAM/u:colorterm:TERM_PROGRAM_VERSION")
+        );
+        assert_eq!(
+            wsl_environment("COLORTERM:TERM_PROGRAM:TERM_PROGRAM_VERSION/w"),
+            None
+        );
+    }
     use std::collections::BTreeMap;
 
     #[test]

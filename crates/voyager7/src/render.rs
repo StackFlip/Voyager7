@@ -711,10 +711,16 @@ impl Presentation {
             plan.as_ref().map(|p| p.0.as_str())
         };
         let id = v7_core::launch::surface_id_text(surface);
+        // WSL takes its folder as `--cd`, which also reads `\\wsl$` and Linux paths.
+        let directory = session.directory.or(session.cwd);
+        let wsl = command.and_then(|s| v7_backend_conpty::wsl::starting_directory(s, directory));
+        let (command, directory) = wsl
+            .as_deref()
+            .map_or((command, directory), |c| (Some(c), None));
         let mut input = platform::ipc::with_prompt(prompt, || {
             platform::ipc::with_variable(v7_core::launch::SURFACE_ID_VARIABLE, Some(&id), || {
                 platform::environment::with(&self.spawn_env(session), || {
-                    platform::ipc::in_directory(session.directory.or(session.cwd), || {
+                    platform::ipc::in_directory(directory, || {
                         crate::backend::SurfaceInput::new(
                             window,
                             terminal,
