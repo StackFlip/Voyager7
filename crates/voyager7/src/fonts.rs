@@ -211,9 +211,14 @@ struct Discovery {
 fn discover() -> Discovery {
     let start = platform::fonts::ticks();
     let catalog = platform::fonts::catalog();
-    let cache_directory = format!("{}\\Voyager7", platform::fonts::environment("LOCALAPPDATA"));
-    let cache = format!("{cache_directory}\\fonts-v3.cache");
-    if let Ok(bytes) = platform::read_file(&cache)
+    // Without LOCALAPPDATA there is no cache, rather than one on a drive's root.
+    let local = platform::fonts::environment("LOCALAPPDATA");
+    let cache_directory = (!local.is_empty()).then(|| format!("{local}\\Voyager7"));
+    let cache = cache_directory
+        .as_ref()
+        .map(|directory| format!("{directory}\\fonts-v3.cache"));
+    if let Some(cache) = &cache
+        && let Ok(bytes) = platform::read_file(cache)
         && let Some(index) = Index::parse(&bytes, catalog.signature)
     {
         return Discovery {
@@ -237,8 +242,10 @@ fn discover() -> Discovery {
         }
     }
     let bytes = index.serialize();
-    platform::fonts::create_directory(&cache_directory);
-    let _ = platform::write_file(&cache, &bytes);
+    if let (Some(directory), Some(cache)) = (&cache_directory, &cache) {
+        platform::fonts::create_directory(directory);
+        let _ = platform::write_file(cache, &bytes);
+    }
     Discovery {
         index,
         cached: false,
