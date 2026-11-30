@@ -306,11 +306,16 @@ impl Engine {
                 }
             }
         }
-        out.glyphs.sort_unstable_by(|a, b| {
-            a.x.total_cmp(&b.x)
-                .then_with(|| b.start.cmp(&a.start))
-                .then_with(|| a.w.total_cmp(&b.w))
-        });
+        shape::sort_by(
+            &mut out.glyphs,
+            &mut self.shape.sort_order,
+            &mut self.shape.sort_tmp,
+            |a, b| {
+                a.x.total_cmp(&b.x)
+                    .then_with(|| b.start.cmp(&a.start))
+                    .then_with(|| a.w.total_cmp(&b.w))
+            },
+        );
     }
 }
 

@@ -5,11 +5,10 @@
 //! applied over that weight. Glyphs sit on the cell grid, so shaped advances
 //! do not move them; the cell width is measured with the regular style's axes
 //! ([`Engine::font_metrics`](crate::Engine::font_metrics)).
-use crate::bitmap::RasterKey;
+use crate::bitmap::{RasterKey, render_swash};
 use crate::{Attrs, Engine, Glyph, fontdb};
 use alloc::{boxed::Box, vec::Vec};
-use swash::scale::{Render, Source, StrikeWith, image::Image};
-use swash::zeno::{Angle, Format, Transform};
+use swash::scale::image::Image;
 
 /// One axis: its four-letter tag and value.
 pub type Axis = ([u8; 4], f32);
@@ -90,32 +89,6 @@ impl Engine {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The configured axes of `font`'s variable font as swash settings: the
-    /// glyph's weight on `wght` first, then each configured axis the font
-    /// has whose value lies in its range (Ghostty ignores, not clamps, the
-    /// rest).
-    fn settings(font: &swash::FontRef<'_>, weight: f32, axes: &[Axis]) -> Vec<swash::Setting<f32>> {
-        let variations = font.variations();
-        let mut settings = Vec::with_capacity(axes.len() + 1);
-        let wght = swash::Tag::from_be_bytes(*b"wght");
-        if let Some(axis) = variations.find_by_tag(wght) {
-            settings.push(swash::Setting {
-                tag: wght,
-                value: weight.clamp(axis.min_value(), axis.max_value()),
-            });
-        }
-        for (tag, value) in axes {
-            let tag = swash::Tag::from_be_bytes(*tag);
-            if let Some(axis) = variations.find_by_tag(tag)
-                && (axis.min_value()..=axis.max_value()).contains(value)
-            {
-                settings.retain(|s| s.tag != tag);
-                settings.push(swash::Setting { tag, value: *value });
-            }
-        }
-        settings
-    }
-
     /// Rasterize `glyph` with its style's axes: Err when its style has
     /// none, so the caller uses the default cache instead; Ok(None) when
     /// the glyph has no image.
@@ -140,27 +113,7 @@ impl Engine {
         let Some(face) = self.fonts.face(key.font_id) else {
             return Ok(None);
         };
-        let swash_font = face.swash_font();
-        let settings = Self::settings(&swash_font, f32::from(key.weight.0), axes);
-        let mut scaler = self
-            .raster
-            .context
-            .builder(swash_font)
-            .size(f32::from_bits(key.size_bits))
-            .hint(!key.disable_hinting)
-            .variations(settings.iter().copied())
-            .build();
-        let image = Render::new(&[
-            Source::ColorOutline(0),
-            Source::ColorBitmap(StrikeWith::BestFit),
-            Source::Outline,
-        ])
-        .format(Format::Alpha)
-        .transform(
-            key.fake_italic
-                .then(|| Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0))),
-        )
-        .render(&mut scaler, key.glyph_id);
+        let image = render_swash(&mut self.raster.context, face.swash_font(), key, axes);
         varied.cache.push((key, image.clone()));
         Ok(image)
     }
@@ -175,7 +128,7 @@ impl Engine {
             .first()
             .filter(|a| !a.is_empty())?;
         let swash_font = self.fonts.face(glyph.font_id())?.swash_font();
-        let settings = Self::settings(&swash_font, 400.0, axes);
+        let settings = settings(&swash_font, 400.0, axes);
         let coords: Vec<i16> = swash_font
             .variations()
             .normalized_coords(settings.iter().map(|s| (s.tag, s.value)))
@@ -183,4 +136,33 @@ impl Engine {
         let metrics = swash_font.glyph_metrics(&coords).scale(size_px);
         Some(metrics.advance_width(glyph.glyph_id()))
     }
+}
+
+/// The configured axes of `font`'s variable font as swash settings: the
+/// glyph's weight on `wght` first, then each configured axis the font has
+/// whose value lies in its range (Ghostty ignores, not clamps, the rest).
+pub(crate) fn settings(
+    font: &swash::FontRef<'_>,
+    weight: f32,
+    axes: &[Axis],
+) -> Vec<swash::Setting<f32>> {
+    let variations = font.variations();
+    let mut settings = Vec::new();
+    let wght = swash::Tag::from_be_bytes(*b"wght");
+    if let Some(axis) = variations.find_by_tag(wght) {
+        settings.push(swash::Setting {
+            tag: wght,
+            value: weight.clamp(axis.min_value(), axis.max_value()),
+        });
+    }
+    for (tag, value) in axes {
+        let tag = swash::Tag::from_be_bytes(*tag);
+        if let Some(axis) = variations.find_by_tag(tag)
+            && (axis.min_value()..=axis.max_value()).contains(value)
+        {
+            settings.retain(|s| s.tag != tag);
+            settings.push(swash::Setting { tag, value: *value });
+        }
+    }
+    settings
 }

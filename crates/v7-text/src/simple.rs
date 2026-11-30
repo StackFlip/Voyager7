@@ -137,6 +137,7 @@ fn weight_coords(face: &FontRef<'_>, weight: u16) -> Vec<F2Dot14> {
     coords
 }
 
+#[inline(never)]
 fn simple_glyph(face: &FontRef<'_>, coords: &[F2Dot14], id: GlyphId) -> bool {
     // Legacy kerning is outside the OpenType coverage checks below.
     if face.table_data(Tag::new(b"kern")).is_some() {
@@ -145,6 +146,7 @@ fn simple_glyph(face: &FontRef<'_>, coords: &[F2Dot14], id: GlyphId) -> bool {
     simple_gsub(face, coords, id) && simple_gpos(face, coords, id)
 }
 
+#[inline(never)]
 fn simple_gsub(face: &FontRef<'_>, coords: &[F2Dot14], id: GlyphId) -> bool {
     let Ok(gsub) = face.gsub() else {
         return true;
@@ -227,6 +229,7 @@ fn simple_gsub_subtables(
     }
 }
 
+#[inline(never)]
 fn simple_gpos(face: &FontRef<'_>, coords: &[F2Dot14], id: GlyphId) -> bool {
     let Ok(gpos) = face.gpos() else {
         return true;

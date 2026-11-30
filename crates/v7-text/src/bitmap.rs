@@ -145,10 +145,9 @@ impl Engine {
             if self.raster.images.len() >= self.limits.raster_entries as usize {
                 self.raster.images.clear();
             }
-            let image = self
-                .fonts
-                .face(key.font_id)
-                .and_then(|face| render_swash(&mut self.raster.context, face.swash_font(), key));
+            let image = self.fonts.face(key.font_id).and_then(|face| {
+                render_swash(&mut self.raster.context, face.swash_font(), key, &[])
+            });
             self.raster.images.insert(key, image);
         }
         if let Some(Some(image)) = self.raster.images.get(&key) {
@@ -157,20 +156,29 @@ impl Engine {
     }
 }
 
-fn render_swash(
+#[inline(never)]
+pub(crate) fn render_swash(
     context: &mut ScaleContext,
     swash_font: swash::FontRef<'_>,
     key: RasterKey,
+    axes: &[crate::variation::Axis],
 ) -> Option<Image> {
     let mut builder = context
         .builder(swash_font)
         .size(f32::from_bits(key.size_bits))
         .hint(!key.disable_hinting);
-    let wght = swash::Tag::from_be_bytes(*b"wght");
-    if let Some(axis) = swash_font.variations().find_by_tag(wght) {
-        let value = f32::from(key.weight.0).clamp(axis.min_value(), axis.max_value());
-        builder =
-            builder.normalized_coords(swash_font.variations().normalized_coords([(wght, value)]));
+    let varied_settings;
+    let wght_only;
+    if axes.is_empty() {
+        let wght = swash::Tag::from_be_bytes(*b"wght");
+        if let Some(axis) = swash_font.variations().find_by_tag(wght) {
+            let value = f32::from(key.weight.0).clamp(axis.min_value(), axis.max_value());
+            wght_only = [swash::Setting { tag: wght, value }];
+            builder = builder.variations(wght_only.iter().copied());
+        }
+    } else {
+        varied_settings = crate::variation::settings(&swash_font, f32::from(key.weight.0), axes);
+        builder = builder.variations(varied_settings.iter().copied());
     }
     let mut scaler = builder.build();
     Render::new(&[

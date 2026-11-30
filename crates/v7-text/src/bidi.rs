@@ -156,6 +156,8 @@ pub struct RowLayout {
     visual_to_logical: Vec<u16>,
     directions: Vec<Direction>,
     glyphs: Vec<AnchoredGlyph>,
+    sort_order: Vec<usize>,
+    sort_tmp: Vec<usize>,
     shaped: GlyphRun,
     columns_limit: u16,
     bytes_limit: u32,
@@ -186,6 +188,8 @@ impl RowLayout {
             visual_to_logical: Vec::with_capacity(usize::from(columns)),
             directions: Vec::with_capacity(usize::from(columns)),
             glyphs: Vec::with_capacity(glyphs as usize),
+            sort_order: Vec::with_capacity(glyphs as usize),
+            sort_tmp: Vec::with_capacity(glyphs as usize),
             shaped: GlyphRun::new(glyphs),
             columns_limit: columns,
             bytes_limit: bytes,
@@ -453,12 +457,21 @@ impl RowLayout {
                 stretch,
             );
         }
-        self.glyphs.sort_unstable_by(|a, b| {
-            a.visual_column
-                .cmp(&b.visual_column)
-                .then_with(|| b.glyph.cluster().start.cmp(&a.glyph.cluster().start))
-                .then_with(|| a.glyph.advance().total_cmp(&b.glyph.advance()))
-        });
+        self.sort_glyphs();
+    }
+
+    fn sort_glyphs(&mut self) {
+        crate::shape::sort_by(
+            &mut self.glyphs,
+            &mut self.sort_order,
+            &mut self.sort_tmp,
+            |a, b| {
+                a.visual_column
+                    .cmp(&b.visual_column)
+                    .then_with(|| b.glyph.cluster().start.cmp(&a.glyph.cluster().start))
+                    .then_with(|| a.glyph.advance().total_cmp(&b.glyph.advance()))
+            },
+        );
     }
 }
 

@@ -23,6 +23,8 @@ pub(crate) struct ShapeState {
     subruns: Vec<(Range<usize>, Option<usize>)>,
     tab_scratch: String,
     candidates: Vec<fontdb::ID>,
+    pub(crate) sort_order: Vec<usize>,
+    pub(crate) sort_tmp: Vec<usize>,
 }
 
 impl core::fmt::Debug for ShapeState {
@@ -57,6 +59,8 @@ impl ShapeState {
             subruns: Vec::new(),
             tab_scratch: String::new(),
             candidates: Vec::new(),
+            sort_order: Vec::new(),
+            sort_tmp: Vec::new(),
         }
     }
 
@@ -496,5 +500,94 @@ fn splice_fallback(
             glyphs.insert(insert_at, g);
             insert_at += 1;
         }
+    }
+}
+
+/// Stable `O(N log N)` sort sharing one non-generic index merge-sort across
+/// `Glyph` and `AnchoredGlyph` (avoiding per-type `core::slice::sort` bloat).
+pub(crate) fn sort_by<T>(
+    slice: &mut [T],
+    order: &mut Vec<usize>,
+    tmp: &mut Vec<usize>,
+    mut cmp: impl FnMut(&T, &T) -> core::cmp::Ordering,
+) {
+    let n = slice.len();
+    if n <= 1 {
+        return;
+    }
+    order.clear();
+    order.extend(0..n);
+    tmp.resize(n, 0);
+    merge_sort_indices(order, tmp, &mut |a, b| match (slice.get(a), slice.get(b)) {
+        (Some(x), Some(y)) => cmp(x, y),
+        _ => core::cmp::Ordering::Equal,
+    });
+    for i in 0..n {
+        let mut cur = i;
+        while let Some(&next) = order.get(cur)
+            && next != i
+        {
+            if let Some(slot) = order.get_mut(cur) {
+                *slot = cur;
+            }
+            slice.swap(cur, next);
+            cur = next;
+        }
+        if let Some(slot) = order.get_mut(cur) {
+            *slot = cur;
+        }
+    }
+}
+
+#[inline(never)]
+fn merge_sort_indices(
+    order: &mut [usize],
+    tmp: &mut [usize],
+    cmp: &mut dyn FnMut(usize, usize) -> core::cmp::Ordering,
+) {
+    let n = order.len();
+    let mut width = 1;
+    while width < n {
+        let mut left = 0;
+        while left < n {
+            let mid = (left + width).min(n);
+            let right = (left + width * 2).min(n);
+            let (mut i, mut j, mut k) = (left, mid, left);
+            while i < mid && j < right {
+                let Some(&ai) = order.get(i) else { break };
+                let Some(&aj) = order.get(j) else { break };
+                if cmp(ai, aj) == core::cmp::Ordering::Greater {
+                    if let Some(slot) = tmp.get_mut(k) {
+                        *slot = aj;
+                    }
+                    j += 1;
+                } else {
+                    if let Some(slot) = tmp.get_mut(k) {
+                        *slot = ai;
+                    }
+                    i += 1;
+                }
+                k += 1;
+            }
+            while i < mid {
+                if let (Some(&ai), Some(slot)) = (order.get(i), tmp.get_mut(k)) {
+                    *slot = ai;
+                }
+                i += 1;
+                k += 1;
+            }
+            while j < right {
+                if let (Some(&aj), Some(slot)) = (order.get(j), tmp.get_mut(k)) {
+                    *slot = aj;
+                }
+                j += 1;
+                k += 1;
+            }
+            if let (Some(dst), Some(src)) = (order.get_mut(left..right), tmp.get(left..right)) {
+                dst.copy_from_slice(src);
+            }
+            left += width * 2;
+        }
+        width *= 2;
     }
 }
