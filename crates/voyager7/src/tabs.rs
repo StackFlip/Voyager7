@@ -1353,8 +1353,22 @@ pub(super) fn run(
             let mut flush_tab_selection = false;
             let mut moved = None;
             if let Some(index) = windows.iter().position(|w| w.window.owns_message(&message)) {
+                let mut delivery = windows
+                    .get_mut(index)
+                    .ok_or(())?
+                    .window
+                    .dispatch_begin(&message);
+                // A menu, move or message box this message opens keeps every
+                // window reading and drawing its output meanwhile.
+                let mut ticked = Ok(());
+                delivery.deliver(&mut || {
+                    if ticked.is_ok() {
+                        ticked = modal_tick(&mut windows, session);
+                    }
+                });
+                ticked?;
                 let w = windows.get_mut(index).ok_or(())?;
-                if let Some(event) = w.window.dispatch_message(&message).map_err(|_| ())? {
+                if let Some(event) = w.window.dispatch_end(delivery).map_err(|_| ())? {
                     w.events.merge(event);
                     w.dispatches += 1;
                     let (tabs, scene, window) = (&w.tabs, &w.scene, &w.window);
@@ -1725,6 +1739,31 @@ fn answer_closes(
         }
     }
     Ok(false)
+}
+
+/// A pass of the loop with no message, from inside a modal loop
+/// (`Dispatch::deliver`): every window reads its programs' output and
+/// presents. Exits wait until the loop ends, as a closed tab's window
+/// closes only then.
+fn modal_tick(windows: &mut [LiveWindow], session: Session<'_>) -> Result<(), ()> {
+    for w in windows {
+        if w.window.closed() || w.tabs.items.is_empty() {
+            continue;
+        }
+        let events = w.window.idle();
+        w.events.merge(events);
+        w.changed |= dispatch(
+            &mut w.tabs,
+            &mut w.window,
+            &mut w.scene,
+            session,
+            (false, None),
+        )?;
+        if !w.tabs.items.is_empty() {
+            w.present(session)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether a creating action has a profile to start: `v7_new_tab_profile:N`

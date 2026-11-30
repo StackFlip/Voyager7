@@ -53,6 +53,9 @@ struct WindowState {
     cloaked: AtomicBool,
     /// The first frame was presented (`Window::presented`).
     presented: AtomicBool,
+    /// A modal loop dispatched this window's backend wake: the tick it runs
+    /// acknowledges it (`Window::idle`).
+    modal_wake: AtomicBool,
 }
 /// The window a dropped tab looks through (`Window::window_below`); it and
 /// its children answer hit tests with HTTRANSPARENT meanwhile.
@@ -257,6 +260,103 @@ pub struct Window {
     resize: crate::resize_ui::Labels,
     /// Ghostty's link preview (`link-previews`): the hovered link's target.
     link_label: core::cell::RefCell<crate::resize_ui::Labels>,
+    /// A menu the application asked for, opened by the next delivery
+    /// (`MODAL_MENU`).
+    menu_request: core::cell::RefCell<Option<MenuRequest>>,
+}
+/// Posted to open `Window::menu_request` from a delivery (`Dispatch`).
+const MODAL_MENU: u32 = 0x8070;
+/// A ☰, context or ▾ menu as asked for, opened later by `Dispatch::deliver`.
+#[derive(Debug)]
+struct MenuRequest {
+    bindings: v7_core::bindings::Bindings,
+    selection: bool,
+    popup: crate::menu_ui::Popup,
+    profiles: Option<v7_core::profiles::Profiles>,
+    top: u32,
+    ink: crate::app_ui::Ink,
+    /// The ☰'s own menu: its button shows pressed until the menu closes.
+    app: bool,
+}
+/// One message between [`Window::dispatch_begin`] and
+/// [`Window::dispatch_end`]. [`Dispatch::deliver`] hands it to Windows
+/// without borrowing the window, so a menu or move/size loop it starts can
+/// run the application's tick meanwhile.
+#[must_use]
+pub struct Dispatch {
+    step: Step,
+    /// The message's key, pointer and wake, parked while it is delivered:
+    /// a tick in between must not act on them a second time.
+    input: crate::input::Input,
+    mouse: Option<crate::Mouse>,
+    wake: bool,
+}
+enum Step {
+    Done(Option<Events>),
+    Message(HWND, MSG),
+    /// Alt+Space: the system menu.
+    SystemMenu(HWND),
+    Menu(HWND, MenuRequest),
+    Tab(HWND, crate::tab_strip::TabMenu),
+}
+impl core::fmt::Debug for Dispatch {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self.step {
+            Step::Done(_) => "Dispatch::Done",
+            Step::Message(..) => "Dispatch::Message",
+            Step::SystemMenu(_) => "Dispatch::SystemMenu",
+            Step::Menu(..) => "Dispatch::Menu",
+            Step::Tab(..) => "Dispatch::Tab",
+        })
+    }
+}
+impl Dispatch {
+    fn done(events: Option<Events>) -> Self {
+        Self {
+            step: Step::Done(events),
+            input: crate::input::Input::default(),
+            mouse: None,
+            wake: false,
+        }
+    }
+    /// Hand the message to Windows. A modal loop it starts runs `tick` on
+    /// each wake it dispatches to one of this thread's windows.
+    pub fn deliver(&mut self, tick: &mut dyn FnMut()) {
+        let (window, message) = match &self.step {
+            Step::Done(_) => return,
+            Step::Message(window, message) => (*window, message.message),
+            Step::SystemMenu(window) => (*window, 0x0112),
+            Step::Menu(window, _) | Step::Tab(window, _) => (*window, MODAL_MENU),
+        };
+        let step = &self.step;
+        crate::modal::with_tick(window as usize, message, tick, || {
+            // SAFETY: Each arm dispatches on this UI thread to its live window;
+            // the menus own their data for the modal call.
+            unsafe {
+                match step {
+                    Step::Done(_) => {}
+                    Step::Message(_, message) => {
+                        DispatchMessageW(message);
+                    }
+                    Step::SystemMenu(window) => {
+                        windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+                            *window, 0x0112, 0xf100, 32,
+                        );
+                    }
+                    Step::Menu(window, request) => crate::menu_ui::menu(
+                        *window,
+                        &request.bindings,
+                        request.selection,
+                        request.popup,
+                        request.profiles.as_ref(),
+                        request.top,
+                        request.ink,
+                    ),
+                    Step::Tab(window, menu) => menu.run(*window),
+                }
+            }
+        });
+    }
 }
 /// The window style and placement a fullscreen window returns to.
 #[derive(Clone, Copy)]
@@ -932,6 +1032,7 @@ impl Window {
                 find: crate::search_ui::Bar::default(),
                 resize: crate::resize_ui::Labels::default(),
                 link_label: core::cell::RefCell::default(),
+                menu_request: core::cell::RefCell::new(None),
             })
         }
     }
@@ -1267,6 +1368,8 @@ impl Window {
     pub fn focus_app_menu(&mut self) -> bool {
         crate::app_focus::focus(self.handle)
     }
+    /// The ☰ menu. Like every menu the application opens, it opens from
+    /// the next delivery (`request_menu`).
     pub fn app_menu(
         &mut self,
         bindings: &v7_core::bindings::Bindings,
@@ -1277,39 +1380,54 @@ impl Window {
         if crate::title7::active(self.handle) {
             crate::title7::refresh(self.handle);
         }
-        crate::menu_ui::menu(
-            self.handle,
-            bindings,
+        self.request_menu(MenuRequest {
+            bindings: bindings.clone(),
             selection,
-            if context {
+            popup: if context {
                 crate::menu_ui::Popup::Context(false)
             } else {
                 crate::menu_ui::Popup::App
             },
-            None,
-            self.top(),
-            self.strip.ink,
-        );
+            profiles: None,
+            top: self.top(),
+            ink: self.strip.ink,
+            app: true,
+        });
+    }
+    fn app_menu_closed(&mut self) {
         crate::app_focus::release(self.handle);
         self.strip.app_pressed(self.handle, false);
         if crate::title7::active(self.handle) {
             crate::title7::refresh(self.handle);
         }
     }
+    /// Open `request` from the next delivery of this window's messages: the
+    /// caller may hold the terminal the menu's modal loop must keep reading
+    /// and drawing (`Dispatch::deliver`). A press opens it before its release.
+    fn request_menu(&self, request: MenuRequest) {
+        *self.menu_request.borrow_mut() = Some(request);
+        // SAFETY: Posting a scalar message to this live window.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                self.handle,
+                MODAL_MENU,
+                0,
+                0,
+            );
+        }
+    }
     /// The terminal context menu; `notify_next` checks its "Notify on Next
     /// Command Finish".
     pub fn context_menu(&self, selection: bool, notify_next: bool) {
-        let bindings = self.menu_bindings.borrow().clone();
-        let profiles = self.profiles();
-        crate::menu_ui::menu(
-            self.handle,
-            &bindings,
+        self.request_menu(MenuRequest {
+            bindings: self.menu_bindings.borrow().clone(),
             selection,
-            crate::menu_ui::Popup::Context(notify_next),
-            profiles.as_ref(),
-            self.top(),
-            self.strip.ink,
-        );
+            popup: crate::menu_ui::Popup::Context(notify_next),
+            profiles: self.profiles(),
+            top: self.top(),
+            ink: self.strip.ink,
+            app: false,
+        });
     }
     /// The profiles' menu rows come from the application, which detects
     /// installed shells on first use (ADR 0013). Set at creation and reload.
@@ -1337,15 +1455,15 @@ impl Window {
         unsafe {
             windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.handle, &raw mut point);
         }
-        crate::menu_ui::menu(
-            self.handle,
-            &bindings,
-            false,
-            crate::menu_ui::Popup::Profiles(point.x, point.y),
-            Some(&profiles),
-            self.top(),
-            self.strip.ink,
-        );
+        self.request_menu(MenuRequest {
+            bindings,
+            selection: false,
+            popup: crate::menu_ui::Popup::Profiles(point.x, point.y),
+            profiles: Some(profiles),
+            top: self.top(),
+            ink: self.strip.ink,
+            app: false,
+        });
         Ok(())
     }
     pub fn config_menu(&self, bindings: &v7_core::bindings::Bindings) {
@@ -1557,19 +1675,22 @@ impl Window {
         self.command = None;
         true
     }
-    fn dispatch_strip(&mut self, message: &MSG) -> bool {
-        if message.hwnd != self.handle {
-            return false;
-        }
-        // Captured caption-button releases belong to WndProc, not the tab widget.
+    /// Captured caption-button releases belong to `WndProc`, not the tab widget.
+    fn caption_pressed(&self) -> bool {
         // SAFETY: Read-only scalar property on this owned window.
-        if unsafe {
+        unsafe {
             !windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(
                 self.handle,
                 w!("V7CaptionPressed"),
             )
             .is_null()
-        } {
+        }
+    }
+    fn dispatch_strip(&mut self, message: &MSG) -> bool {
+        if message.hwnd != self.handle {
+            return false;
+        }
+        if self.caption_pressed() {
             return false;
         }
         let event = if message.message == 0x804a {
@@ -1622,77 +1743,145 @@ impl Window {
     /// # Errors
     /// Returns a native dispatch failure.
     pub fn dispatch_message(&mut self, message: &Message) -> Result<Option<Events>, u32> {
+        let mut dispatch = self.dispatch_begin(message);
+        dispatch.deliver(&mut || {});
+        self.dispatch_end(dispatch)
+    }
+    /// Route `message` (as [`Window::dispatch_message`]) up to the point
+    /// where Windows takes it: [`Dispatch::deliver`], then
+    /// [`Window::dispatch_end`].
+    pub fn dispatch_begin(&mut self, message: &Message) -> Dispatch {
         if self.closed() {
-            return Ok(None);
+            return Dispatch::done(None);
         }
         let mut message = message.0;
-        // SAFETY: Message was retrieved on this UI thread, and HWND state remains owned.
-        unsafe {
-            if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
-                crate::desktop::trace_mark(0);
-            }
-            if self.dispatch_carry(&message) || self.dispatch_find(&message) {
-                return Ok(Some(self.events()));
-            }
-            let dialog = self.dialog(&message);
-            if self.state.closed.load(Ordering::Relaxed) {
-                return Ok(None);
-            }
-            if dialog || self.focus_route(&mut message) {
-                self.input.resolve(&MSG::default(), &self.state.text_input);
-                self.mouse = None;
-                self.command = (!dialog).then_some(v7_core::bindings::Action::AppMenu);
-                return Ok(Some(self.events()));
-            }
-            if self.dispatch_strip(&message) {
-                return Ok(Some(self.events()));
-            }
-            if (crate::caption::enabled(self.handle) || crate::caption::legacy())
-                && message.message == 0x0104
-                && message.wParam == 32
-            {
-                // Input translation normally consumes WM_SYSCHAR. Preserve the native
-                // Alt+Space system-menu gesture before terminal encoding does so.
-                self.input.resolve(&MSG::default(), &self.state.text_input);
-                self.mouse = None;
-                self.command = None;
-                windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
-                    self.handle,
-                    0x0112,
-                    0xf100,
-                    32,
-                );
-                return Ok(Some(self.events()));
-            }
-            let message = translate_message(self.handle, message);
-            self.backend_wake = message.hwnd == self.handle && message.message == 0x8001;
-            if self.backend_wake {
-                self.state.damage.fetch_or(BACKEND_WAKE, Ordering::Relaxed);
-            }
-            if message.hwnd == self.handle && !crate::caption::pressed(self.handle) {
-                self.input.resolve(&message, &self.state.text_input);
-                self.mouse = crate::mouse::resolve(&message);
-                if let Some(mouse) = &mut self.mouse {
-                    mouse.y -= i32::try_from(self.strip.top()).unwrap_or(0);
-                    self.pointer = Some((mouse.x, mouse.y));
-                }
-                if message.message == 0x02a3 {
-                    self.pointer = None;
-                }
-                if matches!(message.message, 0x0200..=0x0208 | 0x02a3 | 0x0215) {
-                    self.inspector_mouse(&message);
-                }
-            } else {
-                self.input.resolve(&MSG::default(), &self.state.text_input);
-                self.mouse = None;
-            }
-            DispatchMessageW(&raw const message);
-            if self.state.closed.load(Ordering::Relaxed) {
-                return Ok(None);
-            }
-            self.command = self.queued_command();
-            Ok(Some(self.events()))
+        if matches!(message.message, 0x0100 | 0x0102 | 0x8003) {
+            crate::desktop::trace_mark(0);
         }
+        if self.dispatch_carry(&message) || self.dispatch_find(&message) {
+            return Dispatch::done(Some(self.events()));
+        }
+        let dialog = self.dialog(&message);
+        if self.state.closed.load(Ordering::Relaxed) {
+            return Dispatch::done(None);
+        }
+        if dialog || self.focus_route(&mut message) {
+            self.input.resolve(&MSG::default(), &self.state.text_input);
+            self.mouse = None;
+            self.command = (!dialog).then_some(v7_core::bindings::Action::AppMenu);
+            return Dispatch::done(Some(self.events()));
+        }
+        if let Some(step) = self.menu_step(&message) {
+            return self.deliver_alone(step);
+        }
+        if self.dispatch_strip(&message) {
+            return Dispatch::done(Some(self.events()));
+        }
+        if (crate::caption::enabled(self.handle) || crate::caption::legacy())
+            && message.message == 0x0104
+            && message.wParam == 32
+        {
+            // Input translation normally consumes WM_SYSCHAR. Preserve the native
+            // Alt+Space system-menu gesture before terminal encoding does so.
+            return self.deliver_alone(Step::SystemMenu(self.handle));
+        }
+        let message = translate_message(self.handle, message);
+        self.backend_wake = message.hwnd == self.handle && message.message == 0x8001;
+        if self.backend_wake {
+            self.state.damage.fetch_or(BACKEND_WAKE, Ordering::Relaxed);
+        }
+        if message.hwnd == self.handle && !crate::caption::pressed(self.handle) {
+            self.input.resolve(&message, &self.state.text_input);
+            self.mouse = crate::mouse::resolve(&message);
+            if let Some(mouse) = &mut self.mouse {
+                mouse.y -= i32::try_from(self.strip.top()).unwrap_or(0);
+                self.pointer = Some((mouse.x, mouse.y));
+            }
+            if message.message == 0x02a3 {
+                self.pointer = None;
+            }
+            if matches!(message.message, 0x0200..=0x0208 | 0x02a3 | 0x0215) {
+                self.inspector_mouse(&message);
+            }
+        } else {
+            self.input.resolve(&MSG::default(), &self.state.text_input);
+            self.mouse = None;
+        }
+        // Parked until `dispatch_end`, out of reach of a tick meanwhile.
+        Dispatch {
+            step: Step::Message(message.hwnd, message),
+            input: core::mem::take(&mut self.input),
+            mouse: self.mouse.take(),
+            wake: core::mem::take(&mut self.backend_wake),
+        }
+    }
+    /// A menu the application asked for, or a right-clicked tab's.
+    fn menu_step(&mut self, message: &MSG) -> Option<Step> {
+        if message.hwnd != self.handle {
+            return None;
+        }
+        match message.message {
+            MODAL_MENU => self
+                .menu_request
+                .borrow_mut()
+                .take()
+                .map(|request| Step::Menu(self.handle, request)),
+            0x8049 if !self.caption_pressed() => self
+                .strip
+                .tab_menu(self.handle)
+                .map(|menu| Step::Tab(self.handle, menu)),
+            _ => None,
+        }
+    }
+    /// A delivery that carries no key or pointer input of its own.
+    fn deliver_alone(&mut self, step: Step) -> Dispatch {
+        self.input.resolve(&MSG::default(), &self.state.text_input);
+        self.mouse = None;
+        self.command = None;
+        Dispatch {
+            step,
+            ..Dispatch::done(None)
+        }
+    }
+    /// Finish a message after [`Dispatch::deliver`]: its input and events.
+    /// None once the window closed.
+    /// # Errors
+    /// Reserved for native dispatch failures.
+    pub fn dispatch_end(&mut self, dispatch: Dispatch) -> Result<Option<Events>, u32> {
+        let Dispatch {
+            step,
+            input,
+            mouse,
+            wake,
+        } = dispatch;
+        match step {
+            Step::Done(events) => return Ok(events),
+            Step::Message(..) => {
+                self.input = input;
+                self.mouse = mouse;
+                self.backend_wake = wake;
+            }
+            Step::Menu(_, request) => {
+                if request.app {
+                    self.app_menu_closed();
+                }
+            }
+            Step::SystemMenu(_) | Step::Tab(..) => {}
+        }
+        if self.state.closed.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        self.command = self.queued_command();
+        Ok(Some(self.events()))
+    }
+    /// A pass with no message, for a tick while a modal loop runs: nothing
+    /// typed or pointed, a backend wake if the loop dispatched one here.
+    pub fn idle(&mut self) -> Events {
+        self.input.resolve(&MSG::default(), &self.state.text_input);
+        self.mouse = None;
+        self.command = None;
+        self.backend_wake = self.state.modal_wake.load(Ordering::Relaxed);
+        self.events()
     }
     /// Keys for the find bar while it has focus; true when it took the
     /// message. A click in the terminal takes focus back from the bar.
@@ -1927,7 +2116,16 @@ unsafe extern "system" fn window_proc(
             SetWindowLongPtrW(window, GWLP_USERDATA, 0);
             return DefWindowProcW(window, message, word, long);
         }
-        window_message(state, window, message, word, long)
+        let result = window_message(state, window, message, word, long);
+        if crate::modal::wakes(message, word, &[2, 3, WAKE_TIMER, PROGRESS_TIMER]) {
+            // A modal loop dispatched this wake: the application's tick reads
+            // and presents now, as its own loop would (`modal`).
+            let wake = message == 0x8001;
+            state.modal_wake.store(wake, Ordering::Relaxed);
+            crate::modal::nested(window as usize, message);
+            state.modal_wake.store(false, Ordering::Relaxed);
+        }
+        result
     }
 }
 
@@ -2137,11 +2335,15 @@ unsafe fn window_message(
                 crate::tab_drag::moving(window, &state.merge);
                 DefWindowProcW(window, message, word, long)
             }
+            // Only a resize holds layout and frames back until it ends; a
+            // move keeps drawing what arrives (`modal`).
             WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {
-                state
-                    .sizing
-                    .store(message == WM_ENTERSIZEMOVE, Ordering::Relaxed);
+                state.sizing.store(false, Ordering::Relaxed);
                 0
+            }
+            0x0214 => {
+                state.sizing.store(true, Ordering::Relaxed);
+                DefWindowProcW(window, message, word, long)
             }
             WM_DWMCOMPOSITIONCHANGED => {
                 state
@@ -2401,6 +2603,11 @@ pub(crate) fn smoke_check() -> Result<(), u32> {
         SendMessageW(first.handle, WM_ENTERSIZEMOVE, 0, 0);
         assert!(first.events().surface());
         assert!(!second.events().surface());
+        // A move is not a resize; the first WM_SIZING makes one.
+        assert!(!first.sizing());
+        let mut rect = windows_sys::Win32::Foundation::RECT::default();
+        windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(first.handle, &raw mut rect);
+        SendMessageW(first.handle, 0x0214, 8, (&raw mut rect) as isize);
         assert!(first.sizing());
         assert!(!second.sizing());
         DestroyWindow(first.handle);

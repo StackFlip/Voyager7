@@ -8,6 +8,8 @@ mod heap;
 mod input;
 #[cfg(any(windows, all(test, target_arch = "x86_64")))]
 mod memory;
+#[cfg(any(windows, test))]
+mod modal;
 #[cfg(windows)]
 mod runtime;
 #[cfg(windows)]

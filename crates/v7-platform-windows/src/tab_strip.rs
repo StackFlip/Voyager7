@@ -646,8 +646,8 @@ impl Strip {
             widget.dirty = true;
             return Some(None);
         }
+        // `Window` opened the menu (`tab_menu`) where it had one to open.
         if message.message == 0x8049 {
-            self.show_menu(owner);
             return Some(None);
         }
         if message.message == 0x020a {
@@ -856,30 +856,54 @@ impl Strip {
     }
     /// The tab menu's "Change Title…" item, apart from the numbered commands.
     const RENAME: i32 = 16;
-    fn show_menu(&mut self, owner: HWND) {
-        let Some(index) = self.menu.take() else {
-            return;
+    /// The right-clicked tab's menu, once its press is released (0x8049),
+    /// for `Window` to open with [`TabMenu::run`].
+    pub fn tab_menu(&mut self, owner: HWND) -> Option<TabMenu> {
+        let widget = self.widget.as_ref()?;
+        if self.height == 0 {
+            return None;
+        }
+        let index = self.menu.take()?;
+        let count = widget.model.len();
+        let rect = widget.tab_bounds(index).unwrap_or_default();
+        let mut point = windows_sys::Win32::Foundation::POINT {
+            x: rect.x as i32,
+            y: (rect.y + rect.height + 2.0) as i32 + self.band as i32,
         };
-        let count = self.widget.as_ref().map_or(0, |w| w.model.len());
+        // SAFETY: Coordinate conversion for this live owner.
+        unsafe {
+            ClientToScreen(owner, &raw mut point);
+        }
+        Some(TabMenu {
+            index,
+            count,
+            point: (point.x, point.y),
+        })
+    }
+}
+/// A tab's right-click menu, below the tab, for `count` tabs.
+#[derive(Debug)]
+pub struct TabMenu {
+    index: usize,
+    count: usize,
+    point: (i32, i32),
+}
+impl TabMenu {
+    /// Track the menu (modal) and post its choice to `owner`.
+    pub fn run(&self, owner: HWND) {
+        let Self {
+            index,
+            count,
+            point,
+        } = *self;
         // SAFETY: Menu, labels and scalar commands live for this modal UI call.
         unsafe {
-            let menu = tab_menu(Self::RENAME);
-            let rect = self
-                .widget
-                .as_ref()
-                .and_then(|w| w.tab_bounds(index))
-                .unwrap_or_default();
-            let mut point = windows_sys::Win32::Foundation::POINT {
-                x: rect.x as i32,
-                y: (rect.y + rect.height + 2.0) as i32 + self.band as i32,
-            };
-            ClientToScreen(owner, &raw mut point);
-
+            let menu = tab_menu(Strip::RENAME);
             let choice = TrackPopupMenu(
                 menu,
                 TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                point.x,
-                point.y,
+                point.0,
+                point.1,
                 0,
                 owner,
                 ptr::null(),
@@ -887,7 +911,7 @@ impl Strip {
 
             DestroyMenu(menu);
             match choice {
-                Self::RENAME => {
+                Strip::RENAME => {
                     PostMessageW(owner, 0x0111, crate::window::TAB_TITLE_COMMAND, 0);
                 }
                 1 => {
