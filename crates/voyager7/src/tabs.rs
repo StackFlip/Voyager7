@@ -1365,7 +1365,7 @@ impl LiveWindow {
         if size.0 > 0 && size.1 > 0 && !window.sizing() {
             *builds +=
                 tabs.present(window, scene, session, *changed || layout, events.exposed())?;
-            if super::gpu_notice(window, &scene.renderer) {
+            if super::gpu_notice(window, &scene.renderer, &scene.settings) {
                 tabs.host_notice = false;
             }
             window.gpu_retry_timer(scene.renderer.recovering() || window.graphics_recovering());
@@ -1381,7 +1381,7 @@ impl LiveWindow {
         if events.diagnostic() && arguments.iter().any(|a| a == "--gpu-loss-on-diagnostic") {
             scene.renderer.inject_after.set(Some(0));
             scene.paint()?;
-            if super::gpu_notice(window, &scene.renderer) {
+            if super::gpu_notice(window, &scene.renderer, &scene.settings) {
                 tabs.host_notice = false;
             }
         }

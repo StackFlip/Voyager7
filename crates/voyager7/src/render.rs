@@ -245,8 +245,8 @@ fn prepare(
         crate::profiles::serve(window, &settings);
         // Invalid values and a theme that cannot be found are said at once
         // (ADR 0016); the window opens with them ignored, as in Ghostty.
-        if !settings.errors.is_empty() || !settings.theme_problems.is_empty() {
-            let problems = format!("{}{}", settings.errors, settings.theme_problems);
+        let problems = startup_problems(&settings);
+        if !problems.is_empty() {
             reload_notice(window, &problems, false);
         }
         if initial_top != 0 {
@@ -307,7 +307,7 @@ fn prepare(
         if warp {
             window.software_rendering();
         }
-        gpu_notice(&mut window, &renderer);
+        gpu_notice(&mut window, &renderer, &settings);
         window.presented();
         return Ok(Some((
             window,
@@ -339,9 +339,18 @@ fn prepare(
     }
     Ok(None)
 }
+/// What the first notice lists: invalid values, then theme problems.
+fn startup_problems(settings: &crate::settings::Settings) -> String {
+    format!("{}{}", settings.errors, settings.theme_problems)
+}
 /// Show the graphics notice the renderer raised; whether it replaced the
-/// window's notice.
-fn gpu_notice(window: &mut platform::Window, renderer: &Renderer) -> bool {
+/// window's notice. The configuration's errors and theme problems
+/// (`startup_problems`) stay in view beside the no-hardware notice.
+fn gpu_notice(
+    window: &mut platform::Window,
+    renderer: &Renderer,
+    settings: &crate::settings::Settings,
+) -> bool {
     use v7_core::app_state::{self, GpuNotice};
     let strip_notice = window.graphics_software_notice();
     if renderer.software_notice.replace(false) || strip_notice {
@@ -362,6 +371,16 @@ fn gpu_notice(window: &mut platform::Window, renderer: &Renderer) -> bool {
             if !app_state::shows(notice, state.as_deref()) {
                 return false;
             }
+        }
+        // One notice at a time: the configuration's problems keep theirs,
+        // with software rendering as one more line.
+        let problems = startup_problems(settings);
+        if !reset && !problems.is_empty() {
+            let lines = format!(
+                "{problems}Software rendering: no Direct3D 11 graphics hardware was found."
+            );
+            reload_notice(window, &lines, false);
+            return true;
         }
         window.config_notice(Some(&platform::Notice {
             heading: if reset {
