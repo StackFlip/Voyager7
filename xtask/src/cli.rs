@@ -93,11 +93,13 @@ fn script() -> Result<String, Box<dyn std::error::Error>> {
     for args in SUCCESS_ARGS {
         probe(&mut script, args, true)?;
     }
-    for action in ["toggle-quick-terminal", "ssh", "unknown"] {
+    // A bare +toggle-quick-terminal would start Voyager7 (ADR 0018).
+    for action in ["ssh", "unknown"] {
         probe(&mut script, &format!("+{action}"), false)?;
     }
     for args in [
         "+show-config --unknown",
+        "+toggle-quick-terminal --bogus",
         "+list-fonts --family",
         "+show-face --cp=0x110000",
         "+list-actions --docs=invalid",
@@ -232,7 +234,7 @@ const SUCCESS_ARGS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::{docs, help, inventory};
-    const PENDING: &[&str] = &["toggle-quick-terminal"];
+    const PENDING: &[&str] = &[];
     #[test]
     fn compressed_help_matches_its_source() -> Result<(), Box<dyn std::error::Error>> {
         let source = std::fs::read_to_string(concat!(
