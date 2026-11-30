@@ -190,7 +190,12 @@ pub fn window<'a>(manual: Option<&'a str>, tab: &'a str) -> &'a str {
 /// and joiners, and the spaces they leave doubled are closed up.
 #[must_use]
 pub fn without_emoji(title: &str) -> alloc::borrow::Cow<'_, str> {
-    let emoji = |c: char| matches!(c, '\u{1f000}'..='\u{1faff}' | '\u{fe0f}' | '\u{200d}' | '\u{20e3}');
+    let emoji = |c: char| {
+        matches!(
+            c,
+            '\u{1f000}'..='\u{1faff}' | '\u{fe0f}' | '\u{200d}' | '\u{20e3}'
+        )
+    };
     if !title.chars().any(emoji) {
         return alloc::borrow::Cow::Borrowed(title);
     }
@@ -225,7 +230,10 @@ mod tests {
             "Voyager7 Theme Preview"
         );
         assert_eq!(without_emoji("\u{1f514} make  x"), "make  x");
-        assert!(matches!(without_emoji("cmd \u{2014} ✓"), alloc::borrow::Cow::Borrowed(_)));
+        assert!(matches!(
+            without_emoji("cmd \u{2014} ✓"),
+            alloc::borrow::Cow::Borrowed(_)
+        ));
     }
 
     /// The tab title for one frame, resolving the program's title like the

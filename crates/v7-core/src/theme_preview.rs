@@ -972,9 +972,9 @@ pub fn plain(themes: &[Theme], filter: Filter, path: bool) -> String {
 /// The grid in a 16-colour console (Windows 7 conhost, and a Voyager7 tab
 /// on Windows 7): the colour table for a frame and each cell's attribute.
 pub mod console16 {
+    use super::Vec;
     use super::{Cell, DOUBLE_UNDERLINE, Grid, UNDERLINE};
     use crate::colors::Rgb;
-    use super::Vec;
 
     /// conhost's own table before Windows 10 (`COLORREF`s), for a console
     /// that cannot say.
@@ -1002,7 +1002,8 @@ pub mod console16 {
     /// it with OSC 104.
     #[must_use]
     pub fn table(grid: &Grid, original: &[Rgb; 16], defaults: (u16, u16)) -> [Rgb; 16] {
-        let reserved = |slot: usize| slot == usize::from(defaults.0) || slot == usize::from(defaults.1);
+        let reserved =
+            |slot: usize| slot == usize::from(defaults.0) || slot == usize::from(defaults.1);
         let free = (0..16).filter(|slot| !reserved(*slot)).count();
         let mut chosen: Vec<Rgb> = Vec::with_capacity(24);
         for color in &grid.priority {

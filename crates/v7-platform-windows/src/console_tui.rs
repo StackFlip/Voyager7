@@ -229,7 +229,10 @@ impl Console {
     #[must_use]
     pub fn background(&self) -> Option<Rgb> {
         let table = self.table?;
-        table.get(usize::from(self.attributes >> 4 & 15)).copied().map(console16::unpack)
+        table
+            .get(usize::from(self.attributes >> 4 & 15))
+            .copied()
+            .map(console16::unpack)
     }
     /// Whether output is virtual terminal sequences.
     #[must_use]
@@ -347,7 +350,10 @@ impl Console {
     }
     /// Windows 7 conhost: one rectangular write in a 16-colour table.
     fn draw_legacy(&mut self, grid: &Grid) -> Result<(), u32> {
-        let original = self.table.unwrap_or(console16::LEGACY_TABLE).map(console16::unpack);
+        let original = self
+            .table
+            .unwrap_or(console16::LEGACY_TABLE)
+            .map(console16::unpack);
         let defaults = (self.attributes & 15, self.attributes >> 4 & 15);
         let table = console16::table(grid, &original, defaults);
         let packed = table.map(|[r, g, b]| u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16);

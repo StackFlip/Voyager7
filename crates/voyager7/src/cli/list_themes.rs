@@ -68,9 +68,10 @@ fn interactive(
     // shades the row highlights to match; a console tells its default
     // background through its colour table. Windows' app mode is the
     // fallback.
-    let dark = console
-        .background()
-        .map_or_else(platform::theme::system_dark, v7_core::themes::dark_background);
+    let dark = console.background().map_or_else(
+        platform::theme::system_dark,
+        v7_core::themes::dark_background,
+    );
     let mut preview = Preview::new(themes, filter, dark);
     while !preview.quit && !console.stopped() {
         let (width, height) = console.size();
