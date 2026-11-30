@@ -33,7 +33,10 @@ pub use bitmap::{Bitmap, BitmapFormat};
 /// Resource caps. Defaults accommodate a long terminal row and 256px glyphs.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
+    /// Faces, counting each face of a collection, from any source.
     pub font_count: u32,
+    /// Bytes `Engine::new` copies. Shared sources (`from_shared`, `add_font`)
+    /// are not copied and do not count.
     pub font_bytes: u32,
     pub text_bytes: u32,
     pub raster_entries: u32,

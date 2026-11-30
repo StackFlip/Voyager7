@@ -14,8 +14,10 @@ impl Engine {
     }
 
     /// Construct from shared, potentially memory-mapped bytes without a copy.
+    /// Shared bytes are the caller's (a read-only file mapping in the
+    /// application), so they do not count toward `Limits::font_bytes`.
     /// # Errors
-    /// Returns the same font and resource errors as `Engine::new`.
+    /// Returns the same font and face-count errors as `Engine::new`.
     /// # Panics
     /// Panics if a resource cap is zero.
     pub fn from_shared(
@@ -28,9 +30,6 @@ impl Engine {
         assert!(limits.raster_entries > 0);
         assert!(limits.size_px > 0);
         let bytes = data.as_ref().as_ref().len();
-        if bytes > limits.font_bytes as usize {
-            return Err(FontError::ByteLimit);
-        }
         let mut db = fontdb::Database::new();
         db.load_font_source(fontdb::Source::Binary(data));
         if db.is_empty() {
@@ -63,13 +62,13 @@ impl Engine {
     }
 
     /// Add mapped font data at reconfiguration. Existing glyph IDs remain valid.
+    /// Like `from_shared`, the bytes are not copied and only the face count
+    /// bounds them: counting mapped files against the byte cap let a large
+    /// emoji and CJK pair lock out every later fallback.
     /// # Errors
-    /// Invalid data and count/byte caps leave the existing database intact.
+    /// Invalid data and the face-count cap leave the existing database intact.
     pub fn add_font(&mut self, data: Arc<dyn AsRef<[u8]> + Send + Sync>) -> Result<(), FontError> {
         let bytes = data.as_ref().as_ref().len();
-        if bytes > (self.limits.font_bytes as usize).saturating_sub(self.font_bytes) {
-            return Err(FontError::ByteLimit);
-        }
         let mut pending = fontdb::Database::new();
         pending.load_font_source(fontdb::Source::Binary(data));
         if pending.is_empty() {

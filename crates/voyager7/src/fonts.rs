@@ -87,8 +87,7 @@ impl Fallback {
             self.sources.truncate(1);
             self.checked.clear();
             let mut next = self.for_viewport(screen, &mut mapped)?;
-            next.set_raster_hinting(engine.raster_hinting());
-            next.set_bitmap_font(engine.bitmap_font_shared());
+            next.copy_policies_from(engine);
             *engine = next;
             changed = true;
         }

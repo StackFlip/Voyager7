@@ -70,6 +70,21 @@ impl Engine {
             self.varied = None;
         }
     }
+    /// Take `other`'s drawing policies: raster hinting, the nostalgia bitmap
+    /// strike, variation axes and turned-off styles. For an Engine rebuilt
+    /// with other faces, which must draw as the one it replaces.
+    pub fn copy_policies_from(&mut self, other: &Self) {
+        self.raster_hinting = other.raster_hinting;
+        self.bitmap_font.clone_from(&other.bitmap_font);
+        self.styles_off = other.styles_off;
+        self.varied = None;
+        for style in 0..4 {
+            let axes = other.variations(style);
+            if !axes.is_empty() {
+                self.set_variations(style, axes);
+            }
+        }
+    }
     /// `font-style* = false`: draw style `style` (1 bold, 2 italic, 3 bold
     /// italic) in the regular style.
     pub fn set_style_off(&mut self, style: usize, off: bool) {
