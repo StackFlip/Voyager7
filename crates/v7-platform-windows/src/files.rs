@@ -293,21 +293,3 @@ fn create_one(path: &str) -> Result<(), u32> {
     }
     Ok(())
 }
-
-/// Delete a file; a missing one is fine.
-/// # Errors
-/// Returns the Windows error.
-pub fn delete_file(path: &str) -> Result<(), u32> {
-    let name: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
-    // SAFETY: The terminated name lives through the call.
-    unsafe {
-        if windows_sys::Win32::Storage::FileSystem::DeleteFileW(name.as_ptr()) == 0 {
-            let error = GetLastError();
-            // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
-            if error != 2 && error != 3 {
-                return Err(error);
-            }
-        }
-    }
-    Ok(())
-}
