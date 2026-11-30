@@ -894,7 +894,7 @@ pub fn save_text(name: &str) -> [String; 14] {
         "For more details on configuration and themes, run voyager7 +explain-config theme or see:"
             .into(),
         String::new(),
-        "https://github.com/MrPancakes39/Voyager7".into(),
+        "https://voyager7.stackflip.dev/configuration.html".into(),
     ]
 }
 

@@ -19,7 +19,7 @@ fn template_sets_nothing_and_names_its_path() {
         "This is the configuration file for Voyager7.",
         "`voyager7 +show-config --default --docs`",
         "https://ghostty.org/docs/config",
-        "https://github.com/MrPancakes39/Voyager7#readme",
+        "https://voyager7.stackflip.dev/configuration.html",
         "Control + Shift + comma",
         "Control +\n# comma opens the Settings window",
         "# Config syntax crash course",

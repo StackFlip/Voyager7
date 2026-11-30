@@ -979,8 +979,8 @@ fn command_id(action: Action) -> Option<usize> {
     v7_core::command_ids::command(action)
 }
 
-const WEBSITE: &str = "https://github.com/MrPancakes39/Voyager7";
-const ISSUES: &str = "https://github.com/MrPancakes39/Voyager7/issues";
+const WEBSITE: &str = "https://github.com/StackFlip/Voyager7";
+const ISSUES: &str = "https://github.com/StackFlip/Voyager7/issues";
 /// About client height: icon, name, author, badge, links card, credits, footer.
 fn about_height(look: &Look) -> i32 {
     let line = look.unit.1;

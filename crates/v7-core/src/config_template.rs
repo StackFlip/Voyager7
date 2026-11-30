@@ -30,8 +30,8 @@ const BODY: &str = "
 #
 # Additionally, each config option is also explained in detail
 # on Ghostty's website, at https://ghostty.org/docs/config. Options that
-# only Voyager7 has start with `v7-` and are explained in its README, at
-# https://github.com/MrPancakes39/Voyager7#readme.
+# only Voyager7 has start with `v7-` and are explained in its documentation,
+# at https://voyager7.stackflip.dev/configuration.html.
 #
 # Voyager7 can reload the configuration while running by using the menu
 # options or the bound key (default: Control + Shift + comma). Control +
