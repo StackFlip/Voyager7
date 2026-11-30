@@ -39,9 +39,7 @@ pub fn key(
     if terminal.mode(9001) || backend.console_input() {
         let mut bytes = [0; 1024];
         let count = v7_core::win32_input::encode(windows_input, &mut bytes).ok_or(())?;
-        backend
-            .write(bytes.get(..count).ok_or(())?)
-            .map_err(|_| ())?;
+        send(backend, bytes.get(..count).ok_or(())?);
         return Ok(input.is_typing(count != 0));
     }
     let mut fallback = [0; 4];
@@ -69,10 +67,26 @@ pub fn key(
     encoder.sync_terminal(terminal);
     let mut bytes = [0; 1024];
     let count = encoder.encode(event, &mut bytes).map_err(|_| ())?;
-    backend
-        .write(bytes.get(..count).ok_or(())?)
-        .map_err(|_| ())?;
+    send(backend, bytes.get(..count).ok_or(())?);
     Ok(input.is_typing(count != 0))
+}
+/// Write `bytes` to a surface's program. A failed write (its console host or
+/// agent has gone, or does not answer) drops the bytes and is traced: it ends
+/// neither the app nor the other tabs, and the program's exit closes its tab
+/// as usual (F5). A paste reports its failure instead (`paste_text`).
+pub fn send(backend: &mut dyn Backend, bytes: &[u8]) {
+    if let Err(code) = backend.write(bytes) {
+        lost("write", code);
+    }
+}
+/// Trace a failed write or resize of a surface's program, once per error code
+/// in a row: a held key on a dying program does not fill the log.
+fn lost(step: &str, code: u32) {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    if LAST.swap(code, Ordering::Relaxed) != code {
+        crate::platform::trace(format_args!("{step} to a program failed ({code})"));
+    }
 }
 /// Reads per UI tick. A burst larger than this is spread over several frames,
 /// and every frame built during a flood slows the program producing it.
@@ -291,9 +305,7 @@ impl SurfaceInput {
             if terminal.mode(1004) {
                 let mut bytes = [0; 8];
                 let count = v7_vt::mouse::focus(self.focused, &mut bytes).map_err(|_| ())?;
-                backend
-                    .write(bytes.get(..count).ok_or(())?)
-                    .map_err(|_| ())?;
+                send(backend, bytes.get(..count).ok_or(())?);
             }
         }
         if let Some(input) = window.input().filter(|_| !skip_key) {
@@ -357,7 +369,7 @@ impl SurfaceInput {
         if self.focused {
             self.focused = false;
             if terminal.mode(1004) {
-                backend.write(b"\x1b[O").map_err(|_| ())?;
+                send(backend, b"\x1b[O");
             }
         }
         if !window.inspector_open() {
@@ -406,13 +418,15 @@ impl SurfaceInput {
         if let Some(backend) = &mut self.backend
             && backend.is_scraper()
         {
-            return backend
-                .write(if up {
+            send(
+                backend,
+                if up {
                     b"\x1b[38;72;0;1;256;1_"
                 } else {
                     b"\x1b[40;80;0;1;256;1_"
-                })
-                .map_err(|_| ());
+                },
+            );
+            return Ok(());
         }
         self.encoder.sync_terminal(terminal);
         let mut bytes = [0; 128];
@@ -432,19 +446,12 @@ impl SurfaceInput {
             )
             .map_err(|_| ())?;
         if let Some(backend) = &mut self.backend {
-            backend
-                .write(bytes.get(..count).ok_or(())?)
-                .map_err(|_| ())?;
+            send(backend, bytes.get(..count).ok_or(())?);
         }
         Ok(())
     }
-    pub fn column_resize(
-        &mut self,
-        terminal: &mut v7_vt::Terminal,
-    ) -> Result<Option<v7_vt::ColumnResize>, ()> {
-        let Some(request) = terminal.take_column_resize_request() else {
-            return Ok(None);
-        };
+    pub fn column_resize(&mut self, terminal: &mut v7_vt::Terminal) -> Option<v7_vt::ColumnResize> {
+        let request = terminal.take_column_resize_request()?;
         // ConPTY has already processed DECCOLM at its new width. Sending
         // another resize could race with the next mode switch.
         // RIS is the exception: OpenConsole resets the mode but keeps its width.
@@ -452,11 +459,12 @@ impl SurfaceInput {
         let grid = (request.columns, request.rows);
         if let Some(backend) = &mut self.backend
             && v7_core::column_resize::host_resizes_pty(request.reset, backend.is_scraper())
+            && let Err(code) = Backend::resize(backend, grid.0, grid.1)
         {
-            Backend::resize(backend, grid.0, grid.1).map_err(|_| ())?;
+            lost("resize", code);
         }
         self.grid = grid;
-        Ok(Some(request))
+        Some(request)
     }
 
     pub fn resize(
@@ -475,14 +483,17 @@ impl SurfaceInput {
             return Ok(true);
         }
         if let Some(backend) = &mut self.backend {
-            let reflow = backend
-                .resize_barrier(|bytes| terminal.write(bytes))
-                .map_err(|_| ())?;
-            terminal.set_resize_reflow(reflow);
+            // A program that does not answer keeps its reflow setting.
+            match backend.resize_barrier(|bytes| terminal.write(bytes)) {
+                Ok(reflow) => terminal.set_resize_reflow(reflow),
+                Err(code) => lost("resize barrier", code),
+            }
         }
         terminal.resize(cols, rows).map_err(|_| ())?;
         if let Some(backend) = &mut self.backend {
-            Backend::resize(backend, cols, rows).map_err(|_| ())?;
+            if let Err(code) = Backend::resize(backend, cols, rows) {
+                lost("resize", code);
+            }
             replies(backend, terminal)?;
         }
         self.grid = (cols, rows);
@@ -503,7 +514,8 @@ fn replies(backend: &mut dyn Backend, terminal: &mut v7_vt::Terminal) -> Result<
         &mut small
     };
     let count = terminal.replies(bytes).map_err(|_| ())?;
-    backend.write(bytes.get(..count).ok_or(())?).map_err(|_| ())
+    send(backend, bytes.get(..count).ok_or(())?);
+    Ok(())
 }
 
 struct Observed<'a> {

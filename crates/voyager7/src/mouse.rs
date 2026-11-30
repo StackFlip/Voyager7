@@ -446,9 +446,7 @@ impl Input {
             )
             .map_err(|_| ())?;
         if let Some(backend) = &mut input.backend {
-            backend
-                .write(bytes.get(..count).ok_or(())?)
-                .map_err(|_| ())?;
+            crate::backend::send(backend, bytes.get(..count).ok_or(())?);
         }
         Ok(())
     }

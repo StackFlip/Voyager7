@@ -1055,7 +1055,7 @@ impl Tabs {
                     continue;
                 }
                 // DECCOLM resizes the window only for a tab's only pane.
-                if let Some(request) = surface.input.column_resize(&mut surface.terminal)?
+                if let Some(request) = surface.input.column_resize(&mut surface.terminal)
                     && alone
                     && surface.id == tab.focused
                     && let Some(columns) =
