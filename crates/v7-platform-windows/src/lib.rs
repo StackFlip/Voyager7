@@ -63,6 +63,7 @@ pub mod environment;
 pub mod placement;
 #[cfg(windows)]
 pub mod profiles;
+#[cfg(windows)]
 pub mod quick;
 #[cfg(windows)]
 pub mod session_end;
