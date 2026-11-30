@@ -77,3 +77,7 @@ Window padding remains four pixels; the proposal's accepted last-row clipping
 tradeoff remains (about two pixels for the deepest marks).
 
 Paragraph-wide levels (proposal step 9) remain deferred.
+
+Block selection (2026-11-30, ADR 0009) is of logical columns. On a row this
+policy reorders, the highlighted cells sit where those columns are drawn and
+the copy is exactly them, in logical order.

@@ -464,6 +464,9 @@ fn extension(key: &str) -> Option<&'static str> {
         "v7-taskbar-progress" => Some(
             "Show program progress on the Windows taskbar button. Values: true, false. Default: true. Follows the active tab, or the most urgent background tab (error, running, then paused). Disabled when progress-style is false.\n",
         ),
+        "v7-clipboard-paste-trim" => Some(
+            "Paste one line without the line break copied after it, so a copied command does not run at once. Values: true, false. Default: true. Applies only when the clipboard holds a single line followed by a line break; multi-line text is pasted unchanged.\n",
+        ),
         "v7-taskbar-tabs" => Some(
             "Show a separate Windows taskbar thumbnail for each tab when a window has two or more tabs. Values: true, false. Default: true. Click a thumbnail to switch tabs, hover to preview, or close it from the thumbnail. Requires Windows desktop composition (Aero on Windows 7).\n",
         ),

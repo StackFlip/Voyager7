@@ -371,6 +371,10 @@ keys; CLI forms like `--v7-bidi=off` also work). Run `voyager7 +explain-config
 - `v7-legacy-default-colors` (`true` | `false`, default `true`): fix default
   text and background colors for older PowerShell (PSReadLine) prompts on
   bundled ConPTY.
+- `v7-clipboard-paste-trim` (`true` | `false`, default `true`): when the
+  clipboard holds one line and a line break after it, paste the line without
+  the break, so a copied command does not run at once (Windows Terminal's
+  `trimPaste`). A trimmed line needs no paste confirmation.
 - `v7-profiles`, `v7-profile-detect`, `v7-profile-fragments`,
   `v7-default-profile`, `v7-profile-order`,
   and the profile-file keys `v7-profile-name`, `v7-profile-icon`,
@@ -451,6 +455,31 @@ These Ghostty actions work as they do in Ghostty:
   Ghostty's `performable:` flag: they extend a selection when there is one,
   and otherwise reach the program as usual. Shift+Home/End/PgUp/PgDn keep
   scrolling the view, as in Ghostty on Linux and Windows.
+- Block selection: drag with Alt (Windows Terminal, ConEmu) or Ctrl+Alt
+  (Ghostty on Linux) held to select a block of columns, such as one column
+  of `ps` or `git log` output. Copying gives one line per row, with trailing
+  spaces trimmed as `clipboard-trim-trailing-spaces` says; a wide character
+  or emoji on the block's edge is copied whole. With mouse reporting on, hold
+  Shift too. The block is of logical columns: on a row that bidi reorders
+  (Arabic, Hebrew) the highlighted cells are where those columns are drawn,
+  and the copy is exactly the highlighted cells, in logical order.
+- Mark mode (`v7_toggle_mark_mode`, Ctrl+Shift+M, **Toggle Mark Mode** in the
+  palette; Windows Terminal's key) selects from the keyboard. It starts with
+  one cell at the cursor (or keeps the selection), drawn with a box. Arrows,
+  Home/End and PgUp/PgDn move the mark; with Shift they extend the selection
+  as `adjust_selection` does, Ctrl+Left/Right go by word, Ctrl+Home/End to
+  the screen's corners, and Alt with Shift extends a block. Enter copies and
+  leaves mark mode, Esc cancels, and any key that reaches the program leaves
+  it. Other key bindings keep working.
+- `copy_to_clipboard` takes Ghostty's formats. `mixed` (the default, on
+  Ctrl+Shift+C, the menus and right-click) puts HTML (`CF_HTML`) and RTF
+  beside the plain text, with the cell colours, bold, italic, underline and
+  strikethrough in the terminal font, so a paste into Word, Outlook or
+  WordPad keeps them; text in the terminal's default colours takes the
+  document's own, as Ghostty does. `plain` copies text only, `vt` text with
+  its escape sequences, and `html` the HTML markup (as text and as
+  `CF_HTML`, with the default colours). A selection over 1 MiB is copied as
+  plain text only.
 - `copy_url_to_clipboard` (**Copy URL to Clipboard** in the palette) copies
   the link the mouse is hovering with Ctrl held (see Links below), so as in
   Ghostty it works from a Ctrl binding, for example

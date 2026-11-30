@@ -244,6 +244,54 @@ boundary set contains `:`, so a complete Windows drive path is not a single
 word under that exact default; the requested whole-drive-path example conflicts
 with the default and needs an owner decision.
 
+Block (rectangular) selection is libghostty-vt's rectangle selection. A drag
+with Alt (Windows Terminal, ConEmu, Ghostty on macOS) or Ctrl+Alt (Ghostty
+on Linux and Windows) held starts one; with mouse reporting on, Shift must
+be held too, as in Ghostty. Copy is Ghostty's formatter: one line per row,
+`clipboard-trim-trailing-spaces` applied, a wide character on either edge
+copied whole, and the highlight follows it (a wide cell is highlighted when
+either of its cells is in the block). The block is of logical columns, the
+grid's own order, as the BiDi recommendation's logical selection and
+libghostty-vt's pins are. Its corners are the cells under the pointer by the
+same hit test as a stream selection, so on a row that bidi reorders the
+highlighted cells sit where those logical columns are drawn and may not form
+a rectangle; the copy is exactly the highlighted cells, in logical order.
+Rows that are left to right (tables, the alternate screen, prompts) are
+unaffected.
+
+Mark mode (`v7_toggle_mark_mode`, default Ctrl+Shift+M, which pinned
+Ghostty does not bind) is Windows Terminal's keyboard selection. Ghostty has
+`adjust_selection` but no way to start a selection from the keyboard. It
+starts with one cell at the cursor, at the viewport's first cell when the
+cursor is scrolled out of view, or keeps an existing selection; a box inside
+the selection's end shows the mark. While marking, its keys come before key
+bindings: arrows, Home/End, PgUp/PgDn move the mark (arrows by one cell);
+with Shift they extend through `adjust_selection` (Ghostty's semantics), with
+Ctrl+Left/Right by word (`selection-word-chars`), Ctrl+Home/End to the
+screen's corners, and with Alt as a block. Enter copies (`mixed`), Esc
+cancels; both leave mark mode and clear the selection, as conhost and Windows
+Terminal do. Other bindings keep working; a key that reaches the program, a
+mouse selection or a cleared selection ends mark mode.
+
+`copy_to_clipboard` takes Ghostty's `plain`, `vt`, `html` and `mixed`
+(default). `mixed` puts `CF_HTML` and RTF beside `CF_UNICODETEXT`; both are
+built from Ghostty's `vt` selection format with the terminal's current
+palette (the C API's HTML emits CSS palette variables, which word processors
+ignore), use `<span>`s, `<br>` and non-breaking spaces rather than
+`white-space`, and name the configured font, then Cascadia Mono and Consolas.
+As in Ghostty's `mixed`, default foreground and background are left to the
+document; `html` keeps them and puts the markup on the clipboard as text as
+well as `CF_HTML`, since Windows has no HTML-only paste into plain text.
+Selections whose `vt` text exceeds 1 MiB are copied as plain text only.
+
+`v7-clipboard-paste-trim = true|false` (default true, empty resets) is
+Windows Terminal's `trimPaste` and ConEmu's `isAutoTrimSingleLine`; Ghostty
+has no equivalent. Text that is one line followed only by whitespace holding
+a line break is pasted as that line (its own trailing spaces kept). It applies
+before paste protection, so such a line needs no confirmation, and in
+bracketed paste mode too: the break would only be inserted there, but it is
+never wanted.
+
 Adopt Ghostty defaults for mouse reporting, shift capture, scroll multipliers,
 copy-on-select, paste protection and application clipboard access. Windows has
 no primary selection: `primary` has no effect, `both` uses the clipboard.
@@ -277,6 +325,7 @@ as copy-or-paste. Other supported actions are copy, paste and ignore.
 | `right-click-action` | `copy-or-paste` (deliberate deviation) |
 | `link-url` | `true` (Ctrl+hover finds URLs) |
 | `link-osc8` | `true` (Ctrl+hover finds OSC 8 hyperlinks) |
+| `v7-clipboard-paste-trim` | `true` (Voyager7 extension) |
 
 Ctrl+click opens a link with Ghostty's Linux behaviour on Windows and Linux
 builds (owner decision 2026-11-27): at once, any scheme, no confirmation and
