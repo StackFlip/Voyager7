@@ -360,7 +360,7 @@ pub fn physical(virtual_key: u16, scan_code: u8, extended: bool) -> Key {
         unshifted: None,
     })
 }
-/// How Win32 names a physical key for `RegisterHotKey` (ADR 0018).
+/// How Win32 names a physical key for `RegisterHotKey` (ADR 0021).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win32Key {
     /// A Set-1 scan code and its extended (E0) flag: the platform maps it

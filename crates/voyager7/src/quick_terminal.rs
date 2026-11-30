@@ -1,5 +1,5 @@
 //! The quick terminal and `global:` keybinds in the application loop
-//! (ADR 0018). The window is a `LiveWindow` like any other; this finds it,
+//! (ADR 0021). The window is a `LiveWindow` like any other; this finds it,
 //! opens it when there is none, and turns hotkeys into actions.
 use super::{LiveWindow, Session, String, Vec, open_window, platform};
 use v7_core::bindings::Action;

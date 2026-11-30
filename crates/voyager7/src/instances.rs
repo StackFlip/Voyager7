@@ -167,7 +167,7 @@ pub fn action(args: &[String]) -> Result<(), String> {
     platform::cli::editor_detached(&command, "").map_err(|e| format!("launch: {e}"))
 }
 
-/// `+toggle-quick-terminal [--class=CLASS]` (ADR 0018): toggle the running
+/// `+toggle-quick-terminal [--class=CLASS]` (ADR 0021): toggle the running
 /// instance's quick terminal, else start one whose first window it is.
 fn toggle_quick(args: &[String]) -> Result<(), String> {
     if let Some(arg) = args

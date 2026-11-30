@@ -447,7 +447,7 @@ mod tests {
             Some("unconsumed:ctrl+a=new_tab")
         );
         assert_eq!(value(&entries), "unconsumed:ctrl+a=new_tab");
-        // `global:` reads (ADR 0018) and keeps its flag.
+        // `global:` reads (ADR 0021) and keeps its flag.
         assert_eq!(state("global:ctrl+a=new_tab"), State::Added);
         assert_eq!(
             value(&effective("global:ctrl+a=new_tab")),

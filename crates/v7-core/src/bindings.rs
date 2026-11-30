@@ -76,7 +76,7 @@ pub enum Action {
     ToggleFullscreen,
     ToggleFloatOnTop,
     ToggleMouseReporting,
-    /// `toggle_quick_terminal`: show or hide the quick terminal (ADR 0018).
+    /// `toggle_quick_terminal`: show or hide the quick terminal (ADR 0021).
     ToggleQuickTerminal,
     /// `goto_window:next` (true) or `goto_window:previous`.
     GotoWindow(bool),
@@ -517,7 +517,7 @@ enum Trigger {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct Flags {
     performable: bool,
-    /// `global:`: the binding works from any program (ADR 0018).
+    /// `global:`: the binding works from any program (ADR 0021).
     global: bool,
 }
 /// The key of a `global:` binding, for the platform to register.
@@ -1197,7 +1197,7 @@ fn ordinal(value: &str) -> Option<u16> {
     value.parse::<u16>().ok().filter(|n| *n > 0)
 }
 /// Ghostty's binding flags before the trigger. Voyager7 implements
-/// `performable:` and `global:` (ADR 0018); `all:` and `unconsumed:` are not
+/// `performable:` and `global:` (ADR 0021); `all:` and `unconsumed:` are not
 /// supported yet and reject the binding, as does a repeated flag. Returns the
 /// flags and the trigger after them.
 fn flags(trigger: &str) -> Option<(Flags, &str)> {

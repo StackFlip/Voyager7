@@ -93,7 +93,7 @@ fn script() -> Result<String, Box<dyn std::error::Error>> {
     for args in SUCCESS_ARGS {
         probe(&mut script, args, true)?;
     }
-    // A bare +toggle-quick-terminal would start Voyager7 (ADR 0018).
+    // A bare +toggle-quick-terminal would start Voyager7 (ADR 0021).
     for action in ["ssh", "unknown"] {
         probe(&mut script, &format!("+{action}"), false)?;
     }

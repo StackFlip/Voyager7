@@ -1,5 +1,5 @@
 //! Ghostty's quick terminal keys, its size and place on a screen, and its
-//! slide (ADR 0018). Platform-free; Windows' monitors and timers live in
+//! slide (ADR 0021). Platform-free; Windows' monitors and timers live in
 //! `v7_platform_windows::quick`.
 
 /// Every quick terminal key, Ghostty's names. The last four have no effect
@@ -171,7 +171,7 @@ impl QuickTerminal {
                     _ => return false,
                 };
             }
-            // Validated only: no effect on Windows (ADR 0018).
+            // Validated only: no effect on Windows (ADR 0021).
             "quick-terminal-space-behavior" => return matches!(value, "" | "move" | "remain"),
             "gtk-quick-terminal-layer" => {
                 return matches!(value, "" | "overlay" | "top" | "bottom" | "background");

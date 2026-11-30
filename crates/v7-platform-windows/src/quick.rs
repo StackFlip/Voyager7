@@ -1,4 +1,4 @@
-//! The quick terminal's window (ADR 0018): which monitor, the slide in and
+//! The quick terminal's window (ADR 0021): which monitor, the slide in and
 //! out, focus, autohide, and the `global:` hotkeys. The window itself is an
 //! ordinary `Window` opened after `open_next`; `Window::quick` hands out a
 //! [`Quick`] for it.
@@ -469,7 +469,7 @@ fn crosses_neighbour(path: Rect, target: HMONITOR) -> bool {
     search.found
 }
 
-/// The registered `global:` keybinds (ADR 0018). Dropping it unregisters
+/// The registered `global:` keybinds (ADR 0021). Dropping it unregisters
 /// them; Windows also releases a dead process's hotkeys.
 #[derive(Debug, Default)]
 pub struct Hotkeys {

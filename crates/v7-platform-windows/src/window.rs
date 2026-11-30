@@ -56,7 +56,7 @@ struct WindowState {
     /// A modal loop dispatched this window's backend wake: the tick it runs
     /// acknowledges it (`Window::idle`).
     modal_wake: AtomicBool,
-    /// The quick terminal's state; `quick.on` only in that window (ADR 0018).
+    /// The quick terminal's state; `quick.on` only in that window (ADR 0021).
     quick: crate::quick::State,
 }
 /// The window a dropped tab looks through (`Window::window_below`); it and
@@ -886,7 +886,7 @@ impl Window {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             SM_CXPADDEDBORDER, SM_CYCAPTION, SM_CYSIZEFRAME, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
         };
-        // The quick terminal's size is its configuration's (ADR 0018).
+        // The quick terminal's size is its configuration's (ADR 0021).
         if self.state.quick.on.get() {
             return Ok(());
         }
@@ -968,7 +968,7 @@ impl Window {
             let state = Box::new(WindowState::default());
             state.smoke.store(smoke, Ordering::Relaxed);
             // The quick terminal: a borderless top-most tool window, hidden
-            // until `quick::Quick::show` places it (ADR 0018).
+            // until `quick::Quick::show` places it (ADR 0021).
             let quick = crate::quick::take_next();
             state.quick.on.set(quick);
             state
@@ -1592,7 +1592,7 @@ impl Window {
         tabs: &[v7_core::taskbar_tabs::Tab<'_>],
         active: Option<u64>,
     ) {
-        // A quick terminal's tabs stay out of the taskbar (ADR 0018).
+        // A quick terminal's tabs stay out of the taskbar (ADR 0021).
         let option = option && !self.state.quick.on.get();
         if self.taskbar_tabs.sync(self.handle, option, tabs, active) {
             self.taskbar_progress_again();
@@ -2826,7 +2826,7 @@ impl Window {
     pub fn is_fullscreen(&self) -> bool {
         self.fullscreen.get().is_some()
     }
-    /// The quick terminal's controls; None for any other window (ADR 0018).
+    /// The quick terminal's controls; None for any other window (ADR 0021).
     #[must_use]
     pub fn quick(&self) -> Option<crate::quick::Quick<'_>> {
         self.state.quick.on.get().then_some(crate::quick::Quick {

@@ -75,7 +75,7 @@ pub struct Settings {
     pub window: v7_core::window_config::WindowConfig,
     /// Ghostty's `scrollbar`.
     pub scrollbar: v7_core::scrollbar::Mode,
-    /// The `quick-terminal-*` keys (ADR 0018).
+    /// The `quick-terminal-*` keys (ADR 0021).
     pub quick_terminal: v7_core::quick_terminal::QuickTerminal,
 }
 const INHERIT_KEYS: &[&str] = &[

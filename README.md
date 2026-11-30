@@ -693,7 +693,7 @@ focus. `new_split:auto` splits along the longer side.
 Ghostty's quick terminal: a drop-down terminal that slides in from an edge of
 the screen, over other windows, when you press its key in any program, and
 slides away when you press it again
-([ADR 0018](docs/adr/0018-quick-terminal.md)). It has no key by default, as in
+([ADR 0021](docs/adr/0021-quick-terminal.md)). It has no key by default, as in
 Ghostty; bind one with the `global:` prefix:
 
 ```

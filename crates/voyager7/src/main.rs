@@ -175,7 +175,7 @@ fn interactive(
     if terminal.set_colors(&settings.colors).is_err() {
         return 1;
     }
-    // A quick terminal start opens only the quick terminal (ADR 0018).
+    // A quick terminal start opens only the quick terminal (ADR 0021).
     let restore = (!quick)
         .then(|| saved_windows(&settings, &mut options, &mut terminal, handoff.is_some()))
         .flatten();
@@ -253,7 +253,7 @@ fn saved_windows(
 
 /// What a second process sends the running instance: `+new-window` with the
 /// launch's Surface options, or `+toggle-quick-terminal` when that action
-/// started this one (`--v7-quick-terminal`, ADR 0018). Then this process's
+/// started this one (`--v7-quick-terminal`, ADR 0021). Then this process's
 /// own first window, if it opens one, is the quick terminal.
 fn startup_request(
     arguments: &[String],

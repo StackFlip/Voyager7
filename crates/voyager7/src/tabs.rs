@@ -1336,7 +1336,7 @@ pub(super) fn run(
     let mut shared = scene.settings.clone();
     let mut base = crate::profiles::Launch::default_for(&shared);
     let mut windows = vec![LiveWindow::new(window, terminal, scene, session)?];
-    // `global:` keybinds (ADR 0018); a first window opened as the quick
+    // `global:` keybinds (ADR 0021); a first window opened as the quick
     // terminal (`--v7-quick-terminal`) slides in now.
     let mut global = quick_terminal::Global::new(&shared);
     for w in &windows {
@@ -1590,7 +1590,7 @@ pub(super) fn run(
                 message.dispatch();
             }
             // A `global:` key: the application's actions here, any other in
-            // the focused window (ADR 0018).
+            // the focused window (ADR 0021).
             match hotkey {
                 None | Some(Action::ToggleQuickTerminal) => {}
                 Some(Action::Quit) => {
