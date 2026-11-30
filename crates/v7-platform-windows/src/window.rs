@@ -58,6 +58,9 @@ struct WindowState {
     modal_wake: AtomicBool,
     /// The quick terminal's state; `quick.on` only in that window (ADR 0021).
     quick: crate::quick::State,
+    /// A float-on-top toggle Windows 7 refused in the background, applied
+    /// once the window has the foreground (`v7_core::float_on_top`).
+    float: core::cell::Cell<v7_core::float_on_top::FloatOnTop>,
 }
 /// The window a dropped tab looks through (`Window::window_below`); it and
 /// its children answer hit tests with HTTRANSPARENT meanwhile.
@@ -1220,6 +1223,7 @@ impl Window {
     /// Consume damage recorded by both queued and synchronous window messages.
     #[must_use]
     pub fn events(&self) -> Events {
+        self.pending_float();
         let flags = self.state.damage.swap(0, Ordering::Relaxed);
         if flags & COMPOSITION != 0 {
             self.taskbar_tabs.composition_changed();
@@ -2824,6 +2828,43 @@ fn tab_command(command: u32) -> Option<v7_core::bindings::Action> {
     })
 }
 
+/// Whether `window` has `WS_EX_TOPMOST`.
+fn topmost(window: HWND) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_TOPMOST,
+    };
+    // SAFETY: Style read of our live top-level HWND.
+    unsafe {
+        GetWindowLongPtrW(window, GWL_EXSTYLE) & isize::try_from(WS_EX_TOPMOST).unwrap_or(0) != 0
+    }
+}
+/// Whether `window`, or a window it owns, has the foreground.
+fn foreground(window: HWND) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GA_ROOTOWNER, GetAncestor, GetForegroundWindow,
+    };
+    // SAFETY: Read-only window queries; a null foreground window has no ancestor.
+    unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == window }
+}
+/// Make `window` topmost or not, without moving or activating it.
+fn set_topmost(window: HWND, on: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+    };
+    // SAFETY: Z-order change of our live top-level HWND.
+    unsafe {
+        SetWindowPos(
+            window,
+            if on { HWND_TOPMOST } else { HWND_NOTOPMOST },
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
 /// Window-state actions: `toggle_maximize`, `toggle_fullscreen`,
 /// `toggle_window_float_on_top` and focusing for `goto_window`.
 impl Window {
@@ -2919,39 +2960,28 @@ impl Window {
         }
         Ok(())
     }
-    /// Keep the window above others, or stop doing so.
-    /// # Errors
-    /// Returns the `SetWindowPos` error.
-    pub fn toggle_float_on_top(&self) -> Result<(), u32> {
-        use windows_sys::Win32::Foundation::GetLastError;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
-        };
-        // SAFETY: Live top-level HWND owned by this Window.
-        unsafe {
-            let topmost = GetWindowLongPtrW(self.handle, GWL_EXSTYLE)
-                & isize::try_from(WS_EX_TOPMOST).unwrap_or(0)
-                != 0;
-            let after = if topmost {
-                HWND_NOTOPMOST
-            } else {
-                HWND_TOPMOST
-            };
-            if SetWindowPos(
-                self.handle,
-                after,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            ) == 0
-            {
-                return Err(GetLastError());
-            }
+    /// Keep the window above others, or stop doing so. Windows 7 refuses it
+    /// while another program has the foreground; it then applies once the
+    /// window has the foreground (`v7_core::float_on_top`).
+    pub fn toggle_float_on_top(&self) {
+        let mut float = self.state.float.get();
+        let on = float.toggle(topmost(self.handle));
+        set_topmost(self.handle, on);
+        float.applied(on, topmost(self.handle), foreground(self.handle));
+        self.state.float.set(float);
+    }
+    /// A refused float-on-top toggle, applied when the window gains the foreground.
+    fn pending_float(&self) {
+        let mut float = self.state.float.get();
+        if float.pending().is_none() {
+            return;
         }
-        Ok(())
+        let now = foreground(self.handle);
+        if let Some(on) = float.tick(now) {
+            set_topmost(self.handle, on);
+            float.applied(on, topmost(self.handle), now);
+        }
+        self.state.float.set(float);
     }
     /// Bring the window to the front with keyboard focus, restoring it if
     /// minimized.

@@ -469,6 +469,7 @@ pub mod app_menu;
 pub mod command_ids;
 /// Find bar text (`start_search`).
 pub mod find;
+pub mod float_on_top;
 
 pub mod card;
 

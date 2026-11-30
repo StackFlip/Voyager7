@@ -66,9 +66,7 @@ impl Presentation {
             Action::ToggleFullscreen => window
                 .toggle_fullscreen()
                 .map_err(|e| format!("fullscreen failed: {e}"))?,
-            Action::ToggleFloatOnTop => window
-                .toggle_float_on_top()
-                .map_err(|e| format!("float on top failed: {e}"))?,
+            Action::ToggleFloatOnTop => window.toggle_float_on_top(),
             _ => {}
         }
         Ok(())
