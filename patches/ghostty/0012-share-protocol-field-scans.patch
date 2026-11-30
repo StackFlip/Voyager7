@@ -1,0 +1,173 @@
+# Reuse the scans that find named fields in OSC 7501 and glyph APC,
+# and the base64 decoder used by both OSC 7501 text fields.
+--- a/src/terminal/osc/kitty_metadata.zig
++++ b/src/terminal/osc/kitty_metadata.zig
+@@ -38,40 +38,50 @@
+         /// Return the next valid matching value, or null when none remain.
+         /// The returned slice borrows the metadata passed to `init`.
+         pub fn next(self: *Self) ?[]const u8 {
+-            while (self.pos < self.metadata.len) {
+-                const end = std.mem.indexOfScalarPos(
+-                    u8,
+-                    self.metadata,
+-                    self.pos,
+-                    ':',
+-                ) orelse self.metadata.len;
+-                const field = self.metadata[self.pos..end];
+-                self.pos = if (end < self.metadata.len) end + 1 else end;
+-
+-                const equals = std.mem.indexOfScalar(u8, field, '=') orelse
+-                    continue;
+-                const field_key = std.mem.trim(
+-                    u8,
+-                    field[0..equals],
+-                    &std.ascii.whitespace,
+-                );
+-                if (!std.mem.eql(u8, field_key, key)) continue;
+-
+-                const value = std.mem.trim(
+-                    u8,
+-                    field[equals + 1 ..],
+-                    &std.ascii.whitespace,
+-                );
+-                if (valid_value_characters) |valid| {
+-                    if (std.mem.indexOfNone(u8, value, valid) != null) continue;
+-                }
+-
+-                return value;
+-            }
+-
+-            return null;
++            return nextValue(self.metadata, &self.pos, key, valid_value_characters);
+         }
+     };
++}
++
++/// Runtime-key version of the same scan, for protocols with many fields.
++pub fn nextValue(
++    metadata: []const u8,
++    pos: *usize,
++    key: []const u8,
++    valid_value_characters: ?[]const u8,
++) ?[]const u8 {
++    while (pos.* < metadata.len) {
++        const end = std.mem.indexOfScalarPos(
++            u8,
++            metadata,
++            pos.*,
++            ':',
++        ) orelse metadata.len;
++        const field = metadata[pos.*..end];
++        pos.* = if (end < metadata.len) end + 1 else end;
++
++        const equals = std.mem.indexOfScalar(u8, field, '=') orelse
++            continue;
++        const field_key = std.mem.trim(
++            u8,
++            field[0..equals],
++            &std.ascii.whitespace,
++        );
++        if (!std.mem.eql(u8, field_key, key)) continue;
++
++        const value = std.mem.trim(
++            u8,
++            field[equals + 1 ..],
++            &std.ascii.whitespace,
++        );
++        if (valid_value_characters) |valid| {
++            if (std.mem.indexOfNone(u8, value, valid) != null) continue;
++        }
++
++        return value;
++    }
++
++    return null;
+ }
+ 
+ test "ValueIterator skips malformed and prefix-matching keys" {
+--- a/src/terminal/osc/parsers/program_status.zig
++++ b/src/terminal/osc/parsers/program_status.zig
+@@ -366,8 +366,7 @@
+         .{ "title", max_title_encoded_bytes },
+         .{ "msg", max_msg_encoded_bytes },
+     }) |limit| {
+-        var it: kitty_metadata.ValueIterator(limit[0], null) = .init(data);
+-        while (it.next()) |v| if (v.len > limit[1]) return error.TooLong;
++        try validateValueLength(data, limit[0], limit[1]);
+     }
+ 
+     var buf: [max_msg_bytes]u8 = undefined;
+@@ -384,12 +383,20 @@
+     ) orelse error.InvalidState;
+ }
+ 
++// Keep one scan for all length-limited text fields in this cold protocol.
++noinline fn validateValueLength(data: []const u8, key: []const u8, max: usize) error{TooLong}!void {
++    var pos: usize = 0;
++    while (kitty_metadata.nextValue(data, &pos, key, null)) |v| {
++        if (v.len > max) return error.TooLong;
++    }
++}
++
+ /// The last value of `key` in a report body. Pairs without an `=` and
+ /// values with bytes outside the value alphabet are skipped.
+-fn lastValue(comptime key: []const u8, data: []const u8) ?[]const u8 {
+-    var it: kitty_metadata.ValueIterator(key, value_bytes) = .init(data);
++noinline fn lastValue(key: []const u8, data: []const u8) ?[]const u8 {
++    var pos: usize = 0;
+     var last: ?[]const u8 = null;
+-    while (it.next()) |v| last = v;
++    while (kitty_metadata.nextValue(data, &pos, key, value_bytes)) |v| last = v;
+     return last;
+ }
+ 
+@@ -431,7 +438,7 @@
+ /// Decode a base64 title or msg into `buf` and check that the text is
+ /// safe to show. Padding is optional. The caller must have checked the
+ /// encoded length against `max_msg_encoded_bytes`.
+-fn decodeText(
++noinline fn decodeText(
+     encoded: []const u8,
+     buf: *[max_msg_bytes]u8,
+ ) error{ InvalidText, TooLong }![]const u8 {
+--- a/src/terminal/apc/glyph/request.zig
++++ b/src/terminal/apc/glyph/request.zig
+@@ -213,6 +213,10 @@
+             /// Read and decode a register option from the raw option string.
+             pub fn read(comptime self: Option, raw: []const u8) ?self.Type() {
+                 const value = optionValue(raw, self.key()) orelse return null;
++                return self.decode(value);
++            }
++
++            fn decode(comptime self: Option, value: []const u8) ?self.Type() {
+                 return switch (self) {
+                     .cp => std.fmt.parseInt(u21, value, 16) catch null,
+                     .fmt => Format.init(value),
+@@ -232,13 +236,11 @@
+         /// defaults when the option is omitted.
+         pub fn get(self: Register, comptime option: Option) ?option.Type() {
+             const raw = self.rawOptions();
+-            if (optionValue(raw, option.key()) == null) {
+-                return switch (option) {
+-                    .aw, .lh => self.get(.upm),
+-                    else => option.default(),
+-                };
+-            }
+-            return option.read(raw);
++            const value = optionValue(raw, option.key()) orelse return switch (option) {
++                .aw, .lh => self.get(.upm),
++                else => option.default(),
++            };
++            return option.decode(value);
+         }
+ 
+         /// Return the base64 payload carried by a register request.
+@@ -580,7 +582,7 @@
+ };
+ 
+ /// Find the last occurrence of `key=value` for a lazily-parsed option list.
+-fn optionValue(raw: []const u8, comptime key: []const u8) ?[]const u8 {
++noinline fn optionValue(raw: []const u8, key: []const u8) ?[]const u8 {
+     var remaining = raw;
+     var result: ?[]const u8 = null;
+     while (remaining.len > 0) {
