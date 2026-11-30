@@ -90,35 +90,7 @@ impl Settings {
     }
     /// Every key Voyager7 applies.
     fn implemented() -> alloc::vec::Vec<&'static str> {
-        let mut implemented = alloc::vec::Vec::from(v7_core::config::EXTENSION_KEYS);
-        implemented.extend_from_slice(v7_core::interaction::KEYS);
-        implemented.extend_from_slice(&v7_core::notifications::KEYS);
-        implemented.extend_from_slice(&v7_core::command_finish::KEYS);
-        implemented.extend_from_slice(&v7_core::splits::KEYS);
-        implemented.extend_from_slice(v7_core::colors::KEYS);
-        implemented.extend_from_slice(v7_core::font_config::KEYS);
-        implemented.extend_from_slice(INHERIT_KEYS);
-        implemented.extend_from_slice(&v7_core::profiles::KEYS);
-        implemented.extend_from_slice(&v7_core::scrollback::KEYS);
-        implemented.extend_from_slice(&v7_core::cursor_config::KEYS);
-        implemented.push(v7_core::env::KEY);
-        implemented.extend_from_slice(&v7_core::terminal_options::KEYS);
-        implemented.extend_from_slice(&v7_core::window_config::KEYS);
-        implemented.extend_from_slice(&v7_core::quick_terminal::KEYS);
-        implemented.extend_from_slice(&[
-            "shell-integration",
-            "shell-integration-features",
-            "keybind",
-            "window-show-tab-bar",
-            v7_core::window_theme::KEY,
-            "class",
-            "title",
-            "quit-after-last-window-closed",
-            v7_core::themes::KEY,
-            "image-storage-limit",
-            v7_core::scrollbar::KEY,
-        ]);
-        implemented
+        v7_core::config::implemented_keys()
     }
     /// The configuration over its theme's entries: every key the
     /// configuration sets wins over the theme, wherever it is (Ghostty).

@@ -177,39 +177,8 @@ fn main_theme(args: &[String], config: &Config) -> (Option<Config>, Vec<String>)
     let cache = crate::themes::Cache::new();
     crate::themes::main(config, &folder, platform::theme::system_dark(), &cache)
 }
-/// Every key `validate` checks.
-fn validated_keys() -> Vec<&'static str> {
-    let mut keys = Vec::from(v7_core::interaction::KEYS);
-    keys.extend_from_slice(v7_core::config::EXTENSION_KEYS);
-    keys.extend_from_slice(v7_core::colors::KEYS);
-    keys.extend_from_slice(&v7_core::splits::KEYS);
-    keys.extend_from_slice(&v7_core::command_finish::KEYS);
-    keys.extend_from_slice(&v7_core::window_config::KEYS);
-    keys.extend_from_slice(&quick_terminal::KEYS);
-    keys.extend_from_slice(&[
-        "shell-integration",
-        "shell-integration-features",
-        "tab-inherit-working-directory",
-        "window-inherit-working-directory",
-        "window-inherit-font-size",
-        "keybind",
-        "class",
-        "quit-after-last-window-closed",
-        "window-show-tab-bar",
-        "app-notifications",
-        "progress-style",
-        "image-storage-limit",
-        v7_core::scrollbar::KEY,
-    ]);
-    keys.extend_from_slice(v7_core::font_config::KEYS);
-    keys.extend_from_slice(&v7_core::scrollback::KEYS);
-    keys.extend_from_slice(&v7_core::cursor_config::KEYS);
-    keys.extend_from_slice(&v7_core::terminal_options::KEYS);
-    keys.extend_from_slice(&["command", "initial-command", v7_core::themes::KEY, "env"]);
-    keys
-}
 fn validate(config: &mut Config) {
-    let keys = validated_keys();
+    let keys = v7_core::config::implemented_keys();
     config.classify(&keys);
     let mut bindings = v7_core::bindings::Bindings::default();
     let mut font = v7_core::font_config::FontConfig::default();
@@ -229,6 +198,7 @@ fn validate(config: &mut Config) {
             "keybind" => bindings.set(&val),
             "class" => val.len() <= 96 && !val.contains('\0'),
             "window-show-tab-bar" => ["", "auto", "always", "never"].contains(&val.as_str()),
+            v7_core::window_theme::KEY => v7_core::window_theme::WindowTheme::parse(&val).is_some(),
             "image-storage-limit" => val.is_empty() || val.parse::<u32>().is_ok(),
             v7_core::scrollbar::KEY => v7_core::scrollbar::Mode::parse(&val).is_some(),
             k if v7_core::font_config::KEYS.contains(&k)

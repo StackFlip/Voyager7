@@ -36,6 +36,54 @@ pub const EXTENSION_KEYS: &[&str] = &[
     "v7-default-terminal-exclude",
     crate::window_config::SAVE_SCROLLBACK,
 ];
+/// Every configuration key Voyager7 accepts without a "not supported yet"
+/// diagnostic: Ghostty keys with an applied code path, the three quick-terminal
+/// platform keys validated for compatibility (ADR 0021), and Voyager7's `v7-`
+/// extensions. Both the GUI loader and `+validate-config` classify against
+/// this single list so they cannot drift apart.
+#[must_use]
+pub fn implemented_keys() -> Vec<&'static str> {
+    let mut keys = Vec::new();
+    let mut extend = |slice: &[&'static str]| {
+        for &key in slice {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    };
+    extend(EXTENSION_KEYS);
+    extend(crate::interaction::KEYS);
+    extend(&crate::notifications::KEYS);
+    extend(&crate::command_finish::KEYS);
+    extend(&crate::splits::KEYS);
+    extend(crate::colors::KEYS);
+    extend(crate::font_config::KEYS);
+    extend(&crate::profiles::KEYS);
+    extend(&crate::scrollback::KEYS);
+    extend(&crate::cursor_config::KEYS);
+    extend(&crate::terminal_options::KEYS);
+    extend(&crate::window_config::KEYS);
+    extend(&crate::quick_terminal::KEYS);
+    extend(&[
+        "config-file",
+        "tab-inherit-working-directory",
+        "window-inherit-working-directory",
+        "window-inherit-font-size",
+        "shell-integration",
+        "shell-integration-features",
+        "keybind",
+        "window-show-tab-bar",
+        crate::window_theme::KEY,
+        "class",
+        "title",
+        "quit-after-last-window-closed",
+        crate::themes::KEY,
+        crate::env::KEY,
+        "image-storage-limit",
+        crate::scrollbar::KEY,
+    ]);
+    keys
+}
 /// Startup bounds: at most 128 files, 1 MiB each, 4096 entries/diagnostics.
 pub const FILE_BYTES_MAX: usize = 1024 * 1024;
 const ENTRIES_MAX: usize = 4096;
