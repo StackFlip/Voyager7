@@ -173,9 +173,11 @@ pub(crate) fn set(control: HWND, look: &Look, text: &str) {
         SendMessageW(control, 0x00b7, 0, 0); // EM_SCROLLCARET
     }
 }
-/// The DPI the look's fonts were made at: the window's (ADR 0019).
+/// The DPI RichEdit turns RTF points into pixels at: the system DPI, also
+/// in a window at another (ADR 0019), so the look's pixel heights are
+/// divided by it.
 fn screen_dpi() -> i32 {
-    i32::from(crate::dpi::current())
+    i32::from(crate::dpi::system())
 }
 fn face(font: HFONT) -> (String, i32) {
     // SAFETY: LOGFONTW is plain data; GetObjectW fills at most its size.

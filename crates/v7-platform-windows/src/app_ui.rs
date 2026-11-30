@@ -1231,6 +1231,11 @@ unsafe extern "system" fn procedure(
     word: WPARAM,
     long: LPARAM,
 ) -> LRESULT {
+    // A new tool records the DPI it is made at (its creator's scope) before
+    // its own scope would read its owner's instead.
+    if message == WM_NCCREATE {
+        crate::dpi::record_current(window);
+    }
     let _dpi = crate::dpi::Scope::enter(window);
     // SAFETY: WM_NCCREATE transfers a stable Box to the HWND, reclaimed exactly at WM_NCDESTROY.
     unsafe {
@@ -1240,7 +1245,6 @@ unsafe extern "system" fn procedure(
         if message == WM_NCCREATE {
             let create = &*(long as *const CREATESTRUCTW);
             SetWindowLongPtrW(window, GWLP_USERDATA, create.lpCreateParams as isize);
-            crate::dpi::record_current(window);
             return DefWindowProcW(window, message, word, long);
         }
         let data = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut Tool;
