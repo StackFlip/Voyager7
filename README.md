@@ -15,6 +15,11 @@ A terminal emulator for 64-bit Windows 7 and later, built in Rust on
 - Run on **64-bit Windows 7 SP1** (x64 only) without VxKex, Cygwin, or a system-wide shim.
 - Use **libghostty-vt** as the VT engine and run natively on **Windows 10 1809+** via ConPTY
   from the same binary.
+- Be noticeably better than ConEmu on Windows 7: faster output and correct modern VT
+  programs. Nushell on Windows 7 scrolls, rewraps and keeps a usable prompt in Voyager7; in
+  ConEmu 230724 its viewport jumps and its output stalls (see [Performance](#performance)).
+- Be **100% compatible with Ghostty** on Windows. Every Ghostty config loads without errors
+  today; [docs/ghostty-compatibility.md](docs/ghostty-compatibility.md) tracks the rest.
 - Stay **small, fast, and standalone** in the mould of [File Pilot](docs/guides/filepilot.md):
   one executable, in-box system DLLs only, zero idle CPU, one instanced draw call per frame.
 - Later: Linux (`wgpu`) and macOS ports.
@@ -66,6 +71,30 @@ On first run, Voyager7 creates a commented config template at `%APPDATA%\Voyager
   window and console resizing on ConPTY and Windows 7.
 - **[Default terminal](docs/default-terminal.md):** native default-terminal registration on
   Windows 10 22H2/11 and optional Explorer hook (`v7-defterm.dll`) on Windows 7 to 10.
+
+## Performance
+
+Measured on the Windows 7 and Windows 10 test VMs, which have no GPU (Direct3D 11 runs on WARP
+and on the Microsoft Basic Render Driver). Three runs each, medians. Times are for printing
+50 MB of text; memory is working set.
+
+| | Voyager7 | conhost | Windows Terminal | ConEmu | Alacritty | WezTerm |
+|---|---:|---:|---:|---:|---:|---:|
+| Windows 7, 50 MB | **8.6 s** | 54.8 s | (no Win7) | did not finish | (no Win7) | (no Win7) |
+| Windows 10, 50 MB | 12.9 to 16.6 s | 27.8 s | **8.0 s** | did not finish | 43.4 s | did not finish |
+| Windows 10, 1 tab | 73 MiB | 17 MiB | 75 MiB | 47 MiB | 65 MiB | 82 MiB |
+| Windows 10, 10 tabs | **174 MiB** | n/a | 223 MiB | 317 MiB | n/a | 175 MiB |
+
+Versions: ConEmu 230724, Windows Terminal 1.25.2733.0, Alacritty 0.17.0, WezTerm 20240203.
+Results on real GPUs will differ. Method, raw numbers and the Nushell comparison:
+[build notes](scripts/perf-terminal/RESULTS.md).
+
+## Ghostty compatibility
+
+Every Ghostty config file loads; keys Voyager7 does not apply yet produce a warning, never an
+error. On Windows today: 111 of 171 applicable config keys (65%), 69 of 83 keybind actions (83%)
+and all 19 CLI `+actions` (100%). The full table and the plan to reach 100% are in
+[docs/ghostty-compatibility.md](docs/ghostty-compatibility.md).
 
 ## Documentation
 

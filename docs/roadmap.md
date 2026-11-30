@@ -77,6 +77,11 @@ Order agreed 2026-11-05. Each step was built test-first per [guides/testing.md](
   `window-position-*`, `window-decoration`, `window-step-resize`,
   `window-new-tab-position`, `background-opacity`, `background-blur`),
   `confirm-close-surface`, `window-save-state` and `undo`.
+- **Next: 100% Ghostty compatibility on Windows.** The remaining config keys and keybind
+  actions, most visible first (bold and italic font families, `bold-is-bright`,
+  `minimum-contrast`, `faint-opacity`, startup `maximize`/`fullscreen`, the `adjust-*` metrics,
+  `font-codepoint-map`, `wait-after-command`, key tables and `key-remap`, background images and
+  custom shaders), are listed in [ghostty-compatibility.md](ghostty-compatibility.md#goal-100-compatibility-on-windows).
 - **Deferred:** Linux (`wgpu`) and macOS ports.
 - **Dropped:** CRT/scanline shader.
 
