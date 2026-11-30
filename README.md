@@ -378,8 +378,8 @@ keys; CLI forms like `--v7-bidi=off` also work). Run `voyager7 +explain-config
 - `v7-profiles`, `v7-profile-detect`, `v7-profile-fragments`,
   `v7-default-profile`, `v7-profile-order`,
   and the profile-file keys `v7-profile-name`, `v7-profile-icon`,
-  `v7-profile-tab-color`, `v7-profile-elevate`, `v7-profile-hidden`: see
-  [Shell profiles](#shell-profiles) below.
+  `v7-profile-tab-color`, `v7-profile-elevate`, `v7-profile-hidden`,
+  `v7-profile-path-style`: see [Shell profiles](#shell-profiles) below.
 
 `voyager7 +show-config PATH` writes loaded entries and diagnostics to a UTF-8
 report and exits. See [ADR 0009](docs/adr/0009-config-superset-of-ghostty.md) for
@@ -625,6 +625,46 @@ off, which is the default on Linux and macOS. Settings (Ctrl+,) has a
 Profiles category that edits all of this and writes the files for you.
 `voyager7 +validate-config` checks every profile file; `--v7-profile=NAME`
 starts Voyager7, `+new-tab` or `+new-window` with a profile.
+
+Right-click Voyager7's taskbar button (or its Start menu entry) for a jump
+list of your visible profiles, with their icons, and **New window**. Each
+opens a new window with that profile in the running Voyager7 (or starts
+one), as a taskbar launch does. The list is written when Voyager7 starts and
+again when a reload or the Settings profile editor changes it; the
+uninstaller removes it. It works on Windows 7 to 11, unless Windows' "Show
+recently opened items in Jump Lists" is off.
+
+### Dropping files and text
+
+Drop files or folders from Explorer onto a terminal and Voyager7 pastes their
+paths, separated by spaces, written for the shell of the split under the
+pointer (which takes focus, as a click would). Drop text and it pastes the
+text. Either way it is a paste: Ghostty's paste protection asks before
+multi-line text runs in a shell without bracketed paste, and bracketed paste
+applies when the program asked for it. Explorer's drag shows "Paste path",
+and a drop is always a copy, so nothing is moved or deleted.
+
+| Shell (from the profile's command) | `C:\Users\me\a b.txt` becomes |
+| --- | --- |
+| Command Prompt | `"C:\Users\me\a b.txt"`; a `%` is pasted as `"^%"` so `%NAME%` never expands |
+| PowerShell (Windows PowerShell, 7+) | `'C:\Users\me\a b.txt'`, every kind of single quote doubled |
+| Nushell | `'C:\Users\me\a b.txt'` (backticks or an escaped `"…"` when the name has `'`) |
+| WSL (`wsl.exe`, Windows' `bash.exe`) | `'/mnt/c/Users/me/a b.txt'`; `\\wsl$\Ubuntu\home\me` is `/home/me` |
+| Cygwin | `'/cygdrive/c/Users/me/a b.txt'` |
+| MSYS2, Git Bash | `'/c/Users/me/a b.txt'` |
+| anything else | `"C:\Users\me\a b.txt"` |
+
+Paths without spaces or special characters are pasted unquoted. A profile can
+choose the style with `v7-profile-path-style = auto | windows | cmd |
+powershell | nushell | wsl | cygwin | msys2 | mingw` (`mingw` is `C:/…`),
+for example an `ssh` profile with `wsl`. A shell you start inside another
+one (WSL from cmd) gets the profile's style. With delayed expansion turned
+on (`cmd /v:on`), `!` in a name can still expand in cmd.
+
+An elevated (Administrator) Voyager7 cannot receive drops from programs that
+are not elevated: Windows' User Interface Privilege Isolation blocks them. Like
+other Win32 programs, it still accepts files dropped from Explorer there (the
+older `WM_DROPFILES`), with the same quoting; text cannot be dropped on it.
 
 ## Splits
 

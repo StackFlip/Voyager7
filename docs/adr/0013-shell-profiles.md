@@ -77,6 +77,7 @@ Voyager7-only metadata, valid only in a profile file:
 | `v7-profile-tab-color` | A Ghostty colour (Ghostty has no tab colour key) | none |
 | `v7-profile-elevate` | `true\|false`: run as Administrator | false |
 | `v7-profile-hidden` | `true\|false`: keep out of menus and numbering | false |
+| `v7-profile-path-style` | `auto\|windows\|cmd\|powershell\|nushell\|wsl\|cygwin\|msys2\|mingw`: how dropped files' paths are written (`v7_core::drop_paths`) | `auto`: from the command |
 
 Application- and window-scoped keys (`keybind`, `class`,
 `quit-after-last-window-closed`, `window-*`, `v7-conpty`, …) have no per-tab
@@ -215,6 +216,24 @@ Windows Terminal's keys. Pinned Ghostty binds no Ctrl+Shift+digit, so none of
 Ghostty's defaults change; `performable:` lets the key reach the program when
 that profile does not exist or profiles are off. Digits match physically, so
 layouts where Shift+digit types a symbol work.
+
+## Jump list and dropped files (added 2026-11-30)
+
+- **Jump list**: the taskbar button's Tasks list the visible profiles in menu
+  order with their icons, then a separator and "New window"
+  (`ICustomDestinationList`, Windows 7+, as Windows Terminal and ConEmu).
+  A task runs `voyager7.exe [--class=CLASS] --v7-profile=KEY`, which is a
+  taskbar launch: it joins the running instance of that class as a new window
+  (ADR 0014's new-instance behaviour) or starts one; an elevated profile asks
+  for UAC as from the ▾. Written after the first frame and after a reload that
+  changes it (the profile editor's Apply reloads); the uninstaller deletes the
+  uninstalling user's list. A WSL distribution's icon is a Start menu
+  shortcut, which a task cannot show, so its task shows `wsl.exe`'s.
+- **Dropped files**: their paths are written for the split's profile:
+  `v7-profile-path-style`, else detected from the command it started (cmd,
+  PowerShell, Nushell, WSL, Cygwin, MSYS2/Git Bash, else quoted Windows
+  paths); a console Windows handed over is "else". See the README for the
+  rules.
 
 ## Run as Administrator
 

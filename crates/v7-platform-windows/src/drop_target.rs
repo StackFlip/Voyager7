@@ -366,10 +366,11 @@ unsafe fn kind(target: &Target, data: *mut c_void) -> Option<Kind> {
             release_medium(target, medium);
             return (count > 0).then_some(Kind::Paths(count));
         }
-        let query: unsafe extern "system" fn(*mut c_void, *const FormatEtc) -> i32 =
-            core::mem::transmute(method(data, 5));
-        let format = FormatEtc::global(CF_UNICODETEXT);
-        (query(data, &raw const format) == 0).then_some(Kind::Text)
+        // Text only when it can be read: the shell's ID-list data objects
+        // answer QueryGetData for text they do not have.
+        let medium = get(data, CF_UNICODETEXT)?;
+        release_medium(target, medium);
+        Some(Kind::Text)
     }
 }
 unsafe fn get(data: *mut c_void, format: u16) -> Option<StgMedium> {
