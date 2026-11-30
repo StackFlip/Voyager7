@@ -236,7 +236,7 @@ pub fn relative_age(now: i64, timestamp: i64) -> String {
 #[must_use]
 pub fn listing<'a>(entries: impl IntoIterator<Item = &'a Entry>, now: i64) -> String {
     let mut items: Vec<&Entry> = entries.into_iter().collect();
-    items.sort_by(|a, b| a.hostname.cmp(&b.hostname));
+    crate::sort::by(&mut items, |a, b| a.hostname.cmp(&b.hostname));
     let widest = items.iter().map(|e| e.hostname.len()).max().unwrap_or(0);
     let mut text = String::new();
     for entry in items {

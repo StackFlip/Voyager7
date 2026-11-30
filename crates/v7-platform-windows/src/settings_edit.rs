@@ -757,7 +757,7 @@ fn installed_families() -> Vec<(String, bool)> {
         );
         ReleaseDC(ptr::null_mut(), dc);
     }
-    list.sort_by(|a, b| {
+    v7_core::sort::by(&mut list, |a, b| {
         b.1.cmp(&a.1)
             .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
     });

@@ -191,7 +191,7 @@ pub fn powershell_core(probe: &impl Probe) -> Vec<(String, String)> {
         });
     }
     // Windows Terminal's order: highest version, then the fewest flags.
-    found.sort_by(|a, b| {
+    crate::sort::by(&mut found, |a, b| {
         b.major
             .cmp(&a.major)
             .then(a.flags.cmp(&b.flags))

@@ -376,7 +376,7 @@ fn mask_overflow(themes: &[(u32, Vec<[u8; 3]>)]) -> bool {
 /// A theme with any other line, a duplicate name or too many themes.
 pub fn encode(themes: &[(String, String)]) -> Result<Vec<u8>, String> {
     let mut sorted: Vec<&(String, String)> = themes.iter().collect();
-    sorted.sort_by(|a, b| order(&a.0, &b.0));
+    crate::sort::by(&mut sorted, |a, b| order(&a.0, &b.0));
     let count = u16::try_from(sorted.len()).map_err(|_| String::from("too many themes"))?;
     let mut out = Vec::from(MAGIC.as_slice());
     out.extend_from_slice(&count.to_le_bytes());

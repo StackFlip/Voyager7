@@ -925,7 +925,9 @@ pub fn list(collection: Option<&crate::themes::Collection>, user: Vec<UserTheme>
             themes.push(resolve(name, BUILT_IN_PATH, &collection.text(index)));
         }
     }
-    themes.sort_by(|a, b| crate::themes::order(&a.name, &b.name).then(b.user.cmp(&a.user)));
+    crate::sort::by(&mut themes, |a, b| {
+        crate::themes::order(&a.name, &b.name).then(b.user.cmp(&a.user))
+    });
     themes
 }
 /// A theme's colours over Ghostty's defaults, and its problems.
@@ -1041,7 +1043,7 @@ pub mod console16 {
                 }
             }
         }
-        counts.sort_by_key(|c| core::cmp::Reverse(c.1));
+        crate::sort::by_key(&mut counts, |c| core::cmp::Reverse(c.1));
         for (color, _) in counts {
             if chosen.len() >= free {
                 break;

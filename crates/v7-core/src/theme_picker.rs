@@ -256,7 +256,7 @@ pub fn set_palette(lines: &str, index: usize, color: Option<Rgb>) -> String {
     if let Some([r, g, b]) = color {
         out.push(format!("{index}=#{r:02x}{g:02x}{b:02x}"));
     }
-    out.sort_by_key(|line| palette_index(line).unwrap_or(usize::MAX));
+    crate::sort::by_key(&mut out, |line| palette_index(line).unwrap_or(usize::MAX));
     out.join("\n")
 }
 

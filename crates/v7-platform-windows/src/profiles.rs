@@ -196,7 +196,7 @@ pub fn files(folder: &str) -> Vec<String> {
                 .then(|| String::from(stem))
         })
         .collect();
-    names.sort_by_key(|name| name.to_lowercase());
+    v7_core::sort::by_key(&mut names, |name| name.to_lowercase());
     names.truncate(v7_core::profiles::PROFILES_MAX);
     names
 }

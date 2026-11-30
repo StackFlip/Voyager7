@@ -633,7 +633,7 @@ impl Editor {
         }
         booleans(&mut rows);
         effective_lists(config, &mut rows);
-        rows.sort_by(|a, b| a.key.cmp(&b.key));
+        crate::sort::by(&mut rows, |a, b| a.key.cmp(&b.key));
         Self {
             rows,
             original,

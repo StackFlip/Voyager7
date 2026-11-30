@@ -369,7 +369,7 @@ impl Tray {
         let last = self.last_shown.get();
         let mut entries: alloc::vec::Vec<&Notification> =
             notes.iter().filter(|e| e.sequence <= last).collect();
-        entries.sort_by_key(|e| core::cmp::Reverse(e.sequence));
+        v7_core::sort::by_key(&mut entries, |e| core::cmp::Reverse(e.sequence));
         let texts: alloc::vec::Vec<_> = entries
             .iter()
             .map(|e| (e.title.as_str(), e.body.as_str()))

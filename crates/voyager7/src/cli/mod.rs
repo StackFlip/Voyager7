@@ -281,7 +281,7 @@ fn faces(args: &[String]) -> Result<(), String> {
             }
         );
         let mut candidates = v7_text::discovery::candidates(&index, &cluster, "Cascadia Mono", &[]);
-        candidates.sort_by_key(|i| {
+        v7_core::sort::by_key(&mut candidates, |i| {
             index
                 .faces
                 .get(*i)

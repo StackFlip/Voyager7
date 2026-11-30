@@ -525,6 +525,7 @@ pub mod rich_copy;
 pub mod scrollback;
 pub mod scrollbar;
 pub mod session;
+pub mod sort;
 pub mod split_tree;
 pub mod splits;
 pub mod ssh;
