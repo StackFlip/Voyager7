@@ -69,10 +69,9 @@ render at the monitor's own DPI.
     `GetSystemMetricsForDpi` and `AdjustWindowRectExForDpi`, at the DPI
     Windows gives the window. This covers caption height, resize border
     and padded border.
-- **Padding.** The grid's padding is 4 px at 96 DPI and scales with the DPI
-  (`render::padding`). Before, it was 4 physical pixels at any scale.
-  `window-padding-x`/`-y` (Ghostty, in points) can replace the constant
-  later without changing this.
+- **Padding.** `window-padding-x`/`-y` are points, as in Ghostty
+  (`scaledPadding`). They become pixels at the window's DPI, which is carried
+  in `render::Place`, not at the system DPI.
 - **`+version --full`** reports the system DPI and the awareness. It adds
   each monitor's DPI when one differs from the system DPI. An unaware
   process still shows what Windows scales it to.
@@ -97,5 +96,6 @@ Two things are left untested this way:
   layout when it moves between monitors.
 - `system_dpi()` keeps its name and now means only the system DPI. New code
   should use `Window::dpi`, `dpi::of` or `dpi::current`.
-- Size cost: see the report for the measured bytes. The code is mostly
-  run-time lookups and rescaling helpers.
+- Size cost: 12,800 bytes (`cargo xtask size`, 4,888,064 on main b74185f,
+  4,900,864 with this change). Most of it is the run-time lookups and the
+  rescaling paths of Settings, the Inspector and About.
