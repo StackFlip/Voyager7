@@ -436,8 +436,8 @@ dependencies = [
  "libm",
  "miniz_oxide 0.8.9",
  "png",
+ "read-fonts",
  "swash",
- "ttf-parser",
  "unicode-bidi",
  "unicode-segmentation",
 ]
@@ -472,7 +472,6 @@ name = "voyager7-app"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide 0.8.9",
- "ttf-parser",
  "v7-backend-conpty",
  "v7-core",
  "v7-gpu-d3d11",

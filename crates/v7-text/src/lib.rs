@@ -231,14 +231,19 @@ impl Engine {
     /// The kashida (U+0640 ARABIC TATWEEL) in `glyph`'s font: glyph id and advance
     /// in pixels at `glyph`'s size, or `None` when the font has no kashida.
     pub(crate) fn kashida(&self, glyph: &Glyph) -> Option<(u16, f32)> {
+        use read_fonts::TableProvider;
         self.fonts
             .db()
             .with_face_data(glyph.font_id(), |data, index| {
-                let face = ttf_parser::Face::parse(data, index).ok()?;
-                let id = face.glyph_index('\u{640}')?;
-                let advance = f32::from(face.glyph_hor_advance(id)?);
-                let scale = glyph.0.font_size / f32::from(face.units_per_em());
-                Some((id.0, advance * scale))
+                let face = read_fonts::FontRef::from_index(data, index).ok()?;
+                let id = face.cmap().ok()?.map_codepoint('\u{640}')?;
+                let advance = f32::from(face.hmtx().ok()?.advance(id)?);
+                let upem = face.head().ok()?.units_per_em();
+                if upem == 0 {
+                    return None;
+                }
+                let scale = glyph.0.font_size / f32::from(upem);
+                Some((u16::try_from(id.to_u32()).ok()?, advance * scale))
             })
             .flatten()
     }
