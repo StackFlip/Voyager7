@@ -224,9 +224,12 @@ impl Catalog {
         {
             return;
         }
+        // One value buffer for the whole key; each value is read only up to
+        // the length the call returns (see `registry_string`).
+        let mut value = vec![0_u16; 32768];
+        let mut expanded = vec![0_u16; 32768];
         for i in 0..4096 {
             let mut name = [0_u16; 1024];
-            let mut value = vec![0_u16; 32768];
             let (mut name_len, mut size, mut kind) = (1024, 65536, 0);
             // SAFETY: Buffers cover the supplied character/byte sizes.
             let status = unsafe {
@@ -247,9 +250,8 @@ impl Catalog {
             if status != 0 || ![REG_SZ, REG_EXPAND_SZ].contains(&kind) {
                 continue;
             }
-            let mut path = string(&value);
+            let mut path = crate::registry_text::registry_string(&mut value, size);
             if kind == REG_EXPAND_SZ {
-                let mut expanded = vec![0_u16; 32768];
                 // SAFETY: Input terminated, output covers the declared character count.
                 let count = unsafe {
                     ExpandEnvironmentStringsW(wide(&path).as_ptr(), expanded.as_mut_ptr(), 32768)
@@ -257,7 +259,8 @@ impl Catalog {
                 if count == 0 || count > 32768 {
                     continue;
                 }
-                path = string(&expanded);
+                // The count includes the terminating NUL it wrote.
+                path = string(expanded.get(..count as usize).unwrap_or_default());
             }
             self.hash(string(&name).as_bytes());
             self.add(

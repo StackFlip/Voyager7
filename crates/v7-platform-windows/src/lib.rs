@@ -98,6 +98,8 @@ macro_rules! entry {
 pub mod fonts;
 #[cfg(windows)]
 mod raster_font;
+#[cfg(any(windows, test))]
+mod registry_text;
 
 #[cfg(windows)]
 mod mouse;
