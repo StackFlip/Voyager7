@@ -342,3 +342,38 @@ fn vt_copy_carries_styles_for_formatted_copies() {
     assert_ne!(foreground, background);
     assert_ne!(palette[1], palette[2]);
 }
+#[test]
+fn mark_mode_word_steps_cross_rows_and_stop_at_the_viewport_edges() {
+    let screen = screen::Screen {
+        cols: 6,
+        rows: 2,
+        row_flags: vec![0, 0],
+        cells: "ab cd ef  gh"
+            .chars()
+            .map(|c| screen::Cell {
+                text: if c == ' ' {
+                    String::new()
+                } else {
+                    c.to_string()
+                },
+                wide: 0,
+            })
+            .collect(),
+    };
+    let step = |i, forward| Selection::word_step(&screen, i, forward, " ");
+    assert_eq!(step(0, true), 3);
+    assert_eq!(step(3, true), 6);
+    assert_eq!(step(6, true), 10);
+    assert_eq!(step(10, true), 11);
+    assert_eq!(step(11, false), 10);
+    assert_eq!(step(10, false), 6);
+    assert_eq!(step(7, false), 6);
+    assert_eq!(step(6, false), 3);
+    assert_eq!(step(1, false), 0);
+    assert_eq!(step(0, false), 0);
+    // A new mouse selection leaves mark mode.
+    let mut s = Selection::default();
+    s.mark = true;
+    s.start(4);
+    assert!(!s.mark);
+}

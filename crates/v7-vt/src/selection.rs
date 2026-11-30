@@ -50,7 +50,8 @@ impl Terminal {
         self.install(1, position(start)?, position(end)?, rectangle)
     }
     /// Install a selection from screen coordinates (column, row; scrollback
-    /// row 0 at the top), keeping `start` as the anchor, as mark mode moves it.
+    /// row 0 at the top), keeping `start` as the anchor, as mark mode moves
+    /// it, and scroll just enough to show the end.
     /// # Errors
     /// Returns invalid coordinates or allocation failure.
     pub fn select_screen(
@@ -60,7 +61,8 @@ impl Terminal {
         rectangle: bool,
     ) -> Result<(), Error> {
         let position = |(x, y): (u16, u32)| ffi::Position { x, y };
-        self.install(2, position(start), position(end), rectangle)
+        self.install(2, position(start), position(end), rectangle)?;
+        self.reveal(end.1)
     }
     /// Whether the selection is a rectangle (block).
     #[must_use]
@@ -147,16 +149,21 @@ impl Terminal {
         let [start, end] = points;
         // Tracked again in screen coordinates: start stays the anchor.
         self.install(2, start, end, selected.rectangle)?;
+        self.reveal(end.y)?;
+        Ok(true)
+    }
+    /// Scroll the viewport just enough to show screen row `row`.
+    fn reveal(&mut self, row: u32) -> Result<(), Error> {
         let (_, rows) = self.size()?;
         let top = self.viewport_top()?;
         let last = top + u32::from(rows.max(1)) - 1;
-        if end.y < top {
-            self.scroll_to(crate::viewport::Scroll::Row(u64::from(end.y)));
-        } else if end.y > last {
-            let row = end.y - (u32::from(rows.max(1)) - 1);
+        if row < top {
             self.scroll_to(crate::viewport::Scroll::Row(u64::from(row)));
+        } else if row > last {
+            let first = row - (u32::from(rows.max(1)) - 1);
+            self.scroll_to(crate::viewport::Scroll::Row(u64::from(first)));
         }
-        Ok(true)
+        Ok(())
     }
     /// The selection's start (where it began) and end (what moves), each as
     /// (column, row) in screen coordinates, or None without a selection.

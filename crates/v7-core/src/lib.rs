@@ -455,6 +455,7 @@ pub mod colors;
 pub mod font_config;
 pub mod font_size;
 pub mod link;
+pub mod mark_mode;
 pub mod path_link;
 pub mod surface_actions;
 pub mod url;

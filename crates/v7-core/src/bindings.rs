@@ -24,6 +24,9 @@ pub enum Action {
     /// `v7_toggle_mark_mode`: select from the keyboard, starting at the
     /// cursor (Windows Terminal's mark mode, Ctrl+Shift+M by default).
     MarkMode,
+    /// A key while in mark mode ([`crate::mark_mode::key`]); not a binding
+    /// action, so it is not in [`Self::ALL`] and does not parse.
+    Mark(crate::mark_mode::Mark),
     Paste,
     Ignore,
     CloseIndex(u16),
@@ -138,6 +141,16 @@ pub enum CopyFormat {
     Vt,
     /// HTML (`CF_HTML`) only.
     Html,
+}
+impl Action {
+    /// A copy action's format: None for `mixed`.
+    #[must_use]
+    pub fn copy_format(self) -> Option<CopyFormat> {
+        match self {
+            Self::CopyAs(format) => Some(format),
+            _ => None,
+        }
+    }
 }
 impl CopyFormat {
     /// `copy_to_clipboard:VALUE`: `mixed` is plain [`Action::Copy`].
@@ -1052,7 +1065,7 @@ impl Action {
             Self::InspectorShow => "inspector:show",
             Self::InspectorHide => "inspector:hide",
             Self::Copy | Self::CopyAs(_) => "copy_to_clipboard",
-            Self::MarkMode => "v7_toggle_mark_mode",
+            Self::MarkMode | Self::Mark(_) => "v7_toggle_mark_mode",
             Self::Paste => "paste_from_clipboard",
             Self::Ignore => "ignore",
             Self::CloseIndex(_) | Self::CloseTab | Self::CloseOtherTabs | Self::CloseTabsRight => {
@@ -1653,6 +1666,17 @@ impl Presses {
         event: Event<'_>,
         performable: impl Fn(Action) -> bool,
     ) -> (bool, Option<Action>) {
+        self.dispatch_overlay(bindings, event, None, performable)
+    }
+    /// As [`Self::dispatch_performable`], with `overlay` (a mark-mode key)
+    /// taking the key before any binding; its release is consumed too.
+    pub fn dispatch_overlay(
+        &mut self,
+        bindings: &Bindings,
+        event: Event<'_>,
+        overlay: Option<Action>,
+        performable: impl Fn(Action) -> bool,
+    ) -> (bool, Option<Action>) {
         let Some(pressed) = usize::try_from(event.key.code())
             .ok()
             .and_then(|k| self.0.get_mut(k))
@@ -1669,10 +1693,10 @@ impl Presses {
         if event.action == crate::input::Action::Press {
             *pressed = false;
         }
-        let action = match bindings.lookup(event) {
+        let action = overlay.or_else(|| match bindings.lookup(event) {
             Some((action, true)) if !performable(action) => None,
             found => found.map(|(action, _)| action),
-        };
+        });
         if action.is_some() {
             *pressed = true;
         }

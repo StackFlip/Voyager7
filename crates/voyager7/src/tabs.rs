@@ -1399,10 +1399,15 @@ pub(super) fn run(
                     w.events.merge(event);
                     w.dispatches += 1;
                     let (tabs, scene, window) = (&w.tabs, &w.scene, &w.window);
+                    let marking = tabs
+                        .tab()
+                        .and_then(Tab::surface)
+                        .is_some_and(|s| s.mouse.selection.mark);
                     let (skip, action) = bound_action(
                         window,
                         &scene.settings.bindings,
                         &mut w.consumed,
+                        marking,
                         |action| tabs.performable(action) && creatable(&scene.settings, action),
                     );
                     // A new tab, split or window starts its profile; an

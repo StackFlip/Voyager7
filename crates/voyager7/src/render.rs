@@ -554,6 +554,8 @@ struct Presentation {
 mod actions;
 #[path = "host_crash.rs"]
 mod host_crash;
+#[path = "mark.rs"]
+mod mark;
 #[path = "splits.rs"]
 mod splits;
 #[path = "surface_fonts.rs"]
@@ -863,14 +865,11 @@ impl Presentation {
             Action::Reload => self
                 .reload(window, terminal, input, mouse, session)
                 .map(|()| reload_toast(window, &self.settings)),
-            Action::Copy => {
-                mouse.copy(window, terminal, false);
+            Action::Copy | Action::CopyAs(_) => {
+                mouse.copy_as(window, terminal, false, action.copy_format());
                 Ok(())
             }
-            Action::CopyAs(format) => {
-                mouse.copy_as(window, terminal, false, Some(format));
-                Ok(())
-            }
+            Action::MarkMode | Action::Mark(_) => self.mark_action(action, window, terminal, mouse),
             Action::Paste => input.backend.as_mut().map_or(Ok(()), |b| {
                 crate::backend::paste(window, b, terminal, &input.settings).map(|_| ())
             }),
@@ -1206,6 +1205,10 @@ impl Presentation {
         }
         if input.typed && mouse.settings.clear_typing {
             terminal.select(None, self.screen.cols).map_err(|_| ())?;
+        }
+        // A key that reaches the program, or a selection gone, ends mark mode.
+        if mouse.selection.mark && (input.typed || !terminal.has_selection()) {
+            mouse.selection.mark = false;
         }
         mouse.refresh(terminal, &self.screen)?;
         self.link_hover(mouse, window, terminal);
@@ -2376,6 +2379,7 @@ impl Frame {
         }
         self.link_underlines(screen, geometry)?;
         self.cursor(screen, geometry);
+        self.mark_box(screen, geometry);
         self.image_quads(screen, geometry, v7_vt::render::Layer::AboveText);
         self.scrollbar_quads(screen);
         self.dim_quad()
@@ -3125,6 +3129,53 @@ impl Frame {
         *self.decoration_uv.get_mut(kind).ok_or(())? = Some(uv);
         Ok(uv)
     }
+    /// Mark mode's box inside the selection's end cell, in the selected
+    /// text's colour so it shows on the highlight; a wide character's box
+    /// covers both its cells.
+    fn mark_box(&mut self, screen: &Screen, geometry: Geometry) {
+        let selection = self.selection;
+        if !selection.mark || selection.anchor.is_none() {
+            return;
+        }
+        let cols = u32::from(screen.cols.max(1));
+        let (Ok(row), Ok(mut column)) = (
+            u16::try_from(selection.end / cols),
+            u16::try_from(selection.end % cols),
+        ) else {
+            return;
+        };
+        let index = usize::from(row) * usize::from(screen.cols) + usize::from(column);
+        if row >= screen.rows {
+            return;
+        }
+        let Some(mut source) = screen.cells.get(index) else {
+            return;
+        };
+        if source.wide == 2 && column > 0 {
+            column -= 1;
+            source = screen.cells.get(index - 1).unwrap_or(source);
+        }
+        let mut rect = geometry.cell_rect(Cell {
+            column: Column(self.visual_column(row, column)),
+            row: Row(row),
+        });
+        if source.wide == 1 {
+            rect.right.0 += geometry.cell_width_px().0;
+        }
+        let color = marked_colors(screen, source, 3).1;
+        let t = 2 * i32::from(self.pixel_scale());
+        let (left, top, right, bottom) = (rect.left.0, rect.top.0, rect.right.0, rect.bottom.0);
+        for edges in [
+            [left, top, right, top + t],
+            [left, bottom - t, right, bottom],
+            [left, top, left + t, bottom],
+            [right - t, top, right, bottom],
+        ] {
+            if self.instances.len() < self.instances.capacity() {
+                self.quad(edges, [0.5 / 2048.0; 4], color);
+            }
+        }
+    }
     fn cursor(&mut self, screen: &Screen, geometry: Geometry) {
         let cursor = screen.cursor;
         if !cursor.visible || !cursor.positioned {
@@ -3455,21 +3506,25 @@ fn rgba([r, g, b]: [u8; 3]) -> [f32; 4] {
 
 /// The action a menu command or key asks for. `performable` decides
 /// `performable:` key bindings; a menu command always runs.
+/// `marking`: the surface is in mark mode, whose keys come first.
 fn bound_action(
     window: &platform::Window,
     bindings: &v7_core::bindings::Bindings,
     consumed: &mut v7_core::bindings::Presses,
+    marking: bool,
     performable: impl Fn(v7_core::bindings::Action) -> bool,
 ) -> (bool, Option<v7_core::bindings::Action>) {
     if let Some(action) = window.command() {
         return (true, Some(action));
     }
     if let Some(key) = window.input() {
-        return consumed.dispatch_performable(
-            bindings,
-            v7_core::input::translate(key),
-            performable,
-        );
+        let event = v7_core::input::translate(key);
+        let overlay = if marking {
+            v7_core::mark_mode::key(event)
+        } else {
+            None
+        };
+        return consumed.dispatch_overlay(bindings, event, overlay, performable);
     }
     (false, window.command())
 }

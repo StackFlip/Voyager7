@@ -2,6 +2,8 @@
 use crate::screen::Screen;
 #[cfg(test)]
 use alloc::string::String;
+// Independent states of one selection gesture.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Selection {
     pub anchor: Option<u32>,
@@ -14,6 +16,9 @@ pub struct Selection {
     /// corners of a block of logical columns, `cols` wide rows.
     pub rectangle: bool,
     pub cols: u16,
+    /// Mark mode (`v7_toggle_mark_mode`): the keyboard moves the end,
+    /// which is drawn with a box.
+    pub mark: bool,
 }
 impl Selection {
     pub fn contains(self, index: u32) -> bool {
@@ -58,6 +63,7 @@ impl Selection {
         self.drag_origin = None;
         self.granularity = 0;
         self.rectangle = false;
+        self.mark = false;
         self.anchor = Some(index);
         self.end = index;
         self.dragging = true;
@@ -112,15 +118,7 @@ impl Selection {
             }
             end = (row + 1) * cols - 1;
         } else {
-            let word = |i: u32| {
-                screen.cells.get(i as usize).is_some_and(|c| {
-                    c.wide == 2
-                        || c.text
-                            .chars()
-                            .next()
-                            .is_some_and(|c| c != '\0' && !boundaries.contains(c))
-                })
-            };
+            let word = |i: u32| word_cell(screen, i, boundaries);
             if word(anchor) {
                 while start > 0
                     && word(start - 1)
@@ -149,6 +147,30 @@ impl Selection {
         self.end = end;
         self.drag_origin = Some((start, end));
         self.granularity = if line { 2 } else { 1 };
+    }
+    /// Mark mode's Ctrl+Left/Right from viewport cell `index`: the start of
+    /// the previous or next word (`selection-word-chars`), across rows,
+    /// stopping at the viewport's first or last cell.
+    pub fn word_step(screen: &Screen, index: u32, forward: bool, boundaries: &str) -> u32 {
+        let last = (u32::from(screen.cols) * u32::from(screen.rows)).saturating_sub(1);
+        let word = |i: u32| word_cell(screen, i, boundaries);
+        let mut i = index.min(last);
+        if forward {
+            while i < last && word(i) {
+                i += 1;
+            }
+            while i < last && !word(i) {
+                i += 1;
+            }
+        } else {
+            while i > 0 && !word(i - 1) {
+                i -= 1;
+            }
+            while i > 0 && word(i - 1) {
+                i -= 1;
+            }
+        }
+        i
     }
     /// Extend from the original unit, including both edges when direction reverses.
     pub fn extend(&mut self, index: u32, screen: &Screen, boundaries: &str) {
@@ -216,4 +238,15 @@ impl Selection {
         }
         Ok(())
     }
+}
+/// A cell of a word: not a `selection-word-chars` boundary, not empty; a
+/// wide character's spacer belongs to its word.
+fn word_cell(screen: &Screen, index: u32, boundaries: &str) -> bool {
+    screen.cells.get(index as usize).is_some_and(|c| {
+        c.wide == 2
+            || c.text
+                .chars()
+                .next()
+                .is_some_and(|c| c != '\0' && !boundaries.contains(c))
+    })
 }
