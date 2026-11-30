@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-from workload import generate
+from workload import generate, generate_suite
 
 COLORS = [(241, 21, 181), (26, 222, 154), (213, 64, 25), (89, 182, 219)]
 
@@ -201,12 +201,12 @@ def run_trial(app, display, root, tabs_only=False):
                     process.wait()
 
 
-def main(destination, repeats, tabs_only):
+def main(destination, repeats, tabs_only, suite):
     destination = destination.resolve()
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="v7-headless-", dir=destination) as directory:
         root = Path(directory)
-        generate(root)
+        (generate_suite if suite else generate)(root)
         (root / "alacritty.toml").write_text(
             "[window.dimensions]\ncolumns = 100\nlines = 30\n"
             "[scrolling]\nhistory = 100000\n[cursor]\nstyle = { blinking = 'Never' }\n"
@@ -235,6 +235,8 @@ def main(destination, repeats, tabs_only):
                 glx = subprocess.check_output(["glxinfo", "-B"], env=env, text=True)
                 (destination / "host-glx.txt").write_text(glx)
                 data_filename = "host-tabs.jsonl" if tabs_only else "host.jsonl"
+                if suite:
+                    data_filename = "host-suite.jsonl"
                 with (destination / data_filename).open("w", buffering=1) as out:
                     for repetition in range(repeats):
                         for app in (("ghostty",) if tabs_only else ("ghostty", "alacritty")):
@@ -263,6 +265,8 @@ if __name__ == "__main__":
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("destination", type=Path)
         parser.add_argument("--repeats", type=int, default=5)
-        parser.add_argument("--tabs-only", action="store_true")
+        modes = parser.add_mutually_exclusive_group()
+        modes.add_argument("--tabs-only", action="store_true")
+        modes.add_argument("--suite", action="store_true")
         args = parser.parse_args()
-        main(args.destination, args.repeats, args.tabs_only)
+        main(args.destination, args.repeats, args.tabs_only, args.suite)

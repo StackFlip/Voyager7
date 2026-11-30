@@ -15,6 +15,7 @@ Generate the host samples on a private Xvfb display. The harness starts and stop
 ```sh
 python3 scripts/perf-terminal/host.py build/perf-host --repeats 3
 python3 scripts/perf-terminal/host.py build/perf-host --repeats 3 --tabs-only
+python3 scripts/perf-terminal/host.py build/perf-host-suite --repeats 3 --suite
 ```
 
 Build a candidate from 25df8c8 before placing campaign commits on the worktree. The four portable release assets must be in the download directory with their original names. The preparation step checks all four SHA-256 digests against `windows.py`.
@@ -28,6 +29,8 @@ python3 scripts/perf-terminal/windows.py measure win7
 python3 scripts/perf-terminal/windows.py stage win10 build/perf-stage
 python3 scripts/perf-terminal/windows.py measure win10
 python3 scripts/perf-terminal/windows.py measure win10 --terminals voyager7 --first 4 --repeats 1 --profile
+python3 scripts/perf-terminal/windows.py audit win7
+python3 scripts/perf-terminal/windows.py audit win10
 ```
 
 The Windows driver expects the campaign's shared board, guest agent, VM locks and interactive account. It checks for both agents to mark the selected VM quiet, rejects a locked or logged-out desktop, locks the desktop during each trial and posts its own schedule entries. It uses an interactive scheduled task and closes it between trials. Staged files live under `C:\v7\sol-perf\`. The driver only launches the ZIP distribution of Windows Terminal with `.portable` present and the settings file beside that portable copy.

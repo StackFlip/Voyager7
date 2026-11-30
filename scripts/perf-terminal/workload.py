@@ -26,6 +26,19 @@ def generate_entropy(directory):
     return directory / "entropy.bin"
 
 
+def generate_suite(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    ascii_line = b"Voyager7 ASCII streaming test 0123456789 report summary sample\r\n"
+    cursor_paints = b"".join(
+        f"\x1b[{row};1H\x1b[3{row % 8}mVoyager7 color and cursor paint pass {row:02d}\x1b[0m".encode()
+        for row in range(1, 25)
+    )
+    for name, block in (("history", ascii_line), ("burst", cursor_paints)):
+        count = 10_000_000 // len(block)
+        (directory / (name + ".bin")).write_bytes(block * count)
+        print(name, len(block) * count)
+
+
 def generate(directory):
     directory.mkdir(parents=True, exist_ok=True)
     block = [
