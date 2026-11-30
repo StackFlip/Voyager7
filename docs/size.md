@@ -299,3 +299,74 @@ Not done; these need a decision:
 The `cargo xtask size` attribution charges unnamed constants to the preceding
 named symbol. "unicode_linebreak" (about 157 KB) is really a 5.7 KB trie index
 followed by about 137 KB of anonymous Rust `.rdata`; its whole crate is about 21 KB.
+
+## Size pass: application crates (2026-11-30)
+
+The kitty graphics and 2026-11-29 feature rounds took voyager7.exe to 5,397,504
+bytes (main 6d4d6b3). Three agents cut it without removing features; this section
+is the Rust application part. Each saving was measured on its own.
+
+| Change | voyager7.exe |
+|---|---:|
+| Before (main 6d4d6b3) | 5,397,504 |
+| Application code as the `voyager7-app` library at opt-level `s` | -320,000 |
+| One shared sort for the settings, menu and CLI lists (`v7_core::sort`) | -49,152 |
+| `+boo` frames stored by row before deflate | -26,624 |
+| X11 colour table embedded deflated | -10,240 |
+| Own decimal parser for configuration numbers (`v7_core::number`) | 0 (about -17 KB once ttf-parser is gone) |
+| After | 4,991,488 |
+
+- **The application is a library.** The 2026-11-27 hunt left "`voyager7` at `s`"
+  undecided because the binary crate's opt-level is the one the whole-program LTO
+  runs at: every Rust crate would lose loop vectorization. `crates/voyager7` is now
+  only the entry point and stays at 3; the application (the same sources, still in
+  `crates/voyager7/src`) builds as `voyager7-app` at `s`. Functions keep the
+  optimization level of the crate they come from, so v7-text, v7-vt, v7-gpu-d3d11
+  and the backends are compiled as before. `+version` reports the application
+  crate's level, so its build mode line reads `release (opt-level s)`.
+- **Sorting.** `slice::sort_by` compiles a complete sort, about 5 KB, for every
+  element type. Twelve cold lists (themes, profiles, settings rows, fonts, toasts)
+  now sort a list of indices with one copy of that code. v7-text's glyph sorts and
+  v7-vt's per-frame placement sort are hot and keep the slice methods.
+- **`+boo`.** The 235 frames are stored as 42 row streams, each holding that row's
+  line in every frame, with a one-byte marker for a line equal to the frame before.
+  A row changes little between frames, so the same deflate packs it to 43,173
+  bytes instead of 70,956. The player rebuilds the frames; `+boo` output redirected
+  to a file is byte-identical to main's on Win7 and Win10.
+- **X11 colours.** `colors.txt` (15,434 bytes) is embedded deflated (4,723 bytes)
+  and unpacked only for `+list-colors` or to resolve a colour name. No name starts
+  with `#`, holds `:` or is made of hex digits alone, so hex and `rgb:` values, which
+  is every bundled theme, never unpack it.
+- **Numbers.** `str::parse::<f32/f64>` links core's general decimal conversion: a
+  10 KB table and about 7 KB of code. `v7_core::number` takes the same grammar and
+  is exact for up to 15 significant digits within 10^±22; tests compare it with
+  core bit for bit, including every `f32` split ratio a session file can hold.
+  ttf-parser's CFF reader was the other caller, so the saving appears only when
+  ttf-parser is no longer linked.
+
+Speed, base against this branch, 10 interleaved rounds per VM (offscreen WARP):
+
+| | Win7 base | Win7 branch | Win10 base | Win10 branch |
+|---|---:|---:|---:|---:|
+| First frame, 19-utf8-wide, median µs | 66,260 | 57,836 | 82,824 | 79,486 |
+| First frame, 27-stress, median µs | 90,217 | 77,614 | 72,919 | 70,006 |
+| `--render-burst` row miss, median µs | 24.59 | 24.86 | 48.86 | 52.76 |
+| `--render-burst` row miss, best µs | 20.81 | 23.50 | 43.49 | 43.41 |
+
+The differences are inside the run-to-run spread of the shared host, and the
+rendered bitmaps are SHA-256-identical on both systems.
+
+Measured and rejected:
+
+- `voyager7-app` at `z` (-91 KB more, 4,900,352): bitmaps identical and first
+  frame unchanged, but the row-miss cost rose (Win7 median 24.59 → 29.62 µs,
+  Win10 best 43.49 → 51.20 µs).
+- The binary crate itself at `s` (5,027,840 from the baseline, about 50 KB more
+  than the library split): it changes code generation in every hot crate.
+
+Not done; these need a decision:
+
+- The diagnostic drivers the VM tests run (`--conpty-smoke`, the `--scraper-*`
+  probes, the replay and selection stress loops) are about 50 KB of the shipped
+  executable. A cargo feature would remove them from packages, but then the tests
+  would no longer run the binary that ships.
