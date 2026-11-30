@@ -389,6 +389,8 @@ struct Tabs {
     /// Tabs a close action took since the last pass, with their places,
     /// for `undo`.
     closed: Vec<(Tab, usize)>,
+    /// The grid to keep at the window's new DPI (`keep_grid`).
+    keep: Option<(u16, u16)>,
 }
 impl Tabs {
     fn tab(&self) -> Option<&Tab> {
@@ -962,6 +964,7 @@ impl Tabs {
             ),
         )?;
         scene.geometry = geometry;
+        self.keep_grid(window, scene)?;
         if window.sizing() {
             return Ok(changed);
         }
@@ -1150,9 +1153,59 @@ impl Tabs {
     }
 }
 impl Tabs {
+    /// The grid a DPI change keeps: the active tab's when it has one pane.
+    /// A split tab keeps the window's logical size instead.
+    fn kept_grid(&self) -> Option<(u16, u16)> {
+        let tab = self.items.get(self.active)?;
+        if tab.tree.is_split() {
+            return None;
+        }
+        let surface = tab.surfaces.iter().find(|s| s.id == tab.focused)?;
+        surface.viewport.map(|(_, grid)| grid)
+    }
+    /// After a DPI change the window keeps its grid (`keep`), as in Ghostty
+    /// and Windows Terminal: its terminal area is made again from the cells
+    /// and padding at the new DPI. The rectangle `WM_DPICHANGED` suggests
+    /// only scales the old pixels, and cells round at each DPI (9 px at 96
+    /// is 14 at 144, not 13.5), so it can lose a column or a row. A
+    /// maximized, full-screen or quick terminal window keeps the place
+    /// Windows gave it, and a window being resized the size it is given.
+    fn keep_grid(&mut self, window: &platform::Window, scene: &mut Presentation) -> Result<(), ()> {
+        let Some(grid) = self.keep.take() else {
+            return Ok(());
+        };
+        if window.sizing()
+            || window.is_fullscreen()
+            || window.quick().is_some()
+            || window.placement().is_none_or(|p| p.maximized)
+        {
+            return Ok(());
+        }
+        let Some(surface) = self
+            .items
+            .get(self.active)
+            .and_then(|tab| tab.surfaces.iter().find(|s| s.id == tab.focused))
+        else {
+            return Ok(());
+        };
+        let cell = super::cell_size(scene.geometry_for(surface.font_size, surface.font.as_ref())?)?;
+        let size = v7_core::window_config::client_size(
+            grid,
+            cell,
+            super::padding(&scene.settings, scene.dpi),
+        );
+        if window.client_size().is_ok_and(|now| now != size)
+            && window.set_client_size(size.0, size.1).is_err()
+        {
+            platform::debug("Voyager7: the grid could not be kept at the new DPI\n");
+        }
+        Ok(())
+    }
     /// The window moved to `dpi`: the shown geometry is measured there, and
     /// every surface fits its pane and every tab is drawn again at it.
     fn rescale(&mut self, scene: &mut Presentation, dpi: u16) {
+        // Two changes before a layout keep the grid from before the first.
+        self.keep = self.kept_grid().or(self.keep);
         scene.dpi = dpi;
         self.capture = true;
         for tab in &mut self.items {
@@ -1202,6 +1255,7 @@ impl LiveWindow {
             drag: None,
             host_notice: false,
             closed: Vec::new(),
+            keep: None,
         };
         Ok(Self {
             window,
@@ -2042,6 +2096,7 @@ fn adopt_window(
             drag: None,
             host_notice: false,
             closed: Vec::new(),
+            keep: None,
         },
         consumed: v7_core::bindings::Presses::default(),
         dispatches: 0,
