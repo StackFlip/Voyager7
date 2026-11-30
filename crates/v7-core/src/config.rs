@@ -21,6 +21,7 @@ pub const EXTENSION_KEYS: &[&str] = &[
     "v7-taskbar-progress",
     "v7-title-progress",
     "v7-taskbar-tabs",
+    "v7-clipboard-paste-trim",
     "v7-profiles",
     "v7-profile-detect",
     "v7-profile-fragments",

@@ -148,3 +148,41 @@ fn paste_confirmation_bounds_and_shows_controls() {
     assert_eq!(preview[0], format!("{}…", "x".repeat(100)));
     assert_eq!(preview[12], "(8 more lines)");
 }
+#[test]
+fn single_line_paste_trim_drops_only_the_trailing_line_break() {
+    use v7_core::interaction::{PASTE_TRIM, trim_single_line};
+    let mut c = Interaction::default();
+    assert!(c.paste_trim);
+    assert!(c.set(PASTE_TRIM, "false"));
+    assert!(!c.paste_trim);
+    assert!(c.set(PASTE_TRIM, ""));
+    assert!(c.paste_trim);
+    assert!(!c.set(PASTE_TRIM, "maybe"));
+    for (text, pasted) in [
+        (&b"git status\r\n"[..], &b"git status"[..]),
+        (b"git status\n", b"git status"),
+        (b"git status\r", b"git status"),
+        (b"ls -la  \r\n", b"ls -la  "),
+        (b"echo hi\n\n", b"echo hi"),
+        (b"  indented\r\n  ", b"  indented"),
+        (b"no break", b"no break"),
+        (b"no break  ", b"no break  "),
+        (b"two\nlines\n", b"two\nlines\n"),
+        (b"two\r\nlines", b"two\r\nlines"),
+        (b"\r\n", b"\r\n"),
+        (b"", b""),
+    ] {
+        assert_eq!(trim_single_line(text), pasted, "{text:?}");
+    }
+}
+#[test]
+fn a_trimmed_single_line_needs_no_paste_confirmation() {
+    use v7_core::interaction::trim_single_line;
+    let c = Interaction::default();
+    assert!(c.unsafe_paste(b"rm -rf build\n", false));
+    assert!(!c.unsafe_paste(trim_single_line(b"rm -rf build\n"), false));
+    // Two lines stay protected, trimmed or not.
+    assert!(c.unsafe_paste(trim_single_line(b"cd /\nrm -rf build\n"), false));
+    // Bracketed paste: the break would only be inserted, but it is dropped too.
+    assert_eq!(trim_single_line(b"make\n"), b"make");
+}

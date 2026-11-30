@@ -110,6 +110,10 @@ pub fn paste(
     let Ok(mut text) = crate::platform::clipboard_bytes() else {
         return Ok(false);
     };
+    if settings.paste_trim {
+        let line = v7_core::interaction::trim_single_line(&text).len();
+        text.truncate(line);
+    }
     if settings.unsafe_paste(&text, terminal.mode(2004))
         && !crate::platform::confirm_paste(
             window,

@@ -153,6 +153,8 @@ fn defaults_cover_exactly_the_implemented_inventory() {
     // Profile metadata lives in profile files, not the main file's rows.
     keys.retain(|key| !v7_core::profiles::FILE_KEYS.contains(key));
     keys.sort_unstable();
+    // `v7-clipboard-paste-trim` is an extension key in the interaction group.
+    keys.dedup();
     let m = Editor::new(
         &Config::default(),
         v7_core::settings_editor::defaults_entries(),

@@ -19,7 +19,12 @@ pub const KEYS: &[&str] = &[
     "link-url",
     "link-osc8",
     "link-previews",
+    PASTE_TRIM,
 ];
+/// Windows Terminal's `trimPaste` and `ConEmu`'s `isAutoTrimSingleLine`:
+/// a paste of one line and the line break after it drops the break, so a
+/// copied command does not run at once. Ghostty has no such key.
+pub const PASTE_TRIM: &str = "v7-clipboard-paste-trim";
 // Independent user preferences, not mutually exclusive states.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
@@ -43,6 +48,8 @@ pub struct Interaction {
     pub trim: bool,
     pub paste_protection: bool,
     pub bracketed_safe: bool,
+    /// `v7-clipboard-paste-trim` ([`PASTE_TRIM`], [`trim_single_line`]).
+    pub paste_trim: bool,
     pub right_click: String,
     /// `link-url`, `link-osc8`: Ctrl+hover finds URLs, OSC 8 hyperlinks.
     pub link_url: bool,
@@ -68,6 +75,7 @@ impl Default for Interaction {
             trim: true,
             paste_protection: true,
             bracketed_safe: true,
+            paste_trim: true,
             right_click: "context-menu".into(),
             link_url: true,
             link_osc8: true,
@@ -108,6 +116,7 @@ impl Interaction {
         }
         self.set_other(key, value)
     }
+    #[allow(clippy::too_many_lines)] // One table of keys and their values.
     fn set_other(&mut self, key: &str, value: &str) -> bool {
         if key == "mouse-scroll-multiplier" {
             return self.multiplier(value);
@@ -137,6 +146,7 @@ impl Interaction {
             "clipboard-trim-trailing-spaces" => boolean!(trim),
             "clipboard-paste-protection" => boolean!(paste_protection),
             "clipboard-paste-bracketed-safe" => boolean!(bracketed_safe),
+            PASTE_TRIM => boolean!(paste_trim),
             "link-url" => boolean!(link_url),
             "link-osc8" => boolean!(link_osc8),
             "mouse-shift-capture" => {
@@ -268,6 +278,25 @@ impl Interaction {
             && !(bracketed && self.bracketed_safe)
             && text.iter().any(|b| *b == b'\n' || *b == b'\r')
     }
+}
+
+/// The paste of `text` with [`PASTE_TRIM`]: when the text is one line
+/// followed only by whitespace that holds a line break (`cmd\r\n`), the
+/// line alone, its own trailing spaces kept; any other text unchanged. It
+/// runs before paste protection and bracketed paste, so a trimmed line
+/// needs no confirmation and is pasted (bracketed or not) without its break.
+#[must_use]
+pub fn trim_single_line(text: &[u8]) -> &[u8] {
+    let breaks = |b: &u8| *b == b'\n' || *b == b'\r';
+    let Some(last) = text.iter().rposition(|b| !b.is_ascii_whitespace()) else {
+        return text;
+    };
+    let (line, tail) = text.split_at(last + 1);
+    if line.iter().any(breaks) || !tail.iter().any(breaks) {
+        return text;
+    }
+    let keep = tail.iter().position(breaks).unwrap_or(0);
+    text.get(..line.len() + keep).unwrap_or(text)
 }
 
 /// Ghostty's heading for the paste confirmation.

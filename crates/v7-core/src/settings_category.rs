@@ -205,6 +205,7 @@ pub const TABLE: [(Category, &[&str]); 10] = [
             "clipboard-trim-trailing-spaces",
             "clipboard-paste-protection",
             "clipboard-paste-bracketed-safe",
+            "v7-clipboard-paste-trim",
             "copy-on-select",
             "selection-clear-on-typing",
             "selection-clear-on-copy",
