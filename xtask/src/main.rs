@@ -13,6 +13,7 @@ mod package;
 mod package_shells;
 mod package_vm;
 mod policy_gpu;
+mod release;
 mod render;
 mod sidecar;
 mod size;
@@ -91,6 +92,7 @@ fn dispatch() -> TaskResult {
         },
         Some("themes") => themes::themes(args.next().as_deref() == Some("--check")),
         Some("lint") => lint(),
+        Some("release-notes") => release::release_notes(args.next().as_deref()),
         Some("vm-smoke") => vm_smoke(),
         Some("vm-cli") => cli::vm_cli(),
         Some("vm-tui") => vm_tui(),
@@ -99,7 +101,7 @@ fn dispatch() -> TaskResult {
         Some("shaders") => shaders(),
         Some("vm-render") => fonts::vm_render(),
         _ => Err(
-            "usage: cargo xtask {build-vt [zig-targets]|check-imports [paths...]|lint|vm-smoke|vm-render|shaders}"
+            "usage: cargo xtask {build-vt [zig-targets]|check-imports [paths...]|lint|release-notes [tag]|vm-smoke|vm-render|shaders}"
                 .into(),
         ),
     }

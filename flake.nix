@@ -31,6 +31,7 @@
           pkgs.rustup pkgs.llvmPackages.bintools
           # The documentation site: book.toml, .github/workflows/docs.yml.
           pkgs.mdbook
+          pkgs.actionlint # .github/workflows, run by CI
         ];
       };
     });

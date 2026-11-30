@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gates:
+    name: Lint, test, package and size
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      # Shown by `+version` and in crash reports, so CI packages are never taken for releases.
+      VOYAGER7_CHANNEL: ci
+    steps:
+      - name: Check out with vendor/ghostty
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Set up the build
+        uses: ./.github/actions/setup
+
+      - name: Lint
+        run: nix develop --command cargo xtask lint
+
+      - name: Lint workflows
+        run: nix develop --command actionlint
+
+      - name: Test
+        run: nix develop --command cargo test --workspace --no-fail-fast -- --test-threads=1
+
+      - name: Package
+        run: nix develop --command cargo xtask package
+
+      - name: Size budget
+        run: nix develop --command cargo xtask size
+
+      - name: Upload dist
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voyager7-ci-${{ github.sha }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error

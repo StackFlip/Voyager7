@@ -1,0 +1,77 @@
+name: Set up the Voyager7 build
+description: >-
+  Installs Nix and the pinned Rust toolchain (rust-toolchain.toml), restores the
+  Cargo, Zig, libghostty-vt and package download caches, and builds libghostty-vt
+  (build/out) when its cache misses. Expects a checkout with vendor/ghostty.
+runs:
+  using: composite
+  steps:
+    - name: Install Nix
+      uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      with:
+        github_access_token: ${{ github.token }}
+
+    # `+version` reports `git describe --tags` of vendor/ghostty (v7-vt build.rs).
+    # The checkout is shallow; commits and tags without trees are enough.
+    - name: Fetch Ghostty tags for the version report
+      shell: bash
+      run: |
+        if [ "$(git -C vendor/ghostty rev-parse --is-shallow-repository)" = true ]; then
+          git -C vendor/ghostty fetch --quiet --filter=tree:0 --unshallow --tags origin
+        fi
+
+    - name: Install the Rust toolchain
+      shell: bash
+      run: nix develop --command rustup toolchain install
+
+    - name: Compute cache keys
+      id: keys
+      shell: bash
+      run: echo "ghostty=$(git rev-parse HEAD:vendor/ghostty)" >> "$GITHUB_OUTPUT"
+
+    # Everything that goes into scripts/build-vt.sh: the Ghostty commit, its
+    # patches, the patched Zig (flake.lock, patches/zig) and the scripts.
+    - name: Cache libghostty-vt
+      id: vt
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: build/out
+        key: vt-${{ runner.os }}-${{ steps.keys.outputs.ghostty }}-${{ hashFiles('flake.lock', 'patches/zig/**', 'patches/ghostty/**', 'scripts/build-vt.sh', 'scripts/prepare-ghostty-src.sh') }}
+
+    # Zig's package downloads and the Windows link inputs Zig builds once
+    # (scripts/zig-link-windows.py).
+    - name: Cache Zig
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/zig
+        key: zig-${{ runner.os }}-${{ hashFiles('flake.lock', 'patches/zig/**') }}-${{ steps.keys.outputs.ghostty }}-${{ hashFiles('patches/ghostty/**') }}
+        restore-keys: zig-${{ runner.os }}-${{ hashFiles('flake.lock', 'patches/zig/**') }}-
+
+    # Saved once per toolchain and lock file: dependencies stay built, while
+    # workspace crates rebuild on every run.
+    - name: Cache Cargo
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          target
+        key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'flake.lock') }}
+
+    # Pinned, SHA-256 checked inputs of `cargo xtask package` (xtask/src/sidecar.rs).
+    - name: Cache package downloads
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          build/CascadiaCode-*
+          build/noto-*
+          build/NerdFontsSymbolsOnly-*
+          build/Microsoft.*
+        key: downloads-${{ hashFiles('xtask/src/sidecar.rs') }}
+        restore-keys: downloads-
+
+    - name: Build libghostty-vt
+      if: steps.vt.outputs.cache-hit != 'true'
+      shell: bash
+      run: nix develop --command env TARGETS="x86_64-linux-gnu x86_64-windows.win7-gnu" bash scripts/build-vt.sh

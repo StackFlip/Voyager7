@@ -1,0 +1,110 @@
+name: Release
+
+# A pushed v* tag builds, checks and publishes a GitHub Release. A manual run
+# defaults to a dry run: everything but the release, with the files uploaded as
+# an artifact. Releases come only from tags; there are no nightly or tip builds.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Dry run (build and upload an artifact; create no release)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    env:
+      CARGO_TERM_COLOR: always
+      VOYAGER7_CHANNEL: stable
+      PUBLISH: ${{ github.event_name == 'push' || !inputs.dry_run }}
+    steps:
+      - name: Refuse to publish from a branch
+        if: env.PUBLISH == 'true' && github.ref_type != 'tag'
+        run: |
+          echo "::error::Releases come only from v* tags. Run this workflow from a tag, or keep dry_run ticked."
+          exit 1
+
+      - name: Check out with vendor/ghostty
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Set up the build
+        uses: ./.github/actions/setup
+
+      # Fails unless the tag is v<workspace version> and CHANGELOG.md has its section.
+      - name: Check the tag and extract the release notes
+        id: notes
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p build
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            nix develop --command cargo xtask release-notes "$GITHUB_REF_NAME" > build/release-notes.md
+          else
+            nix develop --command cargo xtask release-notes > build/release-notes.md
+          fi
+          cat build/release-notes.md
+
+      - name: Lint
+        run: nix develop --command cargo xtask lint
+
+      - name: Test
+        run: nix develop --command cargo test --workspace --no-fail-fast -- --test-threads=1
+
+      - name: Package
+        run: nix develop --command cargo xtask package
+
+      - name: Size budget
+        run: nix develop --command cargo xtask size
+
+      - name: Write SHA256SUMS
+        env:
+          VERSION: ${{ steps.notes.outputs.version }}
+        working-directory: dist
+        run: |
+          files=(Voyager7-Setup.exe "voyager7-$VERSION-win64.zip" "voyager7-$VERSION-win64-standalone-min.exe")
+          ls -l
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq "${#files[@]}"
+          sha256sum -- "${files[@]}" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload the release files (dry run)
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voyager7-${{ steps.notes.outputs.version }}-dry-run
+          path: |
+            dist/
+            build/release-notes.md
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Create the GitHub Release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.notes.outputs.version }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" --verify-tag
+          --title "Voyager7 $VERSION" --notes-file build/release-notes.md
+          dist/Voyager7-Setup.exe
+          "dist/voyager7-$VERSION-win64.zip"
+          "dist/voyager7-$VERSION-win64-standalone-min.exe"
+          dist/SHA256SUMS
