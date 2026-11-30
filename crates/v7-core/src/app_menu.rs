@@ -490,6 +490,19 @@ pub const EXTRA: &[(Action, &str)] = &[
     (Action::ScrollToSelection, "Scroll to Selection"),
     (Action::ScrollPageUp, "Scroll Page Up"),
     (Action::ScrollPageDown, "Scroll Page Down"),
+    (
+        Action::CopyAs(crate::bindings::CopyFormat::Plain),
+        "Copy Selection as Plain Text to Clipboard",
+    ),
+    (
+        Action::CopyAs(crate::bindings::CopyFormat::Vt),
+        "Copy Selection as ANSI Sequences to Clipboard",
+    ),
+    (
+        Action::CopyAs(crate::bindings::CopyFormat::Html),
+        "Copy Selection as HTML to Clipboard",
+    ),
+    (Action::MarkMode, "Toggle Mark Mode"),
     (Action::CopyUrl, "Copy URL to Clipboard"),
     (Action::CopyTitle, "Copy Terminal Title to Clipboard"),
     (Action::CopyVersionInfo, "Copy Version Info to Clipboard"),
@@ -615,7 +628,9 @@ pub const EXTRA: &[(Action, &str)] = &[
 #[must_use]
 pub fn needs_selection(action: Action) -> bool {
     match action {
-        Action::Copy | Action::ScrollToSelection | Action::SearchSelection => true,
+        Action::Copy | Action::CopyAs(_) | Action::ScrollToSelection | Action::SearchSelection => {
+            true
+        }
         Action::WriteFile(w) => w.source == WriteSource::Selection,
         _ => false,
     }
@@ -623,9 +638,22 @@ pub fn needs_selection(action: Action) -> bool {
 /// One accurate line per command, shown under its title in the palette and
 /// searched by the filter. Every palette command has its own text.
 #[must_use]
+#[allow(clippy::too_many_lines)] // One line per command.
 pub fn description(action: Action) -> &'static str {
     match action {
-        Action::Copy => "Copy the selected text to the clipboard.",
+        Action::Copy => "Copy the selected text to the clipboard in both plain and styled formats.",
+        Action::CopyAs(crate::bindings::CopyFormat::Plain) => {
+            "Copy the selected text as plain text to the clipboard."
+        }
+        Action::CopyAs(crate::bindings::CopyFormat::Vt) => {
+            "Copy the selected text as ANSI escape sequences to the clipboard."
+        }
+        Action::CopyAs(crate::bindings::CopyFormat::Html) => {
+            "Copy the selected text as HTML to the clipboard."
+        }
+        Action::MarkMode => {
+            "Select text with the keyboard, starting at the cursor; Enter copies, Esc cancels."
+        }
         Action::Paste => "Paste the clipboard text into the terminal.",
         Action::NewWindow => "Open a new Voyager7 window.",
         Action::CloseWindow => "Close this window and every tab in it.",
@@ -851,7 +879,7 @@ mod filter_tests {
             filter(&b, false, "open configuration")[0].label,
             "Open Configuration\tCtrl+Alt+,"
         );
-        assert_eq!(filter(&b, true, "copy selection").len(), 9);
+        assert_eq!(filter(&b, true, "copy selection").len(), 12);
         assert!(filter(&b, false, "copy selection").is_empty());
         assert!(filter(&b, true, "no such command").is_empty());
         assert!(filter(&b, true, "").len() > 16);

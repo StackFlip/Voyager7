@@ -338,7 +338,11 @@ impl Bar {
                     (true, None)
                 }
                 // Copy and paste belong to the field; typed text stays there.
-                Action::Copy | Action::Paste | Action::Text(_) | Action::Ignore => (false, None),
+                Action::Copy
+                | Action::CopyAs(_)
+                | Action::Paste
+                | Action::Text(_)
+                | Action::Ignore => (false, None),
                 action => (true, Some(action)),
             };
         }

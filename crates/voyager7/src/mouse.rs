@@ -22,6 +22,8 @@ pub struct Input {
     pub click_repeat_ms: u32,
     /// This surface's scrollbar (`crate::scrollbar`).
     pub scrollbar: crate::scrollbar::Bar,
+    /// The configured font families and size, for formatted copies.
+    pub font: (alloc::vec::Vec<alloc::string::String>, f32),
 }
 impl Input {
     pub fn new(
@@ -44,20 +46,30 @@ impl Input {
             link_at: None,
             mods: 0,
             scrollbar: crate::scrollbar::Bar::default(),
+            font: (alloc::vec::Vec::new(), 12.0),
         })
     }
+    /// A configuration reload's interaction, notifications and copy font.
+    pub fn configure(
+        &mut self,
+        settings: &v7_core::interaction::Interaction,
+        notifications: v7_core::notifications::Notifications,
+        font: (alloc::vec::Vec<alloc::string::String>, f32),
+    ) {
+        self.settings = settings.clone();
+        self.notifications = notifications;
+        self.font = font;
+    }
     pub fn refresh(&mut self, terminal: &v7_vt::Terminal, screen: &Screen) -> Result<(), ()> {
-        let visible = terminal
-            .selected_visible(screen.cols, screen.rows)
-            .map_err(|_| ())?;
         // The terminal's own order: `adjust_selection` can move the end
-        // past the start.
-        let reversed = terminal
-            .selection_ends()
-            .map_err(|_| ())?
-            .is_some_and(|[start, end]| (end.1, end.0) < (start.1, start.0));
-        self.selection.anchor = visible.map(|(a, b)| if reversed { b } else { a });
-        self.selection.end = visible.map_or(0, |(a, b)| if reversed { a } else { b });
+        // past the start, and a block keeps its corners.
+        let visible = terminal
+            .visible_selection(screen.cols, screen.rows)
+            .map_err(|_| ())?;
+        self.selection.anchor = visible.map(|(a, _, _)| a);
+        self.selection.end = visible.map_or(0, |(_, b, _)| b);
+        self.selection.rectangle = visible.is_some_and(|(_, _, r)| r);
+        self.selection.cols = screen.cols;
         Ok(())
     }
     /// Every copy to the system clipboard toasts, as in Ghostty.
@@ -114,12 +126,19 @@ impl Input {
         });
         window.link_pointer(self.link.is_some());
     }
+    /// Copy as Ghostty's default `copy_to_clipboard:mixed` does.
     pub fn copy(&mut self, window: &platform::Window, terminal: &v7_vt::Terminal, automatic: bool) {
-        let result = terminal
-            .selected_text(self.settings.trim)
-            .map_err(|_| ())
-            .and_then(|text| platform::set_clipboard(window, &text).map_err(|_| ()));
-        if result.is_err() {
+        self.copy_as(window, terminal, automatic, None);
+    }
+    /// `copy_to_clipboard` in `format`; None is `mixed`.
+    pub fn copy_as(
+        &mut self,
+        window: &platform::Window,
+        terminal: &v7_vt::Terminal,
+        automatic: bool,
+        format: Option<v7_core::bindings::CopyFormat>,
+    ) {
+        if self.clipboard(window, terminal, format).is_err() {
             platform::debug("Voyager7: selection copy failed\n");
         } else if !automatic || self.settings.copy_select_standard {
             self.copied_toast(window);
@@ -127,6 +146,66 @@ impl Input {
         if !automatic && self.settings.clear_copy {
             self.selection.clear();
         }
+    }
+    /// Put the selection on the clipboard: `plain` text, `vt` text with its
+    /// escape sequences, `html` markup as text and `CF_HTML`, or (`mixed`)
+    /// plain text with `CF_HTML` and RTF beside it. A selection over
+    /// [`v7_core::rich_copy::LIMIT`] is copied as plain text only.
+    fn clipboard(
+        &self,
+        window: &platform::Window,
+        terminal: &v7_vt::Terminal,
+        format: Option<v7_core::bindings::CopyFormat>,
+    ) -> Result<(), ()> {
+        use v7_core::{bindings::CopyFormat, rich_copy};
+        let trim = self.settings.trim;
+        let plain = || terminal.selected_text(trim).map_err(|_| ());
+        let text = match format {
+            Some(CopyFormat::Plain) => plain()?,
+            Some(CopyFormat::Vt) => terminal.selected_vt(trim).map_err(|_| ())?,
+            Some(CopyFormat::Html) | None => {
+                let text = plain()?;
+                let rich = (text.len() <= rich_copy::LIMIT)
+                    .then(|| terminal.selected_vt(trim).ok())
+                    .flatten()
+                    .filter(|vt| vt.len() <= rich_copy::LIMIT)
+                    .zip(terminal.current_colors().ok());
+                let Some((vt, (foreground, background, palette))) = rich else {
+                    return platform::set_clipboard(window, &text).map_err(|_| ());
+                };
+                let colors = rich_copy::Colors {
+                    foreground,
+                    background,
+                    palette: &palette,
+                };
+                let look = rich_copy::Look {
+                    families: &self.font.0,
+                    size: self.font.1,
+                    defaults: format.is_some(),
+                };
+                let fragment = rich_copy::html(&vt, &colors, &look);
+                let envelope = rich_copy::cf_html(&fragment);
+                if format.is_some() {
+                    return platform::set_clipboard_rich(
+                        window,
+                        &fragment,
+                        &[("HTML Format", envelope.as_bytes())],
+                    )
+                    .map_err(|_| ());
+                }
+                let rtf = rich_copy::rtf(&vt, &colors, &look);
+                return platform::set_clipboard_rich(
+                    window,
+                    &text,
+                    &[
+                        ("HTML Format", envelope.as_bytes()),
+                        ("Rich Text Format", rtf.as_bytes()),
+                    ],
+                )
+                .map_err(|_| ());
+            }
+        };
+        platform::set_clipboard(window, &text).map_err(|_| ())
     }
     /// Trace a key and clear the selection on Escape. `bound`: a key binding
     /// took the key (as `end_search` takes Escape while searching); like
@@ -225,9 +304,13 @@ impl Input {
                     .shift_extend(index, screen, &self.settings.boundaries);
                 self.clicks = 1;
             } else {
-                self.selection.start(index);
+                // Ghostty's block drag is Ctrl+Alt (Alt on macOS); Windows
+                // Terminal and ConEmu use Alt. Either starts a block.
+                self.selection
+                    .start_shape(index, event.mods & 4 != 0, screen.cols);
             }
             if self.clicks > 1 {
+                self.selection.rectangle = false;
                 self.selection.expand_with_boundaries(
                     screen,
                     self.clicks == 3,
@@ -250,9 +333,10 @@ impl Input {
             self.selection.release();
             if self.settings.copy_select && self.selection.anchor.is_some() {
                 terminal
-                    .select(
-                        self.selection.anchor.map(|a| (a, self.selection.end)),
+                    .select_shape(
+                        self.selection.range(),
                         screen.cols,
+                        self.selection.rectangle,
                     )
                     .map_err(|_| ())?;
                 self.copy(window, terminal, true);

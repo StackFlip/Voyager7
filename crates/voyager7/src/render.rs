@@ -758,6 +758,7 @@ impl Presentation {
             self.settings.notifications,
         )?;
         mouse.click_repeat_ms = self.settings.terminal.click_repeat_ms;
+        mouse.font = copy_font(&self.settings);
         Ok((input, mouse))
     }
 
@@ -866,6 +867,10 @@ impl Presentation {
                 mouse.copy(window, terminal, false);
                 Ok(())
             }
+            Action::CopyAs(format) => {
+                mouse.copy_as(window, terminal, false, Some(format));
+                Ok(())
+            }
             Action::Paste => input.backend.as_mut().map_or(Ok(()), |b| {
                 crate::backend::paste(window, b, terminal, &input.settings).map(|_| ())
             }),
@@ -958,8 +963,7 @@ impl Presentation {
             .resize(grid.0, grid.1, terminal)
             .map_err(|()| String::from("terminal resize failed"))?;
         input.settings = next.interaction.clone();
-        mouse.settings = next.interaction.clone();
-        mouse.notifications = next.notifications;
+        mouse.configure(&next.interaction, next.notifications, copy_font(&next));
         if let Some(backend) = &mut input.backend {
             backend.set_legacy_default_colors(next.legacy_default_colors);
         }
@@ -1116,9 +1120,10 @@ impl Presentation {
         let scrolled = self.pointer(mouse, window, terminal, input)?;
         if previous != mouse.selection {
             terminal
-                .select(
-                    mouse.selection.anchor.map(|a| (a, mouse.selection.end)),
+                .select_shape(
+                    mouse.selection.range(),
                     self.screen.cols,
+                    mouse.selection.rectangle,
                 )
                 .map_err(|_| ())?;
         }
@@ -1181,9 +1186,10 @@ impl Presentation {
         scrolled |= self.pointer(mouse, window, terminal, input)?;
         if previous != mouse.selection {
             terminal
-                .select(
-                    mouse.selection.anchor.map(|a| (a, mouse.selection.end)),
+                .select_shape(
+                    mouse.selection.range(),
                     self.screen.cols,
+                    mouse.selection.rectangle,
                 )
                 .map_err(|_| ())?;
         }
@@ -1596,6 +1602,15 @@ fn live_frame(
     }
 }
 
+/// The font a formatted copy names: the configured families and size.
+fn copy_font(settings: &crate::settings::Settings) -> (Vec<String>, f32) {
+    let font = &settings.font;
+    let mut families = font.families.clone();
+    if families.is_empty() && !font.family.is_empty() {
+        families.push(font.family.clone());
+    }
+    (families, font.size)
+}
 fn cursor_appearance(cursor: v7_vt::render::Cursor) -> (bool, bool, u16, u16, u32) {
     (
         cursor.positioned,
@@ -1892,14 +1907,36 @@ impl Frame {
     }
     /// What covers a viewport cell: 3 for the selection, which takes
     /// precedence as in Ghostty, else its search highlight or 0.
-    fn mark(&self, index: u32) -> u8 {
-        if self.selection.contains(index) {
+    fn mark(&self, screen: &Screen, index: u32) -> u8 {
+        if self.selected(screen, index) {
             return 3;
         }
         self.highlights
             .get(usize::try_from(index).unwrap_or(usize::MAX))
             .copied()
             .unwrap_or(0)
+    }
+    /// Whether the selection covers a viewport cell. A block takes a wide
+    /// character whole when either of its cells is inside, as Ghostty's
+    /// copy does; its columns are logical, so a row that bidi reorders
+    /// shows them where they are drawn (ADR 0009).
+    fn selected(&self, screen: &Screen, index: u32) -> bool {
+        if self.selection.contains(index) {
+            return true;
+        }
+        if !self.selection.rectangle {
+            return false;
+        }
+        let column = index % u32::from(screen.cols.max(1));
+        match usize::try_from(index)
+            .ok()
+            .and_then(|i| screen.cells.get(i))
+            .map(|c| c.wide)
+        {
+            Some(2) if column > 0 => self.selection.contains(index - 1),
+            Some(1) if column + 1 < u32::from(screen.cols) => self.selection.contains(index + 1),
+            _ => false,
+        }
     }
     /// Pixel edges (left, top, right, bottom) as normalized device coordinates.
     fn ndc(&self, [left, top, right, bottom]: [i32; 4]) -> [f32; 4] {
@@ -2312,6 +2349,7 @@ impl Frame {
                 if backgrounds {
                     for logical in 0..screen.cols {
                         let mark = self.mark(
+                            screen,
                             u32::try_from(row_index).map_err(|_| ())? * u32::from(screen.cols)
                                 + u32::from(logical),
                         );
@@ -2418,6 +2456,7 @@ impl Frame {
                     .copied()
                     .unwrap_or(visual);
                 let mark = self.mark(
+                    screen,
                     u32::try_from(row).map_err(|_| ())? * u32::from(screen.cols)
                         + u32::from(logical),
                 );

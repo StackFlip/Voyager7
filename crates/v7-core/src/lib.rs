@@ -517,6 +517,7 @@ pub mod crash_report;
 pub mod desktop_notifications;
 pub mod dpi;
 pub mod resize_overlay;
+pub mod rich_copy;
 pub mod scrollback;
 pub mod scrollbar;
 pub mod session;

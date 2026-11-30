@@ -10,11 +10,45 @@ pub struct Selection {
     drag_origin: Option<(u32, u32)>,
     granularity: u8,
     moved: bool,
+    /// A rectangular (block) selection: `anchor` and `end` are opposite
+    /// corners of a block of logical columns, `cols` wide rows.
+    pub rectangle: bool,
+    pub cols: u16,
 }
 impl Selection {
     pub fn contains(self, index: u32) -> bool {
-        self.anchor
-            .is_some_and(|a| (a.min(self.end)..=a.max(self.end)).contains(&index))
+        let Some(anchor) = self.anchor else {
+            return false;
+        };
+        if self.rectangle && self.cols != 0 {
+            let cols = u32::from(self.cols);
+            let (rows, columns) = self.block(anchor, cols);
+            return rows.contains(&(index / cols)) && columns.contains(&(index % cols));
+        }
+        (anchor.min(self.end)..=anchor.max(self.end)).contains(&index)
+    }
+    /// A block's row and column ranges.
+    fn block(
+        self,
+        anchor: u32,
+        cols: u32,
+    ) -> (
+        core::ops::RangeInclusive<u32>,
+        core::ops::RangeInclusive<u32>,
+    ) {
+        let (ar, ac) = (anchor / cols, anchor % cols);
+        let (er, ec) = (self.end / cols, self.end % cols);
+        (ar.min(er)..=ar.max(er), ac.min(ec)..=ac.max(ec))
+    }
+    /// The inclusive cell range for the terminal (`Terminal::select_shape`).
+    pub fn range(self) -> Option<(u32, u32)> {
+        self.anchor.map(|a| (a, self.end))
+    }
+    /// Begin a drag as a block (Alt or Ctrl+Alt held) or a stream.
+    pub fn start_shape(&mut self, index: u32, rectangle: bool, cols: u16) {
+        self.start(index);
+        self.rectangle = rectangle;
+        self.cols = cols;
     }
     pub fn clear(&mut self) {
         *self = Self::default();
@@ -23,6 +57,7 @@ impl Selection {
         self.moved = false;
         self.drag_origin = None;
         self.granularity = 0;
+        self.rectangle = false;
         self.anchor = Some(index);
         self.end = index;
         self.dragging = true;

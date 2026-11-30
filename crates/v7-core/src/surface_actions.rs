@@ -68,6 +68,7 @@ pub fn performable(action: Action, state: State) -> bool {
     let other = |target: Option<usize>| target.is_some_and(|t| t != state.active);
     match action {
         Action::Copy
+        | Action::CopyAs(_)
         | Action::AdjustSelection(_)
         | Action::ScrollToSelection
         | Action::SearchSelection => state.selection,

@@ -349,7 +349,19 @@ fn ghostty_scroll_selection_and_window_actions() {
     assert_eq!(Action::parse("close_tab:left"), None);
     assert_eq!(Action::CloseOtherTabs.label(), "close_tab:other");
     assert_eq!(Action::parse("copy_to_clipboard:mixed"), Some(Action::Copy));
-    assert_eq!(Action::parse("copy_to_clipboard:html"), None);
+    // Ghostty's copy formats; `mixed` adds HTML and RTF to the plain text.
+    use v7_core::bindings::CopyFormat;
+    for (name, format) in [
+        ("plain", CopyFormat::Plain),
+        ("vt", CopyFormat::Vt),
+        ("html", CopyFormat::Html),
+    ] {
+        let action = Action::parse(&format!("copy_to_clipboard:{name}"));
+        assert_eq!(action, Some(Action::CopyAs(format)));
+        assert_eq!(action.unwrap().label(), format!("copy_to_clipboard:{name}"));
+    }
+    assert_eq!(Action::parse("copy_to_clipboard:rtf"), None);
+    assert_eq!(Action::parse("v7_toggle_mark_mode"), Some(Action::MarkMode));
     assert_eq!(Action::parse("inspector:show"), Some(Action::InspectorShow));
     assert_eq!(
         Action::parse("goto_window:next"),

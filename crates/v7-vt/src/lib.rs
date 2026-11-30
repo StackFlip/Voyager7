@@ -709,7 +709,24 @@ impl Terminal {
         self.colors = colors.clone();
         Ok(())
     }
+    /// The current foreground, background and palette, OSC overrides
+    /// included, as formatted copies resolve them.
+    /// # Errors
+    /// Returns a terminal query error.
+    pub fn current_colors(&self) -> Result<CurrentColors, Error> {
+        let (mut foreground, mut background) = ([0_u8; 3], [0_u8; 3]);
+        let mut palette = [[0_u8; 3]; 256];
+        // SAFETY: Keys 18, 19 and 21 fill GhosttyColorRgb and its 256-entry array.
+        unsafe {
+            self.get(18, &mut foreground)?;
+            self.get(19, &mut background)?;
+            self.get(21, &mut palette)?;
+        }
+        Ok((foreground, background, palette))
+    }
 }
+/// Foreground, background and the 256-entry palette.
+pub type CurrentColors = ([u8; 3], [u8; 3], [[u8; 3]; 256]);
 pub mod inspector;
 pub use inspector::{CellReport, ColorSource, ScreenReport};
 

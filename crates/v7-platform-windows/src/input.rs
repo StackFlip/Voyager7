@@ -300,6 +300,16 @@ unsafe fn clipboard_copy(pointer: *const u16, output: &mut [u8]) -> Result<usize
 pub fn set_clipboard(window: &crate::Window, text: &str) -> Result<(), u32> {
     set_clipboard_owner(window.handle(), text)
 }
+/// [`set_clipboard`] with rich formats alongside (`set_clipboard_formats`).
+/// # Errors
+/// Returns clipboard unavailable or allocation failure.
+pub fn set_clipboard_rich(
+    window: &crate::Window,
+    text: &str,
+    formats: &[(&str, &[u8])],
+) -> Result<(), u32> {
+    set_clipboard_formats(window.handle(), text, formats)
+}
 /// Publish text using a live Win32 owner window handle.
 /// # Errors
 /// Returns clipboard or allocation failure.
@@ -309,40 +319,112 @@ pub fn set_clipboard_owner(
     owner: windows_sys::Win32::Foundation::HWND,
     text: &str,
 ) -> Result<(), u32> {
+    set_clipboard_formats(owner, text, &[])
+}
+/// Publish text as `CF_UNICODETEXT` together with registered byte formats,
+/// each (`RegisterClipboardFormatW` name, bytes) and NUL terminated, such
+/// as "HTML Format" (`CF_HTML`) and "Rich Text Format". A rich format that
+/// cannot be published is dropped; the text decides success.
+/// # Errors
+/// Returns clipboard or allocation failure.
+// HWND is an opaque OS handle; Win32 validates it, Rust never dereferences it.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn set_clipboard_formats(
+    owner: windows_sys::Win32::Foundation::HWND,
+    text: &str,
+    formats: &[(&str, &[u8])],
+) -> Result<(), u32> {
     use windows_sys::Win32::Foundation::GlobalFree;
-    use windows_sys::Win32::System::{
-        DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
-        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
     let count = text.encode_utf16().count().checked_add(1).ok_or(8_u32)?;
     let size = count.checked_mul(2).ok_or(8_u32)?;
-    // SAFETY: Movable allocation is filled while locked, transferred only on successful publication.
+    let handle = global(size, |pointer| {
+        // GlobalAlloc memory is aligned for any scalar type.
+        #[allow(clippy::cast_ptr_alignment)]
+        let pointer = pointer.cast::<u16>();
+        for (index, unit) in text.encode_utf16().chain(core::iter::once(0)).enumerate() {
+            // SAFETY: `size` holds every unit and the terminator.
+            unsafe { pointer.add(index).write(unit) };
+        }
+    })?;
+    // Rich formats are filled before the clipboard opens; one that cannot be
+    // allocated is left out.
+    let mut rich = alloc::vec::Vec::with_capacity(formats.len());
+    for (name, bytes) in formats {
+        let data = bytes.len().checked_add(1).and_then(|size| {
+            global(size, |pointer| {
+                // SAFETY: `size` holds the bytes and their NUL.
+                unsafe {
+                    core::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, bytes.len());
+                    pointer.add(bytes.len()).write(0);
+                }
+            })
+            .ok()
+        });
+        if let Some(data) = data {
+            let name: alloc::vec::Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+            rich.push((name, data));
+        }
+    }
+    // SAFETY: Each handle is published or freed exactly once; the clipboard
+    // is closed on every path after a successful open.
+    unsafe {
+        let free = |rich: &[(
+            alloc::vec::Vec<u16>,
+            windows_sys::Win32::Foundation::HGLOBAL,
+        )]| {
+            for (_, data) in rich {
+                GlobalFree(*data);
+            }
+        };
+        if OpenClipboard(owner) == 0 {
+            GlobalFree(handle);
+            free(&rich);
+            return Err(5);
+        }
+        let success = EmptyClipboard() != 0 && !SetClipboardData(13, handle).is_null();
+        if !success {
+            CloseClipboard();
+            GlobalFree(handle);
+            free(&rich);
+            return Err(5);
+        }
+        for (name, data) in &rich {
+            let format = RegisterClipboardFormatW(name.as_ptr());
+            if format == 0 || SetClipboardData(format, *data).is_null() {
+                GlobalFree(*data);
+            }
+        }
+        CloseClipboard();
+    }
+    Ok(())
+}
+/// A movable global allocation of `size` bytes, filled while locked.
+fn global(
+    size: usize,
+    fill: impl FnOnce(*mut u8),
+) -> Result<windows_sys::Win32::Foundation::HGLOBAL, u32> {
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::Memory::{
+        GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
+    };
+    // SAFETY: The allocation is locked while `fill` writes at most `size` bytes.
     unsafe {
         let handle = GlobalAlloc(GMEM_MOVEABLE, size);
         if handle.is_null() {
             return Err(8);
         }
-        let pointer = GlobalLock(handle).cast::<u16>();
+        let pointer = GlobalLock(handle).cast::<u8>();
         if pointer.is_null() {
             GlobalFree(handle);
             return Err(8);
         }
-        for (index, unit) in text.encode_utf16().chain(core::iter::once(0)).enumerate() {
-            pointer.add(index).write(unit);
-        }
+        fill(pointer);
         GlobalUnlock(handle);
-        if OpenClipboard(owner) == 0 {
-            GlobalFree(handle);
-            return Err(5);
-        }
-        let success = EmptyClipboard() != 0 && !SetClipboardData(13, handle).is_null();
-        CloseClipboard();
-        if !success {
-            GlobalFree(handle);
-            return Err(5);
-        }
+        Ok(handle)
     }
-    Ok(())
 }
 
 /// Confirm a potentially command-executing paste. The dialog is owned by the

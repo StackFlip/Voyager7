@@ -246,3 +246,99 @@ fn a_double_clicked_url_span_drags_by_words() {
     selection.text(&screen, &mut text).unwrap();
     assert_eq!(text, "https://a.example/x more");
 }
+
+#[test]
+fn block_contains_only_its_columns_on_every_row() {
+    let mut block = Selection::default();
+    // Corners (2, 0) and (1, 2) in a 4-column grid: columns 1..=2, rows 0..=2.
+    block.start_shape(2, true, 4);
+    block.end = 9;
+    let inside: Vec<u32> = (0..12).filter(|i| block.contains(*i)).collect();
+    assert_eq!(inside, [1, 2, 5, 6, 9, 10]);
+    // The same corners as a stream select every cell between them.
+    block.rectangle = false;
+    assert_eq!((0..12).filter(|i| block.contains(*i)).count(), 8);
+    // A new drag starts as a stream unless it asks for a block.
+    block.start(3);
+    assert!(!block.rectangle);
+}
+#[test]
+fn block_copy_is_one_trimmed_line_per_row() {
+    let mut terminal = Terminal::new(12, 4).unwrap();
+    terminal.write(b"PID  NAME\r\n1    init  \r\n22   bash\r\n333  vim");
+    // Columns 0..=3, rows 1..=3: the PID column.
+    terminal.select_shape(Some((12, 39)), 12, true).unwrap();
+    assert!(terminal.selection_rectangle());
+    assert_eq!(terminal.selected_text(true).unwrap(), "1\n22\n333");
+    assert_eq!(terminal.selected_text(false).unwrap(), "1   \n22  \n333 ");
+    // Columns 5..=10 from bottom-right to top-left: the NAME column.
+    terminal.select_shape(Some((46, 5)), 12, true).unwrap();
+    assert_eq!(
+        terminal.selected_text(true).unwrap(),
+        "NAME\ninit\nbash\nvim"
+    );
+    let (anchor, end, rectangle) = terminal.visible_selection(12, 4).unwrap().unwrap();
+    assert_eq!((anchor, end, rectangle), (46, 5, true));
+}
+#[test]
+fn block_takes_wide_characters_whole_at_either_edge() {
+    let mut terminal = Terminal::new(8, 2).unwrap();
+    // "a中b" puts 中 in columns 1 and 2; "😀" in columns 0 and 1.
+    terminal.write("a中b\r\n😀cd".as_bytes());
+    // Columns 2..=3 start on 中's spacer: the character is copied whole.
+    terminal.select_shape(Some((2, 11)), 8, true).unwrap();
+    assert_eq!(terminal.selected_text(true).unwrap(), "中b\ncd");
+    // Columns 0..=0 end on 😀's head.
+    terminal.select_shape(Some((0, 8)), 8, true).unwrap();
+    assert_eq!(terminal.selected_text(true).unwrap(), "a\n😀");
+}
+#[test]
+fn block_keeps_its_columns_when_clipped_to_the_viewport() {
+    let mut terminal = Terminal::new(10, 3).unwrap();
+    terminal.write(b"r0\r\nr1\r\nr2\r\nr3\r\nr4");
+    // Screen rows 2..=4 are visible; the block covers screen rows 0..=3,
+    // columns 1..=1 (r0 is scrolled off, and r1).
+    let top = terminal.viewport_top().unwrap();
+    assert_eq!(top, 2);
+    terminal.select_screen((1, 0), (1, 3), true).unwrap();
+    assert_eq!(terminal.selected_text(true).unwrap(), "0\n1\n2\n3");
+    // Visible: rows 0..=1 of the viewport, still column 1.
+    assert_eq!(
+        terminal.visible_selection(10, 3).unwrap(),
+        Some((1, 11, true))
+    );
+    // A stream from the same ends clips to the viewport's first cell.
+    terminal.select_screen((1, 0), (1, 3), false).unwrap();
+    assert_eq!(
+        terminal.visible_selection(10, 3).unwrap(),
+        Some((0, 11, false))
+    );
+}
+#[test]
+fn adjusting_a_block_keeps_it_a_block() {
+    let mut terminal = Terminal::new(10, 3).unwrap();
+    terminal.write(b"abcdef\r\nghijkl\r\nmnopqr");
+    terminal.select_shape(Some((1, 12)), 10, true).unwrap();
+    assert!(
+        terminal
+            .adjust_selection(v7_core::bindings::Adjust::Down)
+            .unwrap()
+    );
+    assert!(terminal.selection_rectangle());
+    assert_eq!(terminal.selected_text(true).unwrap(), "bc\nhi\nno");
+}
+#[test]
+fn vt_copy_carries_styles_for_formatted_copies() {
+    let mut terminal = Terminal::new(20, 2).unwrap();
+    terminal.write(b"\x1b[1;31mred\x1b[0m plain");
+    terminal.select(Some((0, 8)), 20).unwrap();
+    let vt = terminal.selected_vt(true).unwrap();
+    assert!(
+        vt.contains("\x1b[1m") && vt.contains("\x1b[38;5;1m"),
+        "{vt:?}"
+    );
+    assert!(vt.contains("red") && vt.contains(" plain"), "{vt:?}");
+    let (foreground, background, palette) = terminal.current_colors().unwrap();
+    assert_ne!(foreground, background);
+    assert_ne!(palette[1], palette[2]);
+}

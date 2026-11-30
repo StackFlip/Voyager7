@@ -16,7 +16,14 @@ pub enum Action {
     Reload,
     Open,
     Inspector,
+    /// `copy_to_clipboard` and `copy_to_clipboard:mixed`, Ghostty's default:
+    /// plain text with HTML and RTF alongside.
     Copy,
+    /// `copy_to_clipboard:plain`, `:vt` or `:html`.
+    CopyAs(CopyFormat),
+    /// `v7_toggle_mark_mode`: select from the keyboard, starting at the
+    /// cursor (Windows Terminal's mark mode, Ctrl+Shift+M by default).
+    MarkMode,
     Paste,
     Ignore,
     CloseIndex(u16),
@@ -121,6 +128,28 @@ pub enum Action {
     /// Ghostty's `undo`: bring back the tab or window closed last, within
     /// `undo-timeout`, its programs still running.
     Undo,
+}
+/// Ghostty's `copy_to_clipboard` formats other than `mixed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyFormat {
+    /// Plain text only.
+    Plain,
+    /// Plain text with the styles as escape sequences.
+    Vt,
+    /// HTML (`CF_HTML`) only.
+    Html,
+}
+impl CopyFormat {
+    /// `copy_to_clipboard:VALUE`: `mixed` is plain [`Action::Copy`].
+    fn parse(value: &str) -> Option<Action> {
+        Some(match value {
+            "mixed" => Action::Copy,
+            "plain" => Action::CopyAs(Self::Plain),
+            "vt" => Action::CopyAs(Self::Vt),
+            "html" => Action::CopyAs(Self::Html),
+            _ => return None,
+        })
+    }
 }
 /// Ghostty's `adjust_selection` directions (`Binding.zig` `AdjustSelection`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,6 +424,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+-", "decrease_font_size:1"),
     ("ctrl+0", "reset_font_size"),
     ("ctrl+shift+a", "select_all"),
+    // Windows Terminal's mark mode key; pinned Ghostty binds nothing to it.
+    ("ctrl+shift+m", "v7_toggle_mark_mode"),
     ("shift+home", "scroll_to_top"),
     ("shift+end", "scroll_to_bottom"),
     ("shift+page_up", "scroll_page_up"),
@@ -814,9 +845,7 @@ impl Action {
                 "hide" => Self::InspectorHide,
                 _ => return None,
             },
-            // Windows has one plain-text clipboard format here; `mixed` (the
-            // default) and `plain` both copy plain text.
-            "copy_to_clipboard" if matches!(value, "mixed" | "plain") => Self::Copy,
+            "copy_to_clipboard" => CopyFormat::parse(value)?,
             "open_config" if value == "os_open" => Self::Open,
             "goto_window" => match value {
                 "next" => Self::GotoWindow(true),
@@ -864,6 +893,7 @@ impl Action {
                 | Self::WriteFile(_)
                 | Self::SetTitle(..)
                 | Self::AdjustSelection(_)
+                | Self::CopyAs(_)
                 | Self::NavigateSearch(_)
                 | Self::Search(_)
                 | Self::GotoSplit(_)
@@ -898,6 +928,9 @@ impl Action {
             Self::GotoWindow(false) => "goto_window:previous".into(),
             Self::WriteFile(w) => w.label(),
             Self::AdjustSelection(a) => format!("adjust_selection:{}", a.name()),
+            Self::CopyAs(CopyFormat::Plain) => "copy_to_clipboard:plain".into(),
+            Self::CopyAs(CopyFormat::Vt) => "copy_to_clipboard:vt".into(),
+            Self::CopyAs(CopyFormat::Html) => "copy_to_clipboard:html".into(),
             Self::NavigateSearch(true) => "navigate_search:next".into(),
             Self::NavigateSearch(false) => "navigate_search:previous".into(),
             Self::NewSplit(direction) => {
@@ -924,6 +957,10 @@ impl Action {
         Self::InspectorShow,
         Self::InspectorHide,
         Self::Copy,
+        Self::CopyAs(CopyFormat::Plain),
+        Self::CopyAs(CopyFormat::Vt),
+        Self::CopyAs(CopyFormat::Html),
+        Self::MarkMode,
         Self::Paste,
         Self::Ignore,
         Self::NewWindow,
@@ -1014,7 +1051,8 @@ impl Action {
             Self::Inspector => "inspector:toggle",
             Self::InspectorShow => "inspector:show",
             Self::InspectorHide => "inspector:hide",
-            Self::Copy => "copy_to_clipboard",
+            Self::Copy | Self::CopyAs(_) => "copy_to_clipboard",
+            Self::MarkMode => "v7_toggle_mark_mode",
             Self::Paste => "paste_from_clipboard",
             Self::Ignore => "ignore",
             Self::CloseIndex(_) | Self::CloseTab | Self::CloseOtherTabs | Self::CloseTabsRight => {

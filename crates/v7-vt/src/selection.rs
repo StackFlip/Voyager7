@@ -22,6 +22,18 @@ impl Terminal {
     /// # Errors
     /// Returns invalid coordinates or allocation failure.
     pub fn select(&mut self, range: Option<(u32, u32)>, cols: u16) -> Result<(), Error> {
+        self.select_shape(range, cols, false)
+    }
+    /// [`Self::select`] for a linear (false) or rectangular (block, true)
+    /// selection; a block takes `range` as two opposite corners.
+    /// # Errors
+    /// Returns invalid coordinates or allocation failure.
+    pub fn select_shape(
+        &mut self,
+        range: Option<(u32, u32)>,
+        cols: u16,
+        rectangle: bool,
+    ) -> Result<(), Error> {
         if cols == 0 {
             return Err(Error(-1));
         }
@@ -35,7 +47,29 @@ impl Terminal {
                 y: index / u32::from(cols),
             })
         };
-        self.install(1, position(start)?, position(end)?)
+        self.install(1, position(start)?, position(end)?, rectangle)
+    }
+    /// Install a selection from screen coordinates (column, row; scrollback
+    /// row 0 at the top), keeping `start` as the anchor, as mark mode moves it.
+    /// # Errors
+    /// Returns invalid coordinates or allocation failure.
+    pub fn select_screen(
+        &mut self,
+        start: (u16, u32),
+        end: (u16, u32),
+        rectangle: bool,
+    ) -> Result<(), Error> {
+        let position = |(x, y): (u16, u32)| ffi::Position { x, y };
+        self.install(2, position(start), position(end), rectangle)
+    }
+    /// Whether the selection is a rectangle (block).
+    #[must_use]
+    pub fn selection_rectangle(&self) -> bool {
+        let mut selected = selection();
+        // SAFETY: Data key 31 fills the sized selection snapshot.
+        self.selection_pins_valid()
+            && unsafe { self.get(31, &mut selected) }.is_ok()
+            && selected.rectangle
     }
     /// Select all selectable content, scrollback included, as Ghostty's
     /// `select_all` does. Returns false when there is nothing to select.
@@ -58,7 +92,7 @@ impl Terminal {
             }
         }
         let [start, end] = points;
-        self.install(2, start, end)?;
+        self.install(2, start, end, false)?;
         Ok(true)
     }
     /// Move the selection's end as Ghostty's `adjust_selection` does
@@ -112,7 +146,7 @@ impl Terminal {
         }
         let [start, end] = points;
         // Tracked again in screen coordinates: start stays the anchor.
-        self.install(2, start, end)?;
+        self.install(2, start, end, selected.rectangle)?;
         let (_, rows) = self.size()?;
         let top = self.viewport_top()?;
         let last = top + u32::from(rows.max(1)) - 1;
@@ -134,7 +168,9 @@ impl Terminal {
             .map(|(start, end)| [(start.x, start.y), (end.x, end.y)]))
     }
     /// The viewport's first row in screen coordinates.
-    pub(crate) fn viewport_top(&self) -> Result<u32, Error> {
+    /// # Errors
+    /// Returns a terminal query error.
+    pub fn viewport_top(&self) -> Result<u32, Error> {
         let mut first = ffi::GridRef {
             size: size_of::<ffi::GridRef>(),
             ..ffi::GridRef::default()
@@ -191,8 +227,15 @@ impl Terminal {
         Ok(Some((start, end)))
     }
     /// Track both endpoints and install them as the terminal's selection.
-    fn install(&mut self, tag: u32, start: ffi::Position, end: ffi::Position) -> Result<(), Error> {
+    fn install(
+        &mut self,
+        tag: u32,
+        start: ffi::Position,
+        end: ffi::Position,
+        rectangle: bool,
+    ) -> Result<(), Error> {
         let mut selection = selection();
+        selection.rectangle = rectangle;
         for (slot, (position, reference)) in
             [(start, &mut selection.start), (end, &mut selection.end)]
                 .into_iter()
@@ -287,6 +330,47 @@ impl Terminal {
         )))
     }
 }
+impl Terminal {
+    /// The selection's anchor and end as viewport cell indexes, in the
+    /// terminal's order, and whether it is a block; None when no part is
+    /// visible. A linear selection clips to the viewport's first and last
+    /// cells; a block keeps its columns and clips its rows.
+    /// # Errors
+    /// Returns terminal query errors.
+    pub fn visible_selection(
+        &self,
+        cols: u16,
+        rows: u16,
+    ) -> Result<Option<(u32, u32, bool)>, Error> {
+        if cols == 0 || rows == 0 {
+            return Ok(None);
+        }
+        let Some((start, end)) = self.selection_points()? else {
+            return Ok(None);
+        };
+        let rectangle = self.selection_rectangle();
+        let top = i64::from(self.viewport_top()?);
+        let (cols, rows) = (i64::from(cols), i64::from(rows));
+        let (sy, ey) = (i64::from(start.y) - top, i64::from(end.y) - top);
+        if (sy < 0 && ey < 0) || (sy >= rows && ey >= rows) {
+            return Ok(None);
+        }
+        let clip = |x: u16, y: i64| -> i64 {
+            let x = i64::from(x).min(cols - 1);
+            if rectangle {
+                y.clamp(0, rows - 1) * cols + x
+            } else {
+                (y * cols + x).clamp(0, cols * rows - 1)
+            }
+        };
+        let index = |v: i64| u32::try_from(v).map_err(|_| Error(-1));
+        Ok(Some((
+            index(clip(start.x, sy))?,
+            index(clip(end.x, ey))?,
+            rectangle,
+        )))
+    }
+}
 /// `ghostty_terminal_point_from_grid_ref`, for the search's highlights.
 /// # Safety
 /// `reference` must be a fresh ref of `terminal`, read before any mutation.
@@ -327,12 +411,22 @@ impl Terminal {
     /// # Errors
     /// Returns a formatting, UTF-8 or allocation error.
     pub fn selected_text(&self, trim: bool) -> Result<alloc::string::String, Error> {
+        self.selected_as(false, trim)
+    }
+    /// The selection with its styles as SGR sequences (and OSC 8 links),
+    /// Ghostty's `vt` copy format, palette colours as indexes.
+    /// # Errors
+    /// Returns a formatting, UTF-8 or allocation error.
+    pub fn selected_vt(&self, trim: bool) -> Result<alloc::string::String, Error> {
+        self.selected_as(true, trim)
+    }
+    fn selected_as(&self, vt: bool, trim: bool) -> Result<alloc::string::String, Error> {
         if !self.selection_pins_valid() {
             return Err(Error(-1));
         }
         let options = || Format {
             size: size_of::<Format>(),
-            emit: 0,
+            emit: u32::from(vt),
             unwrap: true,
             trim,
             selection: ptr::null(),
