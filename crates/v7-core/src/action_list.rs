@@ -88,6 +88,13 @@ pub fn documentation(name: &str) -> Option<&'static str> {
             "Copy the report of voyager7 +version --full to the clipboard, for a\n\
              bug report. Unbound by default; it is in the command palette."
         }
+        "v7_toggle_mark_mode" => {
+            "Select text with the keyboard (Windows Terminal's mark mode), starting\n\
+             at the cursor or with the current selection. Arrows, Home, End, PgUp\n\
+             and PgDn move the mark; with Shift they extend the selection, with\n\
+             Ctrl+Left/Right by word, with Alt+Shift as a block. Enter copies,\n\
+             Esc cancels. Ctrl+Shift+M by default."
+        }
         _ => return None,
     })
 }
