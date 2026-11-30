@@ -206,6 +206,17 @@ pub const CONTEXT_MENU_CLASSES: [&str; 4] = [
 pub fn context_menu_keys(product: Product) -> [String; 4] {
     CONTEXT_MENU_CLASSES.map(|class| format!(r"Software\Classes\{class}\shell\{}", product.folder))
 }
+/// The keys above a verb key that setup may have created, innermost first,
+/// down to (not including) `Software\Classes`: removal deletes each one
+/// that is left with no values and no subkeys.
+pub fn context_menu_parents(key: &str) -> impl Iterator<Item = &str> {
+    let mut rest = key;
+    core::iter::from_fn(move || {
+        let (parent, _) = rest.rsplit_once('\\')?;
+        rest = parent;
+        (parent.len() > r"Software\Classes".len()).then_some(parent)
+    })
+}
 /// The menu text: "Open in Voyager7".
 #[must_use]
 pub fn context_menu_text(product: Product) -> String {
@@ -656,6 +667,25 @@ mod tests {
             assert_ne!(test, real);
             assert!(test.ends_with(r"\shell\Voyager7-Acceptance"));
         }
+    }
+    #[test]
+    fn context_menu_removal_climbs_only_to_the_classes_root() {
+        let parents: Vec<&str> = super::context_menu_parents(
+            r"Software\Classes\LibraryFolder\background\shell\Voyager7",
+        )
+        .collect();
+        assert_eq!(
+            parents,
+            [
+                r"Software\Classes\LibraryFolder\background\shell",
+                r"Software\Classes\LibraryFolder\background",
+                r"Software\Classes\LibraryFolder",
+            ]
+        );
+        assert_eq!(
+            super::context_menu_parents(r"Software\Classes\Drive\shell\Voyager7").count(),
+            2
+        );
     }
     #[test]
     fn context_menu_command_quotes_the_exe_and_survives_a_drive_root() {

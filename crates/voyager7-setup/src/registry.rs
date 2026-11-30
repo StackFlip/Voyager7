@@ -107,6 +107,15 @@ pub fn context_menu(scope: Scope, directory: &str, add: bool) -> Result<(), u32>
         }
     }
     if !add {
+        // Drop the class keys this left empty (HKCU has none until setup
+        // writes the first verb); a key with any value or subkey stays.
+        for key in &keys {
+            for parent in voyager7_setup::context_menu_parents(key) {
+                if !delete_if_empty(scope, parent) {
+                    break;
+                }
+            }
+        }
         return Ok(());
     }
     let text = voyager7_setup::context_menu_text(PRODUCT);
@@ -118,6 +127,37 @@ pub fn context_menu(scope: Scope, directory: &str, add: bool) -> Result<(), u32>
         write(scope, &alloc::format!("{key}\\command"), "", &command)?;
     }
     Ok(())
+}
+/// Delete `key` only if it holds no values and no subkeys.
+fn delete_if_empty(scope: Scope, key: &str) -> bool {
+    use windows_sys::Win32::System::Registry::{
+        KEY_READ, RegDeleteKeyW, RegOpenKeyExW, RegQueryInfoKeyW,
+    };
+    let name = wide(key);
+    let mut handle = core::ptr::null_mut();
+    let (mut subkeys, mut values) = (1_u32, 1_u32);
+    // SAFETY: Terminated name, owned handle closed once; counts are writable.
+    unsafe {
+        if RegOpenKeyExW(root(scope), name.as_ptr(), 0, KEY_READ, &raw mut handle) != 0 {
+            return false;
+        }
+        let status = RegQueryInfoKeyW(
+            handle,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            core::ptr::null(),
+            &raw mut subkeys,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            &raw mut values,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+        );
+        RegCloseKey(handle);
+        status == 0 && subkeys == 0 && values == 0 && RegDeleteKeyW(root(scope), name.as_ptr()) == 0
+    }
 }
 pub fn path(scope: Scope, directory: &str, add: bool) -> Result<(), u32> {
     let key = environment_key(scope);
