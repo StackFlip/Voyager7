@@ -57,7 +57,14 @@ fn interactive(
     filter: Filter,
 ) -> Result<(), String> {
     use platform::console_tui::Event;
-    let mut preview = Preview::new(themes, filter, platform::theme::system_dark());
+    // Ghostty asks the terminal for its colour scheme (mode 2031) and
+    // shades the row highlights to match; a console tells its default
+    // background through its colour table. Windows' app mode is the
+    // fallback.
+    let dark = console
+        .background()
+        .map_or_else(platform::theme::system_dark, v7_core::themes::dark_background);
+    let mut preview = Preview::new(themes, filter, dark);
     while !preview.quit && !console.stopped() {
         let (width, height) = console.size();
         let mut grid = Grid::new(width, height);

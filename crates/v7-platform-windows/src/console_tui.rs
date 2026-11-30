@@ -3,10 +3,13 @@
 //!
 //! With virtual terminal output (Windows 10 conhost, Windows Terminal,
 //! Voyager7) the grid goes out as 24-bit colour in the alternate screen,
-//! only the rows that changed. Without it (Windows 7 conhost) it is written
-//! with `WriteConsoleOutputW` into a private screen buffer whose 16-entry
-//! colour table is chosen per frame from the colours on screen. Input is
-//! `ReadConsoleInputW` either way. Everything is restored when it drops.
+//! only the rows that changed; the terminal's default colours as SGR 39 and
+//! 49. Without it (Windows 7 conhost, and a Voyager7 tab on Windows 7) it is
+//! written with `WriteConsoleOutputW` into a private screen buffer whose
+//! 16-entry colour table is chosen per frame from the colours on screen;
+//! the default colours keep the console's own attribute and table entries.
+//! Input is `ReadConsoleInputW` either way. Everything is restored when it
+//! drops.
 // Console coordinates and attribute words are Win32's 16-bit types.
 #![allow(
     clippy::cast_possible_truncation,
@@ -20,7 +23,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use v7_core::colors::Rgb;
 use v7_core::theme_preview::{
     BOLD, CURLY_UNDERLINE, Cell, DASHED_UNDERLINE, DOTTED_UNDERLINE, DOUBLE_UNDERLINE, Grid,
-    ITALIC, Key, Mouse, UNDERLINE,
+    ITALIC, Key, Mouse, TITLE, UNDERLINE, console16,
 };
 use windows_sys::Win32::{
     Foundation::{
@@ -75,6 +78,9 @@ pub struct Console {
     cursor: (u32, i32),
     /// The console's colour table before, restored on exit.
     table: Option<[u32; 16]>,
+    /// The console's text attributes before: its default foreground and
+    /// background slots.
+    attributes: u16,
     applied: Option<[u32; 16]>,
     previous: Option<Grid>,
     buttons: u32,
@@ -118,11 +124,18 @@ impl Console {
                 title: alloc::vec![0; 1024],
                 cursor: (25, 1),
                 table: None,
+                attributes: 0x07,
                 applied: None,
                 previous: None,
                 buttons: 0,
             };
             GetConsoleMode(input, &raw mut console.input_mode);
+            let mut info: CONSOLE_SCREEN_BUFFER_INFOEX = core::mem::zeroed();
+            info.cbSize = core::mem::size_of::<CONSOLE_SCREEN_BUFFER_INFOEX>() as u32;
+            if GetConsoleScreenBufferInfoEx(output, &raw mut info) != 0 {
+                console.table = Some(info.ColorTable);
+                console.attributes = info.wAttributes & 0xff;
+            }
             let length = GetConsoleTitleW(console.title.as_mut_ptr(), 1024) as usize;
             console.title.truncate(length);
             console.title.push(0);
@@ -138,7 +151,7 @@ impl Console {
                 input,
                 ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS,
             );
-            SetConsoleTitleW(windows_sys::core::w!("Voyager7 Theme Preview"));
+            SetConsoleTitleW(utf16(&alloc::format!("{TITLE}\0")).as_ptr());
             console.vt = SetConsoleMode(
                 output,
                 output_mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN,
@@ -151,15 +164,16 @@ impl Console {
             Ok(console)
         }
     }
-    /// A private screen buffer the size of the window, made active.
+    /// A private screen buffer as large as the console's own, with the
+    /// window at its top left, made active. conhost cannot make a window
+    /// larger than its buffer, so a buffer the size of the window could
+    /// never grow; this one resizes as the shell's console did.
     fn legacy_screen(&mut self) -> Result<(), u32> {
         // SAFETY: Owned buffer handle; info structs are writable locals.
         unsafe {
             let mut info: CONSOLE_SCREEN_BUFFER_INFOEX = core::mem::zeroed();
             info.cbSize = core::mem::size_of::<CONSOLE_SCREEN_BUFFER_INFOEX>() as u32;
-            if GetConsoleScreenBufferInfoEx(self.output, &raw mut info) != 0 {
-                self.table = Some(info.ColorTable);
-            }
+            GetConsoleScreenBufferInfoEx(self.output, &raw mut info);
             let buffer = CreateConsoleScreenBuffer(
                 GENERIC_READ | GENERIC_WRITE,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -172,17 +186,20 @@ impl Console {
             }
             self.buffer = Some(buffer);
             let window = info.srWindow;
+            let (width, height) = (
+                window.Right - window.Left + 1,
+                window.Bottom - window.Top + 1,
+            );
             let size = COORD {
-                X: window.Right - window.Left + 1,
-                Y: window.Bottom - window.Top + 1,
+                X: info.dwSize.X.max(width),
+                Y: info.dwSize.Y.max(height),
             };
             let rect = SMALL_RECT {
                 Left: 0,
                 Top: 0,
-                Right: size.X - 1,
-                Bottom: size.Y - 1,
+                Right: width - 1,
+                Bottom: height - 1,
             };
-            // Window inside the buffer first, then the buffer to the window.
             SetConsoleScreenBufferSize(buffer, size);
             SetConsoleWindowInfo(buffer, 1, &raw const rect);
             if SetConsoleActiveScreenBuffer(buffer) == 0 {
@@ -205,6 +222,14 @@ impl Console {
             (window.Right - window.Left + 1).max(1) as u16,
             (window.Bottom - window.Top + 1).max(1) as u16,
         )
+    }
+    /// The console's default background as its colour table has it. Exact
+    /// in conhost; through a pseudoconsole (Windows Terminal, Voyager7 on
+    /// Windows 10) it is the pseudoconsole's table, usually Campbell.
+    #[must_use]
+    pub fn background(&self) -> Option<Rgb> {
+        let table = self.table?;
+        table.get(usize::from(self.attributes >> 4 & 15)).copied().map(console16::unpack)
     }
     /// Whether output is virtual terminal sequences.
     #[must_use]
@@ -246,7 +271,7 @@ impl Console {
                 continue;
             }
             let _ = write!(text, "\x1b[{};1H", row + 1);
-            let mut last: Option<(Rgb, Rgb, u8)> = None;
+            let mut last: Option<(Option<Rgb>, Option<Rgb>, u8)> = None;
             for cell in cells {
                 if last != Some((cell.fg, cell.bg, cell.attrs)) {
                     self.sgr(&mut text, cell);
@@ -263,8 +288,20 @@ impl Console {
         write_units(self.output, &utf16(&text))
     }
     fn sgr(&self, text: &mut String, cell: &Cell) {
-        let ([r, g, b], [br, bg, bb]) = (cell.fg, cell.bg);
-        let _ = write!(text, "\x1b[0;38;2;{r};{g};{b};48;2;{br};{bg};{bb}");
+        text.push_str("\x1b[0");
+        // The terminal's own colours stay its own: SGR 39 and 49.
+        match cell.fg {
+            Some([r, g, b]) => {
+                let _ = write!(text, ";38;2;{r};{g};{b}");
+            }
+            None => text.push_str(";39"),
+        }
+        match cell.bg {
+            Some([r, g, b]) => {
+                let _ = write!(text, ";48;2;{r};{g};{b}");
+            }
+            None => text.push_str(";49"),
+        }
         if cell.attrs & BOLD != 0 {
             text.push_str(";1");
         }
@@ -310,7 +347,9 @@ impl Console {
     }
     /// Windows 7 conhost: one rectangular write in a 16-colour table.
     fn draw_legacy(&mut self, grid: &Grid) -> Result<(), u32> {
-        let table = palette(grid);
+        let original = self.table.unwrap_or(console16::LEGACY_TABLE).map(console16::unpack);
+        let defaults = (self.attributes & 15, self.attributes >> 4 & 15);
+        let table = console16::table(grid, &original, defaults);
         let packed = table.map(|[r, g, b]| u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16);
         // SAFETY: Owned buffer; the cell slice has width x height entries.
         unsafe {
@@ -329,27 +368,20 @@ impl Console {
             let cells: Vec<CHAR_INFO> = grid
                 .cells
                 .iter()
-                .map(|cell| {
-                    let background = nearest(&table, cell.bg, None);
-                    // Text never takes its own background's slot: dim text
-                    // would vanish where 16 colours cannot tell them apart.
-                    let avoid = (cell.fg != cell.bg).then_some(background);
-                    let underline = cell.attrs & (UNDERLINE | DOUBLE_UNDERLINE) != 0;
-                    CHAR_INFO {
-                        Char: CHAR_INFO_0 {
-                            UnicodeChar: self.glyph(cell.ch),
-                        },
-                        Attributes: nearest(&table, cell.fg, avoid)
-                            | background << 4
-                            | if underline { 0x8000 } else { 0 },
-                    }
+                .map(|cell| CHAR_INFO {
+                    Char: CHAR_INFO_0 {
+                        UnicodeChar: self.glyph(cell.ch),
+                    },
+                    Attributes: console16::attributes(cell, &table, defaults),
                 })
                 .collect();
+            // The grid goes where the window is in the buffer.
+            let (left, top) = self.window_origin();
             let mut rect = SMALL_RECT {
-                Left: 0,
-                Top: 0,
-                Right: grid.width as i16 - 1,
-                Bottom: grid.height as i16 - 1,
+                Left: left,
+                Top: top,
+                Right: left + grid.width as i16 - 1,
+                Bottom: top + grid.height as i16 - 1,
             };
             let size = COORD {
                 X: grid.width as i16,
@@ -374,8 +406,8 @@ impl Console {
                 SetConsoleCursorPosition(
                     self.output,
                     COORD {
-                        X: x as i16,
-                        Y: y as i16,
+                        X: left + x as i16,
+                        Y: top + y as i16,
                     },
                 );
             }
@@ -403,30 +435,12 @@ impl Console {
                 KEY_EVENT => key(&record.Event.KeyEvent).map(Event::Key),
                 MOUSE_EVENT => self.mouse(&record.Event.MouseEvent).map(Event::Mouse),
                 WINDOW_BUFFER_SIZE_EVENT => {
-                    self.fit_buffer();
+                    self.previous = None;
                     Some(Event::Resize)
                 }
                 _ => None,
             })
         }
-    }
-    /// Keep the private buffer the size of its window (no scroll bars).
-    fn fit_buffer(&mut self) {
-        if self.buffer.is_none() {
-            return;
-        }
-        let (width, height) = self.size();
-        // SAFETY: Owned buffer handle.
-        unsafe {
-            SetConsoleScreenBufferSize(
-                self.output,
-                COORD {
-                    X: width as i16,
-                    Y: height as i16,
-                },
-            );
-        }
-        self.previous = None;
     }
     fn mouse(
         &mut self,
@@ -434,8 +448,8 @@ impl Console {
     ) -> Option<Mouse> {
         const MOVED: u32 = 1;
         const WHEELED: u32 = 4;
-        let top = if self.vt { self.window_top() } else { 0 };
-        let col = event.dwMousePosition.X.max(0) as u16;
+        let (left, top) = self.window_origin();
+        let col = (event.dwMousePosition.X - left).max(0) as u16;
         let row = (event.dwMousePosition.Y - top).max(0) as u16;
         let before = self.buttons;
         self.buttons = event.dwButtonState & 0xffff;
@@ -447,13 +461,14 @@ impl Console {
             _ => None,
         }
     }
-    fn window_top(&self) -> i16 {
-        // SAFETY: A writable local for a borrowed console buffer.
+    /// The window's top left cell in the buffer.
+    fn window_origin(&self) -> (i16, i16) {
+        // SAFETY: A writable local for a borrowed or owned console buffer.
         let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { core::mem::zeroed() };
         if unsafe { GetConsoleScreenBufferInfo(self.output, &raw mut info) } == 0 {
-            return 0;
+            return (0, 0);
         }
-        info.srWindow.Top
+        (info.srWindow.Left, info.srWindow.Top)
     }
 }
 impl Drop for Console {
@@ -527,74 +542,11 @@ fn key(event: &windows_sys::Win32::System::Console::KEY_EVENT_RECORD) -> Option<
         0x2e => Key::Delete,
         code @ 0x41..=0x5a if ctrl => Key::Ctrl(char::from(code as u8).to_ascii_lowercase()),
         0xbf if ctrl => Key::Ctrl('/'),
+        // A control character without the Ctrl state (a pasted or posted
+        // ^C) is still that Ctrl key.
+        _ if (1..=26).contains(&unit) => Key::Ctrl(char::from(b'a' + unit as u8 - 1)),
         _ => Key::Char(char::from_u32(u32::from(unit)).filter(|c| *c != '\0')?),
     })
-}
-
-/// The 16 colours for a frame: the grid's priority colours (the theme),
-/// merging the closest pair while there are too many, then the most used
-/// other colours in the free slots.
-fn palette(grid: &Grid) -> [Rgb; 16] {
-    let mut chosen: Vec<Rgb> = Vec::with_capacity(24);
-    for color in &grid.priority {
-        if !chosen.contains(color) {
-            chosen.push(*color);
-        }
-    }
-    while chosen.len() > 16 {
-        // Drop the palette colour nearest another (background and
-        // foreground, first, always stay).
-        let worst = (2..chosen.len())
-            .min_by_key(|i| {
-                let color = chosen.get(*i).copied().unwrap_or_default();
-                chosen
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, _)| j != i)
-                    .map(|(_, other)| distance(color, *other))
-                    .min()
-                    .unwrap_or(u32::MAX)
-            })
-            .unwrap_or(2);
-        chosen.remove(worst);
-    }
-    let mut counts: Vec<(Rgb, u32)> = Vec::new();
-    for cell in &grid.cells {
-        for color in [cell.fg, cell.bg] {
-            if chosen.contains(&color) {
-                continue;
-            }
-            match counts.iter_mut().find(|(c, _)| *c == color) {
-                Some((_, n)) => *n += 1,
-                None => counts.push((color, 1)),
-            }
-        }
-    }
-    counts.sort_by_key(|c| core::cmp::Reverse(c.1));
-    for (color, _) in counts {
-        if chosen.len() == 16 {
-            break;
-        }
-        chosen.push(color);
-    }
-    let mut table = [[0; 3]; 16];
-    for (slot, color) in table.iter_mut().zip(chosen) {
-        *slot = color;
-    }
-    table
-}
-fn distance(a: Rgb, b: Rgb) -> u32 {
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| u32::from(x.abs_diff(y)).pow(2))
-        .sum()
-}
-fn nearest(table: &[Rgb; 16], color: Rgb, avoid: Option<u16>) -> u16 {
-    (0_u16..)
-        .zip(table)
-        .filter(|(i, c)| Some(*i) != avoid || **c == color)
-        .min_by_key(|(_, c)| distance(**c, color))
-        .map_or(0, |(i, _)| i)
 }
 
 /// The regular files in `folder` (Ghostty's themes folder), at most `max`,
