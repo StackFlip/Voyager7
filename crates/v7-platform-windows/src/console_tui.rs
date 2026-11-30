@@ -23,7 +23,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use v7_core::colors::Rgb;
 use v7_core::theme_preview::{
     BOLD, CURLY_UNDERLINE, Cell, DASHED_UNDERLINE, DOTTED_UNDERLINE, DOUBLE_UNDERLINE, Grid,
-    ITALIC, Key, Mouse, TITLE, UNDERLINE, console16,
+    ITALIC, Key, Mouse, UNDERLINE, console16,
 };
 use windows_sys::Win32::{
     Foundation::{
@@ -87,11 +87,11 @@ pub struct Console {
 }
 
 impl Console {
-    /// Take over the console standard output is. `rich`: the terminal is
-    /// Voyager7 or Windows Terminal, not conhost.
+    /// Take over the console standard output is, titled `title`. `rich`:
+    /// the terminal is Voyager7 or Windows Terminal, not conhost.
     /// # Errors
     /// 6 when standard output is not a console; other Windows errors.
-    pub fn open(rich: bool) -> Result<Self, u32> {
+    pub fn open(rich: bool, title: &str) -> Result<Self, u32> {
         attach_parent();
         // SAFETY: Borrowed standard handles and owned CONIN$; output structs
         // are writable locals. Drop restores what this changes.
@@ -151,7 +151,7 @@ impl Console {
                 input,
                 ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS,
             );
-            SetConsoleTitleW(utf16(&alloc::format!("{TITLE}\0")).as_ptr());
+            SetConsoleTitleW(utf16(&alloc::format!("{title}\0")).as_ptr());
             console.vt = SetConsoleMode(
                 output,
                 output_mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN,

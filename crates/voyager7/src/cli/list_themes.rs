@@ -30,7 +30,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
         // does not.
         let rich = platform::fonts::environment("TERM_PROGRAM") == "Voyager7"
             || !platform::fonts::environment("WT_SESSION").is_empty();
-        if let Ok(console) = platform::console_tui::Console::open(rich) {
+        // Windows 7 draws a console's title bar with no emoji font: a box.
+        let title = v7_core::theme_preview::TITLE;
+        let title = if rich || platform::native_emoji() {
+            title.into()
+        } else {
+            v7_core::manual_title::without_emoji(title)
+        };
+        if let Ok(console) = platform::console_tui::Console::open(rich, &title) {
             return interactive(console, themes, filter);
         }
     }
