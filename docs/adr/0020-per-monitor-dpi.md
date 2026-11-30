@@ -96,6 +96,6 @@ Two things are left untested this way:
   layout when it moves between monitors.
 - `system_dpi()` keeps its name and now means only the system DPI. New code
   should use `Window::dpi`, `dpi::of` or `dpi::current`.
-- Size cost: 11,264 bytes (`cargo xtask size`, 5,298,688 on main 832d45e,
-  5,309,952 with this change). Most of it is the run-time lookups and the
+- Size cost: 10,240 bytes (`cargo xtask size`, 5,301,760 on main 0ce8d9f,
+  5,312,000 with this change). Most of it is the run-time lookups and the
   rescaling paths of Settings, the Inspector and About.
