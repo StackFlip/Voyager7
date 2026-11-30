@@ -141,5 +141,11 @@ fn cursor_forward_over_empty_cells_becomes_spaces() {
     );
     let long = "a\x1b[100Cb";
     let out = rtf(long, &colors(&palette), &look(false));
-    assert!(out.contains(&format!("{{a}}{{{}}}{{b}}", " ".repeat(64) + "}{" + &" ".repeat(36))), "{out}");
+    assert!(
+        out.contains(&format!(
+            "{{a}}{{{}}}{{b}}",
+            " ".repeat(64) + "}{" + &" ".repeat(36)
+        )),
+        "{out}"
+    );
 }
