@@ -209,7 +209,7 @@ pub struct System {
 pub struct Build<'a> {
     pub rust: &'a str,
     pub mode: &'a str,
-    pub text_engine: &'a str,
+    pub cosmic_text: &'a str,
     /// The device a new Renderer would get, or the creation HRESULT.
     pub gpu: Result<Gpu, i32>,
     pub vt: Library<'a>,
@@ -388,7 +388,7 @@ fn build_section(build: &Build<'_>) -> Section {
             ("Rust version", build.rust.into()),
             ("build mode", build.mode.into()),
             ("app runtime", "Win32".into()),
-            ("text engine", build.text_engine.into()),
+            ("text engine", format!("cosmic-text {}", build.cosmic_text)),
             ("renderer", renderer(&build.gpu)),
             ("libghostty-vt", library),
             ("Zig version", vt.zig.into()),

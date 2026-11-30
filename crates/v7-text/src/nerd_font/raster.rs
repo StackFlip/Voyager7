@@ -3,8 +3,24 @@
 //! renderer, so no second rasterizer is linked.
 use super::{Constraint, GlyphSize, GridMetrics, Size};
 use crate::{Bitmap, BitmapFormat, Engine, Glyph};
-use swash::scale::{Render, Source};
+use cosmic_text::CacheKeyFlags;
+use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::{Angle, Format, Point, Transform, Verb};
+
+/// swash's scaler state for constrained glyphs, kept across calls.
+pub(crate) struct Scale(ScaleContext);
+
+impl Scale {
+    pub(crate) fn new() -> Self {
+        Self(ScaleContext::new())
+    }
+}
+
+impl core::fmt::Debug for Scale {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.pad("Scale { .. }")
+    }
+}
 
 impl Engine {
     /// Rasterize `glyph` resized and aligned by `constraint` within `width`
@@ -30,19 +46,19 @@ impl Engine {
         assert!(size_px.is_finite());
         assert!(size_px > 0.0);
         assert!(size_px <= f32::from(self.limits.size_px));
-        assert!(self.fonts.face(glyph.font_id()).is_some());
+        assert!(self.fonts.db().face(glyph.font_id()).is_some());
         out.data.clear();
         out.left = 0;
         out.top = 0;
         out.width = 0;
         out.height = 0;
         out.format = BitmapFormat::Alpha;
-        let weight = glyph.font_weight;
-        let Some(entry) = self.fonts.face(glyph.font_id()) else {
+        let weight = glyph.0.font_weight;
+        let Some(font) = self.fonts.get_font(glyph.font_id(), weight) else {
             return false;
         };
-        let face = entry.swash_font();
-        let mut builder = self.raster.context.builder(face).size(size_px).hint(false);
+        let face = font.as_swash();
+        let mut builder = self.scale.0.builder(face).size(size_px).hint(false);
         let tag = swash::Tag::from_be_bytes(*b"wght");
         if let Some(axis) = face.variations().find_by_tag(tag) {
             let value = f32::from(weight.0).clamp(axis.min_value(), axis.max_value());
@@ -53,9 +69,11 @@ impl Engine {
         let Some(mut outline) = scaler.scale_outline(glyph.glyph_id()) else {
             return false;
         };
-        // Synthetic italic, applied before measuring.
+        // cosmic-text's synthetic italic, applied before measuring.
         let skew = glyph
-            .fake_italic
+            .0
+            .cache_key_flags
+            .contains(CacheKeyFlags::FAKE_ITALIC)
             .then(|| Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0)));
         if let Some(skew) = &skew {
             outline.transform(skew);

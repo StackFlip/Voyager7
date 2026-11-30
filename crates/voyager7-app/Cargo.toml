@@ -18,6 +18,7 @@ doctest = false
 bench = false
 
 [dependencies]
+ttf-parser = { version = "=0.25.1", default-features = false }
 v7-backend-conpty = { path = "../v7-backend-conpty" }
 v7-gpu-d3d11 = { path = "../v7-gpu-d3d11" }
 v7-text = { path = "../v7-text" }

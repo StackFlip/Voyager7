@@ -1,4 +1,4 @@
-use crate::{Engine, FontError};
+use crate::{Engine, FontError, fontdb};
 use alloc::sync::Arc;
 impl Engine {
     /// Whether reconfiguration already resolved this whole grapheme.
@@ -10,7 +10,7 @@ impl Engine {
     /// Bind generic monospace requests to the configured primary family.
     pub fn set_monospace_family(&mut self, family: &str) {
         self.simple = None;
-        self.fonts.set_monospace_family(family);
+        self.fonts.db_mut().set_monospace_family(family);
     }
 
     /// Construct from shared, potentially memory-mapped bytes without a copy.
@@ -31,9 +31,35 @@ impl Engine {
         if bytes > limits.font_bytes as usize {
             return Err(FontError::ByteLimit);
         }
-        let mut fonts = crate::fonts::FontStore::new();
-        fonts.load_source(data, limits.font_count as usize)?;
-        Ok(Self::from_store(fonts, limits, bytes))
+        let mut db = fontdb::Database::new();
+        db.load_font_source(fontdb::Source::Binary(data));
+        if db.is_empty() {
+            return Err(FontError::InvalidFont);
+        }
+        if db.len() > limits.font_count as usize {
+            return Err(FontError::FontLimit);
+        }
+        let mut fonts = cosmic_text::FontSystem::new_with_locale_and_db("en-US".into(), db);
+        let mut buffer =
+            cosmic_text::Buffer::new(&mut fonts, cosmic_text::Metrics::new(16.0, 20.0));
+        buffer.set_wrap(cosmic_text::Wrap::None);
+        buffer.set_hinting(cosmic_text::Hinting::Disabled);
+        let engine = Self {
+            fonts,
+            buffer,
+            cache: cosmic_text::SwashCache::new(),
+            limits,
+            font_bytes: bytes,
+            cluster_families: alloc::vec::Vec::new(),
+            raster_hinting: crate::RasterHinting::default(),
+            bitmap_font: None,
+            grid_scratch: alloc::vec::Vec::new(),
+            simple: None,
+            scale: crate::nerd_font::Scale::new(),
+            varied: None,
+            styles_off: [false; 4],
+        };
+        Ok(engine)
     }
 
     /// Add mapped font data at reconfiguration. Existing glyph IDs remain valid.
@@ -44,14 +70,31 @@ impl Engine {
         if bytes > (self.limits.font_bytes as usize).saturating_sub(self.font_bytes) {
             return Err(FontError::ByteLimit);
         }
-        self.fonts
-            .load_source(data, self.limits.font_count as usize)?;
-        self.shape.clear_plans();
+        let mut pending = fontdb::Database::new();
+        pending.load_font_source(fontdb::Source::Binary(data));
+        if pending.is_empty() {
+            return Err(FontError::InvalidFont);
+        }
+        if pending.len() + self.fonts.db().len() > self.limits.font_count as usize {
+            return Err(FontError::FontLimit);
+        }
+        for face in pending.faces() {
+            self.fonts.db_mut().push_face_info(face.clone());
+        }
+        // Rebuild script and match caches, which cosmic-text computes at construction.
+        let old = core::mem::replace(
+            &mut self.fonts,
+            cosmic_text::FontSystem::new_with_locale_and_db(
+                "en-US".into(),
+                fontdb::Database::new(),
+            ),
+        );
+        let (locale, db) = old.into_locale_and_db();
+        self.fonts = cosmic_text::FontSystem::new_with_locale_and_db(locale, db);
         self.simple = None;
         self.font_bytes += bytes;
         Ok(())
     }
-
     /// Select a family for a complete grapheme at reconfiguration.
     /// # Errors
     /// Returns a cap error when more than 4096 distinct clusters are configured.
@@ -84,10 +127,17 @@ impl Engine {
 }
 
 impl Engine {
-    /// Source bytes shared with the font store, plus retained Swash bitmap payload.
+    /// Source bytes shared with fontdb/cosmic-text, plus retained Swash bitmap payload.
     /// Shared source bytes are mapped by the application; they are not heap copies.
     #[must_use]
     pub fn memory_bytes(&self) -> (usize, usize) {
-        (self.font_bytes, self.raster.payload_bytes())
+        let images = self
+            .cache
+            .image_cache
+            .values()
+            .filter_map(Option::as_ref)
+            .map(|image| image.data.capacity())
+            .sum();
+        (self.font_bytes, images)
     }
 }

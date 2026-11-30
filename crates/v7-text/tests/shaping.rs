@@ -139,9 +139,10 @@ fn simple_configuration_and_custom_features_fall_back() {
     assert!(engine.simple_text_eligible("Hello", &attrs, 16.0));
     assert!(!engine.simple_text_eligible("Hello", &attrs, 17.0));
     let mut custom = attrs.clone();
-    custom
-        .font_features
-        .set(v7_text::FeatureTag::new(b"liga"), 1);
+    custom.font_features.features.push(cosmic_text::Feature {
+        tag: cosmic_text::FeatureTag::new(b"liga"),
+        value: 1,
+    });
     assert!(!engine.simple_text_eligible("Hello", &custom, 16.0));
     engine.configure_simple_text(&custom, 16.0);
     assert!(!engine.simple_text_eligible("Hello", &custom, 16.0));

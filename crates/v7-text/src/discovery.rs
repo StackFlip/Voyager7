@@ -263,23 +263,44 @@ pub fn ignorable(c: char) -> bool {
 /// Inspect a mapped file without retaining or copying its bytes.
 #[must_use]
 pub fn inspect(data: &[u8], path: &str, sidecar: bool) -> Vec<Face> {
-    use read_fonts::{FileRef, FontRef, types::Tag};
-    let count = match FileRef::new(data) {
-        Ok(FileRef::Collection(collection)) => collection.len().min(64),
-        Ok(FileRef::Font(_)) => 1,
-        Err(_) => return Vec::new(),
-    };
+    // fontdb's metadata API owns a Source, so parse names directly with ttf-parser.
     let mut out = Vec::new();
-    for index in 0..count {
-        let Ok(face) = FontRef::from_index(data, index) else {
+    for index in 0..ttf_parser::fonts_in_collection(data).unwrap_or(1).min(64) {
+        let Ok(face) = ttf_parser::RawFace::parse(data, index) else {
             continue;
         };
-        let Some(family) = unicode_name(&face, 16).or_else(|| unicode_name(&face, 1)) else {
+        let Some(names) = face
+            .table(ttf_parser::Tag::from_bytes(b"name"))
+            .and_then(ttf_parser::name::Table::parse)
+        else {
+            continue;
+        };
+        let family = names
+            .names
+            .into_iter()
+            .find(|n| n.name_id == 16 && n.is_unicode())
+            .or_else(|| {
+                names
+                    .names
+                    .into_iter()
+                    .find(|n| n.name_id == 1 && n.is_unicode())
+            })
+            .and_then(|n| {
+                String::from_utf16(
+                    &n.name
+                        .chunks_exact(2)
+                        .filter_map(|b| <[u8; 2]>::try_from(b).ok())
+                        .map(u16::from_be_bytes)
+                        .collect::<Vec<_>>(),
+                )
+                .ok()
+            });
+        let Some(family) = family else {
             continue;
         };
         let os2 = face
-            .table_data(Tag::new(b"OS/2"))
-            .map_or(&[][..], |d| d.as_bytes());
+            .table(ttf_parser::Tag::from_bytes(b"OS/2"))
+            .unwrap_or_default();
         let mut coverage = [0_u64; 4];
         for (i, word) in os2
             .get(42..58)
@@ -313,27 +334,10 @@ pub fn inspect(data: &[u8], path: &str, sidecar: bool) -> Vec<Face> {
     // Keep metadata inspection independent of the Text Engine's loaded database.
     out
 }
-
-/// Whether the face at `index` contains a colour glyph table (`COLR`, `CBDT`,
-/// `sbix`, or `SVG `). Returns `None` if the face cannot be parsed.
-#[must_use]
-pub fn has_color_table(data: &[u8], index: u32) -> Option<bool> {
-    use read_fonts::{FontRef, types::Tag};
-    let face = FontRef::from_index(data, index).ok()?;
-    Some(
-        [b"COLR", b"CBDT", b"sbix", b"SVG "]
-            .iter()
-            .any(|tag| face.table_data(Tag::new(tag)).is_some()),
-    )
-}
-
 #[must_use]
 pub fn supports(data: &[u8], index: u32, cluster: &str) -> bool {
-    use read_fonts::{FontRef, TableProvider};
-    FontRef::from_index(data, index)
-        .ok()
-        .and_then(|face| face.cmap().ok())
-        .is_some_and(|cmap| cluster.chars().all(|c| cmap.map_codepoint(c).is_some()))
+    ttf_parser::Face::parse(data, index)
+        .is_ok_and(|face| cluster.chars().all(|c| face.glyph_index(c).is_some()))
 }
 
 /// Verify one emoji cluster against this face alone, with no font fallback.
@@ -355,7 +359,7 @@ pub fn supports_text(data: &[u8], index: u32, cluster: &str) -> bool {
     if !supports(data, index, cluster) {
         return false;
     }
-    let Ok(face) = read_fonts::FontRef::from_index(data, index) else {
+    let Ok(face) = ttf_parser::Face::parse(data, index) else {
         return false;
     };
     let Some(output) = shape_face(data, index, cluster) else {
@@ -364,51 +368,14 @@ pub fn supports_text(data: &[u8], index: u32, cluster: &str) -> bool {
     !output.glyph_infos().is_empty()
         && output.glyph_infos().iter().all(|g| {
             u16::try_from(g.glyph_id).is_ok_and(|id| {
-                let gid = read_fonts::types::GlyphId::from(id);
-                id != 0 && !has_color_or_bitmap_glyph(&face, gid)
+                let glyph = ttf_parser::GlyphId(id);
+                id != 0
+                    && !face.is_color_glyph(glyph)
+                    && face.glyph_raster_image(glyph, u16::MAX).is_none()
+                    && face.glyph_svg_image(glyph).is_none()
             })
         })
 }
-
-fn has_color_or_bitmap_glyph(
-    face: &read_fonts::FontRef<'_>,
-    gid: read_fonts::types::GlyphId,
-) -> bool {
-    use read_fonts::TableProvider;
-    let is_colr = face.colr().ok().is_some_and(|colr| {
-        colr.v0_base_glyph(gid).ok().flatten().is_some()
-            || colr.v1_base_glyph(gid).ok().flatten().is_some()
-    });
-    if is_colr {
-        return true;
-    }
-    let is_sbix = face.sbix().ok().is_some_and(|sbix| {
-        sbix.strikes()
-            .iter()
-            .flatten()
-            .max_by_key(read_fonts::tables::sbix::Strike::ppem)
-            .is_some_and(|strike| strike.glyph_data(gid).ok().flatten().is_some())
-    });
-    if is_sbix {
-        return true;
-    }
-    let has_embedded_bitmap = face.eblc().ok().is_some_and(|eblc| {
-        eblc.bitmap_sizes()
-            .iter()
-            .any(|size| size.location(eblc.offset_data(), gid).is_ok())
-    });
-    let has_color_bitmap = face.cblc().ok().is_some_and(|cblc| {
-        cblc.bitmap_sizes()
-            .iter()
-            .any(|size| size.location(cblc.offset_data(), gid).is_ok())
-    });
-    let is_svg = face
-        .svg()
-        .ok()
-        .is_some_and(|svg| svg.glyph_data(gid).ok().flatten().is_some());
-    has_embedded_bitmap || has_color_bitmap || is_svg
-}
-
 fn shape_face(data: &[u8], index: u32, cluster: &str) -> Option<harfrust::GlyphBuffer> {
     if cluster.is_empty() || cluster.len() > 256 {
         return None;
@@ -427,18 +394,25 @@ fn shape_face(data: &[u8], index: u32, cluster: &str) -> Option<harfrust::GlyphB
 /// matches against this.
 #[must_use]
 pub fn style_name(data: &[u8], index: u32) -> Option<String> {
-    let face = read_fonts::FontRef::from_index(data, index).ok()?;
-    unicode_name(&face, 17).or_else(|| unicode_name(&face, 2))
-}
-
-fn unicode_name(face: &read_fonts::FontRef<'_>, id: u16) -> Option<String> {
-    use read_fonts::{TableProvider, types::NameId};
-    let names = face.name().ok()?;
-    let target = NameId::new(id);
-    let record = names
-        .name_record()
-        .iter()
-        .find(|n| n.name_id() == target && n.is_unicode())?;
-    let string = record.string(names.string_data()).ok()?;
-    Some(string.chars().collect())
+    let face = ttf_parser::RawFace::parse(data, index).ok()?;
+    let names = face
+        .table(ttf_parser::Tag::from_bytes(b"name"))
+        .and_then(ttf_parser::name::Table::parse)?;
+    let text = |id: u16| {
+        names
+            .names
+            .into_iter()
+            .find(|n| n.name_id == id && n.is_unicode())
+            .and_then(|n| {
+                String::from_utf16(
+                    &n.name
+                        .chunks_exact(2)
+                        .filter_map(|b| <[u8; 2]>::try_from(b).ok())
+                        .map(u16::from_be_bytes)
+                        .collect::<Vec<_>>(),
+                )
+                .ok()
+            })
+    };
+    text(17).or_else(|| text(2))
 }

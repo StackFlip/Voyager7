@@ -34,14 +34,13 @@ impl Engine {
         let mut run = GlyphRun::new(8);
         self.shape("H", attrs, size_px, &mut run);
         let glyph = run.glyphs().first()?;
-        let metrics = self
+        let font = self
             .fonts
-            .face(glyph.font_id())?
-            .swash_font()
-            .metrics(&[])
-            .scale(size_px);
+            .get_font(glyph.font_id(), cosmic_text::fontdb::Weight::NORMAL)?;
+        let metrics = font.as_swash().metrics(&[]).scale(size_px);
+        let glyph = glyph.clone();
         let advance = self
-            .varied_advance(glyph, size_px)
+            .varied_advance(&glyph, size_px)
             .unwrap_or_else(|| glyph.advance());
         Some(FontMetrics {
             advance,
