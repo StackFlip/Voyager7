@@ -130,6 +130,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         | "v7-taskbar-tabs"
         | "v7-profiles"
         | "v7-profile-detect"
+        | "v7-profile-fragments"
         | "v7-profile-elevate"
         | "v7-profile-hidden"
         | "progress-style"
@@ -817,6 +818,7 @@ pub fn defaults_entries() -> Vec<(String, String)> {
             },
         ),
         ("v7-profile-detect", "true"),
+        ("v7-profile-fragments", "true"),
         ("v7-default-profile", ""),
         ("v7-profile-order", ""),
     ] {

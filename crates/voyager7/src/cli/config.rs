@@ -506,7 +506,10 @@ fn profile_extension(key: &str) -> Option<&'static str> {
             "Enable shell profiles in the tab bar dropdown, menus and Command Palette. Values: true, false. Default: true on Windows, false elsewhere. When false, every new terminal runs your configured command or default shell.\n"
         }
         "v7-profile-detect" => {
-            "Automatically add installed shells to your profiles list. Values: true, false. Default: true. Detects PowerShell, Git Bash, Nushell, MSYS2, Cygwin and WSL without running them. When false, only Command Prompt and your profile files appear. A detected PowerShell older than 7 uses the Campbell Powershell theme unless it is the default profile or you set theme or a colour in your configuration or its profile file.\n"
+            "Automatically add installed shells to your profiles list. Values: true, false. Default: true. Detects PowerShell, Git Bash, Nushell, MSYS2, Cygwin and WSL without running them. When false, only Command Prompt and your profile files appear. A detected PowerShell older than 7 uses the Campbell Powershell theme, and a WSL distribution its Windows Terminal colour scheme (the Ubuntu theme for an Ubuntu without one), unless it is the default profile or you set theme or a colour in your configuration or its profile file.\n"
+        }
+        "v7-profile-fragments" => {
+            "Add the profiles, icons and colour schemes that other apps give Windows Terminal in JSON fragments, such as Ubuntu's, on Windows 10 and later. Values: true, false. Default: true.\n"
         }
         "v7-default-profile" => {
             "Choose which profile opens for new tabs, windows and splits. Value: a profile name (case-insensitive). Default: unset (uses your configured command, or Command Prompt).\n"
@@ -518,7 +521,7 @@ fn profile_extension(key: &str) -> Option<&'static str> {
             "Set a profile's display name in menus and tabs (profile files only). Value: any name. Default: the file name.\n"
         }
         "v7-profile-icon" => {
-            "Set a profile's icon (profile files only). Value: path to an .ico, or an .exe/.dll with optional ,INDEX. Default: the shell or program icon.\n"
+            "Set a profile's icon (profile files only). Value: path to an .ico or .png, or an .exe/.dll with optional ,INDEX. Default: the shell or program icon.\n"
         }
         "v7-profile-tab-color" => {
             "Set a profile's tab color (profile files only). Value: #RRGGBB or an X11 color name. Default: unset.\n"

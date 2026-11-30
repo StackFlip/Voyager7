@@ -167,6 +167,7 @@ fn install(directory: &str) -> report::Install {
     let console = bundled(directory);
     let present_console = console.is_some();
     let (config_files, config_default) = config_files();
+    let (fragments, profile_themes) = profile_themes();
     report::Install {
         scope,
         location: private(directory),
@@ -189,6 +190,8 @@ fn install(directory: &str) -> report::Install {
         }),
         config_files,
         config_default,
+        fragments,
+        profile_themes,
     }
 }
 /// Whether every "Open in Voyager7" verb in the registration's hive runs
@@ -201,6 +204,30 @@ fn context_menu_keys(hive: system_info::Hive, directory: &str) -> bool {
             system_info::string(hive, &format!("{key}\\command"), "")
                 .is_some_and(|value| value.eq_ignore_ascii_case(&command))
         })
+}
+/// The apps whose Windows Terminal fragments were read, and each profile's
+/// default theme with where it comes from (ADR 0016, 0019).
+fn profile_themes() -> (Vec<String>, Vec<String>) {
+    let Ok(settings) = crate::settings::Settings::load(&platform::arguments()) else {
+        return (Vec::new(), Vec::new());
+    };
+    let profiles = settings.profiles();
+    let mut apps: Vec<String> = Vec::new();
+    for file in &profiles.fragment_files {
+        let app = String::from(v7_core::profiles::app_name(&file.source));
+        if !apps.contains(&app) {
+            apps.push(app);
+        }
+    }
+    let themes = profiles
+        .list
+        .iter()
+        .filter_map(|p| {
+            let theme = p.default_theme.as_ref()?;
+            Some(format!("{}: {}", p.name, theme.hint()))
+        })
+        .collect();
+    (apps, themes)
 }
 /// The configuration files this process reads: `--config <file>`, else the
 /// default file and its `.ghostty` twin, as `cli::config::load` reads them.

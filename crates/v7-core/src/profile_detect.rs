@@ -4,7 +4,7 @@
 //! variables, file existence, folder names and registry strings. Nothing is
 //! started or loaded, so detection is cheap enough for the UI thread.
 extern crate alloc;
-use crate::profiles::{Detected, Directory, Icon, PROFILES_MAX};
+use crate::profiles::{DefaultTheme, Detected, Directory, Icon, PROFILES_MAX, ThemeOrigin};
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write;
 
@@ -14,6 +14,9 @@ pub const LISTING_MAX: usize = 64;
 const WSL_CD_BUILD: u32 = 19041;
 /// The registry key WSL lists its distributions under.
 const LXSS: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss";
+/// The built-in theme a detected Ubuntu distribution gets by default when
+/// no Windows Terminal fragment gives it one (ADR 0019).
+pub const UBUNTU_THEME: &str = "Ubuntu";
 
 /// What detection may read. The Windows implementation is in the platform
 /// crate; tests use a table.
@@ -30,6 +33,18 @@ pub trait Probe {
     fn subkeys(&self, key: &str) -> Vec<String>;
     /// The Windows build number.
     fn build(&self) -> u32;
+    /// The names of the files in `folder` ending in `extension` (lower
+    /// case, with its dot), at most [`LISTING_MAX`].
+    fn files(&self, folder: &str, extension: &str) -> Vec<String> {
+        let _ = (folder, extension);
+        Vec::new()
+    }
+    /// A local file's bytes, None when it is missing, unreadable or larger
+    /// than `max`.
+    fn read(&self, path: &str, max: usize) -> Option<Vec<u8>> {
+        let _ = (path, max);
+        None
+    }
 }
 
 /// The installed Windows shells, Command Prompt first. With `all` false
@@ -78,6 +93,7 @@ fn push(found: &mut Vec<Detected>, name: &str, command: String, icon: Option<Ico
         command,
         icon,
         directory: Directory::Inherit,
+        ..Detected::default()
     });
 }
 fn system_root(probe: &impl Probe) -> String {
@@ -410,9 +426,24 @@ fn wsl(probe: &impl Probe, system: &str, found: &mut Vec<Detected>) {
         {
             continue;
         }
+        // An `.ico` (WSL before 2.4); 2.4's Start menu `.lnk` is no icon,
+        // but it keeps the distribution's icon beside its disk.
+        let ico = |path: &String| {
+            path.rsplit_once('.').is_some_and(|(_, e)| {
+                ["ico", "exe", "dll"]
+                    .iter()
+                    .any(|x| e.eq_ignore_ascii_case(x))
+            }) && probe.file(path)
+        };
         let icon = probe
             .registry(&key, "ShortcutPath")
-            .filter(|path| probe.file(path))
+            .filter(ico)
+            .or_else(|| {
+                probe
+                    .registry(&key, "BasePath")
+                    .map(|base| join(&base, "shortcut.ico"))
+                    .filter(ico)
+            })
             .unwrap_or_else(|| wsl.clone());
         push(
             found,
@@ -420,6 +451,18 @@ fn wsl(probe: &impl Probe, system: &str, found: &mut Vec<Detected>) {
             format!("{} -d {name}{cd}", quote(&wsl)),
             Some(self::icon(&icon)),
         );
+        // Ubuntu's colours, as its package's Windows Terminal fragment
+        // gives them, for an install without that fragment (ADR 0019).
+        if name
+            .get(..6)
+            .is_some_and(|s| s.eq_ignore_ascii_case("ubuntu"))
+            && let Some(last) = found.last_mut().filter(|d| d.name == name)
+        {
+            last.theme = Some(DefaultTheme {
+                theme: UBUNTU_THEME.into(),
+                origin: ThemeOrigin::Distribution,
+            });
+        }
     }
 }
 
@@ -451,8 +494,7 @@ pub fn unix(etc_shells: &str) -> Vec<Detected> {
         found.push(Detected {
             name: if shared { (*path).into() } else { name.into() },
             command: (*path).into(),
-            icon: None,
-            directory: Directory::Inherit,
+            ..Detected::default()
         });
     }
     found
@@ -669,6 +711,41 @@ mod tests {
                 "Ubuntu",
                 "Debian"
             ]
+        );
+        // Ubuntu has Voyager7's Ubuntu theme by default (ADR 0019); Debian none.
+        let theme = |name: &str| {
+            found
+                .iter()
+                .find(|d| d.name == name)
+                .and_then(|d| d.theme.as_ref())
+                .map(|t| t.theme.clone())
+        };
+        assert_eq!(theme("Ubuntu").as_deref(), Some(UBUNTU_THEME));
+        assert_eq!(theme("Debian"), None);
+        // WSL 2.4 names a Start menu shortcut, which is no icon; the
+        // distribution's own icon is beside its disk.
+        let key = join(LXSS, "{33333333-3333-3333-3333-333333333333}");
+        t.registry.push((
+            key.clone(),
+            "ShortcutPath",
+            r"C:\Users\me\Start Menu\Debian.lnk",
+        ));
+        t.registry
+            .push((key, "BasePath", r"C:\Users\me\AppData\Local\wsl\{3}"));
+        t.files.push(r"C:\Users\me\Start Menu\Debian.lnk");
+        let debian = |t: &Table| {
+            windows(t, true)
+                .into_iter()
+                .find(|d| d.name == "Debian")
+                .and_then(|d| d.icon)
+                .map(|i| i.path)
+        };
+        assert_eq!(debian(&t).as_deref(), Some(r"C:\Windows\System32\wsl.exe"));
+        t.files
+            .push(r"C:\Users\me\AppData\Local\wsl\{3}\shortcut.ico");
+        assert_eq!(
+            debian(&t).as_deref(),
+            Some(r"C:\Users\me\AppData\Local\wsl\{3}\shortcut.ico")
         );
         // Before build 19041 wsl.exe has no --cd.
         t.build = 18363;

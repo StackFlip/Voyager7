@@ -11,9 +11,10 @@ pub const NAME_BYTES_MAX: usize = 128;
 /// `v7-profiles` defaults to on where several shells are usual (ADR 0013).
 pub const ENABLED_DEFAULT: bool = cfg!(target_os = "windows");
 /// The main file's profile keys and Ghostty's two command keys (ADR 0013).
-pub const KEYS: [&str; 11] = [
+pub const KEYS: [&str; 12] = [
     "v7-profiles",
     "v7-profile-detect",
+    "v7-profile-fragments",
     "v7-default-profile",
     "v7-profile-order",
     "command",
@@ -206,13 +207,83 @@ pub enum Source {
     Config,
 }
 
-/// A profile found on this system ([`crate::profile_detect`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A profile found on this system ([`crate::profile_detect`]), with what
+/// Windows Terminal fragments add ([`crate::wt_fragments`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Detected {
     pub name: String,
     pub command: String,
     pub icon: Option<Icon>,
     pub directory: Directory,
+    /// A name to show instead of `name` (a fragment's profile that
+    /// replaces this one).
+    pub label: Option<String>,
+    /// Hidden by a fragment.
+    pub hidden: bool,
+    /// Its default theme, applied by [`Profiles::default_themes`].
+    pub theme: Option<DefaultTheme>,
+    /// The app whose fragment changed or added it.
+    pub fragment: Option<String>,
+}
+
+/// Where a profile's built-in default theme comes from (ADR 0016, 0019).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThemeOrigin {
+    /// Windows Terminal's Windows PowerShell scheme: PowerShell before 7.
+    PowerShell,
+    /// Voyager7's default for this WSL distribution (Ubuntu).
+    Distribution,
+    /// A Windows Terminal fragment of this app.
+    Fragment(String),
+}
+/// A detected profile's default theme and where it comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultTheme {
+    /// A `theme` value.
+    pub theme: String,
+    pub origin: ThemeOrigin,
+}
+impl DefaultTheme {
+    /// The theme and where it comes from, in a few words for Settings:
+    /// "Ubuntu-ColorScheme, from Ubuntu (Windows Terminal)".
+    #[must_use]
+    pub fn hint(&self) -> String {
+        format!("{}, {}", self.theme, self.origin_label())
+    }
+    /// The theme and its source for a list row: "Ubuntu · WSL".
+    #[must_use]
+    pub fn tag(&self) -> String {
+        let source = match &self.origin {
+            ThemeOrigin::PowerShell => "Windows Terminal",
+            ThemeOrigin::Distribution => "built in",
+            ThemeOrigin::Fragment(app) => app_name(app),
+        };
+        format!("{} \u{b7} {source}", self.theme)
+    }
+    /// Where the theme comes from, in a few words.
+    #[must_use]
+    pub fn origin_label(&self) -> String {
+        match &self.origin {
+            ThemeOrigin::PowerShell => String::from("Windows Terminal's default"),
+            ThemeOrigin::Distribution => String::from("Voyager7's default"),
+            ThemeOrigin::Fragment(app) => format!("from {} (Windows Terminal)", app_name(app)),
+        }
+    }
+}
+/// A fragment's app as people know it: `CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc`
+/// (a package family: `publisher.name_hash`) is "Ubuntu", the folder
+/// `Microsoft.WSL` is "WSL" and `Git` stays "Git".
+#[must_use]
+pub fn app_name(source: &str) -> &str {
+    let name = match source.rsplit_once('_') {
+        Some((name, hash))
+            if hash.len() == 13 && hash.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            name
+        }
+        _ => source,
+    };
+    name.split_once('.').map_or(name, |(_, rest)| rest).trim()
 }
 
 /// One parsed profile file: `profiles\NAME.ghostty`. None is unset, so the
@@ -360,6 +431,8 @@ pub struct ProfileConfig {
     pub enabled: bool,
     /// `v7-profile-detect`.
     pub detect: bool,
+    /// `v7-profile-fragments`: read Windows Terminal's fragments (ADR 0019).
+    pub fragments: bool,
     /// `v7-default-profile`.
     pub default: Option<String>,
     /// `v7-profile-order`: these profiles first, in this order.
@@ -376,6 +449,7 @@ impl Default for ProfileConfig {
         Self {
             enabled: ENABLED_DEFAULT,
             detect: true,
+            fragments: true,
             default: None,
             order: Vec::new(),
             command: None,
@@ -399,6 +473,12 @@ impl ProfileConfig {
                     return false;
                 };
                 self.detect = on;
+            }
+            "v7-profile-fragments" => {
+                let Some(on) = boolean(value, true) else {
+                    return false;
+                };
+                self.fragments = on;
             }
             "v7-default-profile" => {
                 let Some(name) = name(value) else {
@@ -455,6 +535,13 @@ pub struct Profile {
     pub appearance: Vec<(String, String)>,
     /// The profile file's font, cursor and `env` entries ([`surface_key`]).
     pub surface: Vec<(String, String)>,
+    /// Its default theme: a candidate until [`Profiles::default_themes`],
+    /// then only when `appearance` is that theme.
+    pub default_theme: Option<DefaultTheme>,
+    /// Hidden before its profile file: a fragment hid it (ADR 0019).
+    pub hidden_default: bool,
+    /// The app whose Windows Terminal fragment changed or added it.
+    pub fragment: Option<String>,
 }
 
 /// Every profile in menu order, and the default.
@@ -466,6 +553,11 @@ pub struct Profiles {
     pub default: usize,
     /// Ghostty's `initial-command`, for the first Surface only.
     pub initial: Option<String>,
+    /// Windows Terminal fragments' colour schemes, found as themes after
+    /// the themes folder and the built-in collection (ADR 0019).
+    pub schemes: Vec<crate::wt_fragments::Scheme>,
+    /// The fragment files read.
+    pub fragment_files: Vec<crate::wt_fragments::FragmentFile>,
 }
 impl Profiles {
     /// Merge `detected` (platform shell first), `command` and the profile
@@ -486,22 +578,17 @@ impl Profiles {
         if let Some(command) = &inherited {
             let key = String::from(program_name(command));
             list.push(base(
-                &key,
-                command,
-                None,
-                Directory::Inherit,
+                &Detected {
+                    name: key,
+                    command: command.clone(),
+                    ..Detected::default()
+                },
                 Source::Command,
             ));
         }
         for found in detected.iter().take(PROFILES_MAX) {
             if !list.iter().any(|p: &Profile| same(&p.key, &found.name)) {
-                list.push(base(
-                    &found.name,
-                    &found.command,
-                    found.icon.clone(),
-                    found.directory.clone(),
-                    Source::Detected,
-                ));
+                list.push(base(found, Source::Detected));
             }
         }
         let shell = inherited.unwrap_or_else(|| comspec.into());
@@ -510,10 +597,11 @@ impl Profiles {
                 at
             } else if list.len() < PROFILES_MAX {
                 list.push(base(
-                    &file.key,
-                    &shell,
-                    None,
-                    Directory::Inherit,
+                    &Detected {
+                        name: file.key.clone(),
+                        command: shell.clone(),
+                        ..Detected::default()
+                    },
                     Source::Config,
                 ));
                 list.len() - 1
@@ -543,6 +631,8 @@ impl Profiles {
             list,
             default,
             initial: config.initial.clone(),
+            schemes: Vec::new(),
+            fragment_files: Vec::new(),
         }
     }
     /// The visible profiles in menu order, with their index in `list`.
@@ -576,24 +666,36 @@ impl Profiles {
     pub fn default_profile(&self) -> Option<&Profile> {
         self.list.get(self.default)
     }
-    /// Give each detected PowerShell older than 7 [`POWERSHELL_THEME`]
-    /// (ADR 0016), unless it is the default profile, the main configuration
-    /// sets a theme or colour (`configured`) or its file does. `version`
-    /// reads the major version of a program's file version resource.
+    /// Give each detected profile its default theme: a fragment's scheme or
+    /// a distribution's theme (ADR 0019), else [`POWERSHELL_THEME`] for a
+    /// PowerShell older than 7 (ADR 0016). Not for the default profile, nor
+    /// when the main configuration sets a theme or colour (`configured`) or
+    /// the profile's file does. `version` reads the major version of a
+    /// program's file version resource.
     pub fn default_themes(&mut self, configured: bool, version: impl Fn(&str) -> Option<u32>) {
-        if configured {
-            return;
-        }
         let default = self.default;
         for (index, profile) in self.list.iter_mut().enumerate() {
-            if index != default
-                && profile.source == Source::Detected
-                && profile.appearance.is_empty()
-                && powershell_major(&profile.command, &version).is_some_and(|major| major < 7)
+            let candidate = profile.default_theme.take();
+            if configured
+                || index == default
+                || profile.source != Source::Detected
+                || !profile.appearance.is_empty()
             {
+                continue;
+            }
+            let theme = candidate.or_else(|| {
+                powershell_major(&profile.command, &version)
+                    .is_some_and(|major| major < 7)
+                    .then(|| DefaultTheme {
+                        theme: POWERSHELL_THEME.into(),
+                        origin: ThemeOrigin::PowerShell,
+                    })
+            });
+            if let Some(theme) = theme {
                 profile
                     .appearance
-                    .push((crate::themes::KEY.into(), POWERSHELL_THEME.into()));
+                    .push((crate::themes::KEY.into(), theme.theme.clone()));
+                profile.default_theme = Some(theme);
             }
         }
     }
@@ -627,27 +729,24 @@ pub fn powershell_major(command: &str, version: impl Fn(&str) -> Option<u32>) ->
     version(path)
 }
 
-fn base(
-    key: &str,
-    command: &str,
-    icon: Option<Icon>,
-    directory: Directory,
-    source: Source,
-) -> Profile {
+fn base(found: &Detected, source: Source) -> Profile {
     Profile {
-        key: key.into(),
-        name: key.into(),
-        command: command.into(),
-        directory,
-        icon,
+        key: found.name.clone(),
+        name: found.label.clone().unwrap_or_else(|| found.name.clone()),
+        command: found.command.clone(),
+        directory: found.directory.clone(),
+        icon: found.icon.clone(),
         title: None,
         tab_color: None,
         elevate: false,
-        hidden: false,
+        hidden: found.hidden,
         source,
         integration: Vec::new(),
         appearance: Vec::new(),
         surface: Vec::new(),
+        default_theme: found.theme.clone(),
+        hidden_default: found.hidden,
+        fragment: found.fragment.clone(),
     }
 }
 fn apply(profile: &mut Profile, file: &ProfileFile, comspec: &str) {
@@ -670,7 +769,9 @@ fn apply(profile: &mut Profile, file: &ProfileFile, comspec: &str) {
     profile.title.clone_from(&file.title);
     profile.tab_color = file.tab_color;
     profile.elevate = file.elevate.unwrap_or(false);
-    profile.hidden = file.hidden.unwrap_or(false);
+    if let Some(hidden) = file.hidden {
+        profile.hidden = hidden;
+    }
     profile.integration.clone_from(&file.integration);
     profile.appearance.clone_from(&file.appearance);
     profile.surface.clone_from(&file.surface);
@@ -837,12 +938,14 @@ mod tests {
                 command: r"C:\Windows\system32\cmd.exe".into(),
                 icon: Icon::parse(r"C:\Windows\system32\cmd.exe"),
                 directory: Directory::Inherit,
+                ..Detected::default()
             },
             Detected {
                 name: "Git Bash".into(),
                 command: r#""C:\Program Files\Git\bin\bash.exe" --login -i"#.into(),
                 icon: Icon::parse(r"C:\Program Files\Git\git-bash.exe"),
                 directory: Directory::Inherit,
+                ..Detected::default()
             },
         ]
     }
@@ -1133,6 +1236,7 @@ mod tests {
                 command: command.into(),
                 icon: None,
                 directory: Directory::Inherit,
+                ..Detected::default()
             });
         }
         shells
@@ -1186,6 +1290,108 @@ mod tests {
         let mut profiles = Profiles::resolve(&config(&[]), &detected(), &[mine], "cmd.exe");
         profiles.default_themes(false, unknown);
         assert!(themed(&profiles).is_empty());
+    }
+
+    #[test]
+    fn distributions_take_their_default_theme_by_the_same_rules() {
+        let unknown = |_: &str| None;
+        let ubuntu = Detected {
+            name: "Ubuntu".into(),
+            command: r"C:\Windows\System32\wsl.exe -d Ubuntu --cd ~".into(),
+            theme: Some(DefaultTheme {
+                theme: "Ubuntu-ColorScheme".into(),
+                origin: ThemeOrigin::Fragment("CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc".into()),
+            }),
+            fragment: Some("CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc".into()),
+            ..Detected::default()
+        };
+        let mut shells = shells();
+        shells.push(ubuntu);
+        let theme = |profiles: &Profiles| {
+            let profile = profiles.find("Ubuntu").expect("Ubuntu");
+            (
+                profile.appearance.clone(),
+                profile.default_theme.as_ref().map(DefaultTheme::hint),
+            )
+        };
+        let mut profiles = Profiles::resolve(&config(&[]), &shells, &[], "cmd.exe");
+        profiles.default_themes(false, unknown);
+        assert_eq!(
+            theme(&profiles),
+            (
+                vec![("theme".into(), "Ubuntu-ColorScheme".into())],
+                Some("Ubuntu-ColorScheme, from Ubuntu (Windows Terminal)".into())
+            )
+        );
+        // Not the default profile, not over the user's colours or its file's.
+        let none = (Vec::new(), None);
+        let named = config(&[("v7-default-profile", "ubuntu")]);
+        let mut profiles = Profiles::resolve(&named, &shells, &[], "cmd.exe");
+        profiles.default_themes(false, unknown);
+        assert_eq!(theme(&profiles), none);
+        let mut profiles = Profiles::resolve(&config(&[]), &shells, &[], "cmd.exe");
+        profiles.default_themes(true, unknown);
+        assert_eq!(theme(&profiles), none);
+        let (own, _) = file("Ubuntu", "theme = Dracula\n");
+        let mut profiles = Profiles::resolve(&config(&[]), &shells, &[own], "cmd.exe");
+        profiles.default_themes(false, unknown);
+        assert_eq!(
+            theme(&profiles),
+            (vec![("theme".into(), "Dracula".into())], None)
+        );
+        // A file that changes only the command keeps the distribution's theme.
+        let (command, _) = file("Ubuntu", "command = cmd.exe /k ver\n");
+        let mut profiles = Profiles::resolve(&config(&[]), &shells, &[command], "cmd.exe");
+        profiles.default_themes(false, unknown);
+        assert_eq!(theme(&profiles).0.len(), 1);
+        // Windows PowerShell says where its theme comes from too.
+        let powershell = profiles.find("Windows PowerShell").expect("PowerShell");
+        assert_eq!(
+            powershell
+                .default_theme
+                .as_ref()
+                .map(DefaultTheme::hint)
+                .as_deref(),
+            Some("Campbell Powershell, Windows Terminal's default")
+        );
+        assert_eq!(
+            powershell
+                .default_theme
+                .as_ref()
+                .map(DefaultTheme::tag)
+                .as_deref(),
+            Some("Campbell Powershell \u{b7} Windows Terminal")
+        );
+        assert_eq!(app_name("Git"), "Git");
+        assert_eq!(app_name("Microsoft.WSL"), "WSL");
+    }
+
+    #[test]
+    fn a_fragment_hidden_profile_stays_hidden_until_its_file_says_otherwise() {
+        let hidden = Detected {
+            name: "Debian".into(),
+            command: "wsl.exe -d Debian".into(),
+            hidden: true,
+            ..Detected::default()
+        };
+        let profiles =
+            Profiles::resolve(&config(&[]), core::slice::from_ref(&hidden), &[], "cmd.exe");
+        assert!(
+            profiles
+                .find("Debian")
+                .is_some_and(|p| p.hidden && p.hidden_default)
+        );
+        let (title, _) = file("Debian", "title = deb\n");
+        let profiles = Profiles::resolve(
+            &config(&[]),
+            core::slice::from_ref(&hidden),
+            &[title],
+            "cmd.exe",
+        );
+        assert!(profiles.find("Debian").is_some_and(|p| p.hidden));
+        let (shown, _) = file("Debian", "v7-profile-hidden = false\n");
+        let profiles = Profiles::resolve(&config(&[]), &[hidden], &[shown], "cmd.exe");
+        assert!(profiles.find("Debian").is_some_and(|p| !p.hidden));
     }
 
     #[test]

@@ -36,10 +36,23 @@ impl Settings {
         Ok(settings)
     }
     /// A profile's colours (ADR 0016): the main configuration's, then the
-    /// profile's theme, then its colour keys. None when it sets none.
-    pub fn profile_colors(
+    /// profile's theme, then its colour keys. None when it sets none. A default theme from a
+    /// Windows Terminal fragment is that fragment's scheme even where a
+    /// theme of the same name exists, as in Windows Terminal (ADR 0019):
+    /// WSL's own fragment names its scheme "Ubuntu".
+    pub fn profile_colors_of(
+        &self,
+        profile: &v7_core::profiles::Profile,
+    ) -> Option<v7_core::colors::Colors> {
+        let fragment = profile.default_theme.as_ref().is_some_and(|theme| {
+            matches!(theme.origin, v7_core::profiles::ThemeOrigin::Fragment(_))
+        });
+        self.colors_of(&profile.appearance, fragment)
+    }
+    fn colors_of(
         &self,
         appearance: &[(String, String)],
+        fragment_first: bool,
     ) -> Option<v7_core::colors::Colors> {
         if appearance.is_empty() {
             return None;
@@ -60,7 +73,13 @@ impl Settings {
             self.colors.clone()
         };
         if let Some(Ok(Some(theme))) = theme.map(v7_core::themes::Theme::parse) {
-            match crate::themes::load(theme.name(self.dark), &self.themes_dir, &self.themes) {
+            let name = theme.name(self.dark);
+            let found = match self.fragment_scheme(name).filter(|_| fragment_first) {
+                Some(scheme) => Ok(scheme),
+                None => crate::themes::load(name, &self.themes_dir, &self.themes)
+                    .or_else(|problems| self.fragment_scheme(name).ok_or(problems)),
+            };
+            match found {
                 Ok(entries) => {
                     for (key, value) in &entries.entries {
                         if v7_core::colors::KEYS.contains(&key.as_str()) {
@@ -82,13 +101,34 @@ impl Settings {
         }
         Some(colors)
     }
+    /// A Windows Terminal fragment's colour scheme as a theme (ADR 0019):
+    /// found after the themes folder and the built-in collection.
+    fn fragment_scheme(&self, name: &str) -> Option<v7_core::config::Config> {
+        let scheme = self.profiles().schemes.iter().find(|s| s.name == name)?;
+        Some(v7_core::themes::entries(
+            &format!("Windows Terminal scheme {name}"),
+            &scheme.text,
+        ))
+    }
     /// Every profile, detected and configured (ADR 0013). Installed shells
-    /// are detected and every profile file read on the first call; problems
-    /// go to the debug output.
+    /// are detected, Windows Terminal's fragments and every profile file
+    /// read on the first call; problems go to the debug output.
     pub fn profiles(&self) -> &v7_core::profiles::Profiles {
         self.profiles.get_or_init(|| {
             let config = &self.profile_config;
-            let detected = crate::platform::profiles::detect(config.enabled && config.detect);
+            let all = config.enabled && config.detect;
+            let mut detected = crate::platform::profiles::detect(all);
+            let mut fragments = v7_core::wt_fragments::Fragments::default();
+            if all && config.fragments {
+                fragments = crate::platform::profiles::fragments();
+                let bundled = crate::themes::collection(&self.themes);
+                v7_core::wt_fragments::apply(&fragments, &mut detected, |name| {
+                    bundled.is_some_and(|c| c.find(name).is_some())
+                });
+                for problem in &fragments.problems {
+                    crate::platform::debug(&format!("Voyager7: {problem}\n"));
+                }
+            }
             let mut files = alloc::vec::Vec::new();
             if config.enabled {
                 for key in crate::platform::profiles::files(&self.profiles_dir) {
@@ -102,6 +142,8 @@ impl Settings {
                 &crate::platform::shell(),
             );
             profiles.default_themes(self.colors_configured, major_version);
+            profiles.schemes = fragments.schemes;
+            profiles.fragment_files = fragments.files;
             profiles
         })
     }

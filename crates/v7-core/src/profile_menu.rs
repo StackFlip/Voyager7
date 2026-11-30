@@ -157,6 +157,7 @@ mod tests {
             command: "cmd.exe".into(),
             icon: None,
             directory: Directory::Inherit,
+            ..Detected::default()
         }];
         let files = [
             crate::profiles::ProfileFile {

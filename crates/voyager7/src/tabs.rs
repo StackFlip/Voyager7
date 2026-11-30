@@ -1098,7 +1098,7 @@ impl Tabs {
                         .as_ref()
                         .map_or(scene.settings.font.size, |f| f.size),
                 );
-                let own = profile.and_then(|p| scene.settings.profile_colors(&p.appearance));
+                let own = profile.and_then(|p| scene.settings.profile_colors_of(p));
                 surface
                     .terminal
                     .set_colors(own.as_ref().unwrap_or(&scene.settings.colors))

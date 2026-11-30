@@ -371,7 +371,8 @@ keys; CLI forms like `--v7-bidi=off` also work). Run `voyager7 +explain-config
 - `v7-legacy-default-colors` (`true` | `false`, default `true`): fix default
   text and background colors for older PowerShell (PSReadLine) prompts on
   bundled ConPTY.
-- `v7-profiles`, `v7-profile-detect`, `v7-default-profile`, `v7-profile-order`,
+- `v7-profiles`, `v7-profile-detect`, `v7-profile-fragments`,
+  `v7-default-profile`, `v7-profile-order`,
   and the profile-file keys `v7-profile-name`, `v7-profile-icon`,
   `v7-profile-tab-color`, `v7-profile-elevate`, `v7-profile-hidden`: see
   [Shell profiles](#shell-profiles) below.
@@ -574,9 +575,21 @@ Core 6) uses the Campbell Powershell theme, unless it is the default profile.
 The version comes from its install folder or its file version; nothing is
 started. This applies only while neither your configuration nor that
 profile's file sets `theme` or a colour key. Every other profile (Command
-Prompt, PowerShell 7 and later, Git Bash, WSL, …) uses Ghostty's colours, so
+Prompt, PowerShell 7 and later, Git Bash, …) uses Ghostty's colours, so
 on Windows 7 a cmd tab is in Ghostty's colours and a Windows PowerShell tab
 in Campbell Powershell.
+
+Apps also give Windows Terminal profiles, icons and colour schemes in JSON
+fragments; Ubuntu's Store package, for one, gives its distribution Ubuntu's
+purple scheme. On Windows 10 and later Voyager7 reads them too, read only:
+the `Fragments` folders under `%LOCALAPPDATA%` and `%ProgramData%\Microsoft\Windows
+Terminal`, and the fragments of each WSL distribution's package. A fragment's
+scheme becomes the default theme of the profile it names, by the same rules
+as Campbell Powershell above; a fragment's new profiles join the list
+(merged with detected ones by name, without duplicates) and its `hidden`
+is respected. An Ubuntu distribution without a fragment uses the built-in
+Ubuntu theme. Settings tags each profile with its default theme and where
+it comes from ("Ubuntu · WSL"); `v7-profile-fragments = false` turns fragments off. See ADR 0019.
 In the main file, `v7-default-profile`, `v7-profile-order` (repeatable) and
 `v7-profile-detect` shape the list, and `v7-profiles = false` turns profiles
 off, which is the default on Linux and macOS. Settings (Ctrl+,) has a

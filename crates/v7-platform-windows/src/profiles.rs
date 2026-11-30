@@ -91,6 +91,23 @@ impl Probe for WindowsProbe {
     fn build(&self) -> u32 {
         crate::caption::build()
     }
+    fn files(&self, folder: &str, extension: &str) -> Vec<String> {
+        list(folder, &alloc::format!("*{extension}"), false)
+            .into_iter()
+            .filter(|name| {
+                name.len() > extension.len()
+                    && name
+                        .get(name.len() - extension.len()..)
+                        .is_some_and(|tail| tail.eq_ignore_ascii_case(extension))
+            })
+            .collect()
+    }
+    fn read(&self, path: &str, max: usize) -> Option<Vec<u8>> {
+        if path.starts_with(r"\\") || self.remote(path) {
+            return None;
+        }
+        crate::files::read_file_max(path, max).ok()
+    }
 }
 
 /// The installed shells, Command Prompt first; Command Prompt only when
@@ -106,6 +123,27 @@ pub fn detect(all: bool) -> Vec<Detected> {
     found
 }
 static DETECT_US: AtomicU32 = AtomicU32::new(0);
+
+/// What Windows Terminal's JSON fragments add (ADR 0019); nothing before
+/// Windows 10. Reads only files and registry strings.
+#[must_use]
+pub fn fragments() -> v7_core::wt_fragments::Fragments {
+    let start = crate::fonts::ticks();
+    let probe = WindowsProbe::default();
+    let files = v7_core::wt_fragments::locate(&probe);
+    let found = v7_core::wt_fragments::read(&probe, files);
+    FRAGMENTS_US.store(
+        u32::try_from(crate::fonts::elapsed_us(start)).unwrap_or(u32::MAX),
+        Ordering::Relaxed,
+    );
+    found
+}
+static FRAGMENTS_US: AtomicU32 = AtomicU32::new(0);
+/// How long the last fragment read took, in microseconds.
+#[must_use]
+pub fn fragments_us() -> u32 {
+    FRAGMENTS_US.load(Ordering::Relaxed)
+}
 /// How long the last detection took, in microseconds (NOTES, the Inspector).
 #[must_use]
 pub fn detect_us() -> u32 {
@@ -469,6 +507,13 @@ pub(crate) fn extract(path: &str, index: i32, size: i32) -> HICON {
     let Some(found) = found else {
         return ptr::null_mut();
     };
+    if path.len() > 4
+        && path
+            .get(path.len() - 4..)
+            .is_some_and(|e| e.eq_ignore_ascii_case(".png"))
+    {
+        return png(&path, size);
+    }
     let mut handle = ptr::null_mut();
     let sizes = (size as u32 & 0xffff) | ((size as u32 & 0xffff) << 16);
     // SAFETY: A terminated path and one live output; the handle is owned by
@@ -484,6 +529,31 @@ pub(crate) fn extract(path: &str, index: i32, size: i32) -> HICON {
         )
     };
     if status == 0 { handle } else { ptr::null_mut() }
+}
+/// A PNG image as an icon (a fragment's packaged icon, ADR 0019): Windows
+/// Vista and later decode PNG icon resources themselves.
+fn png(path: &str, size: i32) -> HICON {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, LR_DEFAULTCOLOR};
+    const PNG_BYTES_MAX: usize = 1024 * 1024;
+    let Ok(bytes) = crate::files::read_file_max(path, PNG_BYTES_MAX) else {
+        return ptr::null_mut();
+    };
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return ptr::null_mut();
+    }
+    // SAFETY: The buffer is live for the call and `len` bytes long; 0x30000
+    // is the icon format version every Windows since 3.0 takes.
+    unsafe {
+        CreateIconFromResourceEx(
+            bytes.as_ptr(),
+            bytes.len() as u32,
+            1,
+            0x0003_0000,
+            size,
+            size,
+            LR_DEFAULTCOLOR,
+        )
+    }
 }
 /// `%VAR%` expanded as Windows does.
 #[must_use]

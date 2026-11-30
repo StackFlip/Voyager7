@@ -1320,16 +1320,23 @@ fn draw_row(pane: &Pane, model: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
     let name = pane.editor.value(index, Field::Name);
     let label = RECT { left: x, ..r };
     look::text(item.hDC, look.body, ink, &label, &name, look::LINE);
-    // Only what sets a row apart is tagged.
+    // Only what sets a row apart is tagged: hidden, default, or its default
+    // theme and where that comes from (ADR 0016, 0019), never over the name.
     let tag = if hidden {
-        "hidden"
+        String::from("hidden")
     } else if default {
-        "default"
+        String::from("default")
     } else {
-        ""
+        entry
+            .effective
+            .default_theme
+            .as_ref()
+            .map(v7_core::profiles::DefaultTheme::tag)
+            .unwrap_or_default()
     };
     let format = look::LINE | windows_sys::Win32::Graphics::Gdi::DT_RIGHT;
     let right = RECT {
+        left: (x + Look::width(look.body, &name) + look::space(look::GAP)).min(r.right),
         right: r.right,
         ..label
     };
@@ -1338,7 +1345,7 @@ fn draw_row(pane: &Pane, model: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
         look.body,
         if selected { ink } else { p.muted },
         &right,
-        tag,
+        &tag,
         format,
     );
     if focused && item.itemState & ODS_NOFOCUSRECT == 0 {

@@ -504,6 +504,7 @@ pub mod profile_detect;
 pub mod profile_editor;
 pub mod profile_menu;
 pub mod profiles;
+pub mod wt_fragments;
 
 pub mod notifications;
 

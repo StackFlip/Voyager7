@@ -52,7 +52,7 @@ impl Launch {
             tab_color: profile
                 .tab_color
                 .filter(|_| settings.profile_config.enabled),
-            colors: settings.profile_colors(&profile.appearance),
+            colors: settings.profile_colors_of(profile),
             look: look(settings, Some(profile)),
         }
     }
@@ -217,9 +217,10 @@ fn report_to(path: &str) -> Result<(), ()> {
     let mut text = String::new();
     writeln!(
         text,
-        "enabled={} detect_us={} default={}",
+        "enabled={} detect_us={} fragments_us={} default={}",
         profiles.enabled,
         platform::profiles::detect_us(),
+        platform::profiles::fragments_us(),
         profiles.default_profile().map_or("", |p| p.key.as_str())
     )
     .map_err(|_| ())?;
@@ -231,7 +232,7 @@ fn report_to(path: &str) -> Result<(), ()> {
             .is_some_and(|icon| !platform::profiles::icon(icon, 16).is_null());
         writeln!(
             text,
-            "{}\t{}\t{:?}\t{}\ticon={} loaded={loaded} hidden={} elevate={} dir={} colors=[{}]",
+            "{}\t{}\t{:?}\t{}\ticon={} loaded={loaded} hidden={} elevate={} dir={} fragment={} theme_from={} colors=[{}]",
             profile.key,
             profile.name,
             profile.source,
@@ -240,6 +241,12 @@ fn report_to(path: &str) -> Result<(), ()> {
             profile.hidden,
             profile.elevate,
             profile.directory.label(),
+            profile.fragment.as_deref().unwrap_or(""),
+            profile
+                .default_theme
+                .as_ref()
+                .map(v7_core::profiles::DefaultTheme::hint)
+                .unwrap_or_default(),
             profile
                 .appearance
                 .iter()
@@ -248,6 +255,12 @@ fn report_to(path: &str) -> Result<(), ()> {
                 .join("; ")
         )
         .map_err(|_| ())?;
+    }
+    for file in &profiles.fragment_files {
+        writeln!(text, "fragment-file\t{}\t{}", file.source, file.path).map_err(|_| ())?;
+    }
+    for scheme in &profiles.schemes {
+        writeln!(text, "fragment-scheme\t{}\t{}", scheme.name, scheme.source).map_err(|_| ())?;
     }
     text.push_str(&settings.diagnostics);
     platform::write_file(path, text.as_bytes()).map_err(|_| ())
