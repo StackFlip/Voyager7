@@ -52,7 +52,7 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 
 ## Engineering notes
 
-- [Decisions](adr/): one short ADR per hard-to-reverse choice.
+- [Decisions](adr/README.md): one short ADR per hard-to-reverse choice.
 - [Style](guides/STYLE.md): TigerStyle adapted for Voyager7, enforced by lints.
 - [Testing](guides/testing.md): the seams, the golden rules, and the budgets.
 - [Dependencies](guides/dependencies.md): the allowlist with a reason per crate.

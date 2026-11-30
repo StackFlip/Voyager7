@@ -1,0 +1,140 @@
+# Voyager7
+
+A terminal emulator for 64-bit Windows 7 and later, built in Rust on
+[libghostty-vt](https://github.com/ghostty-org/ghostty) and Direct3D 11.
+
+Version 1.0.0 runs interactively on 64-bit Windows 7 SP1 (Hook + Scraper) and
+Windows 10 1809+ (ConPTY), with tabs, splits, Ghostty configuration and CLI
+actions, native Settings and Inspector windows, and a Windows installer.
+Packages are unsigned, so SmartScreen may warn on first run.
+
+Download it from the [releases page](https://github.com/StackFlip/Voyager7/releases),
+then see [Install](install.md). The source is on
+[GitHub](https://github.com/StackFlip/Voyager7).
+
+## Goal
+
+- Run on **64-bit Windows 7 SP1** (x64 only) without VxKex, Cygwin, or a system-wide shim.
+- Use **libghostty-vt** as the VT engine and run natively on **Windows 10 1809+** via ConPTY
+  from the same binary.
+- Be noticeably better than ConEmu on Windows 7: faster output and correct modern VT
+  programs. Nushell on Windows 7 scrolls, rewraps and keeps a usable prompt in Voyager7; in
+  ConEmu 230724 its viewport jumps and its output stalls (see [Performance](performance.md)).
+- Be **100% compatible with Ghostty** on Windows. Every Ghostty config loads without errors
+  today; [Ghostty compatibility](ghostty-compatibility.md) tracks the rest.
+- Stay **small, fast, and standalone** in the mould of [File Pilot](guides/filepilot.md):
+  one executable, in-box system DLLs only, zero idle CPU, one instanced draw call per frame.
+- Later: Linux (`wgpu`) and macOS ports.
+
+## Getting started
+
+There are three packages (see [Install](install.md) for silent-install flags, sidecars, and
+`+version --full`):
+
+- **Installer (`Voyager7-Setup.exe`):** per-user install to `%LOCALAPPDATA%\Programs\Voyager7`
+  with optional sidecar fonts (Cascadia Mono, Noto Color/Mono Emoji, Symbols Nerd Font 3.4.0,
+  ANAKRON 8x12), Start menu shortcut, user `PATH`, Explorer "Open in Voyager7" menu, and
+  bundled ConPTY on Windows 10 1809+.
+- **Portable (`voyager7-<version>-win64.zip`):** extract and run `voyager7.exe`. Keep
+  `voyager7.com` beside it for synchronous CLI output in cmd and PowerShell, along with the
+  optional `fonts/` folder and license notices.
+- **Bare executable (`voyager7-<version>-win64-standalone-min.exe`):** no bundled fonts or
+  ConPTY; falls back to Consolas and installed system fonts.
+
+On first run, Voyager7 creates a commented config template at `%APPDATA%\Voyager7\config`
+(it also reads `config.ghostty` if present). Press `Ctrl+,` for the Settings window,
+`Ctrl+Shift+P` for the Command Palette, or run `voyager7 +version` and
+`voyager7 +show-config --default --docs` from a shell. Every key is in the
+[configuration reference](reference/config.md).
+
+<!-- SCREENSHOTS: delete this line and the last one when docs/images has the files.
+
+## Screenshots
+
+### Windows 10
+
+<div class="v7-gallery">
+<figure>
+<a href="images/win10-no-tabs.png"><img src="images/win10-no-tabs.png" alt="Voyager7 on Windows 10 with one tab and no tab bar" loading="lazy"></a>
+<figcaption>One tab, tab bar hidden (<code>window-show-tab-bar = auto</code>).</figcaption>
+</figure>
+<figure>
+<a href="images/win10-tabs-auto.png"><img src="images/win10-tabs-auto.png" alt="Voyager7 on Windows 10 with several tabs" loading="lazy"></a>
+<figcaption>Several tabs with <code>window-show-tab-bar = auto</code>.</figcaption>
+</figure>
+<figure>
+<a href="images/win10-tabs-always.png"><img src="images/win10-tabs-always.png" alt="Voyager7 on Windows 10 with one tab and the tab bar shown" loading="lazy"></a>
+<figcaption>One tab with <code>window-show-tab-bar = always</code>, the default.</figcaption>
+</figure>
+</div>
+
+### Windows 7
+
+<div class="v7-gallery">
+<figure>
+<a href="images/win7-aero.png"><img src="images/win7-aero.png" alt="Voyager7 on Windows 7 with the Aero theme" loading="lazy"></a>
+<figcaption>Aero theme.</figcaption>
+</figure>
+<figure>
+<a href="images/win7-basic.png"><img src="images/win7-basic.png" alt="Voyager7 on Windows 7 with the Windows 7 Basic theme" loading="lazy"></a>
+<figcaption>Windows 7 Basic theme.</figcaption>
+</figure>
+<figure>
+<a href="images/win7-classic.png"><img src="images/win7-classic.png" alt="Voyager7 on Windows 7 with the Windows Classic theme" loading="lazy"></a>
+<figcaption>Windows Classic theme.</figcaption>
+</figure>
+</div>
+
+SCREENSHOTS -->
+
+## Features
+
+- **[Configuration, themes and CLI](configuration.md):** Ghostty configuration superset
+  (`v7-*` extensions), 821 built-in themes (`+list-themes`), native Settings editor, and
+  Ghostty `+action` CLI including `+ssh`.
+- **[Tabs and titles](tabs-and-titles.md):** File Pilot-style GPU tab strip (native
+  caption on Windows 10, native Aero caption on Windows 7), per-tab taskbar thumbnails, and
+  manual tab/window/split titles.
+- **[Shell profiles and drag-and-drop](shell-profiles.md):** automatic detection of
+  installed shells and WSL distributions, Windows Terminal JSON fragments, taskbar jump list,
+  and shell-aware path quoting when dropping files.
+- **[Splits](splits.md):** horizontal and vertical splits with independent Backends,
+  zoom, resize overlay, per-split search, and Ghostty key bindings.
+- **[Quick terminal](quick-terminal.md):** edge-docked drop-down terminal bound with
+  `global:` hotkeys or `voyager7 +toggle-quick-terminal`.
+- **[Keyboard selection, URLs and moving tabs](keyboard-selection-and-urls.md):**
+  `adjust_selection`, block selection, Mark mode (`Ctrl+Shift+M`), rich HTML/RTF clipboard
+  copy, Ctrl+click links, and tab tear-off/drag.
+- **[Kitty graphics](kitty-graphics.md):** inline, file, and shared-memory images,
+  Unicode placeholders, and animation on bundled ConPTY and the Windows 7 Hook.
+- **[Right-to-left text and complex scripts](adr/0007-paragraph-bidi-policy.md):**
+  per-row implicit BiDi reordering (UAX #9) with logical cursor and selection mapping, Arabic
+  joining and shaping across cells, combining marks, and per-cluster fallback fonts (`v7-bidi`,
+  `v7-bidi-base`). Levels resolve per row rather than across wrapped paragraphs, BiDi escape
+  sequences are not implemented yet, and mixed Arabic/Latin paragraphs stay left-to-right under
+  `auto` ([known limits in ADR 0007](adr/0007-paragraph-bidi-policy.md#consequences)).
+- **[Toasts, progress and notifications](notifications.md):** clipboard/reload tooltips,
+  OSC 9;4 progress bars and taskbar progress, OSC 133 command-finish alerts, and configurable
+  bell.
+- **[80- and 132-column mode](column-modes.md):** DECCOLM (`ESC[?40h`, `ESC[?3h`/`?3l`)
+  window and console resizing on ConPTY and Windows 7.
+- **[Default terminal](default-terminal.md):** native default-terminal registration on
+  Windows 10 22H2/11 and optional Explorer hook (`v7-defterm.dll`) on Windows 7 to 10.
+
+## Acknowledgements
+
+Thanks to [cosmic-text](https://github.com/pop-os/cosmic-text), which serves as Voyager7's
+`no_std` Text Engine on every platform, including Windows 7. It gives Voyager7 OpenType shaping
+through HarfRust (including Arabic joining and complex-script shaping), glyph and color-emoji
+rasterization through swash, and font database and fallback handling over our loaded fonts.
+
+Voyager7 is also built on [Ghostty](https://github.com/ghostty-org/ghostty): `libghostty-vt`
+is the VT engine, and Ghostty defines the configuration, theme, and `+action` CLI model.
+
+## License
+
+Voyager7's own code is MIT-licensed; see
+[LICENSE](https://github.com/StackFlip/Voyager7/blob/main/LICENSE). Bundled components
+(libghostty-vt, Ghostty data, ConPTY sidecars, Rust crates, and sidecar fonts) keep their own
+licences; see [licenses/](https://github.com/StackFlip/Voyager7/tree/main/licenses) and the
+`NOTICE` file shipped with release packages.

@@ -1,0 +1,71 @@
+# Builds the documentation site with mdBook and deploys it to GitHub Pages
+# (https://voyager7.stackflip.dev). The reference pages under docs/reference
+# are committed; `cargo test` fails when they are stale.
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/**
+      - book.toml
+      - scripts/mdbook-frontmatter.py
+      - scripts/check-book-links.py
+      - xtask/src/docs_reference.rs
+      - crates/voyager7/src/cli/config_docs.rs
+      - crates/voyager7/src/cli/data/**
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      # The same mdBook as the dev shell (flake.nix).
+      MDBOOK_VERSION: 0.5.4
+      MDBOOK_SHA256: 3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mdBook
+        run: |
+          archive="$RUNNER_TEMP/mdbook.tar.gz"
+          curl -sSfL -o "$archive" \
+            "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${MDBOOK_SHA256}  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/mdbook"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/mdbook"
+          echo "$RUNNER_TEMP/mdbook" >> "$GITHUB_PATH"
+      - name: Build the book
+        run: |
+          mdbook build
+          # mdBook copies every non-Markdown file under docs/; the dev records
+          # are not part of the site.
+          rm -rf build/book/history build/book/research build/book/plans build/book/test-results
+      - name: Check links
+        run: python3 scripts/check-book-links.py build/book
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: build/book
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

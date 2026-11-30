@@ -108,7 +108,8 @@ and all 19 CLI `+actions` (100%). The full table and the plan to reach 100% are 
 
 ## Documentation
 
-Full index: [docs/README.md](docs/README.md). Vocabulary is fixed in [GLOSSARY.md](GLOSSARY.md).
+The documentation site is <https://voyager7.stackflip.dev>, built from `docs/`. Full index:
+[docs/README.md](docs/README.md). Vocabulary is fixed in [GLOSSARY.md](GLOSSARY.md).
 
 - [Architecture](docs/architecture.md): the Windows console problem, Backend/VT/Renderer
   pipeline, layer choices, and engineering notes.

@@ -6,7 +6,7 @@ Order agreed 2026-11-05. Each step was built test-first per [guides/testing.md](
    for `x86_64-windows.win7-gnu` with the patches in `patches/`, and the C harness and
    Ghostty's own lib-vt suite pass on a real Windows 7 SP1 VM (7,119 passed, 0 failed). The
    wait/wake, memory-reset and out-of-memory probes pass. See
-   [guides/test-results.md](guides/test-results.md) and [tests/win7/REPORT.md](../tests/win7/REPORT.md).
+   [guides/test-results.md](guides/test-results.md) and [tests/win7/REPORT.md](https://github.com/StackFlip/Voyager7/blob/main/tests/win7/REPORT.md).
 
 2. **Foundations.** Done 2026-11-06. Cargo workspace (`v7-core`, `v7-text`, `v7-vt`,
    `v7-platform-windows`, `v7-gpu-d3d11`, `v7-backend-conpty`, `v7-backend-scraper`,

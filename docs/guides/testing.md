@@ -24,7 +24,7 @@ changes.
    ConPTY. A change is not done until both VMs are green.
 6. **Replay files are the simulator.** Recorded VT byte streams and recorded input
    event logs, with timestamps, replay through the full pipeline deterministically.
-   The existing [VT corpus](../../tests/README.md#vt-corpus-harness) is the first set.
+   The existing [VT corpus](https://github.com/StackFlip/Voyager7/blob/main/tests/README.md#vt-corpus-harness) is the first set.
 7. **Budgets are tests.** The budgets below are measured by scripts on the VMs
    and fail the build like any other test.
 

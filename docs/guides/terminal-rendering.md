@@ -26,7 +26,7 @@ VT bytes -> libghostty-vt cells and attributes
 ```
 
 Using libghostty-vt does not give Voyager7 Ghostty's font resolver or renderer.
-The existing [VT corpus](../../tests/README.md) checks terminal state; it cannot prove
+The existing [VT corpus](https://github.com/StackFlip/Voyager7/blob/main/tests/README.md) checks terminal state; it cannot prove
 that glyphs connect, emoji have the right presentation, or GPU pixels are correct.
 The renderer needs its own tests.
 
@@ -190,10 +190,10 @@ about Voyager7's pinned libghostty-vt version or its future renderer.
 | cosmic-text `2c9d3bad` | `src/font/fallback/unix.rs`: system emoji preference; additional selection and installed-font tests. |
 
 Voyager7's reusable visual input is
-[`tests/visual/unicode.ans`](../../tests/visual/unicode.ans), a generated UTF-8
+[`tests/visual/unicode.ans`](https://github.com/StackFlip/Voyager7/blob/main/tests/visual/unicode.ans), a generated UTF-8
 fixture covering scripts, styles and glyphs. Run it with `demo unicode` through
 the cmd, PowerShell or Bash runner in `tests/visual/`; see the
-[demo instructions](../../tests/visual/README.md) for usage and capture.
+[demo instructions](https://github.com/StackFlip/Voyager7/blob/main/tests/visual/README.md) for usage and capture.
 Fixtures preserve raw escape bytes and CRLF. The cmd runner is ASCII-only with
 CRLF to avoid Windows 7 batch parsing problems under code page 65001.
 Focused commands in the COSMIC checkouts are:

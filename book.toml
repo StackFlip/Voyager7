@@ -1,0 +1,27 @@
+[book]
+title = "Voyager7"
+description = "A terminal emulator for 64-bit Windows 7 and later, built in Rust on libghostty-vt and Direct3D 11."
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "build/book"
+create-missing = false
+# The default `index` preprocessor would turn docs/README.md into index.html
+# over the Introduction; keep only `links`.
+use-default-preprocessors = false
+
+[preprocessor.links]
+
+[preprocessor.frontmatter]
+command = "python3 scripts/mdbook-frontmatter.py"
+
+[output.html]
+site-url = "/"
+cname = "voyager7.stackflip.dev"
+git-repository-url = "https://github.com/StackFlip/Voyager7"
+edit-url-template = "https://github.com/StackFlip/Voyager7/edit/main/{path}"
+# Keep `--config` and `...` as written, rather than typographic dashes.
+smart-punctuation = false
+# The screenshot gallery on the Introduction page.
+additional-css = ["docs/site.css"]

@@ -119,7 +119,7 @@ nothing to do; idle CPU is zero.
 - Related names have equal length where possible: `source`/`target`.
 - Helpers are prefixed with their caller's name.
 - Nouns over adjectives. Long flags in scripts (`--force`).
-- Use the vocabulary in [GLOSSARY.md](../../GLOSSARY.md); the words under _Avoid_ do
+- Use the vocabulary in [GLOSSARY.md](https://github.com/StackFlip/Voyager7/blob/main/GLOSSARY.md); the words under _Avoid_ do
   not appear in code.
 
 ## Comments and commits

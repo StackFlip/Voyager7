@@ -29,6 +29,8 @@
         packages = [
           (zigPatched system) pkgs.binutils pkgs.python3 pkgs.git
           pkgs.rustup pkgs.llvmPackages.bintools
+          # The documentation site: book.toml, .github/workflows/docs.yml.
+          pkgs.mdbook
         ];
       };
     });

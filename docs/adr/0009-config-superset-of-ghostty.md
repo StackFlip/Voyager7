@@ -84,7 +84,7 @@ output reaches Win7 conhost and fails there as it does natively, and the
 scraper shows native cells. The hook keeps its input, resize, title and
 directory duties. Reload applies the policy to new tabs. ConPTY and the
 Windows 10 scraper are unaffected. See the
-[Windows 7 backend notes](../research/win7-backend-2026-11-11.md#default-vt-output-on-windows-7).
+[Windows 7 backend notes](https://github.com/StackFlip/Voyager7/blob/main/docs/research/win7-backend-2026-11-11.md#default-vt-output-on-windows-7).
 
 `v7-nostalgia = true|false` defaults to false and resets to false on an empty
 value. True draws the terminal with a bitmap font on an integer pixel grid, for
@@ -402,10 +402,10 @@ names retain the MIT credit in licenses/Ghostty-MIT.txt.
 ## Step 6 Part A update
 
 Keybindings, transactional reload, live font configuration and the native system
-menu are now wired into the application. See [Part A](../history/step6a-2026-11-07.md)
+menu are now wired into the application. See [Part A](https://github.com/StackFlip/Voyager7/blob/main/docs/history/step6a-2026-11-07.md)
 for the grammar, action/default table and live/restart inventory. The approved
 Ctrl+, default opens `v7_open_settings`, now implemented by the native
-[Part B Settings editor](../history/step6b-2026-11-07.md).
+[Part B Settings editor](https://github.com/StackFlip/Voyager7/blob/main/docs/history/step6b-2026-11-07.md).
 Errors appear in a nonactivating native diagnostic window. Inspector toggle is
 reserved as a bindable no-op until Part C. The former statement that all font
 keys are unsupported is superseded for font-family/font-size/font-feature.
