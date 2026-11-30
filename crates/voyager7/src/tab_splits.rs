@@ -455,6 +455,13 @@ impl Tabs {
         Ok(())
     }
 }
+/// The pointer in `rect`'s pixels, None when it is outside `rect`.
+fn pane_pointer(window: &platform::Window, rect: Rect) -> Option<(i32, i32)> {
+    window
+        .pointer()
+        .filter(|(x, y)| rect.contains(*x, *y))
+        .map(|(x, y)| (x - rect.left, y - rect.top))
+}
 /// Present one visible surface: the focused one through the Presentation
 /// directly, another by swapping its View in for the call. Its search
 /// advances and its highlights follow; returns the builds and when the
@@ -487,19 +494,12 @@ fn present_one(
     let pass = crate::scrollbar::Pass {
         mode: scene.settings.scrollbar,
         pane,
-        pointer: window
-            .pointer()
-            .filter(|(x, y)| rect.contains(*x, *y))
-            .map(|(x, y)| (x - rect.left, y - rect.top)),
+        pointer: pane_pointer(window, rect),
         changed: dirty,
         now,
     };
-    if let Some(due) =
-        surface
-            .mouse
-            .scrollbar
-            .observe(pass, &mut surface.terminal, &mut surface.search)
-    {
+    let bar = &mut surface.mouse.scrollbar;
+    if let Some(due) = bar.observe(pass, &mut surface.terminal, &mut surface.search) {
         wake = Some(wake.map_or(due, |w| w.min(due)));
     }
     let mut view = if focused {
