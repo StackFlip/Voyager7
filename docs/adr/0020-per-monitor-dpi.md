@@ -7,7 +7,7 @@ owner-approved: false
 # Per-monitor DPI awareness
 
 Until now `voyager7.manifest` declared no DPI awareness. Older notes
-(`docs/step6-fixes-2026-11-08.txt`, the packaging acceptance) kept "the
+(`docs/history/step6-fixes-2026-11-08.txt`, the packaging acceptance) kept "the
 system DPI virtualization policy" on purpose. At 125-200% scaling Windows
 then drew Voyager7 at 96 DPI and stretched the bitmap, so text was blurry.
 Moving a window to a monitor at another scale did not lay it out again.

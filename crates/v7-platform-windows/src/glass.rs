@@ -137,7 +137,7 @@ pub fn slot(window: HWND, chrome: v7_tab_strip::Chrome) -> i32 {
 /// Whether the strip shows the administrator shield: only under Aero without
 /// the custom frame (Vista or Windows 7 when `aero7` is off). Basic, Classic
 /// and the Aero custom frame show it in the caption (title7, aero7,
-/// docs/w70-2026-11-09.txt, docs/w72-2026-11-10.txt).
+/// docs/history/w70-2026-11-09.txt, docs/history/w72-2026-11-10.txt).
 pub fn strip_shield(window: HWND, chrome: v7_tab_strip::Chrome) -> bool {
     chrome == v7_tab_strip::Chrome::Aero && !crate::aero7::on(window)
 }

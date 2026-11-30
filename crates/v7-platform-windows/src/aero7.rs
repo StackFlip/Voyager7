@@ -1,8 +1,8 @@
 //! Windows 7 (and Vista) with DWM composition: a custom frame, so the ☰ and the
 //! administrator shield sit in the glass caption as they do in Basic and
-//! Classic (`title7`), with the strip hidden for one tab (docs/w72-2026-11-10.txt).
+//! Classic (`title7`), with the strip hidden for one tab (docs/history/w72-2026-11-10.txt).
 //!
-//! A composited frame ignores nonclient GDI (docs/w57-2026-11-08.txt), so the
+//! A composited frame ignores nonclient GDI (docs/history/w57-2026-11-08.txt), so the
 //! caption becomes client area:
 //! - `WM_NCCALCSIZE` removes the top of the nonclient area and keeps the
 //!   native side and bottom borders. The removed rows (the caption band) are
@@ -31,7 +31,7 @@
 //! Basic, Classic and High Contrast keep `title7`'s native frame overlay;
 //! Windows 8 and later never get here (`caption::legacy`).
 //!
-//! Known limit (docs/w72-2026-11-10.txt, also in the W71 build): when an
+//! Known limit (docs/history/w72-2026-11-10.txt, also in the W71 build): when an
 //! application turns composition off without a theme change
 //! (`DwmEnableComposition`), uxtheme draws the Aero style uncomposited, and
 //! after `title7` has painted its overlay there the compositor no longer draws
@@ -764,7 +764,7 @@ const TEXT: u32 = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NO
 /// (`ClearType`) or one for all three (greyscale), then `ink` blended over the
 /// glow with that coverage.
 ///
-/// Measured against Notepad's caption (docs/w72-2026-11-10.txt): DWM lays the
+/// Measured against Notepad's caption (docs/history/w72-2026-11-10.txt): DWM lays the
 /// title out with `ClearType`'s natural widths (`cleartype`) and its strokes
 /// are heavier than one GDI pass; the coverage applied twice matched best.
 fn glyphs(

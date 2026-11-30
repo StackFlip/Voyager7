@@ -1,7 +1,7 @@
 # The application behind voyager7.exe, as a library so it can be optimized
 # for size while the executable crate keeps opt-level 3: the executable's
 # level is the one the whole-program LTO runs at, and the hot crates
-# (v7-text, v7-vt, v7-gpu-d3d11, the backends) rely on it. See docs/size.md.
+# (v7-text, v7-vt, v7-gpu-d3d11, the backends) rely on it. See docs/guides/size.md.
 # The sources stay in ../voyager7/src; only this manifest and the build
 # script (build facts for `+version`) live here.
 [package]

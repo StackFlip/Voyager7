@@ -101,7 +101,7 @@ for measured executable size and acceptance results.
 
 Step 6 Part A replaced the fixed copy/paste inventories: `+list-keybinds` reports
 the application's effective table (`--default` skips files). See the
-[Part A inventory](../step6a-2026-11-07.md).
+[Part A inventory](../history/step6a-2026-11-07.md).
 
 `+list-actions` (2026-11-29) prints the names a keybinding accepts, without
 parameters, as Ghostty does: `v7_core::action_list` derives them from

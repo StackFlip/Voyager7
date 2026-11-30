@@ -20,7 +20,7 @@ W27 measured inbox ConPTY at **0/10** strict numbered resize storms, retaining
 retaining all 240 rows once and in order. Captured repaint bytes demonstrate
 that inbox absolute-position repaint overwrites active rows without scrolling
 them into history. Reordering/draining/reflow changes did not fix this.
-See `docs/tui-parity-2026-11-07.md` for the exact loss intervals and qualifications.
+See `docs/research/tui-parity-2026-11-07.md` for the exact loss intervals and qualifications.
 This evidence supports shipping the sidecar; it does not certify actual Claude
 Code or Codex sessions.
 

@@ -422,7 +422,7 @@ impl Strip {
             self.caption_unit = unit;
             self.caption_label = None;
             self.caption_glyphs = crate::caption::Glyphs::load();
-            // The elevated status label (docs/w71-2026-11-09.txt).
+            // The elevated status label (docs/history/w71-2026-11-09.txt).
             if crate::elevation::shield()
                 && let Some(engine) = self.engine.as_mut()
             {

@@ -119,5 +119,5 @@ Desktop delivery was verified by copying both guest files back and comparing
 SHA-256 with dist; see delivery.txt. Probe process and scheduled task are absent.
 Desktop after cleanup: build/gpu-w53/desktop-restored.png.
 
-QEMU integration release: see docs/w51-w53-qemu-2026-11-08.txt for the final
+QEMU integration release: see docs/history/w51-w53-qemu-2026-11-08.txt for the final
 combined artifact, desktop validation, probe corrections and delivery status.

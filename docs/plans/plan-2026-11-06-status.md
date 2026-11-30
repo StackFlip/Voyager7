@@ -37,14 +37,14 @@ in `crates/v7-text/tests/golden/` and `approved_paragraph_goldens` checks them.
 
 ## Open engineering items
 
-1. Memory: census and budgets are in [memory.md](memory.md). Idle now measures
+1. Memory: census and budgets are in [memory.md](../guides/memory.md). Idle now measures
    26.91 MiB (Win7) / 37.47 MiB (Win10); row cache is 871,296 bytes at 80x24.
    Internal Ghostty/cache and foreign graphics/heap residual splits remain open.
 2. Surface row cap removed. Last-row tests pass at 240x67 and 240x128; real
    desktop checks pass at 212x74 on both guests, with grid-proportional storage.
 3. Latency: app submission is now below 17 ms on both VMs. Win10 DWM/WARP
    compositor completion is about 21 ms; physical visibility remains unverified.
-   See [the latency investigation](latency-2026-11-06.md).
+   See [the latency investigation](../research/latency-2026-11-06.md).
 4. Mouse input, logical selection, clipboard shortcuts and wheel routing are wired;
    see the mouse outcome below for desktop coverage and ConPTY translation limits.
 5. Shaping of non-fast-path rows still allocates inside cosmic-text (about 75 per
@@ -92,7 +92,7 @@ completion on Win10. This does not claim the 17 ms visibility target is met:
 desktop capture did not observe the changed pixels, and compositor completion is
 a bound rather than physical scanout. Flip/waitable swap chains and precise
 WARP-versus-DWM attribution remain untested. Full before/after stages and repeat
-results are in [the investigation](latency-2026-11-06.md).
+results are in [the investigation](../research/latency-2026-11-06.md).
 
 Final workspace lint and tests pass. `cargo xtask size`: **3,261,440 bytes**,
 below the 5,000,000-byte budget (includes concurrent memory/Surface changes).
@@ -117,7 +117,7 @@ and an interactive tall-window check under the VM lock. Both guests passed at
 the original mode. Idle PrivateUsage was 28,213,248 / 39,292,928 bytes (Win7/Win10).
 The original 36/42 MiB figures were owner-supplied; no controlled census baseline
 was captured. Exact counters, budgets, source mapping behavior and unseparated
-foreign-memory costs are documented in [memory.md](memory.md).
+foreign-memory costs are documented in [memory.md](../guides/memory.md).
 
 Workspace lint and tests pass, including all approved text goldens; none changed.
 The release exe is 3,261,440 bytes. Remaining limits: foreign D3D/WARP/heap costs
@@ -141,7 +141,7 @@ cell's visual position, including non-contiguous highlights on mixed bidi rows.
 Click-drag selects cells, double-click selects Unicode alphanumeric/underscore
 words, and triple-click selects the visible soft-wrap chain. Copy follows logical
 order, joins soft wraps, preserves hard CRLF breaks and trims trailing blanks.
-[ADR 0008](adr/0008-alpha-selection.md) records the conservative clearing rule,
+[ADR 0008](../adr/0008-alpha-selection.md) records the conservative clearing rule,
 clipboard caps, keybindings and drag boundary policy. The owner approved the
 selection highlight `bidi-selection.png` (now in `crates/v7-text/tests/golden/`,
 checked by `approved_selection_golden`). Other approved images are unchanged.
@@ -272,7 +272,7 @@ encoded mouse bytes are verified at the pipe boundary, as before.
 
 ## W24: Ghostty CLI action compatibility (2026-11-07)
 
-[ADR 0010](adr/0010-cli-superset-of-ghostty.md) extends the one-way superset
+[ADR 0010](../adr/0010-cli-superset-of-ghostty.md) extends the one-way superset
 rule to CLI actions. The generated vendor inventory has 19 actions. Twelve are
 implemented: version, help, show-config, validate-config, explain-config,
 edit-config, list-fonts, show-face, list-colors, list-keybinds, list-actions,
@@ -305,7 +305,7 @@ Baseline size was **3,330,560 bytes**. The isolated CLI implementation measured
 **3,550,720 bytes** (+220,160). The final verified staged build including the
 concurrent committed selection/ConPTY/emoji changes is **3,556,352 bytes**
 (+225,792 overall), below 5,000,000. It passes Win7 imports. See
-[the action-by-action acceptance report](cli-acceptance-2026-11-07.md). Every CLI commit's exact staged source tree is
+[the action-by-action acceptance report](../history/cli-acceptance-2026-11-07.md). Every CLI commit's exact staged source tree is
 exported and passes `cargo xtask lint` and `cargo test --workspace`; this avoids
 including the other agents' unfinished files in either the commits or the gates.
 
@@ -343,7 +343,7 @@ The ordinary `--conpty-smoke` remains independent; the strict checks require
 Inbox Win10 accepts flags 0, 2, 4 and 6 but their controlled resize traces were
 byte-identical (331 bytes each), including repaint, with no mode 9001 request.
 No undocumented flag is enabled in production. See
-[tui-parity-2026-11-07.md](tui-parity-2026-11-07.md) for the feature ledger,
+[tui-parity-2026-11-07.md](../research/tui-parity-2026-11-07.md) for the feature ledger,
 protocol capture and limitations. Actual Claude/Codex version-specific use is
 not certified; neither tool nor Node was found on the guest-agent PATH.
 
@@ -361,7 +361,7 @@ NotoEmoji-Regular.ttf filename), plus both OFL notices. The color bytes match
 Ghostty; its static monochrome 3.005 differs from our pinned 3.002 variable.
 The 1.98 MB file is the unmodified upstream variable build, not an accidentally
 expanded copy of Ghostty's 0.88 MB static face. Exact URLs, hashes, licensing,
-format checks and package sizes are in [emoji-sidecars.md](emoji-sidecars.md).
+format checks and package sizes are in [emoji-sidecars.md](../guides/emoji-sidecars.md).
 
 The final owner policy follows explicit/configured families, then Windows'
 Segoe UI Emoji preference, remaining platform/installed faces, then Noto. Win7
@@ -386,7 +386,7 @@ The isolated interactive 80×24 WARP census passes idle budgets: **27.06 MiB
 Win7 / 37.64 MiB Win10**, against 30/40 MiB. Emoji-filled screens measure
 **29.42 / 38.61 MiB**. Noto fresh-cache rasterization at nominal 16 px measures
 **913 / 1,004 µs**, with **2 / 0 µs** cache hits. These are CPU raster costs, not
-first-frame/visibility latency. [memory.md](memory.md) records exact bytes,
+first-frame/visibility latency. [memory.md](../guides/memory.md) records exact bytes,
 measurement limits, artifact paths and reproduction. Sidecars add 12.08 MiB
 unpacked (11,139,006 ZIP bytes); release exe **3,615,232 bytes**, under 5 MB;
 Win7 imports pass. No fonts were embedded, branch created or changes pushed.
@@ -418,7 +418,7 @@ one scroll followed by an absolute-home repaint that advances its first row by
 more than one. For example bytes 1552:1841 save N0015 via `CSI 40;1H LF`, then
 `CSI H N0017` overwrites N0016 without saving it. All 25 missing rows in the
 instrumented 215/240 capture are attributed to repaint intervals in
-[tui-parity-2026-11-07.md](tui-parity-2026-11-07.md). None of those last losses
+[tui-parity-2026-11-07.md](../research/tui-parity-2026-11-07.md). None of those last losses
 occurs during synchronous local resize. These five-character lines never wrap;
 column reflow is not the explanation for this fixture.
 
@@ -476,7 +476,7 @@ cmd and PowerShell, checks upgrade/config preservation and uninstall cleanup.
 `cargo xtask vm-shells` adds pinned Win10 Git Bash (mintty/conhost) and Nushell
 checks, including actual suffix resolution and bounded redirected boo output.
 Detailed measurements and final guest results are in
-[packaging acceptance](packaging-acceptance-2026-11-07.md).
+[packaging acceptance](../history/packaging-acceptance-2026-11-07.md).
 Standalone-full with uncompressed image-backed fonts, all-users installs and
 signing remain pending. Approved rendering goldens are unchanged.
 
@@ -508,7 +508,7 @@ TUI evidence ledger. Actual Claude Code/Codex sessions, wrapped-line storms and
 the owner's unreproduced PSReadLine Bug 2 remain open; these fixtures do not
 certify those applications. Approved goldens and vendor source are unchanged.
 
-ConPTY final gate evidence: `docs/tui-parity-2026-11-07.md` records both VM suites,
+ConPTY final gate evidence: `docs/research/tui-parity-2026-11-07.md` records both VM suites,
 the expanded 10/10 sidecar versus 0/10 system storm matrix, exact native key and
 mouse receipt, corrupt-DLL fallback, and **3,617,280-byte** standalone executable.
 Required baseline smoke/CLI/desktop/render/import/size checks pass. Additional
@@ -595,4 +595,4 @@ No tool maps that name to an image adapter, so they still probe. `TERM` stays
 unset on Windows. Without `COLORTERM`, Claude Code and Codex over SSH drew in
 16 colours (pink mascot, no composer band).
 
-When Kitty graphics support is added, re-test image preview in Yazi (and the other image-capable apps from docs/research-windows-tui-apps-2026-11-15.md) as an acceptance check.
+When Kitty graphics support is added, re-test image preview in Yazi (and the other image-capable apps from docs/research/research-windows-tui-apps-2026-11-15.md) as an acceptance check.

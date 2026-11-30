@@ -5,7 +5,7 @@ The native nonclient frame is retained in its entirety: no NCCALCSIZE override,
 no caption height change, no caption/icon/button painting. Build numbers
 6000..7601 select this host; Windows 8/8.1 retain the part-4 client host and
 Windows 10+ retain the part-4 custom caption. OS version is cached. Root and
-ancestor AGENTS.md/CLAUDE.md were absent; docs/STYLE.md was consulted.
+ancestor AGENTS.md/CLAUDE.md were absent; docs/guides/STYLE.md was consulted.
 
 The independent shared widget is offset by a 3.4u inert hamburger slot, below
 the native caption. Existing auto/always/never visibility remains in force. Native tool registration
@@ -150,5 +150,5 @@ Earlier Inspector discovery/input misses, failed tooltip probes and intermediate
 runs are retained under build/tabs-w51/exploratory and preflight-*.log.
 The raw injected-navigation trace is build/tabs-w51/nav-audit.log.
 
-QEMU integration release: see docs/w51-w53-qemu-2026-11-08.txt for the final
+QEMU integration release: see docs/history/w51-w53-qemu-2026-11-08.txt for the final
 combined artifact, desktop validation, probe corrections and delivery status.

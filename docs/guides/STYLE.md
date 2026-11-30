@@ -61,7 +61,7 @@ measurement.
 
 ## Memory
 
-See [ADR 0005](adr/0005-allocation-policy.md). Allocate at initialization and at
+See [ADR 0005](../adr/0005-allocation-policy.md). Allocate at initialization and at
 explicit reconfiguration (resize, font change, config reload). Never allocate in the
 per-byte, per-frame, or per-event paths. Per-frame scratch comes from one arena
 reset each frame. Buffers are fully used and padding is zeroed.
@@ -119,7 +119,7 @@ nothing to do; idle CPU is zero.
 - Related names have equal length where possible: `source`/`target`.
 - Helpers are prefixed with their caller's name.
 - Nouns over adjectives. Long flags in scripts (`--force`).
-- Use the vocabulary in [GLOSSARY.md](../GLOSSARY.md); the words under _Avoid_ do
+- Use the vocabulary in [GLOSSARY.md](../../GLOSSARY.md); the words under _Avoid_ do
   not appear in code.
 
 ## Comments and commits
@@ -142,7 +142,7 @@ Enforced by tools, failing the build:
   `v7-platform-windows`, `v7-gpu-d3d11`, `v7-vt`, `v7-backend-conpty`,
   `v7-backend-scraper`, `v7-hook`, `voyager7-console`, and `voyager7-setup` (the crates that call
   Win32 or C directly).
-- `#![no_std]` in every crate that ships on Windows ([ADR 0004](adr/0004-no-std-on-windows.md)).
+- `#![no_std]` in every crate that ships on Windows ([ADR 0004](../adr/0004-no-std-on-windows.md)).
 - The Windows import checker runs on every Windows artifact and fails on any import
   newer than Windows 7 SP1 and on any Universal CRT import.
 

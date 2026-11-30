@@ -1,4 +1,4 @@
-//! Whether this process runs as administrator (docs/w68-2026-11-09.txt).
+//! Whether this process runs as administrator (docs/history/w68-2026-11-09.txt).
 //!
 //! Read once from the process token: `TokenElevationType` (Windows Vista and
 //! later, so every supported system). `OpenProcessToken` and

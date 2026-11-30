@@ -254,5 +254,5 @@ Screenshots (absolute paths, /home/sal/dev/Voyager7/build/tabs-w52/)
   redesign.
 - w52-overview.png: the A/B review overview (historical).
 
-QEMU integration release: see docs/w51-w53-qemu-2026-11-08.txt for the final
+QEMU integration release: see docs/history/w51-w53-qemu-2026-11-08.txt for the final
 combined artifact, desktop validation, probe corrections and delivery status.

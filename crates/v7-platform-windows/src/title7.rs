@@ -1,7 +1,7 @@
 //! Windows 7 Basic and Classic: the ☰ in the native title bar while the strip is
 //! hidden, next to the caption icon, as `WordPad` places its Quick Access Toolbar,
 //! and the administrator shield before the title whenever the process runs
-//! elevated, strip hidden or shown (docs/w70-2026-11-09.txt).
+//! elevated, strip hidden or shown (docs/history/w70-2026-11-09.txt).
 //!
 //! The frame stays native. `DefWindowProc` paints, sizes and hit-tests it: the
 //! icon (system menu on click), caption buttons, drag, double-click, snap and
@@ -22,7 +22,7 @@
 //! window both make the visual style stop drawing the frame (it falls back to
 //! the unthemed frame and loses its rounded window region).
 //!
-//! Painting (measured pixel for pixel against Notepad, docs/w66-2026-11-09.txt):
+//! Painting (measured pixel for pixel against Notepad, docs/history/w66-2026-11-09.txt):
 //! - `WM_NCPAINT` gets the update region without our span, so the native title
 //!   never reaches the screen there; the span runs from just after the icon to
 //!   the first caption button and down to the caption's last row, and is drawn
@@ -39,9 +39,9 @@
 //!
 //! State changes (hover, press, keyboard focus) repaint the frame through
 //! `WM_NCPAINT`. Aero is not painted here: a composited frame ignores nonclient
-//! GDI (docs/w57-2026-11-08.txt), so under composition `aero7` gives the window
+//! GDI (docs/history/w57-2026-11-08.txt), so under composition `aero7` gives the window
 //! a DWM custom frame and draws the same caption on the glass, with this
-//! module's ☰ plate, shield and state (docs/w72-2026-11-10.txt).
+//! module's ☰ plate, shield and state (docs/history/w72-2026-11-10.txt).
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -72,7 +72,7 @@ use windows_sys::w;
 pub const HIT: usize = v7_core::caption::HIT_MENU as usize;
 
 /// Windows 7 with DWM composition (Aero). Its native frame ignores nonclient
-/// GDI; `aero7` replaces it with a custom frame (docs/w72-2026-11-10.txt).
+/// GDI; `aero7` replaces it with a custom frame (docs/history/w72-2026-11-10.txt).
 pub fn aero() -> bool {
     if !crate::caption::legacy() {
         return false;
@@ -187,7 +187,7 @@ struct Geometry {
     /// The repainted span: from the icon to the caption buttons.
     area: RECT,
 }
-/// Where the caption icon's artwork ends, in window x (docs/w71-2026-11-09.txt).
+/// Where the caption icon's artwork ends, in window x (docs/history/w71-2026-11-09.txt).
 /// A visual style draws it 2 px into the title bar rectangle (W66). Classic and
 /// High Contrast centre the small icon, one pixel in, in a caption-button-wide
 /// slot after the frame: measured at 96 DPI it ends at the title bar (Classic,
@@ -495,7 +495,7 @@ const SPAN: [windows_sys::core::PCWSTR; 4] = [
 /// state), with the overlay prepared beforehand so only one blit follows.
 ///
 /// W64 ran it with `WS_VISIBLE` cleared to hide the native title. Measured on
-/// Windows 7 (docs/w66-2026-11-09.txt), with activation taken by another
+/// Windows 7 (docs/history/w66-2026-11-09.txt), with activation taken by another
 /// process: the visual style then never updates its caption buttons and frame
 /// edge to the inactive look, and Classic keeps the active caption colours.
 /// Hiding the paint with `LockWindowUpdate` loses the same button state, and

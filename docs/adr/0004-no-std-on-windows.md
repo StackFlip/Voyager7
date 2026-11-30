@@ -24,7 +24,7 @@ only in the Linux and macOS platform crates, in the wgpu backend, and under
   ours, written over `windows-sys`. It is a few hundred lines and matches the
   File Pilot model we already chose.
 - Third-party crates on Windows must be `no_std`. The ones we need are: cosmic-text,
-  windows-sys, hashbrown. See [dependencies.md](../dependencies.md).
+  windows-sys, hashbrown. See [dependencies.md](../guides/dependencies.md).
 - Unit tests run natively on stable Linux with the standard library enabled under
   `cfg(test)`.
 - The nightly route stays documented in the spike notes as the escape hatch if a

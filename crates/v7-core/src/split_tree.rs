@@ -16,7 +16,7 @@
 //!   share of the whole tree, after clamping its ratio to what is shown (GTK's
 //!   `clamped_to_tree`).
 //!
-//! Every walk uses a bounded explicit stack (no recursion, docs/STYLE.md).
+//! Every walk uses a bounded explicit stack (no recursion, docs/guides/STYLE.md).
 extern crate alloc;
 use alloc::vec::Vec;
 

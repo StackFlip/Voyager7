@@ -45,7 +45,7 @@ impl Layout {
 /// after it.
 ///
 /// The caption's pictograms (icon, ☰ plate, administrator shield) are set
-/// `GAP` apart (docs/w71-2026-11-09.txt): the plate `GAP` after `icon`, the
+/// `GAP` apart (docs/history/w71-2026-11-09.txt): the plate `GAP` after `icon`, the
 /// right edge of the caption icon's artwork (the platform measures it per
 /// chrome), and when the process runs elevated the shield `GAP` after the
 /// plate (strip hidden) or the icon (strip visible). The shield leads the title, 5 px before it as Windows 7 sets its
@@ -141,7 +141,7 @@ pub const SHIELD_W7: (i32, i32) = (13, 15);
 /// the "+" (9 x 9) of the tab row: 11 x 12.
 pub const SHIELD_FLAT: (i32, i32) = (11, 12);
 /// Windows 7 title bar: the space at 96 DPI between the caption's pictograms,
-/// icon to ☰ plate and ☰ plate (or icon) to shield (docs/w71-2026-11-09.txt).
+/// icon to ☰ plate and ☰ plate (or icon) to shield (docs/history/w71-2026-11-09.txt).
 /// W66 to W70 set the plate 1 empty column after the icon's artwork, so the two
 /// read as one blob. 6 px gives the row one even beat; 4 px (Basic's native
 /// icon-to-title space) left the icon and plate a tighter pair than plate and
@@ -167,7 +167,7 @@ pub fn shield_slot(width: i32, button: i32, dpi: u16) -> Option<(i32, i32)> {
 ///
 /// `shield` is the outline shield's left edge, and `label` the left edge of
 /// the "Administrator" label after it, when there is room for it
-/// (docs/w71-2026-11-09.txt). Nothing here ever moves the ☰, the tabs or the
+/// (docs/history/w71-2026-11-09.txt). Nothing here ever moves the ☰, the tabs or the
 /// "+": the status only takes what the tabs leave over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status {
@@ -237,7 +237,7 @@ pub fn status_rows(height: i32, dpi: u16) -> (i32, i32) {
 /// for it).
 pub const HIT_MENU: i32 = 19;
 /// What the Windows 7 Aero custom frame's caption band measures, in client
-/// pixels (docs/w72-2026-11-10.txt).
+/// pixels (docs/history/w72-2026-11-10.txt).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GlassMetrics {
     /// The band's height: the native frame's top rows (caption and top

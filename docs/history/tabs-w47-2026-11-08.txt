@@ -136,7 +136,7 @@ SHA-256: 7e8139248d652d1fb0de310f3eadfae0adf16da152547dd3c7b79596d8862081
 No approved golden or vendor implementation was edited. No branch or push was used.
 VM writes remain under C:\v7; the owner's installed Voyager7 was not modified.
 Final inventory.log finds no Voyager7/OpenConsole/PowerShell test processes and no
-Voyager7 test scheduled tasks remaining on either guest. docs/filepilot.md is untouched.
+Voyager7 test scheduled tasks remaining on either guest. docs/guides/filepilot.md is untouched.
 
 Screenshots (native desktop captures, arranged side by side):
 /home/sal/dev/Voyager7/build/tabs-w47/win7-two-windows.png

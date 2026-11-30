@@ -1,5 +1,5 @@
 //! Adaptive polling policy. Input wakes retain the display-frame read deadline.
-#[allow(clippy::struct_field_names)] // Explicit time units follow docs/STYLE.md.
+#[allow(clippy::struct_field_names)] // Explicit time units follow docs/guides/STYLE.md.
 #[derive(Debug)]
 pub struct Clock {
     deadline_ms: u64,

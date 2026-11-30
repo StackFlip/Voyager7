@@ -100,5 +100,5 @@ commit. Logs: build/help-{lint,tests,size,vm}.log and vm-cli/{win7,win10}.log.
 W47 (2026-11-08): +new-window and +new-tab now use logon/class-selected local
 IPC, including through voyager7.com. Their current options and limitations are
 in scripts/voyager7-cli-help.txt; acceptance and measurements are recorded in
-docs/tabs-w47-2026-11-08.txt. Historical pending-action counts above describe
+docs/history/tabs-w47-2026-11-08.txt. Historical pending-action counts above describe
 the original CLI delivery; five actions remain pending after W47.

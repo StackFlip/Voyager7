@@ -88,7 +88,7 @@ pub fn button() -> i32 {
     (i32::from(crate::dpi::current()) * 408 + 480) / 960
 }
 /// The strip's ☰ input span in client x: the Windows 7 application button's
-/// slot, or the Windows 10+ ☰ cell. The ☰ never moves (docs/w70-2026-11-09.txt).
+/// slot, or the Windows 10+ ☰ cell. The ☰ never moves (docs/history/w70-2026-11-09.txt).
 pub fn app_span() -> (i32, i32) {
     if legacy() {
         (0, crate::glass::app_slot())
@@ -535,7 +535,7 @@ pub fn draw(
 }
 
 /// The elevated status at the right end of the tab row
-/// (docs/w71-2026-11-09.txt): the shield, and the "Administrator" label while
+/// (docs/history/w71-2026-11-09.txt): the shield, and the "Administrator" label while
 /// the tabs leave room for it (`v7_core::caption::status`). A status, not a
 /// control: no plate, no tooltip, and it drags the window (HTCAPTION, being
 /// outside every tab and "+" interval).
@@ -824,7 +824,7 @@ impl Glyphs {
 }
 
 /// The "Administrator" label of the elevated Windows 10/11 tab row
-/// (docs/w71-2026-11-09.txt): the tab titles' font (the strip's Segoe UI) at
+/// (docs/history/w71-2026-11-09.txt): the tab titles' font (the strip's Segoe UI) at
 /// their size, rasterized once into the caption band of the atlas, after the
 /// four caption-button glyphs.
 #[derive(Debug)]

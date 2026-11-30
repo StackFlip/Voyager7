@@ -18,7 +18,7 @@ Implemented foundation
 - No caption drawing, terminal rendering, golden, vendor code or CLI changes.
 
 Research
-See docs/filepilot.md, Tabs. Runtime screenshots exist for both guests under
+See docs/guides/filepilot.md, Tabs. Runtime screenshots exist for both guests under
 build/tabs-w45/. Their count-based filenames are exploratory labels, not proven
 counts: the repeat study restored prior File Pilot session state. An attempted
 empty-strip double-click hit a tab and opened Properties. Exact animation timing,

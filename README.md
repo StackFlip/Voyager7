@@ -8,7 +8,7 @@ A modern terminal emulator for Windows 7 and later, built on
 > Voyager7 runs interactively on 64-bit Windows 7 SP1 (Hook + Scraper) and Windows 10 1809+
 > (ConPTY), with tabs, Ghostty configuration and CLI actions, native Settings and Inspector
 > windows, and a Windows installer. Current builds: 1,180 active workspace tests, `standalone-min`
-> at 4,916,736 bytes (budget 5,000,000 bytes; see [docs/size.md](docs/size.md)), and
+> at 4,916,736 bytes (budget 5,000,000 bytes; see [docs/guides/size.md](docs/guides/size.md)), and
 > `Voyager7-Setup.exe` at about 16.2 MB.
 > Decisions live in [docs/adr/](docs/adr/); vocabulary is fixed in [GLOSSARY.md](GLOSSARY.md).
 
@@ -19,7 +19,7 @@ A modern terminal emulator for Windows 7 and later, built on
 - Is noticeably better than ConEmu on Windows 7: faster rendering, modern VT handling, and less
   fragile console interception.
 - The same binary runs fully on **Windows 10 1809+** by using ConPTY there.
-- Is **small, fast, and standalone**, in the way [File Pilot](docs/filepilot.md) is: one
+- Is **small, fast, and standalone**, in the way [File Pilot](docs/guides/filepilot.md) is: one
   executable, in-box system DLLs only, zero idle CPU, one draw call per frame.
 - Later: Linux and macOS ports.
 
@@ -92,24 +92,24 @@ On Windows 10 1809+, ConPTY replaces the whole left side. Voyager7 loads it at r
 
 ## Roadmap
 
-Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](docs/testing.md).
+Order agreed 2026-11-05. Each step was built test-first per [docs/guides/testing.md](docs/guides/testing.md).
 
 1. **libghostty-vt on Windows 7.** Done 2026-11-04, test queue closed 2026-11-05. Builds
    for `x86_64-windows.win7-gnu` with the patches in `patches/`, and the C harness and
    Ghostty's own lib-vt suite pass on a real Windows 7 SP1 VM (7,119 passed, 0 failed). The
    wait/wake, memory-reset and out-of-memory probes pass. See
-   [docs/test-results.md](docs/test-results.md) and [tests/win7/REPORT.md](tests/win7/REPORT.md).
+   [docs/guides/test-results.md](docs/guides/test-results.md) and [tests/win7/REPORT.md](tests/win7/REPORT.md).
 
 2. **Foundations.** Done 2026-11-06. Cargo workspace (`v7-core`, `v7-text`, `v7-vt`,
    `v7-platform-windows`, `v7-gpu-d3d11`, `v7-backend-conpty`, `v7-backend-scraper`,
    `v7-hook`, `voyager7`, `xtask`, plus later `v7-tab-strip`, `voyager7-console` and
    `voyager7-setup`), Nix shell with stable Rust and `x86_64-pc-windows-gnu`, Zig as the
    Windows linker, CRT-free static libghostty-vt, `no_std` cosmic-text, lints from
-   [docs/STYLE.md](docs/STYLE.md), and the Windows 7 / Universal CRT import checker.
+   [docs/guides/STYLE.md](docs/guides/STYLE.md), and the Windows 7 / Universal CRT import checker.
 
 3. **Text Engine, font discovery, cell geometry.** Done 2026-11-06. CPU-only and tested on
    Linux with approved PNG goldens (seams 5 and 6): the
-   [renderer acceptance checks](docs/terminal-rendering.md#renderer-acceptance-checks) for
+   [renderer acceptance checks](docs/guides/terminal-rendering.md#renderer-acceptance-checks) for
    borders, Powerline, emoji presentation and fallback, sizes, scales, and bidi. Discovery
    walks the font folders, the registry Fonts key and the `fonts` sidecar folder; fallback
    order is configured family (default Cascadia Mono from the sidecar, then Consolas), user
@@ -145,7 +145,7 @@ Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](do
 9. **Alpha.** Done 2026-11-07 (Windows 7 Backend joined 2026-11-15). Ghostty-style
    `key = value` config, selection and clipboard, wheel scrollback, the `fonts` sidecar
    folder, native Windows packaging (`Voyager7-Setup.exe`, portable ZIP, `standalone-min`),
-   and the budgets in [docs/testing.md](docs/testing.md#alpha-budgets).
+   and the budgets in [docs/guides/testing.md](docs/guides/testing.md#alpha-budgets).
 
 ### Beyond the initial roadmap
 
@@ -228,7 +228,7 @@ preview on Windows 10.
   registered glyphs yet (and libghostty-vt has no C API to read them). Printing a registered
   codepoint draws whatever normal font or built-in sprite covers it, or the primary font's
   missing-glyph fallback (`.notdef`) when none does. The protocol may be turned off (saving
-  about 47 KB; see [docs/size.md](docs/size.md#size-hunt-2026-11-27)) or implemented later.
+  about 47 KB; see [docs/guides/size.md](docs/guides/size.md#size-hunt-2026-11-27)) or implemented later.
 
 ### On Windows 7
 
@@ -242,13 +242,13 @@ preview on Windows 10.
 ## Engineering notes
 
 - [Decisions](docs/adr/): one short ADR per hard-to-reverse choice.
-- [Style](docs/STYLE.md): TigerStyle adapted for Voyager7, enforced by lints.
-- [Testing](docs/testing.md): the seams, the golden rules, and the alpha budgets.
-- [Dependencies](docs/dependencies.md): the allowlist with a reason per crate.
-- [Terminal rendering gotchas](docs/terminal-rendering.md): lessons from the COSMIC border,
+- [Style](docs/guides/STYLE.md): TigerStyle adapted for Voyager7, enforced by lints.
+- [Testing](docs/guides/testing.md): the seams, the golden rules, and the alpha budgets.
+- [Dependencies](docs/guides/dependencies.md): the allowlist with a reason per crate.
+- [Terminal rendering gotchas](docs/guides/terminal-rendering.md): lessons from the COSMIC border,
   Powerline, and emoji fixes, with Windows 7 constraints and renderer acceptance checks.
-- [File Pilot](docs/filepilot.md): native rendering and performance observations.
-- [Reference checkouts](docs/references.md): the local clones we read and what each is for.
+- [File Pilot](docs/guides/filepilot.md): native rendering and performance observations.
+- [Reference checkouts](docs/guides/references.md): the local clones we read and what each is for.
 
 ## References
 
@@ -277,7 +277,7 @@ Fetch the pinned, SHA-256-verified font and ConPTY sidecars with `cargo xtask si
 from `crates/v7-text/data/`). The default family is Cascadia Mono, then Consolas,
 then the fallback chain; `--font PATH` explicitly selects a different primary.
 Fonts and downloaded archives stay in ignored `build/` storage.
-See [the font manifest](docs/emoji-sidecars.md) for upstream pins, hashes, formats
+See [the font manifest](docs/guides/emoji-sidecars.md) for upstream pins, hashes, formats
 and the monochrome version difference from Ghostty.
 
 Configuration loads `%APPDATA%\Voyager7\config`, then `config.ghostty`.

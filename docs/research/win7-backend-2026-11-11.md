@@ -1701,8 +1701,8 @@ rows. PowerShell preserves all eight reflow paragraphs at 80, 40 and 100
 columns. Cmd preserves the eight START/END pairs at each width and still has
 Unicode payload damage in `unicode` and `wrap-reflow`. The separate b9f7ab9
 cmd control with the mode helper retained zero matched reflow pairs.
-[Visual report](../build/visual/REPORT.md) ·
-[Contact sheet](../build/visual/overview-win7-vt-default.png).
+[Visual report](../../build/visual/REPORT.md) ·
+[Contact sheet](../../build/visual/overview-win7-vt-default.png).
 
 Lint, packaging, 397 workspace tests and eight Win7 guest assertions passed.
 The packaged x64 hook imports only kernel32. Stock `vm-smoke` passed all 46
@@ -1711,8 +1711,8 @@ replay fixtures on each guest, with all 46 goldens byte-identical.
 probes, with 3,000 ordered history marks and 1,000 expected directory entries
 on each guest. Both validated nine title stages and all four cache cases,
 including fallback after a tampered DLL was refused.
-[Guest gate status](../build/win7-vt-default/vm-gates.tsv) ·
-[Golden hashes](../build/win7-vt-default/goldens.log).
+[Guest gate status](../../build/win7-vt-default/vm-gates.tsv) ·
+[Golden hashes](../../build/win7-vt-default/goldens.log).
 
 ### Win7 performance against b9f7ab9
 
@@ -1763,10 +1763,10 @@ audits. The interrupted first control slot was archived as invalid
 the 20 valid sessions and their 1,664 rows enter the estimates. Win10 was
 resumed after timing and both guests were left running.
 
-[Timing plan](../build/win7-vt-default/timing-plan.json) ·
-[Performance results](../build/win7-vt-default/b10.log) ·
-[Direct confidence intervals](../build/win7-vt-default/contrasts.json) ·
-[Quiet checks](../build/win7-vt-default/timing-quiet.log) ·
-[Install wait](../build/win7-vt-default/tools-wait.log) ·
-[Run interruptions](../build/win7-vt-default/performance-resume.log) ·
-[Idle samples](../build/win7-vt-default/idle.log).
+[Timing plan](../../build/win7-vt-default/timing-plan.json) ·
+[Performance results](../../build/win7-vt-default/b10.log) ·
+[Direct confidence intervals](../../build/win7-vt-default/contrasts.json) ·
+[Quiet checks](../../build/win7-vt-default/timing-quiet.log) ·
+[Install wait](../../build/win7-vt-default/tools-wait.log) ·
+[Run interruptions](../../build/win7-vt-default/performance-resume.log) ·
+[Idle samples](../../build/win7-vt-default/idle.log).

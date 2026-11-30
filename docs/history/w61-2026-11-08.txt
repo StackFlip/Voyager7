@@ -67,7 +67,7 @@ crates/v7-vt/src/lib.rs and tests/clear.rs — prompt-row clear and regression t
 crates/voyager7/src/main.rs, render.rs, inspector.rs — identity, coordinated actions,
 Inspector capability. crates/voyager7-setup/src/shortcut.rs — shortcut property.
 scripts/w57-shots.ps1; scripts/w61-{shots,identity}.{ps1,py} (new).
-docs/w57-2026-11-08.txt and this report.
+docs/history/w57-2026-11-08.txt and this report.
 Coordinator bindings.rs/window.rs edits and W60's card/caption/app_ui edits are
 separate work in the same dirty tree. No golden was edited.
 

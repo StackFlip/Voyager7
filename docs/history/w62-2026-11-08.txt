@@ -98,7 +98,7 @@ Code
   - Ctrl+, (Settings) and Ctrl+Shift+, (Reload) are unchanged.
   - The CLI help (+list-keybinds section) mentions it; action-docs.z was
     regenerated (scripts/gen-ghostty-cli.py; no other generated file kept).
-- AltGr, per docs/research-altgr-2026-11-09.md: typed text wins.
+- AltGr, per docs/research/research-altgr-2026-11-09.md: typed text wins.
   - translate() marks an event ctrl_alt_text when Ctrl and Alt (either side)
     are down and the layout produced committed, non-control text.
   - Bindings::action then returns None, as it already did for dead keys and IME
@@ -209,7 +209,7 @@ Files changed
 - scripts/w62-menu.{py,ps1} and w62-overview.py (new).
 - scripts/menu-w55-desktop.{py,ps1} and w57-shots.{py,ps1}: updated
   expectations, output-directory overrides, and the W55 harness fixes.
-- docs/research-altgr-2026-11-09.md was added by the coordinator, not W62.
+- docs/research/research-altgr-2026-11-09.md was added by the coordinator, not W62.
 
 Differences from the mockups, and notes
 - The Win7 band stops at Windows' own menu padding: 2 px of white on Basic, 1 px

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""W71 mockups: owner feedback on the W70 shield (docs/w71-2026-11-09.txt).
+"""W71 mockups: owner feedback on the W70 shield (docs/history/w71-2026-11-09.txt).
   scripts/w71-mockups.py        -> build/w71/mockups.png
 Windows 7: the icon-to-☰ gap options (4, 6, 8 px) against today (1 px), drawn by
 moving columns of the real W70 elevated captures (build/w70/raw). Windows 10/11:

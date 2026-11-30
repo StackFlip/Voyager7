@@ -54,9 +54,9 @@ of an upstream malformed-snapshot capacity-validation overflow. This decoder
 bug remains unfixed. The production Win7 patches are unchanged; the import
 checker now rejects two additional missing APIs discovered by a safe export probe.
 
-See [the full report](../tests/win7/REPORT.md),
-[actual runner output](../tests/win7/results/runner.txt), and
-[reproduction instructions](../tests/win7/README.md). Recommit failure under
+See [the full report](../../tests/win7/REPORT.md),
+[actual runner output](../../tests/win7/results/runner.txt), and
+[reproduction instructions](../../tests/win7/README.md). Recommit failure under
 forced commit exhaustion was not tested. The final suites use ReleaseSafe with
 slow safety enabled; the earlier Linux baseline used Debug.
 
@@ -153,7 +153,7 @@ can retain individual inactive cells, but cannot enumerate arbitrary inactive
 screens. Snapshot APIs preserve state without structured getters for these
 fields. No internal pointers or private snapshot payloads are interpreted.
 Inactive-only/saved-only cases therefore remain coverage gaps; restore/return
-cases test observable effects. See [the dump specification](../tests/README.md).
+cases test observable effects. See [the dump specification](../../tests/README.md).
 
 Linux output:
 
@@ -174,7 +174,7 @@ Details in results.txt
 
 The import lines are from the build's checks of each executable before upload.
 The remaining lines are the VM batch runner's output (exit code 1).
-[Full results.txt pulled from the VM](test-results/2026-11-05-scrollback-win7.txt)
+[Full results.txt pulled from the VM](../test-results/2026-11-05-scrollback-win7.txt)
 records both x86 failures with `exit=0`: their harness runs succeeded, including
 chunked/one-shot equality, but history differs from the Linux x64 goldens:
 

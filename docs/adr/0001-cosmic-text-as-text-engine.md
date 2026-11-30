@@ -19,6 +19,6 @@ glyphs itself, which DirectWrite on Windows 7 cannot do.
   `no_std` static library with a C ABI on stable Rust for `x86_64-pc-windows-gnu`,
   with no Windows API imports, so it is usable from any host language on Windows 7.
 - It costs about 1.4 MB of executable, mostly Unicode and shaping tables. That is
-  accepted against the size goal in [filepilot.md](../filepilot.md).
+  accepted against the size goal in [filepilot.md](../guides/filepilot.md).
 - Font discovery is not part of the `no_std` build. Voyager7 enumerates installed
   fonts itself and hands font bytes to the engine.

@@ -1,4 +1,4 @@
-//! The administrator shield, drawn in code (docs/w68-2026-11-09.txt).
+//! The administrator shield, drawn in code (docs/history/w68-2026-11-09.txt).
 //!
 //! One shape serves every chrome: the Windows 10/11 tab row draws its outline
 //! in the tab text colour, the Windows 7 strip and title bar fill it in blue and
@@ -103,7 +103,7 @@ pub fn pixel(x: i32, y: i32, width: i32, height: i32, stroke: i32) -> Pixel {
 }
 
 /// Whole rows to move an outline shield down from its box centre so that its
-/// ink, not its box, sits on a centre line (docs/w71-2026-11-09.txt).
+/// ink, not its box, sits on a centre line (docs/history/w71-2026-11-09.txt).
 ///
 /// The outline is top-heavy: a full-width top edge and straight shoulders over
 /// a taper to a one-stroke tip. Its coverage-weighted centre lies above the box

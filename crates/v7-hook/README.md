@@ -45,4 +45,4 @@ verify that assertion with the PE import checker. Security descriptors, named
 objects and the loader are Windows code and have not been guest-tested.
 
 Run portable tests with `nix develop -c cargo test -p v7-hook`. See
-`docs/v7-hook-2026-11-11.md` for status, missing work, and validation results.
+`docs/research/v7-hook-2026-11-11.md` for status, missing work, and validation results.

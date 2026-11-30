@@ -80,7 +80,7 @@ present in the shared development shell.
 
 No Rust integration, upstream Ghostty test-suite rerun, Win10 corpus run, or
 performance benchmark was performed. No changes outside the owned files are
-required. Parent may update docs/test-results.md with these results.
+required. Parent may update docs/guides/test-results.md with these results.
 
 Final SHA-256:
 

@@ -1,5 +1,5 @@
 # Voyager7 Cargo workspace. Crate list and roles: README.md (roadmap step 2).
-# Lints follow docs/STYLE.md; every member opts in with `[lints] workspace = true`.
+# Lints follow docs/guides/STYLE.md; every member opts in with `[lints] workspace = true`.
 # `#![forbid(unsafe_code)]` and `#![no_std]` are crate attributes, not set here,
 # because only some crates may use unsafe (STYLE.md) and only Windows crates are no_std.
 

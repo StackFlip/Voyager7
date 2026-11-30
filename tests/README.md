@@ -173,7 +173,7 @@ diff -ru tests/corpus/expected /path/to/copied/output
 ```
 
 The patched build and packaged runner have been verified on the real Win7 VM;
-see `docs/test-results.md` and the scrollback results recorded with this change.
+see `docs/guides/test-results.md` and the scrollback results recorded with this change.
 
 ## CRT-free Windows library smoke test
 

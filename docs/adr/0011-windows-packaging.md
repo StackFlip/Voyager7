@@ -190,7 +190,7 @@ reuses the existing bounded decoder. This alpha chooses the smaller stub and
 accepts the larger download. The XZ probe is not a shipping dependency.
 Launch/setup use size optimization; the terminal's optimization is unchanged.
 Compression measurements and exact toolchains are in the
-[acceptance report](../packaging-acceptance-2026-11-07.md). Installer changes
+[acceptance report](../history/packaging-acceptance-2026-11-07.md). Installer changes
 allocate only during explicit setup work, not the terminal's steady-state paths
 (ADR 0005).
 

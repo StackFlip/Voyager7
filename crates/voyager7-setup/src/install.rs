@@ -203,7 +203,7 @@ fn write_uninstaller(directory: &str, stub: &[u8]) -> Result<(), u32> {
 /// An upgrade rewrites the executables in place. Tell the shell about each one, so
 /// open Explorer views re-read their icons. (Explorer on Windows 7 and 10 already
 /// re-reads them by itself; the Windows 10 Start search keeps its own per-path
-/// cache, which neither this nor `SHCNE_ASSOCCHANGED` refreshes: see docs/w58-2026-11-08.txt.)
+/// cache, which neither this nor `SHCNE_ASSOCCHANGED` refreshes: see docs/history/w58-2026-11-08.txt.)
 fn refresh_icons(directory: &str) {
     use windows_sys::Win32::UI::Shell::{SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify};
     for name in ["voyager7.exe", "uninstall.exe"] {
