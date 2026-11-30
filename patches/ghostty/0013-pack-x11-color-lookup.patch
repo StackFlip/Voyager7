@@ -1,0 +1,103 @@
+# Store X11 color names by offset instead of individual pointers.
+--- a/src/terminal/x11_color.zig
++++ b/src/terminal/x11_color.zig
+@@ -23,6 +23,65 @@
+     RGB,
+     std.static_string_map.eqlAsciiIgnoreCase,
+ );
++
++const name_bytes = count: {
++    var size: usize = 0;
++    for (entries) |entry| size += entry.name.len;
++    break :count size;
++};
++
++const LookupEntry = extern struct {
++    name_offset: u16,
++    name_length: u8,
++    color: RGB.C,
++};
++
++/// Store names by offset and pack each entry to reduce relocations
++/// and the amount of data linked into lib-vt.
++const lookup_data: struct {
++    names: [name_bytes]u8,
++    sorted: [entries.len]LookupEntry,
++} = data: {
++    @setEvalBranchQuota(1_000_000);
++    var ordered: [entries.len]Entry = undefined;
++    @memcpy(&ordered, entries);
++    std.mem.sortUnstable(Entry, &ordered, {}, struct {
++        fn lessThan(_: void, a: Entry, b: Entry) bool {
++            return std.ascii.orderIgnoreCase(a.name, b.name) == .lt;
++        }
++    }.lessThan);
++
++    var names: [name_bytes]u8 = undefined;
++    var sorted: [entries.len]LookupEntry = undefined;
++    var offset: usize = 0;
++    for (ordered, 0..) |entry, i| {
++        @memcpy(names[offset..][0..entry.name.len], entry.name);
++        sorted[i] = .{
++            .name_offset = @intCast(offset),
++            .name_length = @intCast(entry.name.len),
++            .color = entry.color.cval(),
++        };
++        offset += entry.name.len;
++    }
++    break :data .{ .names = names, .sorted = sorted };
++};
++
++/// Look up an X11 name using its ASCII-case-insensitive spelling.
++pub fn lookup(name: []const u8) ?RGB {
++    var lo: usize = 0;
++    var hi: usize = lookup_data.sorted.len;
++    while (lo < hi) {
++        const mid = lo + (hi - lo) / 2;
++        const entry = lookup_data.sorted[mid];
++        const candidate = lookup_data.names[entry.name_offset..][0..entry.name_length];
++        switch (std.ascii.orderIgnoreCase(name, candidate)) {
++            .lt => hi = mid,
++            .gt => lo = mid + 1,
++            .eq => return RGB.fromC(entry.color),
++        }
++    }
++    return null;
++}
+ 
+ fn entriesArray() []const Entry {
+     @setEvalBranchQuota(1_000_000);
+@@ -99,8 +158,11 @@
+     const testing = std.testing;
+ 
+     try testing.expect(entries.len > 700);
++    try testing.expectEqual(null, lookup("nosuchcolor"));
++    try testing.expectEqual(map.get("FoReStGReen"), lookup("FoReStGReen"));
+     for (entries) |entry| {
+         try testing.expectEqual(entry.color, map.get(entry.name).?);
++        try testing.expectEqual(entry.color, lookup(entry.name).?);
+         try testing.expectEqual(@as(u8, 0), entry.name.ptr[entry.name.len]);
+     }
+     try testing.expectEqualStrings("snow", entries[0].name);
+--- a/src/terminal/color.zig
++++ b/src/terminal/color.zig
+@@ -796,7 +796,7 @@
+         }
+ 
+         // Check for X11 named colors. We allow whitespace around the edges.
+-        if (x11_color.map.get(input)) |rgb| return rgb;
++        if (x11_color.lookup(input)) |rgb| return rgb;
+ 
+         switch (input.len) {
+             3 => return RGB{
+--- a/src/terminal/c/color.zig
++++ b/src/terminal/c/color.zig
+@@ -57,7 +57,7 @@
+ ) callconv(lib.calling_conv) Result {
+     const name = (name_ orelse return .invalid_value)[0..len];
+     const trimmed = std.mem.trim(u8, name, " \t");
+-    const rgb = x11_color.map.get(trimmed) orelse return .invalid_value;
++    const rgb = x11_color.lookup(trimmed) orelse return .invalid_value;
+     out.* = rgb.cval();
+     return .success;
+ }
