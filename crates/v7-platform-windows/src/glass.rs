@@ -37,21 +37,27 @@ pub fn refresh(window: HWND, height: u32) {
         let dwm = LoadLibraryW(w!("dwmapi.dll"));
         let theme = LoadLibraryW(w!("uxtheme.dll"));
         let mut composition = 0_i32;
-        if let Some(address) = GetProcAddress(dwm, c"DwmIsCompositionEnabled".as_ptr().cast()) {
+        if !dwm.is_null()
+            && let Some(address) = GetProcAddress(dwm, c"DwmIsCompositionEnabled".as_ptr().cast())
+        {
             let query: unsafe extern "system" fn(*mut i32) -> i32 = core::mem::transmute(address);
             if query(&raw mut composition) < 0 {
                 composition = 0;
             }
         }
         let mut themed = false;
-        if let Some(address) = GetProcAddress(theme, c"IsThemeActive".as_ptr().cast()) {
+        if !theme.is_null()
+            && let Some(address) = GetProcAddress(theme, c"IsThemeActive".as_ptr().cast())
+        {
             let query: unsafe extern "system" fn() -> i32 = core::mem::transmute(address);
             themed = query() != 0;
         }
         let mut extended = false;
         // The Aero custom frame's caption band is client area above the strip.
         let top = crate::aero7::band(window) + height;
-        if let Some(address) = GetProcAddress(dwm, c"DwmExtendFrameIntoClientArea".as_ptr().cast())
+        if !dwm.is_null()
+            && let Some(address) =
+                GetProcAddress(dwm, c"DwmExtendFrameIntoClientArea".as_ptr().cast())
         {
             let extend: unsafe extern "system" fn(HWND, *const i32) -> i32 =
                 core::mem::transmute(address);

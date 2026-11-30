@@ -596,6 +596,9 @@ fn dump(path: &Path, crash: &Crash) -> Result<(), u32> {
     // SAFETY: A full System32 path; the module stays loaded (the process is ending).
     let write: Write = unsafe {
         let module = LoadLibraryW(library.as_ptr());
+        if module.is_null() {
+            return Err(GetLastError());
+        }
         let address = GetProcAddress(module, c"MiniDumpWriteDump".as_ptr().cast());
         core::mem::transmute(address.ok_or_else(|| GetLastError())?)
     };

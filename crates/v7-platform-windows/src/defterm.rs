@@ -278,6 +278,9 @@ fn package_path(full: &str) -> Option<String> {
     // signature; the buffers outlive the calls.
     unsafe {
         let kernel = LoadLibraryW(w!("kernel32.dll"));
+        if kernel.is_null() {
+            return None;
+        }
         let address = GetProcAddress(kernel, c"GetPackagePathByFullName".as_ptr().cast())?;
         let get: unsafe extern "system" fn(*const u16, *mut u32, *mut u16) -> i32 =
             core::mem::transmute(address);

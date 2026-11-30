@@ -59,8 +59,10 @@ pub(crate) fn cursor(copy: bool) {
             let ole = windows_sys::Win32::System::LibraryLoader::LoadLibraryW(
                 windows_sys::core::w!("ole32.dll"),
             );
-            cursor = LoadCursorW(ole, 3 as _);
-            COPY.store(cursor, Ordering::Relaxed);
+            if !ole.is_null() {
+                cursor = LoadCursorW(ole, 3 as _);
+                COPY.store(cursor, Ordering::Relaxed);
+            }
         }
         if cursor.is_null() {
             cursor = LoadCursorW(core::ptr::null_mut(), IDC_ARROW);
