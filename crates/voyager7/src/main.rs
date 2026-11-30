@@ -250,6 +250,11 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     terminal.write(&bytes);
     terminal.finish(&options).map_err(|_| ())?;
     let Some(expected) = expected else {
+        // A rendered replay shows the configured cursor; golden dumps keep
+        // libghostty-vt's own defaults.
+        terminal
+            .set_default_cursor(settings.cursor.style.ffi(), settings.cursor.default_blink())
+            .map_err(|_| ())?;
         return render::render(
             &mut terminal,
             font,
