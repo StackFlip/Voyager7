@@ -66,7 +66,7 @@ static int print_workload(HANDLE out, const wchar_t *filename, unsigned limit) {
     while (rows < limit) {
         size_t size = fread(buffer, sizeof(*buffer), BUFFER_UNITS, file);
         if (!size) {
-            if (ferror(file) || fseek(file, 0, SEEK_SET)) {
+            if (ferror(file) || exists(WORK L"\\stop") || fseek(file, 0, SEEK_SET)) {
                 ok = 0;
                 break;
             }
@@ -506,7 +506,7 @@ static int start_tab(const wchar_t *app, HWND window, DWORD pid, int plain) {
     }
     if (!wcscmp(app, L"conemu")) {
         wchar_t args[512];
-        swprintf(args, 512, L"-GuiMacro:%lu Create(0,0,\"%ls %ls tab\")",
+        swprintf(args, 512, L"-GuiMacro:%lu Shell(\"new_console\",@\"%ls\",\"%ls tab\")",
                  (unsigned long)pid, FIXTURE, plain ? L"plain" : L"vt");
         PROCESS_INFORMATION child = {0};
         if (!launch(BASE L"\\conemu\\ConEmu\\ConEmuC64.exe", args, CREATE_NO_WINDOW, &child))
@@ -657,6 +657,7 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
         fprintf(log, "error,no verified window on unlocked desktop\n");
         goto done;
     }
+    if (!vt && !plain) fprintf(log, "warning,requested VT output mode unavailable\n");
     if (!phase(log, window, owner, 0, vt, started)) goto done;
     if (!verify_window(window, owner)) goto done;
     RECT rect;

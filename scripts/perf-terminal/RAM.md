@@ -9,7 +9,7 @@ The pinned patched libghostty-vt accepted the fixture at a 100×30 grid on Linux
 | 50 MB, 100k lines | 0.38 MiB | 47.36 MiB, 57,284 rows | 1.44 MiB, 57,284 rows | 47.36 MiB, 57,331 rows | 1.44 MiB, 57,331 rows |
 | 100 MB, 100k lines | 0.38 MiB | 82.60 MiB, 99,971 rows | 2.24 MiB, 99,971 rows | 82.22 MiB, 99,559 rows | 2.24 MiB, 99,559 rows |
 
-For a second fixture with deterministic random Unicode text and RGB colors, 99,971 retained rows used 88.69 MiB before compression and 31.19 MiB after, saving 57.50 MiB. The full pass took 239.2–256.6 ms at this phase across three runs. This is a reason to schedule bounded steps during idle.
+For a second fixture with deterministic random Unicode text and RGB colors, 99,971 retained rows used 88.69 MiB before compression and 31.19 MiB after, saving 57.50 MiB. The full pass took 218.8–316.9 ms at this phase across three runs of the locally built library. This is a reason to schedule bounded steps during idle.
 
 The synchronous full compression pass for the repetitive fixture took 14.1–15.2 ms at the 50 MB limit and 25.2–28.9 ms at 100 MB. The samples are highly compressible repetitive text. Libghostty frees history in whole pages, so the real retained row count can fall shy of the configured line limit. The default Voyager7 byte cap is 50,000,000 and the default line cap is unlimited. The 100,000-line limit in these probes makes the high-history tier comparable in intent across emulators with different underlying memory limits.
 

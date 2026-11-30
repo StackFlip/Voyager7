@@ -211,6 +211,16 @@ class Guest:
         self.vm("push", local, BASE + r"\task.xml")
         self.execute(rf"schtasks /create /tn {TASK} /xml {BASE}\task.xml /f")
 
+    def verify_content(self, local, remote):
+        with local.open("rb") as file:
+            expected = hashlib.file_digest(file, "sha256").hexdigest()
+        text = self.execute(f"certutil -hashfile {remote} SHA256").stdout
+        lines = [re.sub(r"\s", "", line).lower() for line in text.splitlines()]
+        if expected not in lines:
+            raise RuntimeError(f"{self.domain}: hash mismatch for {remote}: {text}")
+        with (self.output / "stage-checksums.txt").open("a") as log:
+            log.write(f"{expected}  {remote}\n")
+
     def stage(self, source):
         self.check_quiet()
         self.guard()
@@ -238,6 +248,7 @@ class Guest:
                             if file.is_file():
                                 bundle.write(file, str(file.relative_to(source)))
                 self.vm("push", archive, BASE + r"\stage.zip")
+                self.verify_content(archive, BASE + r"\stage.zip")
                 self.execute(rf"tar -xf {BASE}\stage.zip -C {BASE}", 35)
             else:
                 for name in names:
@@ -246,7 +257,8 @@ class Guest:
                         self.vm("push-dir", path, BASE + "\\" + name)
                     else:
                         self.vm("push", path, BASE + "\\" + name)
-            self.execute(rf"certutil -hashfile {BASE}\voyager7\voyager7.exe SHA256")
+            for path in ("voyager7/voyager7.exe", "conemu/ConEmu64.exe", "controller.exe", "fixture.exe"):
+                self.verify_content(source / path, BASE + "\\" + path.replace("/", "\\"))
         finally:
             self.board("quiet")
 
