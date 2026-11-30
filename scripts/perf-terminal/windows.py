@@ -14,6 +14,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 from workload import FORMATS, SUITE_BLOCKS
 
@@ -51,6 +52,33 @@ ASSETS = {
 }
 TERMINALS = {"win7": ("voyager7", "conhost", "conemu"),
              "win10": ("voyager7", "conhost", "conemu", "wt", "alacritty", "wezterm")}
+FAMILY_IMAGES = {
+    "voyager7": {"voyager7.exe", "conhost.exe", "openconsole.exe"},
+    "conhost": {"conhost.exe"},
+    "conemu": {"conemu64.exe", "conemuc64.exe", "conemuc.exe", "conhost.exe"},
+    "wt": {"windowsterminal.exe", "openconsole.exe"},
+    "alacritty": {"alacritty.exe", "conhost.exe", "openconsole.exe"},
+    "wezterm": {"wezterm-gui.exe", "wezterm-mux-server.exe", "conhost.exe", "openconsole.exe"},
+}
+
+
+def sidecar_image(executable, hook, destination):
+    """Select the matching packaged sidecar without using Windows' user cache."""
+    image = executable.read_bytes()
+    trailer_size = 44
+    if not image.endswith(b"V7HOOK02") or len(image) <= trailer_size:
+        raise ValueError("expected a Voyager7 package with a hook overlay")
+    compressed_size = int.from_bytes(image[-12:-8], "little")
+    payload_end = len(image) - trailer_size
+    start = payload_end - compressed_size
+    if not 0 < start < payload_end:
+        raise ValueError("invalid hook overlay size")
+    installed = hook.read_bytes()
+    if (hashlib.sha256(installed).digest() != image[payload_end:-12]
+            or zlib.decompress(image[start:payload_end]) != installed):
+        raise ValueError("hook overlay and sidecar differ")
+    destination.write_bytes(image[:start])
+    return destination
 
 
 def prepare(stage, downloads, package, sevenzip, zig):
@@ -209,7 +237,8 @@ class Guest:
         tree = ET.fromstring(template)
         namespace = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
         mode = "plain" if self.domain == "win7" else "vt"
-        tabs = "single" if terminal in ("conhost", "alacritty") or profile == "stream" else "tabs"
+        standalone = ("history-only", "ascii-only", "burst-only", "nushell")
+        tabs = "single" if terminal in ("conhost", "alacritty") or profile in standalone else "tabs"
         for tag, value in (("Command", BASE + r"\controller.exe"),
                            ("Arguments", f"{terminal} {mode} {tabs} {profile}"),
                            ("WorkingDirectory", BASE + r"\work")):
@@ -272,8 +301,14 @@ class Guest:
                         self.vm("push-dir", path, BASE + "\\" + name)
                     else:
                         self.vm("push", path, BASE + "\\" + name)
+            baseline = source / "voyager7/voyager7.exe"
+            if self.domain == "win7":
+                baseline = sidecar_image(baseline, baseline.with_name("v7-hook.dll"),
+                                         source / "voyager7-with-sidecar.exe")
+                self.vm("push", baseline, BASE + r"\voyager7\voyager7.exe")
             for path in ("voyager7/voyager7.exe", "conemu/ConEmu64.exe", "controller.exe", "fixture.exe"):
-                self.verify_content(source / path, BASE + "\\" + path.replace("/", "\\"))
+                local = baseline if path == "voyager7/voyager7.exe" else source / path
+                self.verify_content(local, BASE + "\\" + path.replace("/", "\\"))
         finally:
             self.board("quiet")
 
@@ -291,9 +326,33 @@ class Guest:
 
     def clear_work(self):
         self.execute(rf"del /q {BASE}\work\client-*.csv {BASE}\work\*.done {BASE}\work\*.go "
-
                      rf"{BASE}\work\*.bmp {BASE}\work\*.tmp {BASE}\work\result.csv {BASE}\work\app.log {BASE}\work\fixture-error.txt "
-                     rf"{BASE}\work\*.memory.txt {BASE}\work\stop {BASE}\work\close-tabs 2>nul & exit /b 0")
+                     rf"{BASE}\work\nu-backend.txt {BASE}\work\nu-backend.txt.hook {BASE}\work\nu-hook-trace.txt "
+                     rf"{BASE}\work\*.memory.txt {BASE}\work\stop {BASE}\work\close-tabs "
+                     rf"{BASE}\work\history-only {BASE}\work\ascii-only {BASE}\work\burst-only 2>nul & exit /b 0")
+
+    def close_staged_launcher(self, result, output):
+        launch = next((line.split(",", 3) for line in result.splitlines()
+                       if line.startswith("launch,")), [])
+        if len(launch) != 4:
+            return False
+        _, pid, exe, _ = launch
+        if not pid.isdecimal() or not exe.lower().startswith(BASE.lower() + "\\"):
+            return False
+        listing = self.execute(
+            f"wmic process where processid={pid} get CommandLine,ExecutablePath,Name,ProcessId /format:csv"
+        ).stdout
+        (output / "launcher-cleanup.csv").write_text(listing)
+        for line in listing.splitlines():
+            parts = line.rsplit(",", 3)
+            if len(parts) != 4:
+                continue
+            command, image, _, current_pid = parts
+            if (current_pid.strip() == pid and image.strip('"').lower() == exe.lower()
+                    and exe.lower() in command.lower()):
+                self.execute(f"taskkill /pid {pid} /f")
+                return True
+        return False
 
     def run(self, terminal, repeat, profile):
         self.check_quiet()
@@ -313,7 +372,7 @@ class Guest:
                 self.clear_work()
                 self.install_task(terminal, profile)
                 self.execute(rf"schtasks /run /tn {TASK}")
-                deadline = time.monotonic() + 146
+                deadline = time.monotonic() + 156
                 while time.monotonic() < deadline:
                     time.sleep(1)
                     result = self.vm("pull", BASE + r"\work\result.csv", output / "result.csv", check=False)
@@ -331,10 +390,17 @@ class Guest:
                     for filename in ("ready.bmp", "burst.bmp", "idle.memory.txt", "tabs10.memory.txt",
                                      "tabs-closed.memory.txt", "history.memory.txt", "burst.memory.txt"):
                         self.vm("pull", BASE + "\\work\\" + filename, output / filename, check=False)
+                if profile == "nushell":
+                    filenames = [f"nu-{stage}.bmp" for stage in ("start", "list", "scrolled", "help", "resized", "prompt")]
+                    if terminal == "voyager7":
+                        filenames.extend(("nu-backend.txt", "nu-backend.txt.hook", "nu-hook-trace.txt"))
+                    for filename in filenames:
+                        self.vm("pull", BASE + "\\work\\" + filename, output / filename, check=False)
                 result = (output / "result.csv").read_text(errors="replace")
                 print(self.domain, terminal, repeat, result.splitlines()[-2:], flush=True)
-                if "owned_window_closed=0" in result:
-                    raise RuntimeError("an owned window is still open")
+                if "launcher_exited=0" in result or "owned_window_closed=0" in result:
+                    if not self.close_staged_launcher(result, output) and "owned_window_closed=0" in result:
+                        raise RuntimeError("an owned window is still open")
             finally:
                 self.execute(rf"type nul > {BASE}\work\stop", check=False)
                 self.execute(rf"schtasks /delete /tn {TASK} /f", check=False)
@@ -343,27 +409,53 @@ class Guest:
 
     def audit(self):
         recorded = set()
+        family_images = set().union(*FAMILY_IMAGES.values())
         for path in self.output.glob("*/result.csv"):
             with path.open(errors="replace") as file:
                 for row in csv.reader(file):
-                    if len(row) >= 7 and row[0] == "proc":
+                    if len(row) >= 7 and row[0] == "proc" and row[3].lower() in family_images:
                         recorded.add((int(row[2]), row[3].lower()))
                     elif len(row) >= 5 and row[0] == "client":
                         recorded.add((int(row[1]), "fixture.exe"))
                     elif len(row) >= 4 and row[0] == "launch":
                         name = row[2].rsplit("\\", 1)[-1].lower()
                         recorded.add((int(row[1]), name))
+                    elif len(row) == 2 and row[0] == "controller":
+                        recorded.add((int(row[1]), "controller.exe"))
+                    elif len(row) == 2 and row[0] == "nu_wrapper":
+                        recorded.add((int(row[1]), "fixture.exe"))
+                    elif len(row) == 4 and row[0] == "nu":
+                        recorded.add((int(row[1]), "nu.exe"))
         tasks = self.execute("tasklist /fo csv").stdout
         live = []
         for row in csv.reader(tasks.splitlines()):
             if len(row) >= 2 and row[1].isdigit() and (int(row[1]), row[0].lower()) in recorded:
                 live.append(f"{row[0]} [{row[1]}]")
+        listing = self.execute(
+            "wmic process get ExecutablePath,Name,ProcessId /format:csv | findstr /i sol-perf & exit /b 0"
+        ).stdout
+        for row in csv.reader(listing.splitlines()):
+            if len(row) == 4 and row[3].isdigit() and row[1].casefold().startswith(BASE.casefold() + "\\"):
+                live.append(f"{row[2]} [{row[3]}] under staging folder")
         status = self.execute(rf"schtasks /query /tn {TASK}", check=False)
         if status.returncode == 0:
             live.append(f"registered task {TASK}")
         if live:
             raise RuntimeError(f"{self.domain}: recorded benchmark identities still present: {live}")
         print(f"{self.domain}: all {len(recorded)} recorded process identities and task absent")
+
+
+    def clean(self):
+        self.check_quiet()
+        self.guard()
+        self.board("busy")
+        try:
+            self.audit()
+            self.execute(rf"if exist {BASE} rd /s /q {BASE}")
+            self.execute(rf"if exist {BASE} exit /b 1")
+        finally:
+            self.board("quiet")
+        print(f"{self.domain}: removed the benchmark staging folder")
 
 
 def main():
@@ -381,8 +473,9 @@ def main():
     refresh = sub.add_parser("refresh")
     refresh.add_argument("domain", choices=TERMINALS)
     refresh.add_argument("source", type=Path)
-    audit = sub.add_parser("audit")
-    audit.add_argument("domain", choices=TERMINALS)
+    for name in ("audit", "clean"):
+        operation = sub.add_parser(name)
+        operation.add_argument("domain", choices=TERMINALS)
     measure = sub.add_parser("measure")
     measure.add_argument("domain", choices=TERMINALS)
     measure.add_argument("--terminals", nargs="+")
@@ -394,7 +487,10 @@ def main():
     modes.add_argument("--layout", action="store_const", dest="mode", const="layout")
     modes.add_argument("--group", dest="group", choices=("2", "5", "10"))
     modes.add_argument("--tabs-only", action="store_const", dest="mode", const="tabs-only")
-    modes.add_argument("--stream-only", action="store_const", dest="mode", const="stream")
+    modes.add_argument("--history-only", action="store_const", dest="mode", const="history-only")
+    modes.add_argument("--ascii-only", action="store_const", dest="mode", const="ascii-only")
+    modes.add_argument("--burst-only", action="store_const", dest="mode", const="burst-only")
+    modes.add_argument("--nushell", action="store_const", dest="mode", const="nushell")
     measure.set_defaults(mode="standard")
     args = parser.parse_args()
     if args.action == "prepare":
@@ -406,11 +502,15 @@ def main():
         Guest(args.domain).refresh(args.source)
     elif args.action == "audit":
         Guest(args.domain).audit()
+    elif args.action == "clean":
+        Guest(args.domain).clean()
     else:
         guest = Guest(args.domain)
         terminals = args.terminals or TERMINALS[args.domain]
         if not set(terminals) <= set(TERMINALS[args.domain]):
             parser.error(f"unsupported terminal for {args.domain}: {terminals}")
+        if args.mode == "nushell" and (args.domain != "win7" or not set(terminals) <= {"voyager7", "conemu"}):
+            parser.error("--nushell requires Win7 and explicitly selects Voyager7, ConEmu, or both")
         for i in range(args.first, args.first + args.repeats):
             for terminal in terminals:
                 guest.run(terminal, i, "group" + args.group if args.group else args.mode)

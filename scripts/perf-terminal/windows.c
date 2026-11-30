@@ -134,6 +134,13 @@ static void fixture_version(const wchar_t *exe) {
     CloseHandle(output);
 }
 
+static int single_workload(void) {
+    if (exists(WORK L"\\history-only")) return 1;
+    if (exists(WORK L"\\ascii-only")) return 3;
+    if (exists(WORK L"\\burst-only")) return 2;
+    return 0;
+}
+
 static int fixture(int force_plain, int main_window) {
     HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     DWORD mode, console_pid = 0;
@@ -151,7 +158,9 @@ static int fixture(int force_plain, int main_window) {
 
     if (main_window) {
         const wchar_t *names[] = {L"ready", L"history", L"burst", L"ascii", L"cursor"};
+        int requested = single_workload();
         for (int stage = 0; stage < (force_plain ? 4 : 5); stage++) {
+            if (requested && stage != 0 && stage != requested) continue;
             LONGLONG begin = now();
             wchar_t data_path[MAX_PATH], go[MAX_PATH], done[MAX_PATH];
             swprintf(done, MAX_PATH, WORK L"\\%ls.done", names[stage]);
@@ -365,6 +374,22 @@ static int is_descendant(DWORD pid, DWORD root, const Proc *table, int count) {
     return 0;
 }
 
+static int process_table(Proc *table, int capacity) {
+    int count = 0;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W entry = {.dwSize = sizeof(entry)};
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            table[count].pid = entry.th32ProcessID;
+            table[count].parent = entry.th32ParentProcessID;
+            wcscpy(table[count++].name, entry.szExeFile);
+        } while (count < capacity && Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return count;
+}
+
 static int new_native_host(DWORD pid, const wchar_t *name) {
     if (!legacy_hosts || _wcsicmp(name, L"conhost.exe")) return 0;
     DWORD session;
@@ -391,24 +416,21 @@ static void remember_native_hosts(void) {
     CloseHandle(snapshot);
 }
 
+static int measured_image(const wchar_t *name) {
+    static const wchar_t *const images[] = {
+        L"voyager7.exe", L"conhost.exe", L"OpenConsole.exe", L"ConEmu64.exe", L"ConEmuC64.exe",
+        L"ConEmuC.exe", L"WindowsTerminal.exe", L"alacritty.exe", L"wezterm-gui.exe", L"wezterm-mux-server.exe"
+    };
+    for (size_t i = 0; i < sizeof(images) / sizeof(images[0]); i++)
+        if (!_wcsicmp(name, images[i])) return 1;
+    return 0;
+}
+
 static double sample(FILE *log, const char *stage, DWORD root, DWORD console_pid) {
     const int capacity = 2048;
     Proc *table = calloc((size_t)capacity, sizeof(*table));
     if (!table) return 0;
-    int count = 0;
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    PROCESSENTRY32W entry = {.dwSize = sizeof(entry)};
-    if (snapshot == INVALID_HANDLE_VALUE || !Process32FirstW(snapshot, &entry)) {
-        if (snapshot != INVALID_HANDLE_VALUE) CloseHandle(snapshot);
-        free(table);
-        return 0;
-    }
-    do {
-        table[count].pid = entry.th32ProcessID;
-        table[count].parent = entry.th32ParentProcessID;
-        wcscpy(table[count++].name, entry.szExeFile);
-    } while (count < capacity && Process32NextW(snapshot, &entry));
-    CloseHandle(snapshot);
+    int count = process_table(table, capacity);
     Client clients[16];
     int client_total = read_clients(clients, 16), live_clients = 0, native_candidates = 0;
     if (legacy_hosts) {
@@ -426,12 +448,10 @@ static double sample(FILE *log, const char *stage, DWORD root, DWORD console_pid
     double cpu = 0;
     for (int i = 0; i < count; i++) {
         DWORD pid = table[i].pid;
-        if (!pid) continue;
+        if (!pid || !measured_image(table[i].name)) continue;
         if (pid != console_pid && !is_descendant(pid, root, table, count)
             && !attached_console(pid, table[i].name, clients, client_total)
             && !(use_native && new_native_host(pid, table[i].name))) continue;
-        // Controlled fixtures and their benchmark writes are excluded.
-        if (!_wcsicmp(table[i].name, L"fixture.exe")) continue;
         HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
         if (!process) continue;
         PROCESS_MEMORY_COUNTERS_EX memory = {0};
@@ -532,6 +552,77 @@ static int launch(const wchar_t *exe, const wchar_t *args, DWORD flags,
                           NULL, WORK, &startup, process);
 }
 
+static const wchar_t nu_image[] = L"C:\\v7\\nushell-fork\\nu.exe";
+static const wchar_t nu_args[] = L"--no-config-file --no-history";
+
+static int send_console_line(DWORD child, const wchar_t *line) {
+    DWORD ids[32];
+    DWORD count = GetConsoleProcessList(ids, sizeof(ids) / sizeof(ids[0]));
+    if (count > sizeof(ids) / sizeof(ids[0])) return 0;
+    int attached = 0;
+    for (DWORD i = 0; i < count; i++) attached |= ids[i] == child;
+    if (!attached || !unlocked()) return 0;
+
+    INPUT_RECORD records[256] = {0};
+    size_t length = wcslen(line);
+    if (length * 2 > sizeof(records) / sizeof(records[0])) return 0;
+    for (size_t i = 0; i < length; i++) {
+        SHORT binding = VkKeyScanW(line[i]);
+        WORD key = line[i] == L'\r' ? VK_RETURN : (WORD)(binding & 0xff);
+        DWORD shifted = ((binding >> 8) & 1) ? SHIFT_PRESSED : 0;
+        KEY_EVENT_RECORD event = {
+            .bKeyDown = TRUE, .wRepeatCount = 1, .wVirtualKeyCode = key,
+            .wVirtualScanCode = (WORD)MapVirtualKeyW(key, MAPVK_VK_TO_VSC),
+            .uChar.UnicodeChar = line[i], .dwControlKeyState = shifted
+        };
+        records[i * 2].EventType = records[i * 2 + 1].EventType = KEY_EVENT;
+        records[i * 2].Event.KeyEvent = event;
+        event.bKeyDown = FALSE;
+        records[i * 2 + 1].Event.KeyEvent = event;
+    }
+    DWORD written = 0;
+    DWORD events = (DWORD)(length * 2);
+    HANDLE input = CreateFileW(L"CONIN$", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              NULL, OPEN_EXISTING, 0, NULL);
+    if (input == INVALID_HANDLE_VALUE) return 0;
+    int result = WriteConsoleInputW(input, records, events, &written) && written == events;
+    CloseHandle(input);
+    return result;
+}
+
+static DWORD find_nushell(DWORD root, const FILETIME *launched) {
+    const int capacity = 2048;
+    Proc *table = calloc((size_t)capacity, sizeof(*table));
+    if (!table) return 0;
+    int count = process_table(table, capacity);
+    DWORD shell = 0;
+    for (int i = 0; i < count; i++) {
+        if (_wcsicmp(table[i].name, L"nu.exe") || !is_descendant(table[i].pid, root, table, count))
+            continue;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, table[i].pid);
+        if (!process) continue;
+        wchar_t image[MAX_PATH];
+        DWORD length = MAX_PATH;
+        FILETIME start, exit, kernel, user;
+        int valid = QueryFullProcessImageNameW(process, 0, image, &length)
+                  && !_wcsicmp(image, nu_image)
+                  && GetProcessTimes(process, &start, &exit, &kernel, &user)
+                  && CompareFileTime(&start, launched) >= 0
+                  && WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+        CloseHandle(process);
+        if (valid) {
+            // There should only be one newly launched shell under this terminal.
+            if (shell) {
+                shell = 0;
+                break;
+            }
+            shell = table[i].pid;
+        }
+    }
+    free(table);
+    return shell;
+}
+
 static int launch_logged(const wchar_t *exe, const wchar_t *args, PROCESS_INFORMATION *process) {
     wchar_t command[4096];
     swprintf(command, 4096, L"\"%ls\" %ls", exe, args);
@@ -555,7 +646,9 @@ static int phase(FILE *log, HWND window, DWORD pid, int stage, int vt, LONGLONG 
         WORK L"\\ready.done", WORK L"\\history.done", WORK L"\\burst.done",
         WORK L"\\ascii.done", WORK L"\\cursor.done"
     };
-    if (!wait_file(paths[stage], stage == 2 ? 85000 : stage == 1 ? 42000 : 15000)) {
+    unsigned timeout = stage == 2 ? 85000 : stage == 1 ? 42000 : 15000;
+    if (stage && single_workload()) timeout = stage == 2 ? 128000 : stage == 1 ? 105000 : 50000;
+    if (!wait_file(paths[stage], timeout)) {
         fprintf(log, "error,%s timeout\n", names[stage]);
         FILE *failure = _wfopen(WORK L"\\fixture-error.txt", L"rb");
         if (failure) {
@@ -694,10 +787,78 @@ static void resize_and_scroll(FILE *log, HWND window, DWORD pid, int vt) {
             marker_after_scroll, changed, elapsed(before, now()));
 }
 
+static int nushell_screenshot(FILE *log, HWND window, DWORD pid, const wchar_t *label) {
+    if (!unlocked() || !verify_window(window, pid)) return 0;
+    wchar_t path[MAX_PATH];
+    swprintf(path, MAX_PATH, WORK L"\\nu-%ls.bmp", label);
+    frame(window, pid, 0, 0, path);
+    fprintf(log, "capture,%ls,%d\n", label, exists(path));
+    return exists(path);
+}
+
+static int nushell_command(FILE *log, HWND window, DWORD owner, DWORD shell,
+                           const wchar_t *label, const wchar_t *line) {
+    if (!unlocked() || !verify_window(window, owner)) return 0;
+    int accepted = 0;
+    if (AttachConsole(shell)) {
+        accepted = send_console_line(shell, line);
+        FreeConsole();
+    }
+    fprintf(log, "nushell_input,%ls,%d\n", label, accepted);
+    return accepted;
+}
+
+static int nushell_compare(FILE *log, HWND window, DWORD pid, DWORD shell) {
+    HANDLE child = OpenProcess(SYNCHRONIZE, FALSE, shell);
+    if (!child) return 0;
+    fprintf(log, "nu,%lu,%ls,%ls\n", (unsigned long)shell, nu_image, nu_args);
+    fflush(log);
+    RECT before, after;
+    POINT point = {45, 150};
+    int complete = 0;
+    if (!unlocked() || !verify_window(window, pid)) goto done;
+    SetWindowPos(window, NULL, 0, 0, 920, 644, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    Sleep(2200);
+    if (!unlocked() || !verify_window(window, pid) || !GetWindowRect(window, &before)
+        || !ClientToScreen(window, &point)) goto done;
+    fprintf(log, "nushell_rect,initial,%ld,%ld\n", before.right-before.left, before.bottom-before.top);
+    nushell_screenshot(log, window, pid, L"start");
+    int listed = nushell_command(log, window, pid, shell, L"list", L"ls -a C:\\Windows\\System32 | first 300\r");
+    Sleep(9000);
+    nushell_screenshot(log, window, pid, L"list");
+    if (!unlocked() || !verify_window(window, pid)) goto done;
+    int wheel = PostMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, 960), MAKELPARAM(point.x, point.y));
+    fprintf(log, "nushell_wheel,posted_up,%d\n", wheel);
+    Sleep(500);
+    nushell_screenshot(log, window, pid, L"scrolled");
+    if (!unlocked() || !verify_window(window, pid)) goto done;
+    PostMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, (WORD)-960), MAKELPARAM(point.x, point.y));
+    Sleep(350);
+    int helped = nushell_command(log, window, pid, shell, L"help", L"help commands\r");
+    Sleep(21000);
+    nushell_screenshot(log, window, pid, L"help");
+    if (!unlocked() || !verify_window(window, pid)) goto done;
+    SetWindowPos(window, NULL, 0, 0, 760, 470, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    Sleep(900);
+    if (GetWindowRect(window, &after))
+        fprintf(log, "nushell_rect,resized,%ld,%ld\n", after.right-after.left, after.bottom-after.top);
+    nushell_screenshot(log, window, pid, L"resized");
+    int prompted = nushell_command(log, window, pid, shell, L"prompt", L"print 'SOL_PROMPT_AFTER_RESIZE'\r");
+    Sleep(1000);
+    nushell_screenshot(log, window, pid, L"prompt");
+    nushell_command(log, window, pid, shell, L"exit", L"exit\r");
+    complete = listed && helped && prompted;
+done:
+    fprintf(log, "nushell_exited,%d\n", WaitForSingleObject(child, 2500) == WAIT_OBJECT_0);
+    CloseHandle(child);
+    return complete;
+}
+
 static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagnostics,
-                   int layout, int startup_group, int tabs_only) {
+                   int layout, int startup_group, int tabs_only, int nushell) {
     wchar_t exe[MAX_PATH], args[2048], fixture_args[256], config[MAX_PATH];
-    swprintf(fixture_args, 256, L"%ls %ls main", FIXTURE, plain ? L"plain" : L"vt");
+    if (nushell) swprintf(fixture_args, 256, L"%ls %ls", nu_image, nu_args);
+    else swprintf(fixture_args, 256, L"%ls %ls main", FIXTURE, plain ? L"plain" : L"vt");
     swprintf(config, MAX_PATH, BASE L"\\voyager7-%ls.config", plain ? L"plain" : L"vt");
     int conhost = !wcscmp(app, L"conhost");
     int native_console = conhost && plain;
@@ -740,7 +901,7 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
     } else {
         return 2;
     }
-    if (!unlocked() || !exists(exe)) {
+    if (!unlocked() || !exists(exe) || (nushell && !exists(nu_image))) {
         fprintf(log, "error,locked desktop or missing executable\n");
         return 2;
     }
@@ -758,6 +919,8 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
     legacy_hosts = plain;
     remember_native_hosts();
     PROCESS_INFORMATION process = {0};
+    FILETIME launched;
+    GetSystemTimeAsFileTime(&launched);
     LONGLONG started = now();
     int started_ok = (!wcscmp(app, L"wezterm") || !wcscmp(app, L"alacritty"))
         ? launch_logged(exe, args, &process)
@@ -770,7 +933,7 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
     fprintf(log, "launch,%lu,%ls,%ls\n", (unsigned long)root, exe, args);
     fflush(log);
     int vt = 0, complete = 0;
-    DWORD console = 0;
+    DWORD console = 0, shell = 0;
     HWND window = NULL;
     while (elapsed(started, now()) < 13000 && unlocked()) {
         if (conhost) console = client_for(native_console ? root : 0, 1, &vt);
@@ -781,7 +944,12 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
             window = portable_window(exe);
             if (window) root = found_pid;
         }
-        if (window && exists(WORK L"\\ready.done")) break;
+        if (window && nushell) {
+            shell = find_nushell(root, &launched);
+            if (shell) break;
+        } else if (window && exists(WORK L"\\ready.done")) {
+            break;
+        }
         if (WaitForSingleObject(process.hProcess, 0) == WAIT_OBJECT_0 && !window) {
             DWORD code;
             if (GetExitCodeProcess(process.hProcess, &code))
@@ -802,9 +970,14 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
         fprintf(log, "error,no verified window on unlocked desktop\n");
         goto done;
     }
+    if (nushell) {
+        if (shell) complete = nushell_compare(log, window, owner, shell);
+        else fprintf(log, "error,no verified Nushell descendant\n");
+        goto done;
+    }
     if (startup_group) {
         LONGLONG wait = now();
-        while (client_count() < startup_group && elapsed(wait, now()) < 3000 && unlocked())
+        while (client_count() < startup_group && elapsed(wait, now()) < 12000 && unlocked())
             Sleep(30);
         if (client_count() == startup_group) {
             Sleep(750);
@@ -838,6 +1011,23 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
     fprintf(log, "metric,idle_cpu_ms_over_5s,%.3f\n", sample(log, "idle_end", root, console) - cpu);
 
     if (voyager && diagnostics) diagnostic_snapshot(window, owner, WORK L"\\idle.memory.txt");
+    int requested = single_workload();
+    if (requested) {
+        const wchar_t *triggers[] = {WORK L"\\history.go", WORK L"\\burst.go", WORK L"\\ascii.go"};
+        const char *labels[] = {"history", "burst", "ascii"};
+        const char *end_labels[] = {"history_end", "burst_end", "ascii_end"};
+        cpu = sample(log, "pre_isolated", root, console);
+        LONGLONG begin = now();
+        signal_file(triggers[requested - 1]);
+        if (phase(log, window, owner, requested, vt, begin)) {
+            double finish_cpu = sample(log, end_labels[requested - 1], root, console);
+            fprintf(log, "metric,%s_cpu_ms,%.3f\n", labels[requested - 1], finish_cpu - cpu);
+            Sleep(750);
+            sample(log, labels[requested - 1], root, console);
+            complete = 1;
+        }
+        goto done;
+    }
     if (layout) {
         if (tabs) measure_split(log, app, window, owner, root, console, plain);
         complete = 1;
@@ -929,15 +1119,24 @@ static int controller(wchar_t **argv) {
     SetEnvironmentVariableW(L"XDG_CONFIG_HOME", BASE L"\\roaming");
     SetEnvironmentVariableW(L"TEMP", BASE L"\\temp");
     SetEnvironmentVariableW(L"TMP", BASE L"\\temp");
+    int nushell = !_wcsicmp(argv[4], L"nushell");
+    if (nushell && !_wcsicmp(argv[1], L"voyager7")) {
+        SetEnvironmentVariableW(L"V7_SCRAPER_DIAGNOSTIC", WORK L"\\nu-backend.txt");
+        SetEnvironmentVariableW(L"V7_SCRAPER_HOOK_TRACE", WORK L"\\nu-hook-trace.txt");
+    }
 
     FILE *log = _wfopen(WORK L"\\result.tmp", L"wb");
     if (!log) return 2;
+    fprintf(log, "controller,%lu\n", (unsigned long)GetCurrentProcessId());
+    if (!_wcsicmp(argv[4], L"history-only")) signal_file(WORK L"\\history-only");
+    if (!_wcsicmp(argv[4], L"ascii-only")) signal_file(WORK L"\\ascii-only");
+    if (!_wcsicmp(argv[4], L"burst-only")) signal_file(WORK L"\\burst-only");
     int startup_group = !_wcsicmp(argv[4], L"group2") ? 2 : !_wcsicmp(argv[4], L"group5") ? 5
                       : !_wcsicmp(argv[4], L"group10") ? 10 : 0;
     int result = measure(log, argv[1], !_wcsicmp(argv[2], L"plain"),
                          !_wcsicmp(argv[3], L"tabs"), !_wcsicmp(argv[4], L"details"),
                          !_wcsicmp(argv[4], L"layout"), startup_group,
-                         !_wcsicmp(argv[4], L"tabs-only"));
+                         !_wcsicmp(argv[4], L"tabs-only"), nushell);
     fprintf(log, "status,%d\n", result);
     fclose(log);
     MoveFileExW(WORK L"\\result.tmp", WORK L"\\result.csv", MOVEFILE_REPLACE_EXISTING);

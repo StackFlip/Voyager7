@@ -32,14 +32,22 @@ python3 scripts/perf-terminal/windows.py stage win10 build/perf-stage
 python3 scripts/perf-terminal/windows.py measure win10
 python3 scripts/perf-terminal/windows.py measure win10 --terminals voyager7 --first 4 --repeats 1 --profile
 python3 scripts/perf-terminal/windows.py measure win10 --terminals wt --group 5
+python3 scripts/perf-terminal/windows.py measure win10 --terminals wt --group 10
 python3 scripts/perf-terminal/windows.py measure win10 --terminals voyager7 --layout
-python3 scripts/perf-terminal/windows.py audit win7
-python3 scripts/perf-terminal/windows.py audit win10
+python3 scripts/perf-terminal/windows.py measure win10 --terminals conemu wezterm --ascii-only
+python3 scripts/perf-terminal/windows.py measure win7 --terminals voyager7 conemu --nushell --repeats 1
+python3 scripts/perf-terminal/summarize.py /home/sal/dev/Voyager7/build/fixes/sol-perf
+python3 scripts/perf-terminal/windows.py clean win7
+python3 scripts/perf-terminal/windows.py clean win10
 ```
 
 The Windows 10 QXL guest exposed OpenGL too old for the default Alacritty and WezTerm startups. The campaign used the portable WezTerm release's Mesa OpenGL DLL beside both executables, with WezTerm's Software front end. It created a hardlink inside the staging folder to avoid storing another DLL copy.
 
+The Win7 staged Voyager7 executable uses the release ZIP's sidecar hook. The driver verifies that the embedded compressed hook matches the sidecar byte-for-byte, then strips only the overlay from the staged executable. This keeps DLL loading inside the benchmark folder. In the initial redirected-profile pilot, the embedded hook could not find the Windows cache folder and Voyager7 fell back to scraping console cells.
+
 The Windows driver expects the campaign's shared board, guest agent, VM locks and interactive account. It checks for both agents to mark the selected VM quiet, rejects a locked or logged-out desktop, locks the desktop during each trial and posts its own schedule entries. It uses an interactive scheduled task and closes it between trials. Staged files live under `C:\v7\sol-perf\`. The driver only launches the ZIP distribution of Windows Terminal with `.portable` present and the settings file beside that portable copy.
+
+Fresh single-workload trials help isolate startup and history effects when the full sequence times out. Use `--history-only`, `--ascii-only` or `--burst-only`. The tables keep these trials separate. The Win7 Nushell demonstration uses the pre-existing fork at `C:\v7\nushell-fork\nu.exe` with `--no-config-file --no-history` and a private XDG config directory. Input goes into the verified descendant shell's console. Scroll posts and screenshots target only the benchmark window.
 
 For the libghostty-vt probe, build the pinned terminal library with `cargo xtask build-vt`, then run the following on the host.
 
