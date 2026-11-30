@@ -163,13 +163,34 @@ fn vm_command(domain: &str) -> Command {
         Command::new("python3")
     } else {
         let mut locked = Command::new("flock");
-        locked.args(["/home/sal/dev/Voyager7/build/vm.lock", "python3"]);
+        locked.arg(vm_lock()).arg("python3");
         locked
     };
     command
         .arg("scripts/win7vm.py")
         .env("WIN7VM_DOMAIN", domain);
     command
+}
+
+/// The VM lock every checkout shares: `VOYAGER7_VM_LOCK`, else `build/vm.lock`
+/// in the main checkout (git worktrees share its common git directory), else
+/// `build/vm.lock` here.
+fn vm_lock() -> std::path::PathBuf {
+    if let Some(path) = env::var_os("VOYAGER7_VM_LOCK") {
+        return path.into();
+    }
+    let common = Command::new("git")
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok());
+    let root = common
+        .as_deref()
+        .map(str::trim)
+        .map(std::path::Path::new)
+        .and_then(std::path::Path::parent);
+    root.map_or_else(|| "build/vm.lock".into(), |root| root.join("build/vm.lock"))
 }
 
 fn vm_smoke() -> TaskResult {
