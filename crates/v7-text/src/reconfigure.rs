@@ -56,6 +56,8 @@ impl Engine {
             grid_scratch: alloc::vec::Vec::new(),
             simple: None,
             scale: crate::nerd_font::Scale::new(),
+            varied: None,
+            styles_off: [false; 4],
         };
         Ok(engine)
     }

@@ -417,7 +417,15 @@ pub fn configured(
     } else {
         None
     });
+    style(&mut engine, config);
     Ok((engine, fallback))
+}
+/// `font-variation*` and `font-style* = false` on `engine`.
+pub fn style(engine: &mut Engine, config: &v7_core::font_config::FontConfig) {
+    for (index, axes) in config.variations.iter().enumerate() {
+        engine.set_variations(index, axes);
+        engine.set_style_off(index, config.style_disabled(index));
+    }
 }
 
 /// What `v7-nostalgia` can draw with, for the Inspector.
@@ -508,15 +516,33 @@ fn configured_family(
         return configure(screen, path);
     }
     let discovery = discover();
+    // `font-style = NAME` picks the family's face of that style name.
+    let named = match &config.styles[0] {
+        v7_core::font_config::FontStyle::Named(name) => Some(name.as_str()),
+        _ => None,
+    };
     let face = config.families.iter().find_map(|family| {
-        discovery
-            .index
-            .faces
-            .iter()
-            .filter(|f| f.family.eq_ignore_ascii_case(family))
-            .min_by_key(|f| {
-                u32::from((f.style & 0x7fff).abs_diff(400))
-                    + if f.style & 0x8000 != 0 { 1000 } else { 0 }
+        let faces = || {
+            discovery
+                .index
+                .faces
+                .iter()
+                .filter(|f| f.family.eq_ignore_ascii_case(family))
+        };
+        named
+            .and_then(|name| {
+                faces().find(|f| {
+                    platform::fonts::map(&f.path).is_ok_and(|data| {
+                        v7_text::discovery::style_name(data.as_ref().as_ref(), f.index)
+                            .is_some_and(|s| s.eq_ignore_ascii_case(name))
+                    })
+                })
+            })
+            .or_else(|| {
+                faces().min_by_key(|f| {
+                    u32::from((f.style & 0x7fff).abs_diff(400))
+                        + if f.style & 0x8000 != 0 { 1000 } else { 0 }
+                })
             })
     });
     configure(screen, face.map_or("", |f| f.path.as_str()))

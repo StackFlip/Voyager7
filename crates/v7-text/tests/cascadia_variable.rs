@@ -44,3 +44,57 @@ fn variable_simple_ascii_uses_direct_path() {
         assert!((a.x() - b.x()).abs() < 0.001);
     }
 }
+
+/// The full variable Cascadia Mono the package step fetches, or the one
+/// `V7_VARIABLE_FONT` names; None when neither is there.
+fn variable_font() -> Option<Vec<u8>> {
+    let path = std::env::var("V7_VARIABLE_FONT").map_or_else(
+        |_| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../build/sidecar/fonts/CascadiaMono.ttf")
+        },
+        std::path::PathBuf::from,
+    );
+    std::fs::read(path).ok()
+}
+fn raster(engine: &mut Engine, weight: u16, text: &str) -> Vec<u8> {
+    let mut run = GlyphRun::new(8);
+    let mut bitmap = Bitmap::new(65536);
+    engine.shape(
+        text,
+        &Attrs::new()
+            .family(Family::Name("Cascadia Mono"))
+            .weight(v7_text::fontdb::Weight(weight)),
+        32.0,
+        &mut run,
+    );
+    engine.rasterize(run.glyphs().first().unwrap(), 32.0, &mut bitmap);
+    bitmap.data().to_vec()
+}
+
+#[test]
+fn font_variation_axes_reach_each_style() {
+    let Some(data) = variable_font() else {
+        eprintln!("skipped: no variable Cascadia Mono (run cargo xtask package)");
+        return;
+    };
+    let mut engine = Engine::new(&[&data], Limits::default()).unwrap();
+    let regular = raster(&mut engine, 400, "H");
+    let bold = raster(&mut engine, 700, "H");
+    // font-variation = wght=200 thins regular text only.
+    engine.set_variations(0, &[(*b"wght", 200.0)]);
+    let light = raster(&mut engine, 400, "H");
+    assert_ne!(light, regular);
+    assert_eq!(raster(&mut engine, 700, "H"), bold);
+    // font-variation-bold = wght=500 changes bold text.
+    engine.set_variations(1, &[(*b"wght", 500.0)]);
+    assert_ne!(raster(&mut engine, 700, "H"), bold);
+    // Out of the axis range, or an axis the font lacks: ignored (Ghostty).
+    engine.set_variations(0, &[(*b"wght", 5000.0), (*b"ZZZZ", 1.0)]);
+    assert_eq!(raster(&mut engine, 400, "H"), regular);
+    // Clearing every style returns to cosmic-text's own rasters.
+    engine.set_variations(0, &[]);
+    engine.set_variations(1, &[]);
+    assert_eq!(raster(&mut engine, 400, "H"), regular);
+    assert!(engine.variations(0).is_empty());
+}

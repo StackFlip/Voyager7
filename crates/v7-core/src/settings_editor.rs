@@ -151,6 +151,10 @@ pub fn repeatable(key: &str) -> bool {
         "keybind",
         "font-family",
         "font-feature",
+        "font-variation",
+        "font-variation-bold",
+        "font-variation-italic",
+        "font-variation-bold-italic",
         "v7-profile-order",
         crate::env::KEY,
     ]
@@ -406,6 +410,13 @@ pub fn expected(key: &str) -> String {
         "font-size" => "a size in points, such as 12",
         "font-family" => "an installed font family name",
         "font-feature" => "an OpenType feature such as calt, -liga or ss01=2",
+        "font-variation"
+        | "font-variation-bold"
+        | "font-variation-italic"
+        | "font-variation-bold-italic" => "an axis and value such as wght=600, one per line",
+        "font-style" | "font-style-bold" | "font-style-italic" | "font-style-bold-italic" => {
+            "default, false, or a style name such as Medium"
+        }
         "keybind" => "trigger=action, such as ctrl+shift+c=copy_to_clipboard",
         "mouse-scroll-multiplier" => "a number, or discrete:N,precision:N",
         "clipboard-write-limit-bytes" => "a number of bytes",
@@ -669,6 +680,22 @@ fn effective_lists(config: &Config, rows: &mut [Row]) {
     }
 }
 
+/// Defaults of the keys a profile can also set (ADR 0013), and scrollback.
+const SURFACE_DEFAULTS: [(&str, &str); 13] = [
+    ("font-variation", ""),
+    ("font-variation-bold", ""),
+    ("font-variation-italic", ""),
+    ("font-variation-bold-italic", ""),
+    ("font-style", "default"),
+    ("font-style-bold", "default"),
+    ("font-style-italic", "default"),
+    ("font-style-bold-italic", "default"),
+    ("scrollback-limit-bytes", "50000000"),
+    ("scrollback-limit-lines", "unlimited"),
+    ("cursor-style", "block"),
+    ("cursor-style-blink", ""),
+    (crate::env::KEY, ""),
+];
 #[must_use]
 pub fn defaults_entries() -> Vec<(String, String)> {
     // Only settings Voyager7 implements are effective defaults (ADR 0010).
@@ -727,12 +754,10 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         ("v7-profile-detect", "true"),
         ("v7-default-profile", ""),
         ("v7-profile-order", ""),
-        ("scrollback-limit-bytes", "50000000"),
-        ("scrollback-limit-lines", "unlimited"),
-        ("cursor-style", "block"),
-        ("cursor-style-blink", ""),
-        (crate::env::KEY, ""),
     ] {
+        entries.push((k.into(), v.into()));
+    }
+    for (k, v) in SURFACE_DEFAULTS {
         entries.push((k.into(), v.into()));
     }
     entries

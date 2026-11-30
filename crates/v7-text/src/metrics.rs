@@ -38,8 +38,12 @@ impl Engine {
             .fonts
             .get_font(glyph.font_id(), cosmic_text::fontdb::Weight::NORMAL)?;
         let metrics = font.as_swash().metrics(&[]).scale(size_px);
+        let glyph = glyph.clone();
+        let advance = self
+            .varied_advance(&glyph, size_px)
+            .unwrap_or_else(|| glyph.advance());
         Some(FontMetrics {
-            advance: glyph.advance(),
+            advance,
             ascent: metrics.ascent,
             descent: metrics.descent.abs(),
             line_gap: metrics.leading.max(0.0),

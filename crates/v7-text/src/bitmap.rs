@@ -100,27 +100,40 @@ impl Engine {
         out.width = 0;
         out.height = 0;
         out.format = BitmapFormat::Alpha;
+        if let Ok(image) = self.rasterize_varied(glyph, key) {
+            if let Some(image) = &image {
+                copy(image, out);
+            }
+            return;
+        }
         if let Some(image) = self.cache.get_image(&mut self.fonts, key) {
-            assert!(image.data.len() <= out.limit as usize);
-            out.left = image.placement.left;
-            out.top = image.placement.top;
-            out.width = image.placement.width;
-            out.height = image.placement.height;
-            out.format = match image.content {
-                SwashContent::Mask => BitmapFormat::Alpha,
-                SwashContent::Color => BitmapFormat::Rgba,
-                SwashContent::SubpixelMask => BitmapFormat::SubpixelRgba,
-            };
-            let channels = if out.format == BitmapFormat::Alpha {
-                1
-            } else {
-                4
-            };
-            assert_eq!(
-                u64::from(out.width) * u64::from(out.height) * channels,
-                image.data.len() as u64
-            );
-            out.data.extend_from_slice(&image.data);
+            copy(image, out);
         }
     }
+}
+/// A swash image into `out`.
+/// # Panics
+/// Panics when the image exceeds the bitmap's cap or its size does not
+/// match its data.
+fn copy(image: &cosmic_text::SwashImage, out: &mut Bitmap) {
+    assert!(image.data.len() <= out.limit as usize);
+    out.left = image.placement.left;
+    out.top = image.placement.top;
+    out.width = image.placement.width;
+    out.height = image.placement.height;
+    out.format = match image.content {
+        SwashContent::Mask => BitmapFormat::Alpha,
+        SwashContent::Color => BitmapFormat::Rgba,
+        SwashContent::SubpixelMask => BitmapFormat::SubpixelRgba,
+    };
+    let channels = if out.format == BitmapFormat::Alpha {
+        1
+    } else {
+        4
+    };
+    assert_eq!(
+        u64::from(out.width) * u64::from(out.height) * channels,
+        image.data.len() as u64
+    );
+    out.data.extend_from_slice(&image.data);
 }
