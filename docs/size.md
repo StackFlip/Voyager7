@@ -44,9 +44,11 @@ headers, section padding, and linker-generated data are the remainder. Zero-fill
 virtual memory is excluded. Fat LTO folds and inlines code across crates; generic
 functions can mention multiple crates. Accordingly these are **estimates of linked
 ownership**, not precise independent crate costs or a claim that each table can be
-removed. Anonymous constants stay in shared buckets rather than being assigned by
-size or guessed to be Unicode. Zig std uses module prefixes such as Io, heap, mem,
-array_list, and fmt. Wuffs has its own input objects and is directly identifiable.
+removed. A merged Rust data section stays in the shared data bucket because the
+map does not show where each named static ends and unnamed constants begin. PE
+unwind tables and resources are reported by section. Zig std uses module prefixes
+such as Io, heap, mem, array_list, and fmt. Wuffs has its own input objects and is
+directly identifiable.
 
 The original executable was 3,844,096 bytes. Font discovery was being implemented in
 the same checkout during this task. The mapped baseline below includes that concurrent

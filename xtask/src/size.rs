@@ -6,6 +6,33 @@ const BUDGET_BYTES: u64 = 5_000_000;
 /// budget (kitty graphics and the 2026-11-29 feature round); a size pass
 /// brings it back under `BUDGET_BYTES`, then this goes back to the budget.
 const CEILING_BYTES: u64 = 5_400_000;
+const RUST_CRATES: &[&str] = &[
+    "cosmic_text",
+    "harfrust",
+    "swash",
+    "skrifa",
+    "read_fonts",
+    "font_types",
+    "fontdb",
+    "ttf_parser",
+    "unicode_bidi",
+    "unicode_linebreak",
+    "unicode_script",
+    "unicode_segmentation",
+    "unicode_properties",
+    "v7_text",
+    "v7_vt",
+    "v7_core",
+    "v7_gpu_d3d11",
+    "v7_platform_windows",
+    "v7_backend_conpty",
+    "v7_backend_scraper",
+    "v7_tab_strip",
+    "v7_defterm",
+    "miniz_oxide",
+    "libm",
+    "voyager7",
+];
 
 pub fn size() -> TaskResult {
     let args: Vec<String> = std::env::args().skip(2).collect();
@@ -31,30 +58,10 @@ pub fn size() -> TaskResult {
     if attributed == 0 {
         return Err("map has no on-disk contributions".into());
     }
-    for name in [
-        "Ghostty Zig std",
-        "Ghostty Unicode",
-        "Ghostty Wuffs",
-        "cosmic_text",
-        "harfrust",
-        "swash",
-        "skrifa",
-        "read_fonts",
-        "font_types",
-        "fontdb",
-        "ttf_parser",
-        "unicode_bidi",
-        "unicode_linebreak",
-        "unicode_script",
-        "unicode_segmentation",
-        "unicode_properties",
-        "v7_core",
-        "v7_text",
-        "v7_vt",
-        "v7_gpu_d3d11",
-        "v7_platform_windows",
-        "voyager7",
-    ] {
+    for &name in ["Ghostty Zig std", "Ghostty Unicode", "Ghostty Wuffs"]
+        .iter()
+        .chain(RUST_CRATES)
+    {
         totals.entry(name.into()).or_default();
     }
     let length = u64::try_from(exe.len())?;
@@ -102,9 +109,23 @@ fn map_path() -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     }
     Err("matching linker map missing; touch scripts/zig-link-windows.py and relink voyager7".into())
 }
-fn category(symbol: &str, object: &str) -> &'static str {
+fn category(symbol: &str, contribution: &str) -> &'static str {
+    let (object, section) = contribution
+        .rsplit_once(":(")
+        .map_or((contribution, ""), |(object, section)| {
+            (object, section.trim_end_matches(')'))
+        });
+    let section_kind = section.split_once('$').map_or(section, |(kind, _)| kind);
+    match section_kind {
+        ".pdata" | ".xdata" => return "PE unwind tables",
+        ".rsrc" => return "PE resources",
+        _ => {}
+    }
     if object.contains("wuffs") {
         return "Ghostty Wuffs";
+    }
+    if object.ends_with("/compiler_rt.obj") || object == "compiler_rt.obj" {
+        return "Zig compiler runtime";
     }
     if object.contains("ghostty-vt") {
         if symbol.contains("unicode") || symbol.contains("uucode") || symbol.starts_with("props.") {
@@ -138,35 +159,23 @@ fn category(symbol: &str, object: &str) -> &'static str {
         }
         return "Ghostty terminal/core";
     }
-    for name in [
-        "cosmic_text",
-        "harfrust",
-        "swash",
-        "skrifa",
-        "read_fonts",
-        "font_types",
-        "fontdb",
-        "ttf_parser",
-        "unicode_bidi",
-        "unicode_linebreak",
-        "unicode_script",
-        "unicode_segmentation",
-        "unicode_properties",
-        "v7_text",
-        "v7_vt",
-        "v7_core",
-        "v7_gpu_d3d11",
-        "v7_platform_windows",
-        "voyager7",
-    ] {
+    // On the Windows GNU target, Rust emits a single data section with
+    // unnamed constants between named statics. The map gives no symbol
+    // sizes, so intervals between these statics cannot establish ownership.
+    if object.ends_with(".rcgu.o") && matches!(section, ".rdata" | ".data") {
+        return "Rust shared data";
+    }
+    for &name in RUST_CRATES {
         if symbol.contains(name) {
             return name;
         }
     }
-    if symbol.is_empty() {
-        "Rust anonymous/shared"
-    } else {
-        "rest/runtime"
+    match symbol {
+        _ if symbol.starts_with("core::") || symbol.contains("$as$u20$core..") => "Rust core",
+        _ if symbol.starts_with("alloc::") || symbol.contains("$as$u20$alloc..") => "Rust alloc",
+        _ if symbol.starts_with("compiler_builtins::") => "Rust compiler builtins",
+        _ if object.ends_with(".rcgu.o") => "Rust shared/other",
+        _ => "Other linked objects",
     }
 }
 fn number(bytes: &[u8], offset: usize) -> Result<u32, Box<dyn std::error::Error>> {
@@ -253,7 +262,23 @@ mod tests {
         );
         assert_eq!(category("harfrust::hb::shape", "app.rcgu.o"), "harfrust");
         assert_eq!(category("", "wuffs-v0.4.obj"), "Ghostty Wuffs");
-        assert_eq!(category("", "app.rcgu.o"), "Rust anonymous/shared");
+        assert_eq!(category("", "app.rcgu.o"), "Rust shared/other");
+        assert_eq!(
+            category("unicode_linebreak::PAIR_TABLE", "app.rcgu.o:(.rdata)"),
+            "Rust shared data"
+        );
+        assert_eq!(category("", "app.rcgu.o:(.pdata)"), "PE unwind tables");
+        assert_eq!(
+            category("core::fmt::write", "app.rcgu.o:(.text)"),
+            "Rust core"
+        );
+        assert_eq!(
+            category(
+                "v7_backend_conpty::windows::ConPty::barrier",
+                "app.rcgu.o:(.text)"
+            ),
+            "v7_backend_conpty"
+        );
     }
     #[test]
     fn map_aliases_and_virtual_bytes_are_not_double_counted()
