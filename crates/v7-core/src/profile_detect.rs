@@ -4,7 +4,7 @@
 //! variables, file existence, folder names and registry strings. Nothing is
 //! started or loaded, so detection is cheap enough for the UI thread.
 extern crate alloc;
-use crate::profiles::{Detected, Directory, Icon, PROFILES_MAX};
+use crate::profiles::{DefaultTheme, Detected, Directory, Icon, PROFILES_MAX, ThemeOrigin};
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write;
 
@@ -14,6 +14,9 @@ pub const LISTING_MAX: usize = 64;
 const WSL_CD_BUILD: u32 = 19041;
 /// The registry key WSL lists its distributions under.
 const LXSS: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss";
+/// The built-in theme a detected Ubuntu distribution gets by default when
+/// no Windows Terminal fragment gives it one (ADR 0018).
+pub const UBUNTU_THEME: &str = "Ubuntu";
 
 /// What detection may read. The Windows implementation is in the platform
 /// crate; tests use a table.
@@ -30,6 +33,18 @@ pub trait Probe {
     fn subkeys(&self, key: &str) -> Vec<String>;
     /// The Windows build number.
     fn build(&self) -> u32;
+    /// The names of the files in `folder` ending in `extension` (lower
+    /// case, with its dot), at most [`LISTING_MAX`].
+    fn files(&self, folder: &str, extension: &str) -> Vec<String> {
+        let _ = (folder, extension);
+        Vec::new()
+    }
+    /// A local file's bytes, None when it is missing, unreadable or larger
+    /// than `max`.
+    fn read(&self, path: &str, max: usize) -> Option<Vec<u8>> {
+        let _ = (path, max);
+        None
+    }
 }
 
 /// The installed Windows shells, Command Prompt first. With `all` false
@@ -78,6 +93,7 @@ fn push(found: &mut Vec<Detected>, name: &str, command: String, icon: Option<Ico
         command,
         icon,
         directory: Directory::Inherit,
+        ..Detected::default()
     });
 }
 fn system_root(probe: &impl Probe) -> String {
@@ -420,6 +436,18 @@ fn wsl(probe: &impl Probe, system: &str, found: &mut Vec<Detected>) {
             format!("{} -d {name}{cd}", quote(&wsl)),
             Some(self::icon(&icon)),
         );
+        // Ubuntu's colours, as its package's Windows Terminal fragment
+        // gives them, for an install without that fragment (ADR 0018).
+        if name
+            .get(..6)
+            .is_some_and(|s| s.eq_ignore_ascii_case("ubuntu"))
+            && let Some(last) = found.last_mut().filter(|d| d.name == name)
+        {
+            last.theme = Some(DefaultTheme {
+                theme: UBUNTU_THEME.into(),
+                origin: ThemeOrigin::Distribution,
+            });
+        }
     }
 }
 
@@ -451,8 +479,7 @@ pub fn unix(etc_shells: &str) -> Vec<Detected> {
         found.push(Detected {
             name: if shared { (*path).into() } else { name.into() },
             command: (*path).into(),
-            icon: None,
-            directory: Directory::Inherit,
+            ..Detected::default()
         });
     }
     found

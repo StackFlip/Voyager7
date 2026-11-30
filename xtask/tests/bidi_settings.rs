@@ -49,6 +49,7 @@ mod platform {
                 command: command.into(),
                 icon: Icon::of_command(command),
                 directory: Directory::Inherit,
+                ..Detected::default()
             };
             let mut found = vec![shell("Command Prompt", &super::shell())];
             if all {
@@ -67,6 +68,24 @@ mod platform {
                 ));
             }
             found
+        }
+        /// A fragment that gives Git Bash a scheme, as Ubuntu's does.
+        pub fn fragments() -> v7_core::wt_fragments::Fragments {
+            use v7_core::wt_fragments::{FragmentProfile, Fragments, Scheme, generated_guid};
+            Fragments {
+                schemes: vec![Scheme {
+                    name: "Git-Scheme".into(),
+                    source: "Git".into(),
+                    text: "background = #102030\npalette = 1=#aa0000\n".into(),
+                }],
+                profiles: vec![FragmentProfile {
+                    updates: Some(generated_guid("Git Bash")),
+                    scheme: Some(("Git-Scheme".into(), "Git-Scheme".into())),
+                    source: "Git".into(),
+                    ..FragmentProfile::default()
+                }],
+                ..Fragments::default()
+            }
         }
         pub fn files(folder: &str) -> Vec<String> {
             let mut names: Vec<String> = std::fs::read_dir(folder.replace('\\', "/"))
@@ -338,6 +357,14 @@ fn profiles_have_their_own_colours() -> Result<(), Box<dyn std::error::Error>> {
     assert!(colors(&plain, "PowerShell (path)")?.is_some());
     assert!(colors(&plain, "PowerShell")?.is_none());
     assert!(colors(&plain, "Command Prompt")?.is_none());
+    // A Windows Terminal fragment's scheme, by the same rules (ADR 0018).
+    let git = colors(&plain, "Git Bash")?.ok_or("fragment theme")?;
+    assert_eq!(git.background, [0x10, 0x20, 0x30]);
+    write(
+        "config",
+        "v7-profiles = true\nv7-profile-fragments = false\n",
+    )?;
+    assert!(colors(&load()?, "Git Bash")?.is_none());
     // ... unless it is the default, or colours are configured anywhere.
     write(
         "config",

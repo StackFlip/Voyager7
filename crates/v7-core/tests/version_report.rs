@@ -305,6 +305,7 @@ fn win7_install() -> Install {
         integration: Some((true, false)),
         config_files: vec![],
         config_default: r"%APPDATA%\Voyager7\config".into(),
+        ..Install::default()
     }
 }
 

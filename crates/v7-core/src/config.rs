@@ -23,6 +23,7 @@ pub const EXTENSION_KEYS: &[&str] = &[
     "v7-taskbar-tabs",
     "v7-profiles",
     "v7-profile-detect",
+    "v7-profile-fragments",
     "v7-default-profile",
     "v7-profile-order",
     "v7-profile-name",

@@ -128,7 +128,12 @@ impl ProfileEditor {
                 .as_ref()
                 .map_or_else(String::new, crate::profiles::Icon::label),
             Field::Command | Field::Icon | Field::Title | Field::TabColor => String::new(),
-            Field::Elevate | Field::Hidden => String::from("false"),
+            Field::Hidden => String::from(if profile.hidden_default {
+                "true"
+            } else {
+                "false"
+            }),
+            Field::Elevate => String::from("false"),
         }
     }
     /// The profile file's `theme` line.
@@ -222,8 +227,15 @@ impl ProfileEditor {
             }
             _ => {}
         }
+        let hidden_default = self
+            .entries
+            .get(index)
+            .is_some_and(|e| e.effective.hidden_default);
         let stored = match field {
-            Field::Elevate | Field::Hidden => (value == "true").then_some("true"),
+            Field::Elevate => (value == "true").then_some("true"),
+            // `false` is written only to show a profile a fragment hid.
+            Field::Hidden => (value != if hidden_default { "true" } else { "false" })
+                .then_some(if value == "true" { "true" } else { "false" }),
             _ => (!value.is_empty()).then_some(value),
         };
         let entry = self
@@ -390,6 +402,9 @@ fn bare(name: &str, command: &str) -> Profile {
         source: Source::Config,
         integration: Vec::new(),
         appearance: Vec::new(),
+        default_theme: None,
+        hidden_default: false,
+        fragment: None,
     }
 }
 /// A value as the config parser reads it back: surrounding whitespace and a
@@ -419,6 +434,7 @@ mod tests {
             command: r#""C:\Program Files\Git\bin\bash.exe" --login -i"#.into(),
             icon: Icon::parse(r"C:\Program Files\Git\git-bash.exe"),
             directory: Directory::Inherit,
+            ..Detected::default()
         }];
         let mut parsed = crate::config::Config::default();
         parsed.file("Work.ghostty", WORK.as_bytes());
@@ -564,5 +580,25 @@ mod tests {
         assert!(!e.shift(1, false));
         e.committed();
         assert!(!e.dirty());
+    }
+
+    #[test]
+    fn a_profile_a_fragment_hid_is_shown_with_false() {
+        let detected = vec![Detected {
+            name: "Debian".into(),
+            command: "wsl.exe -d Debian".into(),
+            hidden: true,
+            ..Detected::default()
+        }];
+        let profiles = Profiles::resolve(&ProfileConfig::default(), &detected, &[], "cmd.exe");
+        let mut e = ProfileEditor::new(&profiles, |_| None);
+        assert_eq!(e.value(0, Field::Hidden), "true");
+        e.set(0, Field::Hidden, "false").expect("show");
+        assert_eq!(
+            e.entries[0].text.as_deref(),
+            Some("v7-profile-hidden = false\n")
+        );
+        e.set(0, Field::Hidden, "true").expect("hide");
+        assert_eq!(e.explicit(0, Field::Hidden), None);
     }
 }

@@ -54,6 +54,12 @@ fn open_with(
 /// # Errors
 /// Returns an error for I/O failure or a file over the 16 MiB replay limit.
 pub fn read_file(path: &str) -> Result<Vec<u8>, u32> {
+    read_file_max(path, FILE_BYTES_MAX)
+}
+/// A file of at most `max` bytes (and the replay limit).
+/// # Errors
+/// Returns an error for I/O failure or a larger file.
+pub fn read_file_max(path: &str, max: usize) -> Result<Vec<u8>, u32> {
     let file = open(path, false)?;
     let mut size = 0_i64;
     // SAFETY: Handle is live and output points to i64.
@@ -61,7 +67,7 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, u32> {
         return Err(1);
     }
     let size = usize::try_from(size).map_err(|_| 1_u32)?;
-    if size > FILE_BYTES_MAX {
+    if size > FILE_BYTES_MAX.min(max) {
         return Err(1);
     }
     let mut bytes = vec![0; size];

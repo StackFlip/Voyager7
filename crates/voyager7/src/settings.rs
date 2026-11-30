@@ -60,7 +60,10 @@ impl Settings {
             self.colors.clone()
         };
         if let Some(Ok(Some(theme))) = theme.map(v7_core::themes::Theme::parse) {
-            match crate::themes::load(theme.name(self.dark), &self.themes_dir, &self.themes) {
+            let name = theme.name(self.dark);
+            match crate::themes::load(name, &self.themes_dir, &self.themes)
+                .or_else(|problems| self.fragment_scheme(name).ok_or(problems))
+            {
                 Ok(entries) => {
                     for (key, value) in &entries.entries {
                         if v7_core::colors::KEYS.contains(&key.as_str()) {
@@ -82,13 +85,34 @@ impl Settings {
         }
         Some(colors)
     }
+    /// A Windows Terminal fragment's colour scheme as a theme (ADR 0018):
+    /// found after the themes folder and the built-in collection.
+    fn fragment_scheme(&self, name: &str) -> Option<v7_core::config::Config> {
+        let scheme = self.profiles().schemes.iter().find(|s| s.name == name)?;
+        Some(v7_core::themes::entries(
+            &format!("Windows Terminal scheme {name}"),
+            &scheme.text,
+        ))
+    }
     /// Every profile, detected and configured (ADR 0013). Installed shells
-    /// are detected and every profile file read on the first call; problems
-    /// go to the debug output.
+    /// are detected, Windows Terminal's fragments and every profile file
+    /// read on the first call; problems go to the debug output.
     pub fn profiles(&self) -> &v7_core::profiles::Profiles {
         self.profiles.get_or_init(|| {
             let config = &self.profile_config;
-            let detected = crate::platform::profiles::detect(config.enabled && config.detect);
+            let all = config.enabled && config.detect;
+            let mut detected = crate::platform::profiles::detect(all);
+            let mut fragments = v7_core::wt_fragments::Fragments::default();
+            if all && config.fragments {
+                fragments = crate::platform::profiles::fragments();
+                let bundled = crate::themes::collection(&self.themes);
+                v7_core::wt_fragments::apply(&fragments, &mut detected, |name| {
+                    bundled.is_some_and(|c| c.find(name).is_some())
+                });
+                for problem in &fragments.problems {
+                    crate::platform::debug(&format!("Voyager7: {problem}\n"));
+                }
+            }
             let mut files = alloc::vec::Vec::new();
             if config.enabled {
                 for key in crate::platform::profiles::files(&self.profiles_dir) {
@@ -102,6 +126,8 @@ impl Settings {
                 &crate::platform::shell(),
             );
             profiles.default_themes(self.colors_configured, major_version);
+            profiles.schemes = fragments.schemes;
+            profiles.fragment_files = fragments.files;
             profiles
         })
     }

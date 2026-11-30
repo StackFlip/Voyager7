@@ -296,6 +296,10 @@ pub struct Install {
     pub config_files: Vec<String>,
     /// The default configuration path, already private.
     pub config_default: String,
+    /// The apps whose Windows Terminal fragments were read (ADR 0018).
+    pub fragments: Vec<String>,
+    /// Each profile with a default theme: "NAME: THEME, ORIGIN".
+    pub profile_themes: Vec<String>,
 }
 
 /// The `+version` text: Version and Build Config, then Windows, Backend
@@ -497,6 +501,12 @@ fn install_section(install: &Install, build: u32) -> Section {
         install.config_files.join(", ")
     };
     rows.push(("config file", config));
+    if !install.fragments.is_empty() {
+        rows.push(("WT fragments", install.fragments.join(", ")));
+    }
+    if !install.profile_themes.is_empty() {
+        rows.push(("profile themes", install.profile_themes.join("; ")));
+    }
     Section {
         title: "Install",
         rows,

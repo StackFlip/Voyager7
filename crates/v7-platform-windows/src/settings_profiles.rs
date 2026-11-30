@@ -530,11 +530,16 @@ fn source_line(pane: &Pane, index: usize) -> (String, String) {
     let Some(entry) = pane.editor.entries.get(index) else {
         return (String::new(), String::new());
     };
-    let kind = match entry.effective.source {
+    let mut kind = String::from(match entry.effective.source {
         v7_core::profiles::Source::Detected => "Installed shell",
         v7_core::profiles::Source::Command => "Ghostty's command",
         v7_core::profiles::Source::Config => "Your profile",
-    };
+    });
+    // Its default theme and where that comes from (ADR 0016, 0018).
+    if let Some(theme) = &entry.effective.default_theme {
+        kind.push_str(" in ");
+        kind.push_str(&theme.hint());
+    }
     let sentence = if pane.editor.modified(index) {
         format!("{kind}. Apply saves it to")
     } else if entry.text.is_some() {
