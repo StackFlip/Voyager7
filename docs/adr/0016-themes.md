@@ -139,6 +139,21 @@ Ghostty's action, flags and output:
   original table, mode, title and screen are restored on exit, Ctrl+C
   included. Keys and the mouse come from `ReadConsoleInputW` in both modes.
   Clipboard copies use the Windows clipboard, not OSC 52.
+- **UI colours** (2026-11-29): Ghostty paints its list, help, search and
+  save windows black on white, or white on black once the terminal reports
+  a dark scheme (mode 2031). Voyager7 draws them in the terminal's own
+  default colours (SGR 39 and 49; in a 16-colour console, the console's own
+  attribute and table entries, kept out of the per-frame table), so the
+  list always matches the console it runs in. The selected row is Ghostty's
+  (`❯ name ❮`, #00aa00 on #333333 dark or #aaaaaa light, hover #222222 or
+  #bbbbbb), and dark or light comes from the console's default background
+  in its colour table, else Windows' app mode. In 16 colours the selected
+  row's background keeps its own slot. A colour that would sit unchanged in
+  its own slot is nudged one step, because the Windows 7 scraper reads a
+  slot equal to the console's startup table as "the terminal's palette".
+- **Title**: "🛰️ Voyager7 Theme Preview 🛰️" (Ghostty's is "👻 Ghostty
+  Theme Preview 👻"; the satellite is for the Voyager probe), and the
+  console's own title back on exit.
 
 ## Per-profile colours (ADR 0013)
 
