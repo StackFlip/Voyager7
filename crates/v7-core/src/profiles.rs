@@ -195,6 +195,16 @@ impl DefaultTheme {
     pub fn hint(&self) -> String {
         format!("{}, {}", self.theme, self.origin_label())
     }
+    /// The theme and its source for a list row: "Ubuntu · WSL".
+    #[must_use]
+    pub fn tag(&self) -> String {
+        let source = match &self.origin {
+            ThemeOrigin::PowerShell => "Windows Terminal",
+            ThemeOrigin::Distribution => "built in",
+            ThemeOrigin::Fragment(app) => app_name(app),
+        };
+        format!("{} \u{b7} {source}", self.theme)
+    }
     /// Where the theme comes from, in a few words.
     #[must_use]
     pub fn origin_label(&self) -> String {
@@ -1204,6 +1214,14 @@ mod tests {
                 .map(DefaultTheme::hint)
                 .as_deref(),
             Some("Campbell Powershell, Windows Terminal's default")
+        );
+        assert_eq!(
+            powershell
+                .default_theme
+                .as_ref()
+                .map(DefaultTheme::tag)
+                .as_deref(),
+            Some("Campbell Powershell \u{b7} Windows Terminal")
         );
         assert_eq!(app_name("Git"), "Git");
         assert_eq!(app_name("Microsoft.WSL"), "WSL");

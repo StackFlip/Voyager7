@@ -175,9 +175,11 @@ white foreground). Canonical's values are not copied: they are not needed
 for the look, and the package states no licence for them. With the fragment
 present, its own values are used, read from the user's disk.
 
-Settings → Profiles shows the default theme and its source in the profile's
-source line ("Installed shell in Ubuntu-ColorScheme, from Ubuntu (Windows
-Terminal)"). `+version --full` lists the apps whose fragments were read
+Settings → Profiles tags each profile row that has a default theme with the
+theme and its source, muted and right-aligned where "default" and "hidden"
+already appear: "Ubuntu · WSL", "Campbell Powershell · Windows Terminal",
+"Ubuntu · built in". The tag is cut with an ellipsis before it reaches the
+name. `+version --full` lists the apps whose fragments were read
 ("WT fragments") and each profile's default theme ("profile themes"), and
 `--diag-profiles` lists the files, schemes and timings.
 

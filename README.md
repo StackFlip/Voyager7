@@ -588,8 +588,8 @@ scheme becomes the default theme of the profile it names, by the same rules
 as Campbell Powershell above; a fragment's new profiles join the list
 (merged with detected ones by name, without duplicates) and its `hidden`
 is respected. An Ubuntu distribution without a fragment uses the built-in
-Ubuntu theme. Settings shows each profile's default theme and where it comes
-from; `v7-profile-fragments = false` turns fragments off. See ADR 0018.
+Ubuntu theme. Settings tags each profile with its default theme and where
+it comes from ("Ubuntu · WSL"); `v7-profile-fragments = false` turns fragments off. See ADR 0018.
 In the main file, `v7-default-profile`, `v7-profile-order` (repeatable) and
 `v7-profile-detect` shape the list, and `v7-profiles = false` turns profiles
 off, which is the default on Linux and macOS. Settings (Ctrl+,) has a
