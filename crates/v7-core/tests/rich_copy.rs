@@ -127,3 +127,19 @@ fn rtf_copy_with_defaults_sets_the_document_colours() {
         "{\\colortbl ;\\red255\\green255\\blue255;\\red40\\green44\\blue52;}\\f0\\fs24 \\cf1\\chcbpat2\\cb2\\highlight2 {a}}"
     ), "{out}");
 }
+
+#[test]
+fn cursor_forward_over_empty_cells_becomes_spaces() {
+    // Ghostty's vt format skips cells without text with CSI n C (the
+    // Windows 7 console leaves spaces empty).
+    let palette = palette();
+    let vt = "\x1b[0m\x1b[38;5;1mERROR\x1b[1C\x1b[0mplain\x1b[3Cx\x1b[Cy";
+    let out = html(vt, &colors(&palette), &look(false));
+    assert!(
+        out.contains("<span style=\"color:#cc6666;\">ERROR</span><span style=\"color:#cc6666;\"> </span>plain &nbsp;&nbsp;x y</div>"),
+        "{out}"
+    );
+    let long = "a\x1b[100Cb";
+    let out = rtf(long, &colors(&palette), &look(false));
+    assert!(out.contains(&format!("{{a}}{{{}}}{{b}}", " ".repeat(64) + "}{" + &" ".repeat(36))), "{out}");
+}

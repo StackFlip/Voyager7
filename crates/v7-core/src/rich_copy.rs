@@ -48,6 +48,7 @@ struct Style {
     invisible: bool,
     strike: bool,
 }
+const SPACES: &str = "                                                                ";
 #[derive(Debug, PartialEq, Eq)]
 enum Piece<'a> {
     Text(&'a str, Style, Option<&'a str>),
@@ -90,8 +91,19 @@ fn pieces<'a>(vt: &'a str, colors: &Colors<'_>, mut emit: impl FnMut(Piece<'a>))
                     .get(body..)
                     .and_then(|b| b.iter().position(|c| (0x40..=0x7e).contains(c)))
                     .map_or(bytes.len(), |p| body + p);
-                if bytes.get(end) == Some(&b'm') {
-                    sgr(vt.get(body..end).unwrap_or(""), &mut style, colors);
+                let parameters = vt.get(body..end).unwrap_or("");
+                match bytes.get(end) {
+                    Some(b'm') => sgr(parameters, &mut style, colors),
+                    // Ghostty writes a run of empty cells as cursor forward.
+                    Some(b'C') => {
+                        let mut count = parameters.parse::<usize>().unwrap_or(1).clamp(1, 4096);
+                        while count > 0 {
+                            let run = count.min(SPACES.len());
+                            emit(Piece::Text(SPACES.get(..run).unwrap_or(""), style, link));
+                            count -= run;
+                        }
+                    }
+                    _ => {}
                 }
                 i = end + 1;
             }
