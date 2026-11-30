@@ -91,3 +91,24 @@ pub fn parse_surface_id(text: &str) -> Option<u64> {
     }
     Some(value)
 }
+
+/// The lines of the notice for a new tab or split whose program could not
+/// start, or whose folder could not be entered: the program and folder it
+/// was given, so the user can tell which one is wrong. `None` for the
+/// configured default shell, or no folder.
+#[must_use]
+pub fn failure_lines(program: Option<&str>, folder: Option<&str>) -> String {
+    let mut lines = String::new();
+    if let Some(program) = program.filter(|p| !p.is_empty()) {
+        lines.push_str("Program: ");
+        lines.push_str(program);
+    }
+    if let Some(folder) = folder.filter(|f| !f.is_empty()) {
+        if !lines.is_empty() {
+            lines.push('\n');
+        }
+        lines.push_str("Folder: ");
+        lines.push_str(folder);
+    }
+    lines
+}

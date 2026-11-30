@@ -154,16 +154,14 @@ impl Tabs {
             return Ok(false);
         };
         let new_size = size(new_pane)?;
-        let surface = Surface::new(
-            window,
-            scene,
-            Session {
-                cwd: cwd.as_deref().or(session.cwd),
-                ..session
-            },
-            font_size,
-            new_size,
-        )?;
+        let session = Session {
+            cwd: cwd.as_deref().or(session.cwd),
+            ..session
+        };
+        let Ok(surface) = Surface::new(window, scene, session, font_size, new_size) else {
+            self.launch_failed(Action::NewSplit(Some(direction)), session);
+            return Ok(false);
+        };
         let id = surface.id;
         if !tab.tree.split(tab.focused, direction, id) {
             return Ok(false);

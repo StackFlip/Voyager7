@@ -1,4 +1,4 @@
-use v7_core::launch::{parse_surface_id, surface_arguments, surface_id_text};
+use v7_core::launch::{failure_lines, parse_surface_id, surface_arguments, surface_id_text};
 
 fn args(words: &[&str]) -> Vec<String> {
     core::iter::once("voyager7")
@@ -97,4 +97,15 @@ fn surface_ids_round_trip_as_ghostty_writes_them() {
     ] {
         assert_eq!(parse_surface_id(bad), None, "{bad}");
     }
+}
+
+#[test]
+fn a_failed_launch_names_its_program_and_folder() {
+    assert_eq!(
+        failure_lines(Some("no-such-program.exe"), Some("C:\\gone")),
+        "Program: no-such-program.exe\nFolder: C:\\gone"
+    );
+    assert_eq!(failure_lines(None, Some("C:\\gone")), "Folder: C:\\gone");
+    assert_eq!(failure_lines(Some("nu.exe"), None), "Program: nu.exe");
+    assert_eq!(failure_lines(Some(""), Some("")), "");
 }

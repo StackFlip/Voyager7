@@ -3557,6 +3557,8 @@ fn failure_notice(
         Action::Open => "The configuration file could not be opened",
         Action::Inspector => "Terminal Inspector could not be opened",
         Action::Paste => "Paste failed",
+        Action::NewTab => "The tab could not be opened",
+        Action::NewSplit(_) => "The split could not be opened",
         _ => "The action failed",
     };
     window.config_notice(Some(&platform::Notice {

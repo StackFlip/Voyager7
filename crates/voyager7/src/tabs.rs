@@ -391,6 +391,9 @@ struct Tabs {
     closed: Vec<(Tab, usize)>,
     /// The grid to keep at the window's new DPI (`keep_grid`).
     keep: Option<(u16, u16)>,
+    /// A new tab or split whose program or folder could not start, with the
+    /// notice's lines: the window shows it on its next pass and keeps running.
+    launch_failure: Option<(v7_core::bindings::Action, String)>,
 }
 impl Tabs {
     fn tab(&self) -> Option<&Tab> {
@@ -526,6 +529,14 @@ impl Tabs {
             }
         }
     }
+    /// A new tab or split could not start: it is not added, and the window
+    /// shows why on its next pass instead of closing (F1).
+    fn launch_failed(&mut self, action: v7_core::bindings::Action, session: Session<'_>) {
+        let lines =
+            v7_core::launch::failure_lines(session.shell, session.directory.or(session.cwd));
+        platform::debug("Voyager7: a new tab or split could not be started\n");
+        self.launch_failure = Some((action, lines));
+    }
     fn action(
         &mut self,
         action: v7_core::bindings::Action,
@@ -549,16 +560,14 @@ impl Tabs {
                         scene.settings.font.size,
                     );
                     let size = tab_splits::layout_size(window, scene)?;
-                    let surface = Surface::new(
-                        window,
-                        scene,
-                        Session {
-                            cwd: inherited.as_deref().or(session.cwd),
-                            ..session
-                        },
-                        font_size,
-                        size,
-                    )?;
+                    let session = Session {
+                        cwd: inherited.as_deref().or(session.cwd),
+                        ..session
+                    };
+                    let Ok(surface) = Surface::new(window, scene, session, font_size, size) else {
+                        self.launch_failed(Action::NewTab, session);
+                        return Ok(false);
+                    };
                     // `window-new-tab-position`: after this tab, or last.
                     self.active = match scene.settings.window.new_tab_position {
                         v7_core::window_config::NewTabPosition::Current => self.active + 1,
@@ -1256,6 +1265,7 @@ impl LiveWindow {
             host_notice: false,
             closed: Vec::new(),
             keep: None,
+            launch_failure: None,
         };
         Ok(Self {
             window,
@@ -1273,6 +1283,10 @@ impl LiveWindow {
     fn present(&mut self, session: Session<'_>) -> Result<(), ()> {
         let _dpi = self.window.dpi_scope();
         let built = self.builds;
+        if let Some((action, lines)) = self.tabs.launch_failure.take() {
+            let bindings = &self.scene.settings.bindings;
+            super::failure_notice(&mut self.window, action, &lines, bindings);
+        }
         self.draw(session)?;
         let Self {
             window,
@@ -2097,6 +2111,7 @@ fn adopt_window(
             host_notice: false,
             closed: Vec::new(),
             keep: None,
+            launch_failure: None,
         },
         consumed: v7_core::bindings::Presses::default(),
         dispatches: 0,
