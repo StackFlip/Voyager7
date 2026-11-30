@@ -24,9 +24,8 @@ use windows_sys::{
                 SetConsoleScreenBufferSize, SetConsoleWindowInfo, WriteConsoleInputW,
             },
             JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-                SetInformationJobObject,
+                AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                JobObjectExtendedLimitInformation, SetInformationJobObject,
             },
             LibraryLoader::GetModuleFileNameW,
             SystemInformation::GetTickCount64,
@@ -132,19 +131,8 @@ pub(super) fn spawn(
         startup.StartupInfo.hStdError = output;
         startup.lpAttributeList = list;
         let mut process: PROCESS_INFORMATION = zeroed();
-        let created = updated != 0
-            && CreateProcessW(
-                path.as_ptr(),
-                line.as_mut_ptr(),
-                ptr::null(),
-                ptr::null(),
-                1,
-                CREATE_NEW_CONSOLE | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
-                ptr::null(),
-                ptr::null(),
-                &raw const startup.StartupInfo,
-                &raw mut process,
-            ) != 0;
+        let created =
+            updated != 0 && start_agent(&path, &mut line, &startup.StartupInfo, &mut process);
         let error = GetLastError();
         DeleteProcThreadAttributeList(list);
         SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0);
@@ -2185,6 +2173,44 @@ fn read_rows(console: HANDLE, snapshot: &mut Snapshot, first: u16, last: u16) ->
     Ok(())
 }
 
+/// Start the suspended agent outside a tab job this process may be in (a
+/// Voyager7 started from a Windows 7 tab), which the agent could not leave
+/// for its own job; inside it when that job does not allow leaving it.
+/// `GetLastError` holds the failure.
+unsafe fn start_agent(
+    path: &[u16],
+    line: &mut [u16],
+    startup: &STARTUPINFOW,
+    process: &mut PROCESS_INFORMATION,
+) -> bool {
+    for flags in crate::scraper_job::agent_attempts(
+        CREATE_NEW_CONSOLE | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+    ) {
+        // SAFETY: The caller's terminated path and command line and its
+        // startup information (with a live attribute list) outlive the call.
+        let created = unsafe {
+            CreateProcessW(
+                path.as_ptr(),
+                line.as_mut_ptr(),
+                ptr::null(),
+                ptr::null(),
+                1,
+                flags,
+                ptr::null(),
+                ptr::null(),
+                startup,
+                process,
+            )
+        } != 0;
+        // ERROR_ACCESS_DENIED: a job that does not allow leaving it.
+        // SAFETY: Reads this thread's last error.
+        if created || unsafe { GetLastError() } != 5 {
+            return created;
+        }
+    }
+    false
+}
+
 pub(super) fn create_job() -> Result<Handle, u32> {
     // SAFETY: Anonymous non-inheritable job with a POD limits structure.
     unsafe {
@@ -2193,7 +2219,7 @@ pub(super) fn create_job() -> Result<Handle, u32> {
             return Err(GetLastError());
         }
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        limits.BasicLimitInformation.LimitFlags = crate::scraper_job::LIMITS;
         if SetInformationJobObject(
             job.0,
             JobObjectExtendedLimitInformation,
