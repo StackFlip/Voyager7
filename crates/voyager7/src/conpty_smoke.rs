@@ -8,6 +8,12 @@ use crate::{backend, platform};
 use v7_backend_conpty::ConPty;
 use v7_core::input::{Action, Modifiers, Text, WindowsKey};
 pub fn run() -> Result<(), ()> {
+    if let Some(i) = platform::arguments()
+        .iter()
+        .position(|a| a == "--conpty-throughput")
+    {
+        return throughput(i);
+    }
     if platform::arguments().iter().any(|a| a == "--boo-screen") {
         return boo_screen();
     }
@@ -340,4 +346,65 @@ fn replay_boo_screen(trace: &[u8], cols: u16, rows: u16, path: &str) -> Result<(
         "boo screen {cols}x{rows}: primary cells/history equal after exit\n"
     ));
     Ok(())
+}
+
+/// `--conpty-throughput <command> <report> [--v7-conpty=bundled|system]
+/// [--no-vt]`: how fast `command`'s output crosses the Backend (and
+/// libghostty-vt unless `--no-vt`), drained flat out with no window. The
+/// time runs to the last byte; the report gets one line per run.
+fn throughput(at: usize) -> Result<(), ()> {
+    use core::fmt::Write as _;
+    let args = platform::arguments();
+    let command = args.get(at + 1).ok_or(())?;
+    let report = args.get(at + 2).ok_or(())?;
+    let preference = match args.iter().find_map(|a| a.strip_prefix("--v7-conpty=")) {
+        Some("system") => v7_backend_conpty::Preference::System,
+        _ => v7_backend_conpty::Preference::Bundled,
+    };
+    let vt = !args.iter().any(|a| a == "--no-vt");
+    let mut terminal = v7_vt::Terminal::new(120, 40).map_err(|_| ())?;
+    let start = platform::fonts::ticks();
+    let mut child = ConPty::start_selected(command, 120, 40, core::ptr::null_mut(), 0, preference)
+        .map_err(|_| ())?;
+    let mut bytes = alloc::vec![0_u8; 65536];
+    let (mut total, mut last, mut idle) = (0_usize, 0_i64, 0_u32);
+    // Bounded: ends 200 idle polls after the program exits, or after ~10 min.
+    for _ in 0..50_000_000_u32 {
+        let count = child.drain(&mut bytes);
+        if count != 0 {
+            total += count;
+            last = platform::fonts::elapsed_us(start);
+            idle = 0;
+            if vt {
+                terminal.write(bytes.get(..count).ok_or(())?);
+            }
+        } else if child.exit_code().is_some() || child.finished() {
+            idle += 1;
+            if idle > 200 {
+                break;
+            }
+            platform::pause_ms(1);
+        } else {
+            platform::pause_ms(0);
+        }
+    }
+    // Tenths of MiB/s, in integers.
+    let tenths = u128::try_from(total).unwrap_or(0) * 10_000_000
+        / (1_048_576 * u128::try_from(last.max(1)).unwrap_or(1));
+    let mut line = alloc::string::String::new();
+    writeln!(
+        line,
+        "provider={} vt={vt} bytes={total} us={last} MiB/s={}.{}",
+        if child.is_inbox() {
+            "system"
+        } else {
+            "bundled"
+        },
+        tenths / 10,
+        tenths % 10
+    )
+    .map_err(|_| ())?;
+    let mut previous = platform::read_file(report).unwrap_or_default();
+    previous.extend_from_slice(line.as_bytes());
+    platform::write_file(report, &previous).map_err(|_| ())
 }
