@@ -147,7 +147,7 @@ pub fn platform_families(cluster: &str) -> &'static [&'static str] {
 pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]) -> Vec<usize> {
     assert!(index.faces.len() <= FACE_CAP);
     assert!(users.len() <= 32);
-    let mut out = Vec::new();
+    let mut out = Picked::new();
     for family in core::iter::once(configured)
         .chain(core::iter::once("Consolas"))
         .chain(users.iter().copied())
@@ -191,7 +191,7 @@ pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]
             if sidecar && matches!(face.family.as_str(), "Noto Color Emoji" | "Noto Emoji") {
                 continue;
             }
-            if face.sidecar == sidecar && face.may_cover(cluster) && !out.contains(&i) {
+            if face.sidecar == sidecar && face.may_cover(cluster) {
                 out.push(i);
             }
         }
@@ -204,7 +204,7 @@ pub fn candidates(index: &Index, cluster: &str, configured: &str, users: &[&str]
     for family in families {
         append_family(index, cluster, family, true, &mut out);
     }
-    out
+    out.order
 }
 /// The family name of the bundled Nerd Font symbols sidecar,
 /// `fonts/SymbolsNerdFont-Regular.ttf` (Nerd Fonts 3.4.0, as Ghostty embeds).
@@ -224,12 +224,36 @@ pub fn nerd_font_symbol(cluster: &str) -> bool {
         )
     })
 }
-fn append_family(index: &Index, cluster: &str, family: &str, sidecar: bool, out: &mut Vec<usize>) {
+/// Candidate face indices in the order first picked, each at most once.
+struct Picked {
+    order: Vec<usize>,
+    seen: [u64; FACE_CAP / 64],
+}
+impl Picked {
+    const fn new() -> Self {
+        Self {
+            order: Vec::new(),
+            seen: [0; FACE_CAP / 64],
+        }
+    }
+    /// Appends `i` unless it was already picked.
+    fn push(&mut self, i: usize) {
+        assert!(i < FACE_CAP);
+        let Some(word) = self.seen.get_mut(i / 64) else {
+            return;
+        };
+        let bit = 1_u64 << (i % 64);
+        if *word & bit == 0 {
+            *word |= bit;
+            self.order.push(i);
+        }
+    }
+}
+fn append_family(index: &Index, cluster: &str, family: &str, sidecar: bool, out: &mut Picked) {
     for (i, face) in index.faces.iter().enumerate() {
         if face.sidecar == sidecar
             && face.family.eq_ignore_ascii_case(family)
             && face.may_cover(cluster)
-            && !out.contains(&i)
         {
             out.push(i);
         }
@@ -336,8 +360,10 @@ pub fn inspect(data: &[u8], path: &str, sidecar: bool) -> Vec<Face> {
 }
 #[must_use]
 pub fn supports(data: &[u8], index: u32, cluster: &str) -> bool {
-    ttf_parser::Face::parse(data, index)
-        .is_ok_and(|face| cluster.chars().all(|c| face.glyph_index(c).is_some()))
+    ttf_parser::Face::parse(data, index).is_ok_and(|face| covers(&face, cluster))
+}
+fn covers(face: &ttf_parser::Face<'_>, cluster: &str) -> bool {
+    cluster.chars().all(|c| face.glyph_index(c).is_some())
 }
 
 /// Verify one emoji cluster against this face alone, with no font fallback.
@@ -356,12 +382,12 @@ pub fn supports_emoji(data: &[u8], index: u32, cluster: &str) -> bool {
 /// Text presentation requires coverage and monochrome artwork of the shaped glyphs.
 #[must_use]
 pub fn supports_text(data: &[u8], index: u32, cluster: &str) -> bool {
-    if !supports(data, index, cluster) {
-        return false;
-    }
     let Ok(face) = ttf_parser::Face::parse(data, index) else {
         return false;
     };
+    if !covers(&face, cluster) {
+        return false;
+    }
     let Some(output) = shape_face(data, index, cluster) else {
         return false;
     };
