@@ -29,6 +29,11 @@ pub(crate) const GRACE_MS: u64 = 6000;
 /// Windows gives a close handler before it ends the process anyway.
 pub(crate) const HANDLER_MS: u32 = 4500;
 
+// Windows gives a close handler 5 s: the agent's handler returns first, and
+// the agent gives up before Voyager7 does.
+const _: () = assert!(HANDLER_MS < 5000);
+const _: () = assert!(GRACE_MS > 5000 && GRACE_MS < crate::CLOSE_GRACE_MS as u64);
+
 /// The pump's wait while a console closes: short, because no more input
 /// arrives to wake it, and the shell's exit is checked between waits.
 #[must_use]
@@ -108,7 +113,7 @@ mod agent {
 
 #[cfg(test)]
 mod tests {
-    use super::{GRACE_MS, HANDLER_MS, closing_wait_ms, tab_closed};
+    use super::{closing_wait_ms, tab_closed};
 
     #[test]
     fn only_a_gone_voyager7_closes_the_console() {
@@ -125,13 +130,5 @@ mod tests {
         assert_eq!(closing_wait_ms(6990, 7000, 256), 10);
         assert_eq!(closing_wait_ms(8000, 7000, 256), 0);
         assert_eq!(closing_wait_ms(1000, 7000, 16), 16);
-    }
-
-    #[test]
-    fn the_agent_ends_before_voyager7_gives_up_on_it() {
-        // Windows gives a close handler 5 s; the agent's handler returns first.
-        assert!(HANDLER_MS < 5000);
-        assert!(GRACE_MS > 5000);
-        assert!(GRACE_MS < u64::from(crate::CLOSE_GRACE_MS));
     }
 }
