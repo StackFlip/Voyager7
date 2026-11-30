@@ -11,6 +11,7 @@
 ## Using Voyager7
 
 - [install.md](install.md): Windows packages (Setup, portable ZIP, `standalone-min`), silent switches, sidecar fonts, `+version --full`, and forcing the Windows 7 Backend.
+- [ghostty-compatibility.md](ghostty-compatibility.md): exact Ghostty compatibility status on Windows (config keys, keybind actions and CLI actions).
 - [configuration.md](configuration.md): config files, `window-theme`, themes, Settings editor, `v7-*` options, and CLI actions.
 - [tabs-and-titles.md](tabs-and-titles.md): tab, window, and split titles and title key bindings.
 - [shell-profiles.md](shell-profiles.md): shell detection, profile files, Windows Terminal fragments, jump list, and file/text drag-and-drop.
