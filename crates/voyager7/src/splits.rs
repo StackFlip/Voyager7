@@ -132,10 +132,10 @@ impl Presentation {
                 self.settings.colors.foreground,
             )
             .map(|c| f32::from(c) / 255.0);
-        if let Err(code) = self
-            .renderer
-            .set_layers(rects.get(..count).ok_or(())?, [r, g, b, 1.0])
-        {
+        if let Err(code) = self.renderer.set_layers(
+            rects.get(..count).ok_or(())?,
+            super::layers_backdrop([r, g, b]),
+        ) {
             platform::debug(&alloc::format!(
                 "Voyager7: split layers could not be placed: {code}\n"
             ));
@@ -208,7 +208,9 @@ impl Presentation {
                 self.settings.colors.foreground,
             )
             .map(|c| f32::from(c) / 255.0);
-        renderer.set_layers(&rects, [r, g, b, 1.0]).ok()?;
+        renderer
+            .set_layers(&rects, super::layers_backdrop([r, g, b]))
+            .ok()?;
         for (index, (_, frame)) in panes.iter().enumerate() {
             renderer.select(index).ok()?;
             renderer

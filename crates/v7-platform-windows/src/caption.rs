@@ -680,7 +680,11 @@ pub fn frame(window: HWND) {
             let top = GetSystemMetrics(SM_CYCAPTION)
                 + GetSystemMetrics(SM_CYSIZEFRAME)
                 + GetSystemMetrics(SM_CXPADDEDBORDER);
-            let margins = [0, 0, top, 0];
+            let margins = if crate::backdrop::active(window) {
+                crate::backdrop::MARGINS
+            } else {
+                [0, 0, top, 0]
+            };
             extend(window, margins.as_ptr());
         }
         FreeLibrary(dll);

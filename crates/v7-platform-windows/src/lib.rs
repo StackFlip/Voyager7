@@ -42,6 +42,8 @@ pub use window::{
     window_through,
 };
 #[cfg(windows)]
+mod backdrop;
+#[cfg(windows)]
 pub mod desktop;
 #[cfg(windows)]
 pub mod diagnostics;

@@ -48,6 +48,9 @@ pub struct Renderer {
     /// Hidden probe: inject one loss after this many successful frames.
     pub inject_after: Cell<Option<u64>>,
     alpha: Cell<f32>,
+    /// What `paint` clears to where nothing opaque covers the target: 1 for
+    /// an opaque window, 0 for a see-through one (`background-opacity`).
+    pub clear_alpha: Cell<f32>,
 }
 impl Renderer {
     /// # Errors
@@ -73,6 +76,7 @@ impl Renderer {
             diagnostic_log: RefCell::new(Vec::new()),
             inject_after: Cell::new(None),
             alpha: Cell::new(1.0),
+            clear_alpha: Cell::new(1.0),
             window,
             state: Box::new(RefCell::new(State {
                 metrics,
@@ -304,7 +308,7 @@ impl Renderer {
     /// # Errors
     /// Returns non-device-loss presentation failures.
     pub fn paint(&self) -> Result<(), i32> {
-        self.paint_alpha(1.0)
+        self.paint_alpha(self.clear_alpha.get())
     }
     /// # Errors
     /// Returns non-device-loss presentation failures.

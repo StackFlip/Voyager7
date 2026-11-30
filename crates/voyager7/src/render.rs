@@ -28,6 +28,42 @@ impl Place {
         }
     }
 }
+/// `background-opacity` (f32 bits) and `background-opacity-cells` for every
+/// frame: one configuration per process.
+static OPACITY: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0x3f80_0000);
+static OPACITY_CELLS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Take `settings`' background opacity for the frames drawn from now on,
+/// the renderer's clear and the window's composition.
+fn apply_opacity(
+    settings: &crate::settings::Settings,
+    renderer: &Renderer,
+    window: Option<&platform::Window>,
+) {
+    use core::sync::atomic::Ordering;
+    let translucent = window
+        .is_some_and(|w| w.set_background_opacity(settings.window.opacity, settings.window.blur));
+    // Without composition the window stays opaque, and so do the frames.
+    #[allow(clippy::cast_possible_truncation)] // 0..=1.
+    let opacity = if translucent {
+        settings.window.opacity as f32
+    } else {
+        1.0
+    };
+    OPACITY.store(opacity.to_bits(), Ordering::Relaxed);
+    OPACITY_CELLS.store(settings.window.opacity_cells, Ordering::Relaxed);
+    renderer
+        .clear_alpha
+        .set(if translucent { 0.0 } else { 1.0 });
+}
+/// The background opacity frames use: below 1 only while the window
+/// composes translucently.
+fn opacity() -> (f32, bool) {
+    use core::sync::atomic::Ordering;
+    (
+        f32::from_bits(OPACITY.load(Ordering::Relaxed)),
+        OPACITY_CELLS.load(Ordering::Relaxed),
+    )
+}
 /// The explicit padding in physical pixels (Ghostty's `scaledPadding`).
 pub(super) fn padding(settings: &crate::settings::Settings) -> v7_core::window_config::Padding {
     settings
@@ -195,6 +231,7 @@ fn prepare(
                 .and_then(|n| n.parse().ok())
         }));
     renderer.sync_interval = 0;
+    apply_opacity(&settings, &renderer, window.as_ref());
     initial_focus(window.as_ref(), &mut screen, state.cursor.shape);
     let mut frame = Frame::new(width, height, session.bidi, &screen);
     frame.base_setting = session.bidi_base;
@@ -825,6 +862,7 @@ impl Presentation {
         )
         .map_err(|()| String::from("clipboard failed"))?;
         self.settings = Rc::new(next);
+        apply_opacity(&self.settings, &self.renderer, Some(window));
         self.font_size = font_size;
         self.engine = engine;
         self.fallback = fallback;
@@ -1303,6 +1341,20 @@ fn configure_images(
         .map_err(|_| ())
 }
 
+/// What split layers are drawn over: the divider colour, or nothing in a
+/// see-through window, where the dividers show what is behind it.
+fn layers_backdrop(divider: [f32; 3]) -> [f32; 4] {
+    if opacity().0 < 1.0 {
+        [0.0; 4]
+    } else {
+        [divider[0], divider[1], divider[2], 1.0]
+    }
+}
+/// A colour at `opacity`, premultiplied as the renderer blends.
+fn translucent(color: [f32; 4], opacity: f32) -> [f32; 4] {
+    let alpha = color[3] * opacity;
+    [color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha]
+}
 /// The grid a pane of `width` x `height` holds inside `padding`.
 fn resized_grid(
     width: u32,
@@ -1946,6 +1998,22 @@ impl Frame {
             self.row_cost[1]
         )
     }
+    /// `background-opacity`: the backdrop quad (`backdrop`), or with
+    /// `background-opacity-cells` the explicit backgrounds from `from`.
+    fn see_through(&mut self, from: usize, backdrop: bool) {
+        let (opacity, cells) = opacity();
+        if opacity >= 1.0 || !(backdrop || cells) {
+            return;
+        }
+        let end = if backdrop {
+            from + 1
+        } else {
+            self.instances.len()
+        };
+        for instance in self.instances.get_mut(from..end).unwrap_or_default() {
+            instance.color = translucent(instance.color, opacity);
+        }
+    }
     fn assemble(&mut self, screen: &Screen, geometry: Geometry) -> Result<(), ()> {
         self.instances.clear();
         self.quad(
@@ -1958,6 +2026,7 @@ impl Frame {
             [0.5 / 2048.0; 4],
             screen.background,
         );
+        self.see_through(0, true);
         // Kitty images go where Ghostty draws them: below the backgrounds,
         // between backgrounds and text, and above the text (ADR 0017).
         self.image_quads(screen, geometry, v7_vt::render::Layer::BelowBackground);
@@ -2007,6 +2076,7 @@ impl Frame {
                         offset,
                         rgba(screen.background),
                     );
+                    self.see_through(offset, false);
                 }
             }
         }
