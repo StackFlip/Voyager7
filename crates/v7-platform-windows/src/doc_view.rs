@@ -173,7 +173,7 @@ pub(crate) fn set(control: HWND, look: &Look, text: &str) {
         SendMessageW(control, 0x00b7, 0, 0); // EM_SCROLLCARET
     }
 }
-/// The DPI RichEdit turns RTF points into pixels at: the system DPI, also
+/// The DPI Rich Edit turns RTF points into pixels at: the system DPI, also
 /// in a window at another (ADR 0019), so the look's pixel heights are
 /// divided by it.
 fn screen_dpi() -> i32 {
