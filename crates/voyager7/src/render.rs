@@ -32,6 +32,8 @@ impl Place {
 /// frame: one configuration per process.
 static OPACITY: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0x3f80_0000);
 static OPACITY_CELLS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// `window-padding-color`: 0 background, 1 extend, 2 extend-always.
+static PADDING_COLOR: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 /// Take `settings`' background opacity for the frames drawn from now on,
 /// the renderer's clear and the window's composition.
 fn apply_opacity(
@@ -51,6 +53,14 @@ fn apply_opacity(
     };
     OPACITY.store(opacity.to_bits(), Ordering::Relaxed);
     OPACITY_CELLS.store(settings.window.opacity_cells, Ordering::Relaxed);
+    PADDING_COLOR.store(
+        match settings.window.padding_color {
+            v7_core::window_config::PaddingColor::Background => 0,
+            v7_core::window_config::PaddingColor::Extend => 1,
+            v7_core::window_config::PaddingColor::ExtendAlways => 2,
+        },
+        Ordering::Relaxed,
+    );
     renderer
         .clear_alpha
         .set(if translucent { 0.0 } else { 1.0 });
@@ -2014,6 +2024,89 @@ impl Frame {
             instance.color = translucent(instance.color, opacity);
         }
     }
+    /// `window-padding-color = extend` / `extend-always`: each padding side
+    /// takes the backgrounds of the cells along it. Ghostty's `extend` keeps
+    /// the top or bottom padding plain on the primary screen when that edge
+    /// row has a cell with the default background or a powerline glyph
+    /// (Voyager7 does not track prompt rows, Ghostty's third case).
+    fn padding_extend(&mut self, screen: &Screen, geometry: Geometry) {
+        let mode = PADDING_COLOR.load(core::sync::atomic::Ordering::Relaxed);
+        if mode == 0 || screen.rows == 0 || screen.cols == 0 {
+            return;
+        }
+        let needed = 2 * (usize::from(screen.cols) + usize::from(screen.rows)) + 4;
+        if self.instances.len() + needed > self.instances.capacity() {
+            return;
+        }
+        let (Ok(width), Ok(height)) = (i32::try_from(self.width), i32::try_from(self.height))
+        else {
+            return;
+        };
+        let grid = geometry.grid_rect();
+        let (cols, rows) = (screen.cols, screen.rows);
+        let background = |row: u16, col: u16| {
+            screen
+                .cells
+                .get(usize::from(row) * usize::from(cols) + usize::from(col))
+                .map_or(screen.background, |c| c.background)
+        };
+        let plain_row = |row: u16| {
+            (0..cols).any(|col| {
+                let cell = screen
+                    .cells
+                    .get(usize::from(row) * usize::from(cols) + usize::from(col));
+                cell.is_none_or(|c| {
+                    c.background == screen.background
+                        || c.text
+                            .chars()
+                            .any(|ch| ('\u{e0b0}'..='\u{e0d7}').contains(&ch))
+                })
+            })
+        };
+        let cell = |row: u16, col: u16| {
+            geometry.cell_rect(Cell {
+                column: Column(col),
+                row: Row(row),
+            })
+        };
+        let extend_rows = mode == 2 || screen.alternate;
+        // Top and bottom: runs of one colour along the edge row.
+        for (row, top, bottom) in [(0, 0, grid.top.0), (rows - 1, grid.bottom.0, height)] {
+            if bottom <= top || (!extend_rows && plain_row(row)) {
+                continue;
+            }
+            let mut col = 0;
+            while col < cols {
+                let color = background(row, col);
+                let mut end = col + 1;
+                while end < cols && background(row, end) == color {
+                    end += 1;
+                }
+                let left = if col == 0 { 0 } else { cell(row, col).left.0 };
+                let right = if end == cols {
+                    width
+                } else {
+                    cell(row, end - 1).right.0
+                };
+                self.quad([left, top, right, bottom], [0.5 / 2048.0; 4], color);
+                col = end;
+            }
+        }
+        // Left and right: each row's edge cell, over the grid's height.
+        for (col, left, right) in [(0, 0, grid.left.0), (cols - 1, grid.right.0, width)] {
+            if right <= left {
+                continue;
+            }
+            for row in 0..rows {
+                let r = cell(row, col);
+                self.quad(
+                    [left, r.top.0, right, r.bottom.0],
+                    [0.5 / 2048.0; 4],
+                    background(row, col),
+                );
+            }
+        }
+    }
     fn assemble(&mut self, screen: &Screen, geometry: Geometry) -> Result<(), ()> {
         self.instances.clear();
         self.quad(
@@ -2027,6 +2120,7 @@ impl Frame {
             screen.background,
         );
         self.see_through(0, true);
+        self.padding_extend(screen, geometry);
         // Kitty images go where Ghostty draws them: below the backgrounds,
         // between backgrounds and text, and above the text (ADR 0017).
         self.image_quads(screen, geometry, v7_vt::render::Layer::BelowBackground);
