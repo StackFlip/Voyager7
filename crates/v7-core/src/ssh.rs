@@ -426,12 +426,21 @@ fn session(
     host.stderr(&format!(
         "Setting up xterm-ghostty terminfo on {destination}...\n"
     ));
+    if !install(options, terminfo, host) {
+        return (TERM_FALLBACK, None);
+    }
+    (TERM_GHOSTTY, options.cache.then_some(destination))
+}
+
+/// Pipe the entry into the remote `tic`; whether it succeeded (a warning
+/// says why not).
+fn install(options: &Options, terminfo: Terminfo<'_>, host: &mut dyn Host) -> bool {
     let Some(install) = install_args(&options.ssh_args) else {
         warn(
             host,
             "could not resolve ssh destination; skipping terminfo install",
         );
-        return (TERM_FALLBACK, None);
+        return false;
     };
     let mut argv = Vec::from([options.ssh.clone()]);
     argv.extend(ISOLATE.map(String::from));
@@ -440,9 +449,9 @@ fn session(
     verbose(options, host, &format!("exec: {}", argv.join(" ")));
     if !host.install(&argv, terminfo.entry) {
         warn(host, "failed to install terminfo: InstallFailed");
-        return (TERM_FALLBACK, None);
+        return false;
     }
-    (TERM_GHOSTTY, options.cache.then_some(destination))
+    true
 }
 
 fn record(options: &Options, terminfo: Terminfo<'_>, host: &mut dyn Host, destination: &str) {

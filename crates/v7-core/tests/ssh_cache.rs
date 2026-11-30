@@ -13,7 +13,7 @@ struct Memory {
 }
 
 impl Store for Memory {
-    fn path(&self) -> &str {
+    fn path(&self) -> &'static str {
         r"C:\Users\me\AppData\Local\Voyager7\ssh_cache"
     }
     fn read(&mut self) -> Result<Option<Vec<u8>>, String> {
@@ -40,7 +40,7 @@ impl Store for Memory {
 }
 
 fn text(store: &Memory) -> String {
-    String::from_utf8(store.file.clone().unwrap_or_default()).unwrap()
+    String::from_utf8_lossy(&store.file.clone().unwrap_or_default()).into_owned()
 }
 
 fn cli(store: &mut Memory, line: &str, now: i64) -> (Outcome, Output) {

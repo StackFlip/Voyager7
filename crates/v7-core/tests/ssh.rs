@@ -12,7 +12,7 @@ fn args(line: &str) -> Vec<String> {
 fn options(line: &str) -> Options {
     match ssh::parse(&args(line)) {
         Parsed::Run(options) => options,
-        other => panic!("{line}: {other:?}"),
+        other => unreachable!("{line}: {other:?}"),
     }
 }
 
@@ -109,7 +109,7 @@ fn arguments_are_quoted_for_the_windows_command_line() {
 struct Memory(Option<Vec<u8>>);
 
 impl Store for Memory {
-    fn path(&self) -> &str {
+    fn path(&self) -> &'static str {
         "cache"
     }
     fn read(&mut self) -> Result<Option<Vec<u8>>, String> {
