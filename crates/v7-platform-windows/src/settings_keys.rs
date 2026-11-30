@@ -141,6 +141,7 @@ pub(crate) fn create(w: HWND, look: &Look) {
             ACTION_LABEL => {
                 let combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
                 crate::native::field(w, look.body, "COMBOBOX", combo, ACTION, false);
+                crate::native::fit_combo(w, ACTION, look.y(14));
             }
             PARAMETER_LABEL => {
                 crate::native::field(w, look.body, "EDIT", edit, PARAMETER, false);
@@ -152,7 +153,7 @@ pub(crate) fn create(w: HWND, look: &Look) {
             }
         }
     }
-    let row = isize::try_from(look.unit.1 + look.y(5)).unwrap_or(20);
+    let row = isize::try_from(look.unit.1 + look::space(look::GAP)).unwrap_or(20);
     send(w, LIST, 0x01a0, 0, row); // LB_SETITEMHEIGHT
 }
 
@@ -427,15 +428,15 @@ pub(crate) fn draw(keys: &Keys, look: &Look, item: &DRAWITEMSTRUCT) {
     );
     let strong = ink != look::ink(false);
     let gray = if strong { ink } else { p.muted };
-    let r = item.rcItem;
-    let pad = look.x(3);
+    // Text and marks inside the highlight's padding (`native::row_text`).
+    let r = crate::native::row_text(&item.rcItem);
     let dot = (look.unit.1 / 2).max(8);
     if matches!(state, State::Added | State::Changed) {
         let top = i32::midpoint(r.top, r.bottom) - dot / 2;
         let rect = RECT {
-            left: r.left + pad,
+            left: r.left,
             top,
-            right: r.left + pad + dot,
+            right: r.left + dot,
             bottom: top + dot,
         };
         look::indicator(item.hDC, &rect, true);
@@ -447,12 +448,12 @@ pub(crate) fn draw(keys: &Keys, look: &Look, item: &DRAWITEMSTRUCT) {
         v7_core::bindings::readable(trigger)
     };
     let main = if *state == State::Removed { gray } else { ink };
-    let left = r.left + pad + dot + look.x(3);
+    let left = r.left + dot + look::space(look::TIGHT);
     let width = r.right - left;
     let split = left + keys.column.min(width * 2 / 5);
     let first = RECT {
         left,
-        right: split - pad,
+        right: split - look::space(look::GAP),
         ..r
     };
     look::text(item.hDC, look.body, main, &first, &shortcut, look::LINE);
@@ -468,11 +469,11 @@ pub(crate) fn draw(keys: &Keys, look: &Look, item: &DRAWITEMSTRUCT) {
     let tag_width = if tag.is_empty() {
         0
     } else {
-        Look::width(look.body, tag) + look.x(4)
+        Look::width(look.body, tag) + look::space(look::GAP)
     };
     let second = RECT {
         left: split,
-        right: r.right - pad - tag_width,
+        right: r.right - tag_width,
         ..r
     };
     let title = if action.is_empty() {
@@ -482,10 +483,7 @@ pub(crate) fn draw(keys: &Keys, look: &Look, item: &DRAWITEMSTRUCT) {
     };
     look::text(item.hDC, look.body, main, &second, &title, look::LINE);
     if !tag.is_empty() {
-        let right = RECT {
-            right: r.right - pad,
-            ..r
-        };
+        let right = r;
         let color = if *state == State::Invalid && !strong {
             p.error
         } else {
@@ -509,7 +507,7 @@ pub(crate) fn layout(
     positions: &mut Vec<(i32, [i32; 4])>,
 ) -> i32 {
     let field = look.y(14);
-    let gap = look.y(4);
+    let gap = look::space(look::GAP);
     // The list takes the full width; its buttons run under it.
     let fields = 5 * (field + gap) + field;
     let list_height = (bottom - top - fields - gap).max(field * 4);
@@ -519,30 +517,25 @@ pub(crate) fn layout(
     for (id, label) in BUTTONS {
         let size = (Look::width(look.body, &label.replace('&', "")) + look.x(16)).max(look.x(50));
         positions.push((id, [x, row, size, field]));
-        x += size + look.x(4);
+        x += size + gap;
     }
     let label = LABELS
         .iter()
         .map(|(_, l)| Look::width(look.body, &l.replace('&', "")))
         .max()
         .unwrap_or(0)
-        + look.x(4);
+        + gap;
     let text = (field - look.unit.1) / 2;
     let x = left + label;
     let rest = width - label;
-    let mut y = row + field + gap * 2;
+    let mut y = row + field + look::space(look::GUTTER);
     // The shortcut box, with the performable flag beside it.
     let key = (rest / 2).max(look.x(60)).min(rest);
     positions.push((KEY_LABEL, [left, y + text, label, look.unit.1]));
     positions.push((KEY, [x, y, key, field]));
     positions.push((
         PERFORMABLE,
-        [
-            x + key + look.x(6),
-            y,
-            (rest - key - look.x(6)).max(1),
-            field,
-        ],
+        [x + key + gap, y, (rest - key - gap).max(1), field],
     ));
     y += field + gap;
     for (id, label_id) in [
