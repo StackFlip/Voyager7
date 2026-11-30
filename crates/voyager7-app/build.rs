@@ -46,7 +46,7 @@ fn provenance() {
         .unwrap_or_else(|| "unknown".into());
     let profile = std::env::var("PROFILE").unwrap_or_default();
     let opt = std::env::var("OPT_LEVEL").unwrap_or_default();
-    let channel = std::env::var("VOYAGER7_CHANNEL").unwrap_or_else(|_| "alpha".into());
+    let channel = std::env::var("VOYAGER7_CHANNEL").unwrap_or_else(|_| "stable".into());
     println!("cargo:rustc-env=V7_COMMIT={commit}");
     println!(
         "cargo:rustc-env=V7_RUSTC={}",

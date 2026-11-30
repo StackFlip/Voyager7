@@ -45,7 +45,7 @@ packed_hook = zlib.compress(hook, 9)
 app = pe((release / 'voyager7.exe').read_bytes()) + packed_hook + hashlib.sha256(hook).digest() + struct.pack('<I', len(packed_hook)) + b'V7HOOK02'
 files = [('voyager7.exe', 0, app),
          ('voyager7.com', 0, pe((release / 'voyager7-console.exe').read_bytes())),
-         ('LICENSE', 0, (root / 'licenses/Distribution.txt').read_bytes()),
+         ('LICENSE', 0, (root / 'LICENSE').read_bytes() + b'\n' + (root / 'licenses/Distribution.txt').read_bytes()),
          ('NOTICE', 0, (root / 'licenses/Ghostty-MIT.txt').read_bytes())]
 files.append(('v7-hook.dll', 0, (root / 'build/h8/v7-hook.dll').read_bytes()))
 # The default-terminal hook Explorer loads where Windows has no delegation (ADR 0015).

@@ -8,7 +8,7 @@ fn layout_follows_ghostty_version_command() {
     let sections = [
         Section {
             title: "Version",
-            rows: vec![("version", "0.0.0".into()), ("channel", "alpha".into())],
+            rows: vec![("version", "1.0.0".into()), ("channel", "stable".into())],
         },
         Section {
             title: "Build Config",
@@ -24,9 +24,9 @@ fn layout_follows_ghostty_version_command() {
     ];
     // One column for every section, the Version block included.
     assert_eq!(
-        render("0.0.0", &sections),
-        "Voyager7 0.0.0\n\n\
-         Version\n  - version       : 0.0.0\n  - channel       : alpha\n\
+        render("1.0.0", &sections),
+        "Voyager7 1.0.0\n\n\
+         Version\n  - version       : 1.0.0\n  - channel       : stable\n\
          Build Config\n  - Rust version  : 1.96.0\n  - libghostty-vt : 1.4.1-dev\n\
          Windows\n  - DPI           : 96 (100%)\n"
     );
@@ -253,8 +253,8 @@ use v7_core::version_report::{
 
 fn win7_report(full: bool) -> Report<'static> {
     Report {
-        version: "0.0.0",
-        channel: "alpha",
+        version: "1.0.0",
+        channel: "stable",
         commit: "0123456789ab",
         build: Build {
             rust: "1.96.0",
@@ -359,11 +359,11 @@ fn win7_install() -> Install {
     }
 }
 
-const WIN7_SHORT: &str = r"Voyager7 0.0.0
+const WIN7_SHORT: &str = r"Voyager7 1.0.0
 
 Version
-  - version       : 0.0.0
-  - channel       : alpha
+  - version       : 1.0.0
+  - channel       : stable
   - commit        : 0123456789ab
 Build Config
   - Rust version  : 1.96.0
@@ -375,11 +375,11 @@ Build Config
   - Zig version   : 0.17.0
 ";
 
-const WIN7: &str = r"Voyager7 0.0.0
+const WIN7: &str = r"Voyager7 1.0.0
 
 Version
-  - version          : 0.0.0
-  - channel          : alpha
+  - version          : 1.0.0
+  - channel          : stable
   - commit           : 0123456789ab
 Build Config
   - Rust version     : 1.96.0

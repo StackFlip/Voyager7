@@ -350,7 +350,7 @@ checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
 name = "v7-backend-conpty"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "v7-backend-scraper",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "v7-backend-scraper"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "v7-core",
  "v7-vt",
@@ -372,7 +372,7 @@ dependencies = [
 
 [[package]]
 name = "v7-core"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "libm",
  "miniz_oxide 0.8.9",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "v7-defterm"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "v7-hook",
  "windows-sys",
@@ -388,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "v7-gpu-d3d11"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "v7-core",
  "v7-text",
@@ -398,14 +398,14 @@ dependencies = [
 
 [[package]]
 name = "v7-hook"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "windows-sys",
 ]
 
 [[package]]
 name = "v7-platform-windows"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "libm",
  "v7-core",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "v7-tab-strip"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "libm",
  "v7-core",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "v7-text"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "cosmic-text",
  "harfrust",
@@ -444,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "v7-vt"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "png",
@@ -461,7 +461,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voyager7"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "v7-platform-windows",
  "voyager7-app",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "voyager7-app"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "ttf-parser",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "voyager7-console"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "v7-platform-windows",
  "windows-sys",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "voyager7-setup"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "v7-platform-windows",
@@ -516,7 +516,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "v7-core",
