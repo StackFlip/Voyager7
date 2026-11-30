@@ -75,7 +75,7 @@ On first run, Voyager7 creates a commented config template at `%APPDATA%\Voyager
 ## Performance
 
 Measured on the Windows 7 and Windows 10 test VMs, which have no GPU (Direct3D 11 runs on WARP
-and on the Microsoft Basic Render Driver). Three runs each, medians. Times are for printing
+and on the Microsoft Basic Render Driver). Up to three runs each, medians. Times are for printing
 50 MB of text; memory is working set.
 
 | | Voyager7 | conhost | Windows Terminal | ConEmu | Alacritty | WezTerm |
