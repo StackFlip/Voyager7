@@ -93,6 +93,21 @@ pub(crate) fn text_key(unit: u16) -> (u32, u32) {
     }
 }
 
+/// The key-up the agent queues after a text-only key-down, if any.
+///
+/// A `WM_CHAR` with no key of its own (posted characters, `VK_PACKET` input, IME
+/// commits) arrives as a key-down with no virtual key, and no key-up ever follows it.
+/// Win7 conhost folds a key-down written on its own into an identical key-down still
+/// unread in the buffer by raising its repeat count. Cooked `ReadConsole` expands the
+/// count, but MSYS bash and vim read one character per record, so `aa` typed 8 ms
+/// apart showed `a`. A key-up between them keeps the records apart, as a typed key's
+/// does. A high surrogate keeps its low half adjacent; the low half is never the same.
+pub(crate) fn text_release(values: [u32; 6]) -> Option<[u32; 6]> {
+    let [vk, scan, character, down, state, repeat] = values;
+    (vk == 0 && down != 0 && !(0xd800..0xdc00).contains(&character))
+        .then_some([vk, scan, character, 0, state, repeat])
+}
+
 /// Build the native record after decoding a win32-input-mode sequence.
 pub(crate) fn key_record(values: [u32; 6]) -> Option<INPUT_RECORD> {
     let [vk, scan, character, down, state, repeat] = values;
@@ -117,8 +132,9 @@ pub(crate) fn key_record(values: [u32; 6]) -> Option<INPUT_RECORD> {
 mod tests {
     use super::{
         ConsoleSize, Delivery, KEY_EVENT, WINDOW_BUFFER_SIZE_EVENT, buffer_size_record, delivery,
-        key_record, resize_notice, text_key,
+        key_record, resize_notice, text_key, text_release,
     };
+    use alloc::{string::String, vec::Vec};
     use v7_backend_scraper::input::fields;
 
     const CTRL_C_DOWN: &str = "67;46;3;1;8;1";
@@ -175,6 +191,84 @@ mod tests {
             assert_eq!(deliver(wire, Some(0x1f7)), Some(Delivery::Record));
             assert_eq!(deliver(wire, Some(0)), Some(Delivery::Record));
         }
+    }
+
+    /// The records the agent queues for these win32-input-mode wire records, one at a time.
+    fn queued(wire: &[&str]) -> Vec<[u32; 6]> {
+        let mut queue = Vec::new();
+        for values in wire.iter().filter_map(|wire| fields(wire)) {
+            queue.push(values);
+            queue.extend(text_release(values));
+        }
+        queue
+    }
+
+    /// Win7 conhost's write of a single record: a key-down identical to the last queued,
+    /// unread key-down raises that record's repeat count instead of adding one.
+    fn fold(queue: &[[u32; 6]]) -> Vec<[u32; 6]> {
+        let mut buffer: Vec<[u32; 6]> = Vec::new();
+        for &record in queue {
+            if let Some(last) = buffer.last_mut()
+                && record[3] == 1
+                && last[..5] == record[..5]
+            {
+                last[5] += record[5];
+                continue;
+            }
+            buffer.push(record);
+        }
+        buffer
+    }
+
+    #[test]
+    fn doubled_posted_characters_stay_two_records() {
+        // F-typing: `aabb...nn` posted as WM_CHAR 8 ms apart lost one `4` and one `n` in
+        // Git Bash and vim. Each WM_CHAR is a key-down without a key; MSYS reads one
+        // character per record and ignores the repeat count conhost folded into it.
+        let wire: Vec<&str> = "aa44nn(("
+            .bytes()
+            .map(|b| match b {
+                b'a' => "0;0;97;1;0;1",
+                b'4' => "0;0;52;1;0;1",
+                b'n' => "0;0;110;1;0;1",
+                _ => "0;0;40;1;0;1",
+            })
+            .collect();
+        let buffer = fold(&queued(&wire));
+        let typed: String = buffer
+            .iter()
+            .filter(|record| record[3] == 1)
+            .filter_map(|record| char::from_u32(record[2]))
+            .collect();
+        assert_eq!(typed, "aa44nn((");
+        // Each lone key-down is followed by its key-up, as a typed key's is.
+        assert_eq!(
+            text_release(fields("0;0;97;1;0;1").unwrap()),
+            fields("0;0;97;0;0;1")
+        );
+    }
+
+    #[test]
+    fn only_keyless_key_downs_get_a_key_up() {
+        for wire in [
+            // A typed key sends its own key-up.
+            "65;30;97;1;0;1",
+            // Key-ups.
+            "0;0;97;0;0;1",
+            "65;30;97;0;0;1",
+            // A high surrogate stays next to its low half for readers that pair them.
+            "0;0;55357;1;0;1",
+        ] {
+            assert_eq!(text_release(fields(wire).unwrap()), None, "{wire}");
+        }
+        // The low half ends the pair, so a doubled emoji stays two characters too.
+        assert_eq!(
+            text_release(fields("0;0;56832;1;0;1").unwrap()),
+            fields("0;0;56832;0;0;1")
+        );
+        let emoji = ["0;0;55357;1;0;1", "0;0;56832;1;0;1"];
+        let buffer = fold(&queued(&[emoji[0], emoji[1], emoji[0], emoji[1]]));
+        assert_eq!(buffer.iter().filter(|record| record[3] == 1).count(), 4);
     }
 
     #[test]

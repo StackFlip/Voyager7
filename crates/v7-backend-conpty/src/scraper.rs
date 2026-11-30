@@ -2091,7 +2091,10 @@ fn keys(keyboard: HANDLE, bytes: &[u8]) -> Result<(), u32> {
         record(keyboard, [key, scan, u32::from(unit), 0, 0, 1])
     };
     v7_backend_scraper::input::decode(bytes, |input| match input {
-        v7_backend_scraper::input::Input::Record(values) => record(keyboard, values),
+        v7_backend_scraper::input::Input::Record(values) => {
+            record(keyboard, values)?;
+            crate::console_input::text_release(values).map_or(Ok(()), |up| record(keyboard, up))
+        }
         v7_backend_scraper::input::Input::Text(chunk) => chunk.encode_utf16().try_for_each(text),
         v7_backend_scraper::input::Input::Invalid => text(0xfffd),
     })
