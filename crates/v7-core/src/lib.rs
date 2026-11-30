@@ -312,18 +312,6 @@ impl Geometry {
         self.decoration_rect(cell, self.metrics.strikethrough_offset)
     }
 
-    /// A row's selection [start,end); empty spans and the final boundary are valid.
-    ///
-    /// # Panics
-    /// Panics on reversed or out-of-grid boundaries or an out-of-grid row.
-    #[must_use]
-    pub fn selection_span(self, row: Row, start: Column, end: Column) -> PhysicalRect {
-        assert!(row.0 < self.grid.rows.0);
-        assert!(start.0 <= end.0);
-        assert!(end.0 <= self.grid.columns.0);
-        self.span_rect(start.0, end.0, row.0, row.0 + 1)
-    }
-
     /// Physical mouse pixel to a cell; right and bottom outer edges are outside.
     #[must_use]
     pub fn hit_test(self, point: PhysicalPoint) -> Option<Cell> {

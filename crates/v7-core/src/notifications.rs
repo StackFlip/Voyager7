@@ -3,9 +3,6 @@
 //! `v7-taskbar-progress` (mirror progress on the taskbar button) and
 //! `v7-title-progress` (`ConEmu`'s `[N%]` title percentage).
 
-/// Progress keys, all booleans that default to true.
-pub const PROGRESS_KEYS: [&str; 3] = ["progress-style", "v7-taskbar-progress", "v7-title-progress"];
-
 /// Every key this module implements.
 pub const KEYS: [&str; 4] = [
     "app-notifications",

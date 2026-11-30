@@ -31,9 +31,10 @@ const SCHEMES: [&str; 15] = [
 
 /// The URL in `line`, one logical line of text, that contains the character
 /// at `index`. Matches are found left to right without overlapping, as a
-/// regex search iterator finds them.
-#[must_use]
-pub fn url_at(line: &[char], index: usize) -> Option<Range<usize>> {
+/// regex search iterator finds them. The URL branch alone, for its tests;
+/// the app uses [`link_at`].
+#[cfg(test)]
+fn url_at(line: &[char], index: usize) -> Option<Range<usize>> {
     if index >= line.len() {
         return None;
     }

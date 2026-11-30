@@ -75,11 +75,6 @@ impl WindowTheme {
             Self::Dark => true,
         }
     }
-    /// The theme depends on Windows' app mode, so a system change matters.
-    #[must_use]
-    pub const fn follows_system(self) -> bool {
-        matches!(self, Self::System)
-    }
 }
 
 /// Ghostty's test: perceived luminance (0.299 R + 0.587 G + 0.114 B, each

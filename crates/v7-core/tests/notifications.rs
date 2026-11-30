@@ -1,4 +1,4 @@
-use v7_core::notifications::{Notifications, PROGRESS_KEYS, Toast};
+use v7_core::notifications::{Notifications, Toast};
 
 #[test]
 fn defaults_enable_every_toast_and_progress_surface() {
@@ -48,6 +48,9 @@ fn invalid_app_notifications_keep_the_previous_value() {
         assert!(!n.clipboard_copy, "{value}");
     }
 }
+
+/// Progress keys, all booleans that default to true.
+const PROGRESS_KEYS: [&str; 3] = ["progress-style", "v7-taskbar-progress", "v7-title-progress"];
 
 #[test]
 fn progress_keys_are_booleans_with_true_defaults() {

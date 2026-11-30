@@ -115,7 +115,8 @@ fn line_under_a_cell_joins_soft_wraps() {
     let text: String = line.text.iter().collect();
     assert!(text.starts_with("$ x https://exa"), "{text:?}");
     assert_eq!(line.text.get(line.pointer), Some(&'e'));
-    let url = v7_core::url::url_at(&line.text, line.pointer).unwrap();
+    let (url, path) = v7_core::url::link_at(&line.text, line.pointer).unwrap();
+    assert!(!path);
     assert_eq!(
         line.text.get(url).unwrap().iter().collect::<String>(),
         "https://exa"

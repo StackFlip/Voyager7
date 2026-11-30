@@ -118,15 +118,6 @@ fn cursors_decorations_and_selection_share_edges() {
     assert_eq!(grid.underline_rect(position), rect(19, 31, 28, 32));
     // Strike: round(6.75*1.25)=8, round(7.5*1.25)=9, plus row top 17.
     assert_eq!(grid.strikethrough_rect(position), rect(19, 25, 28, 26));
-    // Span [1,3): x=10..28, row 1 y=17..34.
-    assert_eq!(
-        grid.selection_span(Row(1), Column(1), Column(3)),
-        rect(10, 17, 28, 34)
-    );
-    assert_eq!(
-        grid.selection_span(Row(1), Column(80), Column(80)),
-        rect(721, 17, 721, 34)
-    );
 }
 
 #[test]
@@ -268,9 +259,6 @@ fn invalid_inputs_are_rejected() {
     assert!(
         std::panic::catch_unwind(|| grid.cursor_rect(cell(0, 0), CursorShape::Bar(PhysicalPx(0))))
             .is_err()
-    );
-    assert!(
-        std::panic::catch_unwind(|| grid.selection_span(Row(0), Column(1), Column(0))).is_err()
     );
 }
 

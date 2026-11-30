@@ -57,12 +57,6 @@ pub fn hidden(key: &str, state: Option<&[u8]>) -> bool {
         .is_some_and(|text| key_hidden(text, key))
 }
 
-/// The state file's bytes after "Don't show again" on the no-hardware notice.
-#[must_use]
-pub fn hide_software_notice(previous: Option<&[u8]>) -> Vec<u8> {
-    hide(SOFTWARE_NOTICE, previous)
-}
-
 /// The state file's bytes after "Don't show again" on the notice stored
 /// under `key`, keeping every other line of `previous` (`None` when it is
 /// missing or unreadable, which starts a fresh file). A file that would

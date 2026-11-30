@@ -35,14 +35,6 @@ pub const FILE_KEYS: [&str; 6] = [
     "v7-profile-hidden",
     crate::drop_paths::KEY,
 ];
-/// The Ghostty keys a profile file may change (ADR 0013, "Profile files").
-pub const SURFACE_KEYS: [&str; 5] = [
-    "command",
-    "working-directory",
-    "title",
-    "shell-integration",
-    "shell-integration-features",
-];
 /// The colour keys a profile file may set (ADR 0016): Ghostty's `theme`
 /// and the colours in [`crate::colors::KEYS`].
 #[must_use]

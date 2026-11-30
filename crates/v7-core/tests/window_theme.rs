@@ -35,8 +35,6 @@ fn system_light_and_dark() {
     assert!(!WindowTheme::System.dark([0; 3], false));
     assert!(WindowTheme::Dark.dark([255; 3], false));
     assert!(!WindowTheme::Light.dark([0; 3], true));
-    assert!(WindowTheme::System.follows_system());
-    assert!(!WindowTheme::Auto.follows_system());
 }
 
 #[test]

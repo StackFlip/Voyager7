@@ -10,12 +10,12 @@
 //! A trailing `:LINE` or `:LINE:COL` stays in the match (Ghostty) and
 //! [`location`] splits it off for opening.
 extern crate alloc;
-use core::ops::Range;
 
 /// The path in `line` that contains the character at `index`, found left to
-/// right without overlapping, as a regex search iterator finds matches.
-#[must_use]
-pub fn path_at(line: &[char], index: usize) -> Option<Range<usize>> {
+/// right without overlapping, as a regex search iterator finds matches. The
+/// path branches alone, for their tests; the app uses [`crate::url::link_at`].
+#[cfg(test)]
+fn path_at(line: &[char], index: usize) -> Option<core::ops::Range<usize>> {
     if index >= line.len() {
         return None;
     }
