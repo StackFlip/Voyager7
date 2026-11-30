@@ -183,7 +183,7 @@ pub(crate) fn toggle(owner: HWND, previous: HWND) -> Result<HWND, String> {
     }
 }
 /// A new DPI (`look::RESCALE`): the look is measured again and the controls
-/// made with its fonts; the next `update` fills the sheet anew.
+/// made with its fonts, and the sheet shown is filled into them again.
 ///
 /// # Safety
 /// `data` is this window's live `Data`, with no reference into it held.
@@ -201,14 +201,19 @@ unsafe fn rescale(w: HWND, data: *mut Data) {
         let old = core::mem::replace(&mut s.look, next.clone());
         controls_create(w, &s.look);
         SendDlgItemMessageW(w, NAV, LB_SETCURSEL, index, 0);
-        s.rows.clear();
-        s.columns.clear();
-        s.mono.clear();
-        s.name_width = 0;
+        // The same sheet, measured and filled again with the new look.
+        let rows = core::mem::take(&mut s.rows);
+        let columns = core::mem::take(&mut s.columns);
         s.panel = usize::MAX;
         s.rows_panel = usize::MAX;
         panel(w, &mut s);
+        if !columns.is_empty() {
+            s.mono = crate::grid::columns(w, HEADER, &s.look, &columns);
+        }
+        s.columns = columns;
+        s.name_width = name_width(&s.look, &rows);
         layout(w, &s);
+        replace(w, &mut s, rows, true);
         drop(s);
         (*data).look = next;
         drop(old);
