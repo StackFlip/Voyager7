@@ -10,7 +10,7 @@ use windows_sys::Win32::{
         HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
     },
 };
-const PRODUCT: voyager7_setup::Product =
+pub const PRODUCT: voyager7_setup::Product =
     voyager7_setup::product(option_env!("VOYAGER7_SETUP_TEST_ID").is_some());
 pub const KEY: &str = PRODUCT.key;
 pub const PRODUCT_FOLDER: &str = PRODUCT.folder;
@@ -92,6 +92,71 @@ pub fn remove(scope: Scope) {
     // SAFETY: Only the product's own HKCU registration is removed.
     unsafe {
         RegDeleteTreeW(root(scope), wide(KEY).as_ptr());
+    }
+}
+/// Write or remove the "Open in Voyager7" verbs in Explorer's folder,
+/// folder background, drive and library background menus. Every run
+/// removes them first, so an unchecked box, a moved folder or an upgrade
+/// leaves exactly the current keys (or none).
+pub fn context_menu(scope: Scope, directory: &str, add: bool) -> Result<(), u32> {
+    let keys = voyager7_setup::context_menu_keys(PRODUCT);
+    for key in &keys {
+        // SAFETY: Only this product's own verb keys are removed.
+        unsafe {
+            RegDeleteTreeW(root(scope), wide(key).as_ptr());
+        }
+    }
+    if !add {
+        // Drop the class keys this left empty (HKCU has none until setup
+        // writes the first verb); a key with any value or subkey stays.
+        for key in &keys {
+            for parent in voyager7_setup::context_menu_parents(key) {
+                if !delete_if_empty(scope, parent) {
+                    break;
+                }
+            }
+        }
+        return Ok(());
+    }
+    let text = voyager7_setup::context_menu_text(PRODUCT);
+    let icon = voyager7_setup::context_menu_icon(directory);
+    let command = voyager7_setup::context_menu_command(PRODUCT, directory);
+    for key in &keys {
+        write(scope, key, "", &text)?;
+        write(scope, key, "Icon", &icon)?;
+        write(scope, &alloc::format!("{key}\\command"), "", &command)?;
+    }
+    Ok(())
+}
+/// Delete `key` only if it holds no values and no subkeys.
+fn delete_if_empty(scope: Scope, key: &str) -> bool {
+    use windows_sys::Win32::System::Registry::{
+        KEY_READ, RegDeleteKeyW, RegOpenKeyExW, RegQueryInfoKeyW,
+    };
+    let name = wide(key);
+    let mut handle = core::ptr::null_mut();
+    let (mut subkeys, mut values) = (1_u32, 1_u32);
+    // SAFETY: Terminated name, owned handle closed once; counts are writable.
+    unsafe {
+        if RegOpenKeyExW(root(scope), name.as_ptr(), 0, KEY_READ, &raw mut handle) != 0 {
+            return false;
+        }
+        let status = RegQueryInfoKeyW(
+            handle,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            core::ptr::null(),
+            &raw mut subkeys,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            &raw mut values,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+        );
+        RegCloseKey(handle);
+        status == 0 && subkeys == 0 && values == 0 && RegDeleteKeyW(root(scope), name.as_ptr()) == 0
     }
 }
 pub fn path(scope: Scope, directory: &str, add: bool) -> Result<(), u32> {

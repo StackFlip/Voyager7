@@ -1,5 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
+extern crate alloc;
+use alloc::{format, string::String};
 /// Windows installation paths stay below `MAX_PATH`, including managed filenames.
 const DESTINATION_BYTES_MAX: usize = 220;
 /// Accept an absolute drive path with a real folder below the drive root.
@@ -164,6 +166,9 @@ pub fn swap_icon_groups(image: &mut [u8]) -> Result<(), u32> {
 pub struct Product {
     pub folder: &'static str,
     pub key: &'static str,
+    /// The `--class` the Explorer menu's command passes: a test build's
+    /// windows must never join the owner's running Voyager7.
+    pub class: Option<&'static str>,
 }
 /// A test build (`VOYAGER7_SETUP_TEST_ID` set at build time) owns separate
 /// names, so running one by hand can never install into the real product's
@@ -174,18 +179,78 @@ pub const fn product(test_build: bool) -> Product {
         Product {
             folder: "Voyager7-Acceptance",
             key: r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Voyager7-Acceptance",
+            class: Some("voyager7-acceptance"),
         }
     } else {
         Product {
             folder: "Voyager7",
             key: r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Voyager7",
+            class: None,
         }
     }
 }
+/// The Explorer classes that get the "Open in Voyager7" static verb: a
+/// folder, a folder's (and the desktop's) empty background, a drive, and a
+/// library's background. Classic `shell` verbs work from Windows 7 to 11
+/// (on 11 under "Show more options", ADR 0018).
+pub const CONTEXT_MENU_CLASSES: [&str; 4] = [
+    "Directory",
+    r"Directory\Background",
+    "Drive",
+    r"LibraryFolder\background",
+];
+/// The verb keys, relative to the scope's hive (HKCU or HKLM). The verb is
+/// named after the product folder, so a test build never touches the real
+/// product's keys.
+#[must_use]
+pub fn context_menu_keys(product: Product) -> [String; 4] {
+    CONTEXT_MENU_CLASSES.map(|class| format!(r"Software\Classes\{class}\shell\{}", product.folder))
+}
+/// The keys above a verb key that setup may have created, innermost first,
+/// down to (not including) `Software\Classes`: removal deletes each one
+/// that is left with no values and no subkeys.
+pub fn context_menu_parents(key: &str) -> impl Iterator<Item = &str> {
+    let mut rest = key;
+    core::iter::from_fn(move || {
+        let (parent, _) = rest.rsplit_once('\\')?;
+        rest = parent;
+        (parent.len() > r"Software\Classes".len()).then_some(parent)
+    })
+}
+/// The menu text: "Open in Voyager7".
+#[must_use]
+pub fn context_menu_text(product: Product) -> String {
+    format!("Open in {}", product.folder)
+}
+/// The verb's `Icon` value: the exe's first icon group.
+#[must_use]
+pub fn context_menu_icon(directory: &str) -> String {
+    format!("{}\\voyager7.exe,0", directory.trim_end_matches('\\'))
+}
+/// The verb's command. Explorer replaces `%V` with the folder's path and
+/// starts the exe directly (no shell, so `&` and `^` are plain characters,
+/// and the value is `REG_SZ`, so a `%` in a folder name is never expanded).
+/// A drive gives `C:\`, whose final backslash would escape the closing
+/// quote, so `\.` follows it; `--working-directory` resolves the path with
+/// `GetFullPathNameW`, which drops the `.`. It is a plain launch: a new
+/// window in the running instance, like any other start of `voyager7.exe`.
+/// The install folder cannot hold `%` or `"` (`destination_valid`).
+#[must_use]
+pub fn context_menu_command(product: Product, directory: &str) -> String {
+    let class = product
+        .class
+        .map(|class| format!(" --class={class}"))
+        .unwrap_or_default();
+    format!(
+        "\"{}\\voyager7.exe\"{class} \"--working-directory=%V\\.\"",
+        directory.trim_end_matches('\\')
+    )
+}
 /// Install choices, in the order the registry `Choices` value stores them:
 /// terminal font, emoji font, Start menu shortcut, PATH, modern console host,
-/// the Nerd Font symbols font and the nostalgia pixel font.
-pub const CHOICES: usize = 7;
+/// the Nerd Font symbols font, the nostalgia pixel font and the Explorer
+/// context menu.
+pub const CHOICES: usize = 8;
 /// The choice slot of the optional Nerd Font symbols font (Symbols Nerd Font,
 /// which replaced Cascadia Mono NF). It starts checked
 /// like the others; `/nonerdfont` opts out.
@@ -193,6 +258,10 @@ pub const NERD_FONT: usize = 5;
 /// The choice slot of the optional ANAKRON pixel font (`v7-nostalgia`). It
 /// starts checked; `/noanakron` opts out and `/anakron` opts back in.
 pub const NOSTALGIA_FONT: usize = 6;
+/// The choice slot of "Open in Voyager7" in Explorer's context menu. It
+/// starts checked, like Windows Terminal's "Open in Terminal";
+/// `/nocontextmenu` opts out.
+pub const CONTEXT_MENU: usize = 7;
 /// Payload categories: 0 core, 1 terminal font, 2 emoji font, 3 modern
 /// console host, 4 Nerd Font symbols, 5 nostalgia pixel font (ANAKRON).
 pub const CATEGORIES: usize = 6;
@@ -206,6 +275,7 @@ const OPT_OUTS: [&str; CHOICES] = [
     "/noconpty",
     "/nonerdfont",
     "/noanakron",
+    "/nocontextmenu",
 ];
 /// Command-line opt-ins for the optional font components, and their slots.
 const OPT_INS: [(&str, usize); 2] = [("/nerdfont", NERD_FONT), ("/anakron", NOSTALGIA_FONT)];
@@ -350,8 +420,9 @@ pub fn records(
 mod tests {
     extern crate std;
     use super::{
-        CATEGORIES, CHOICES, NERD_FONT, NOSTALGIA_FONT, category_choice, choices, component_sizes,
-        payload, product, records, required, swap_icon_groups,
+        CATEGORIES, CHOICES, CONTEXT_MENU, NERD_FONT, NOSTALGIA_FONT, category_choice, choices,
+        component_sizes, context_menu_command, context_menu_icon, context_menu_keys,
+        context_menu_text, payload, product, records, required, swap_icon_groups,
     };
     use std::vec::Vec;
     /// A minimal PE32+ image: one section holding a resource tree with icon
@@ -534,39 +605,173 @@ mod tests {
         assert_eq!(category_choice(5), Some(NOSTALGIA_FONT));
         assert_eq!(category_choice(6), None);
         assert_eq!((NERD_FONT, NOSTALGIA_FONT), (5, 6));
-        assert_eq!(NOSTALGIA_FONT, CHOICES - 1);
+        assert_eq!(NOSTALGIA_FONT, CHOICES - 2);
     }
     #[test]
     fn every_choice_including_both_optional_fonts_is_checked_by_default() {
         let none: [&str; 0] = [];
         assert_eq!(choices("", &none), [true; CHOICES]);
-        // A 0.x install saved five choices: both new slots take their default.
+        // A 0.x install saved five choices: the newer slots take their default.
         assert_eq!(choices("11111", &none), [true; CHOICES]);
         assert_eq!(
             choices("01010", &none),
-            [false, true, false, true, false, true, true]
+            [false, true, false, true, false, true, true, true]
         );
         // A six-choice install (before ANAKRON became a file) gains it, and
         // keeps its saved Nerd Font opt-out.
         assert_eq!(
             choices("111110", &none),
-            [true, true, true, true, true, false, true]
+            [true, true, true, true, true, false, true, true]
         );
         assert_eq!(
             choices("010101", &none),
-            [false, true, false, true, false, true, true]
+            [false, true, false, true, false, true, true, true]
         );
         // A saved ANAKRON opt-out is retained on upgrade.
         assert_eq!(
             choices("1111110", &none),
-            [true, true, true, true, true, true, false]
+            [true, true, true, true, true, true, false, true]
+        );
+    }
+    #[test]
+    fn context_menu_is_on_for_older_installs_and_a_saved_opt_out_stays() {
+        let none: [&str; 0] = [];
+        assert_eq!(CONTEXT_MENU, CHOICES - 1);
+        // A seven-choice install (before the menu) gains it on upgrade.
+        assert!(choices("1111111", &none)[CONTEXT_MENU]);
+        assert!(choices("0000000", &none)[CONTEXT_MENU]);
+        // Unchecked once, it stays off on every later upgrade or re-run.
+        assert!(!choices("11111110", &none)[CONTEXT_MENU]);
+        assert!(!choices("", &["setup.exe", "/nocontextmenu"])[CONTEXT_MENU]);
+        assert!(!choices("11111111", &["setup.exe", "/S", "/nocontextmenu"])[CONTEXT_MENU]);
+        assert!(choices("11111110", &["setup.exe", "/choices=11111111"])[CONTEXT_MENU]);
+        assert!(super::known_flag("/nocontextmenu"));
+        // The menu needs no files: no payload category selects it.
+        assert!((0..=u8::MAX).all(|c| category_choice(c) != Some(CONTEXT_MENU)));
+    }
+    #[test]
+    fn context_menu_verbs_cover_folders_backgrounds_drives_and_libraries() {
+        let real = context_menu_keys(product(false));
+        assert_eq!(
+            real,
+            [
+                r"Software\Classes\Directory\shell\Voyager7",
+                r"Software\Classes\Directory\Background\shell\Voyager7",
+                r"Software\Classes\Drive\shell\Voyager7",
+                r"Software\Classes\LibraryFolder\background\shell\Voyager7",
+            ]
+        );
+        assert_eq!(context_menu_text(product(false)), "Open in Voyager7");
+        // A test build owns separate verbs: the owner's entries stay untouched.
+        for (test, real) in context_menu_keys(product(true)).iter().zip(&real) {
+            assert_ne!(test, real);
+            assert!(test.ends_with(r"\shell\Voyager7-Acceptance"));
+        }
+    }
+    #[test]
+    fn context_menu_removal_climbs_only_to_the_classes_root() {
+        let parents: Vec<&str> = super::context_menu_parents(
+            r"Software\Classes\LibraryFolder\background\shell\Voyager7",
+        )
+        .collect();
+        assert_eq!(
+            parents,
+            [
+                r"Software\Classes\LibraryFolder\background\shell",
+                r"Software\Classes\LibraryFolder\background",
+                r"Software\Classes\LibraryFolder",
+            ]
+        );
+        assert_eq!(
+            super::context_menu_parents(r"Software\Classes\Drive\shell\Voyager7").count(),
+            2
+        );
+    }
+    #[test]
+    fn context_menu_command_quotes_the_exe_and_survives_a_drive_root() {
+        let real = product(false);
+        for directory in [r"C:\Program Files\Voyager7", r"C:\Program Files\Voyager7\"] {
+            assert_eq!(
+                context_menu_command(real, directory),
+                r#""C:\Program Files\Voyager7\voyager7.exe" "--working-directory=%V\.""#
+            );
+            assert_eq!(
+                context_menu_icon(directory),
+                r"C:\Program Files\Voyager7\voyager7.exe,0"
+            );
+        }
+        // A test build's windows open in their own instance class.
+        assert_eq!(
+            context_menu_command(product(true), r"C:\v7\context-menu\inst"),
+            r#""C:\v7\context-menu\inst\voyager7.exe" --class=voyager7-acceptance "--working-directory=%V\.""#
+        );
+        // What Explorer's %V substitution hands CommandLineToArgvW: the drive
+        // root's backslash is followed by `.`, never by the closing quote.
+        let command = context_menu_command(real, r"C:\v");
+        for (folder, argument) in [
+            (r"C:\", r"--working-directory=C:\\."),
+            (
+                r"D:\a & b\100%PATH%\日本語 Ω",
+                r"--working-directory=D:\a & b\100%PATH%\日本語 Ω\.",
+            ),
+            (r"\\server\share", r"--working-directory=\\server\share\."),
+        ] {
+            let line = command.replace("%V", folder);
+            assert_eq!(argv(&line), [r"C:\v\voyager7.exe", argument]);
+        }
+    }
+    /// `CommandLineToArgvW`'s quoting rules (the subset Explorer's command needs).
+    fn argv(line: &str) -> Vec<std::string::String> {
+        let mut result = Vec::new();
+        let mut chars = line.chars().peekable();
+        loop {
+            while chars.peek() == Some(&' ') {
+                chars.next();
+            }
+            if chars.peek().is_none() {
+                return result;
+            }
+            let (mut word, mut quoted, mut slashes) = (std::string::String::new(), false, 0);
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => slashes += 1,
+                    '"' => {
+                        word.extend(core::iter::repeat_n('\\', slashes / 2));
+                        if slashes % 2 == 1 {
+                            word.push('"');
+                        } else {
+                            quoted = !quoted;
+                        }
+                        slashes = 0;
+                    }
+                    ' ' if !quoted => break,
+                    c => {
+                        word.extend(core::iter::repeat_n('\\', slashes));
+                        slashes = 0;
+                        word.push(c);
+                    }
+                }
+                if chars.peek().is_none() {
+                    word.extend(core::iter::repeat_n('\\', slashes));
+                }
+            }
+            result.push(word);
+        }
+    }
+    #[test]
+    fn a_bare_drive_root_would_break_the_quoting() {
+        // Why the command appends `\.`: without it the root's backslash
+        // escapes the quote and the argument swallows the rest.
+        assert_eq!(
+            argv(r#"x "--working-directory=C:\""#),
+            ["x", r#"--working-directory=C:""#]
         );
     }
     #[test]
     fn flags_and_explicit_choices_override_saved() {
         assert_eq!(
             choices("", &["setup.exe", "/nonerdfont", "/noemoji"]),
-            [true, false, true, true, true, false, true]
+            [true, false, true, true, true, false, true, true]
         );
         assert_eq!(
             choices("111110", &["setup.exe", "/nerdfont"]),
@@ -574,18 +779,18 @@ mod tests {
         );
         assert_eq!(
             choices("111111", &["setup.exe", "/nonerdfont"]),
-            [true, true, true, true, true, false, true]
+            [true, true, true, true, true, false, true, true]
         );
         assert_eq!(
             choices("111111", &["setup.exe", "/choices=10101"]),
-            [true, false, true, false, true, true, true]
+            [true, false, true, false, true, true, true, true]
         );
         assert_eq!(
             choices("", &["setup.exe", "/choices=000001"]),
-            [false, false, false, false, false, true, true]
+            [false, false, false, false, false, true, true, true]
         );
         assert_eq!(
-            choices("", &["setup.exe", "/choices=0000000"]),
+            choices("", &["setup.exe", "/choices=00000000"]),
             [false; CHOICES]
         );
     }
@@ -593,7 +798,7 @@ mod tests {
     fn anakron_switches_opt_out_and_back_in() {
         assert_eq!(
             choices("", &["setup.exe", "/noanakron"]),
-            [true, true, true, true, true, true, false]
+            [true, true, true, true, true, true, false, true]
         );
         assert_eq!(
             choices("1111110", &["setup.exe", "/anakron"]),
@@ -601,12 +806,12 @@ mod tests {
         );
         assert_eq!(
             choices("1111111", &["setup.exe", "/noanakron", "/nonerdfont"]),
-            [true, true, true, true, true, false, false]
+            [true, true, true, true, true, false, false, true]
         );
         // Opting out of the terminal font leaves the nostalgia font alone.
         assert_eq!(
             choices("", &["setup.exe", "/nofonts"]),
-            [false, true, true, true, true, true, true]
+            [false, true, true, true, true, true, true, true]
         );
     }
     #[test]
@@ -632,15 +837,21 @@ mod tests {
         assert_eq!(sizes, [110, 25, 30, 40, 50, 60]);
         assert_eq!(required(&sizes, &[false; CHOICES]), 110);
         assert_eq!(
-            required(&sizes, &[true, true, true, true, true, false, false]),
+            required(&sizes, &[true, true, true, true, true, false, false, true]),
             110 + 25 + 30 + 40
         );
         assert_eq!(
-            required(&sizes, &[false, false, true, true, false, true, false]),
+            required(
+                &sizes,
+                &[false, false, true, true, false, true, false, true]
+            ),
             110 + 50
         );
         assert_eq!(
-            required(&sizes, &[false, false, false, false, false, false, true]),
+            required(
+                &sizes,
+                &[false, false, false, false, false, false, true, false]
+            ),
             110 + 60
         );
         assert_eq!(
@@ -655,6 +866,11 @@ mod tests {
         assert_eq!(real.folder, "Voyager7");
         assert_ne!(test.folder, real.folder);
         assert_ne!(test.key, real.key);
+        assert_eq!(real.class, None);
+        assert!(
+            test.class
+                .is_some_and(|class| !class.is_empty() && !class.contains(' '))
+        );
         for names in [real, test] {
             assert_eq!(names.key.rsplit('\\').next(), Some(names.folder));
         }

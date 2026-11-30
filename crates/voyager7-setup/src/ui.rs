@@ -55,6 +55,8 @@ const LAUNCH: i32 = 25;
 const NERD_FONT: i32 = 26;
 /// The nostalgia pixel font (ANAKRON) check box, choice 6.
 const NOSTALGIA_FONT: i32 = 27;
+/// The Explorer context menu check box, choice 7 (27 is the pixel font).
+const CONTEXT_MENU: i32 = 28;
 const PROGRESS: i32 = 30;
 const JUST_ME: i32 = 40;
 const ALL_USERS: i32 = 41;
@@ -67,8 +69,8 @@ const SETTINGS_HINT: i32 = 58;
 const SPACE: i32 = 59;
 const PATH_HINT: i32 = 61;
 /// Controls of the options view, hidden while installing and when done.
-const OPTION_IDS: [i32; 21] = [
-    11, 12, 20, 21, 22, 23, 24, 26, 27, 40, 41, 51, 52, 53, 55, 56, 57, 58, 59, 60, 62,
+const OPTION_IDS: [i32; 22] = [
+    11, 12, 20, 21, 22, 23, 24, 26, 27, 28, 40, 41, 51, 52, 53, 55, 56, 57, 58, 59, 60, 62,
 ];
 
 // Dialog-unit metrics (Windows UX guidelines: 7 DLU minimum margin, 14 DLU
@@ -615,9 +617,16 @@ fn integration(window: HWND, look: &Look, state: &State, top: i32) -> i32 {
     for (id, text, group) in [
         (22, "&Start menu shortcut", WS_GROUP),
         (23, "Add to &PATH", 0),
+        (
+            CONTEXT_MENU,
+            "Add 'Open in Voyager7' to the Explorer &context menu",
+            0,
+        ),
     ] {
-        let choice = usize::try_from(id - 20).unwrap_or(0);
-        let on = state.options.choices.get(choice).copied().unwrap_or(false);
+        let on = (0..voyager7_setup::CHOICES)
+            .find(|&choice| choice_id(choice) == id)
+            .and_then(|choice| state.options.choices.get(choice).copied())
+            .unwrap_or(false);
         checkbox(
             window,
             look,
@@ -1040,6 +1049,8 @@ fn component_sizes() -> Option<[usize; voyager7_setup::CATEGORIES]> {
 fn choice_id(choice: usize) -> i32 {
     if choice == voyager7_setup::NERD_FONT {
         NERD_FONT
+    } else if choice == voyager7_setup::CONTEXT_MENU {
+        CONTEXT_MENU
     } else if choice == voyager7_setup::NOSTALGIA_FONT {
         NOSTALGIA_FONT
     } else {

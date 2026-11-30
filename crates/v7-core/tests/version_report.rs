@@ -196,6 +196,33 @@ fn backend_follows_conpty_start_configured() {
 }
 
 #[test]
+fn explorer_menu_row_compares_the_choice_with_the_keys() {
+    use v7_core::version_report::context_menu;
+    assert_eq!(context_menu(true, true), "on");
+    assert_eq!(context_menu(true, false), "on, keys missing");
+    assert_eq!(context_menu(false, true), "off, keys present");
+    assert_eq!(context_menu(false, false), "off");
+    let mut report = win7_report(true);
+    if let Some(system) = report.system.as_mut() {
+        system.install.integration = system.install.integration.map(|i| Integration {
+            context_menu: ContextMenu::default(),
+            ..i
+        });
+    }
+    let printed = text(&report);
+    assert!(
+        printed.contains("  - Explorer menu    : off\n"),
+        "{printed}"
+    );
+    // A portable copy has no installer choices, so no Explorer menu row.
+    if let Some(system) = report.system.as_mut() {
+        system.install.integration = None;
+    }
+    let report = text(&report);
+    assert!(!report.contains("Explorer menu"), "{report}");
+}
+
+#[test]
 fn package_flavours() {
     use v7_core::version_report::package;
     let mut install = Install::default();
@@ -207,7 +234,8 @@ fn package_flavours() {
 }
 
 use v7_core::version_report::{
-    Backend, Build, Component, Gpu, Install, Library, Os, Report, System, text,
+    Backend, Build, Component, ContextMenu, Gpu, Install, Integration, Library, Os, Report, System,
+    text,
 };
 
 fn win7_report(full: bool) -> Report<'static> {
@@ -302,7 +330,14 @@ fn win7_install() -> Install {
             present: false,
             detail: "OpenConsole".into(),
         }),
-        integration: Some((true, false)),
+        integration: Some(Integration {
+            start_menu: true,
+            path: false,
+            context_menu: ContextMenu {
+                checked: true,
+                keys: true,
+            },
+        }),
         config_files: vec![],
         config_default: r"%APPDATA%\Voyager7\config".into(),
     }
@@ -359,6 +394,7 @@ Install
   - console host     : not offered on this Windows
   - Start menu       : on
   - PATH             : off
+  - Explorer menu    : on
   - config file      : none, defaults (%APPDATA%\Voyager7\config not created)
 ";
 

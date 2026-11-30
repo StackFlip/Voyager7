@@ -129,12 +129,18 @@ const FONTS: [(&str, usize, &str, &str); 4] = [
         "ANAKRON",
     ),
 ];
+/// The setup build whose registration this exe looks for: a test build
+/// (`VOYAGER7_SETUP_TEST_ID` at build time, never in `cargo xtask package`)
+/// reports the test setup's own names.
+const PRODUCT: voyager7_setup::Product =
+    voyager7_setup::product(option_env!("VOYAGER7_SETUP_TEST_ID").is_some());
 /// The installer registration whose `InstallLocation` is this exe's
 /// folder, its recorded choices, and the files actually beside the exe.
 fn install(directory: &str) -> report::Install {
-    let key = voyager7_setup::product(false).key;
+    let key = PRODUCT.key;
     let mut scope = None;
     let mut choices: Option<[bool; voyager7_setup::CHOICES]> = None;
+    let mut keys = false;
     for (hive, name) in [
         (system_info::Hive::User, "just me"),
         (system_info::Hive::Machine, "all users"),
@@ -144,6 +150,7 @@ fn install(directory: &str) -> report::Install {
             let saved = system_info::string(hive, key, "Choices").unwrap_or_default();
             scope = Some(name);
             choices = Some(voyager7_setup::choices::<&str>(&saved, &[]));
+            keys = context_menu_keys(hive, directory);
             break;
         }
     }
@@ -172,10 +179,28 @@ fn install(directory: &str) -> report::Install {
             present: present_console,
             detail: console.map_or_else(|| "OpenConsole".into(), |v| format!("OpenConsole {v}")),
         }),
-        integration: scope.map(|_| (choice(2) == Some(true), choice(3) == Some(true))),
+        integration: scope.map(|_| report::Integration {
+            start_menu: choice(2) == Some(true),
+            path: choice(3) == Some(true),
+            context_menu: report::ContextMenu {
+                checked: choice(voyager7_setup::CONTEXT_MENU) == Some(true),
+                keys,
+            },
+        }),
         config_files,
         config_default,
     }
+}
+/// Whether every "Open in Voyager7" verb in the registration's hive runs
+/// this exe with the command setup writes.
+fn context_menu_keys(hive: system_info::Hive, directory: &str) -> bool {
+    let command = voyager7_setup::context_menu_command(PRODUCT, directory);
+    voyager7_setup::context_menu_keys(PRODUCT)
+        .iter()
+        .all(|key| {
+            system_info::string(hive, &format!("{key}\\command"), "")
+                .is_some_and(|value| value.eq_ignore_ascii_case(&command))
+        })
 }
 /// The configuration files this process reads: `--config <file>`, else the
 /// default file and its `.ghostty` twin, as `cli::config::load` reads them.
