@@ -129,6 +129,9 @@ pub struct Pass {
     /// The terminal changed since the last pass.
     pub changed: bool,
     pub now: u64,
+    /// The window's DPI (ADR 0020): a move to a monitor at another scale
+    /// measures the bar again.
+    pub dpi: u16,
 }
 
 impl Bar {
@@ -153,9 +156,9 @@ impl Bar {
             self.publish(0);
             return None;
         }
-        if pass.pane != self.pane || self.dpi == 0 {
+        if pass.pane != self.pane || self.dpi != pass.dpi {
             self.pane = pass.pane;
-            self.dpi = platform::system_dpi();
+            self.dpi = pass.dpi;
             self.metrics = Metrics::at_dpi(self.dpi);
             self.stale = true;
         }

@@ -497,6 +497,7 @@ fn present_one(
         pointer: pane_pointer(window, rect),
         changed: dirty,
         now,
+        dpi: scene.dpi,
     };
     let bar = &mut surface.mouse.scrollbar;
     if let Some(due) = bar.observe(pass, &mut surface.terminal, &mut surface.search) {
