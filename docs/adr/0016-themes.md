@@ -153,7 +153,15 @@ Ghostty's action, flags and output:
   slot equal to the console's startup table as "the terminal's palette".
 - **Title**: "🛰️ Voyager7 Theme Preview 🛰️" (Ghostty's is "👻 Ghostty
   Theme Preview 👻"; the satellite is for the Voyager probe), and the
-  console's own title back on exit.
+  console's own title back on exit. Windows 7 and 8 draw a box for an
+  emoji outside the Basic Multilingual Plane in text Windows draws itself
+  (the caption, conhost's title bar, the taskbar), so there the native
+  title drops such emoji, as it drops the bell mark, and `+list-themes` in a
+  plain Windows 7 console sets "Voyager7 Theme Preview"; Voyager7's tab
+  strip keeps the satellites.
+- **Resizing** (Windows 7 console): the private buffer is as large as the
+  shell's, so the window shrinks and grows back within it as the shell's
+  did; the grid is drawn where the window is.
 
 ## Per-profile colours (ADR 0013)
 
