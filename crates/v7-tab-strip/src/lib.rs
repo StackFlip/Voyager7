@@ -203,7 +203,6 @@ impl Widget {
     /// Ghostty's GTK header bar does; None shows the tabs. The row keeps its
     /// height in both, so the terminal below never moves.
     pub fn set_title_bar(&mut self, window: Option<f32>) {
-        #[allow(clippy::float_cmp)] // Client widths are exact cache keys.
         if self.title_bar == window {
             return;
         }
@@ -332,7 +331,6 @@ impl Widget {
     /// Replace the progress marks; returns whether they changed.
     /// A tab dragged from another window hovers at `x` (None: it left):
     /// the slot under it opens as an own drag's does.
-    #[allow(clippy::float_cmp)] // Pointer positions are exact message coordinates.
     pub fn set_incoming(&mut self, x: Option<f32>) {
         if self.incoming != x {
             self.incoming = x;

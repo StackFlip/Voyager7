@@ -102,7 +102,6 @@ pub enum SaveState {
     Always,
 }
 
-#[allow(clippy::struct_excessive_bools)] // Independent user switches.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowConfig {
     /// `window-padding-x` (left, right) and `window-padding-y` (top,

@@ -147,7 +147,7 @@ impl<'a> Session<'a> {
     }
 }
 
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // One initial presentation transaction.
+#[allow(clippy::too_many_arguments)] // One initial presentation transaction.
 pub fn render(
     mut terminal: v7_vt::Terminal,
     font: &str,
@@ -784,7 +784,6 @@ impl Presentation {
         }))
     }
 
-    #[allow(clippy::too_many_arguments)] // All inputs belong to this single presentation transaction.
     /// Milliseconds to the focused cursor's next blink edge; None when it
     /// does not blink now.
     fn blink_due(&self) -> Option<u32> {
@@ -931,7 +930,6 @@ impl Presentation {
             );
         }
     }
-    #[allow(clippy::too_many_lines)] // One configuration reload transaction.
     fn reload(
         &mut self,
         window: &mut platform::Window,

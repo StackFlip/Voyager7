@@ -24,7 +24,6 @@ pub const KEYS: [&str; 9] = [
 const OPACITY_DEFAULT: f32 = 0.7;
 const OPACITY_MIN: f32 = 0.15;
 
-#[allow(clippy::struct_excessive_bools)] // Independent user switches.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Splits {
     /// `unfocused-split-opacity`, already clamped to 0.15..=1.
