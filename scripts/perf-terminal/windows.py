@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Stage and run the Windows terminal benchmark through the locked guest agent."""
 import argparse
-from contextlib import contextmanager
 import csv
 from datetime import datetime
 import fcntl
@@ -16,7 +15,7 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 
-from workload import FORMATS
+from workload import FORMATS, SUITE_BLOCKS
 
 REPO = Path("/home/sal/dev/Voyager7")
 HERE = Path(__file__).resolve().parent
@@ -106,15 +105,18 @@ def prepare(stage, downloads, package, sevenzip, zig):
         "profiles": {"defaults": {"historySize": 100000, "closeOnExit": "always", "cursorShape": "filledBox"},
                      "list": [{"guid": profile, "name": "Sol perf",
                                "commandline": BASE + r"\fixture.exe vt tab"}]},
-        "actions": [{"id": "Sol.Perf.NewTab", "command": {"action": "newTab", "profile": profile}}],
-        "keybindings": [{"keys": "f8", "id": "Sol.Perf.NewTab"}],
+        "actions": [{"id": "Sol.Perf.NewTab", "command": {"action": "newTab", "profile": profile}},
+                    {"id": "Sol.Perf.Split", "command": {"action": "splitPane", "profile": profile}}],
+        "keybindings": [{"keys": "f8", "id": "Sol.Perf.NewTab"},
+                        {"keys": "f9", "id": "Sol.Perf.Split"}],
     }))
     (stage / "wezterm.lua").write_text(
         "local w = require 'wezterm'\n"
-        "return { initial_cols = 100, initial_rows = 30, scrollback_lines = 100000, "
+        "return { front_end = 'Software', initial_cols = 100, initial_rows = 30, scrollback_lines = 100000, "
         "cursor_blink_rate = 0, automatically_reload_config = false, check_for_updates = false, "
-        "default_prog = {[[C:\\v7\\sol-perf\\fixture.exe]], 'vt', 'tab'}, "
-        "keys = {{key = 'F8', mods = 'NONE', action = w.action.SpawnTab 'CurrentPaneDomain'}} }\n"
+        f"default_prog = {{[[{BASE}\\fixture.exe]], 'vt', 'tab'}}, "
+        "keys = {{key = 'F8', mods = 'NONE', action = w.action.SpawnTab 'CurrentPaneDomain'}, "
+        "{key = 'F9', mods = 'NONE', action = w.action.SplitHorizontal {domain = 'CurrentPaneDomain'}}} }\n"
     )
     (stage / "alacritty.toml").write_text(ALACRITTY_CONFIG)
     (stage / "ConEmu.xml").write_text(
@@ -126,6 +128,8 @@ def prepare(stage, downloads, package, sevenzip, zig):
         '<value name="Update.CheckHourly" type="hex" data="00"/>'
         '</key></key></key>\n'
     )
+    for name, data in SUITE_BLOCKS.items():
+        (stage / f"sample-{name}.utf16").write_bytes((data * 1024).encode("utf-16-le"))
     for mode in ("plain", "vt"):
         (stage / f"voyager7-{mode}.config").write_text(
             V7_CONFIG + f"command = {BASE}\\fixture.exe {mode} tab\n"
@@ -159,7 +163,7 @@ class Guest:
         return self.vm("exec", line, "--timeout", timeout, check=check)
 
     def guard(self):
-        session = self.execute("query session").stdout
+        session = self.execute("query session & exit /b 0").stdout
         if not re.search(r"\bconsole\s+Sal\s+\d+\s+Active\b", session, re.I):
             raise RuntimeError(f"{self.domain}: console is not an active Sal session")
         tasks = self.execute("tasklist /fo csv").stdout
@@ -169,9 +173,14 @@ class Guest:
     def check_quiet(self):
         history = BOARD.read_text().split("## VM schedule", 1)[1].split("## Findings", 1)[0]
         for agent in ("fable", "neon"):
-            lines = re.findall(rf"\[\s*{agent}\s*\]\s*{self.domain}\s*(busy|quiet)\b",
-                               history, flags=re.I)
-            if not lines or lines[-1].lower() != "quiet":
+            states = []
+            for line in history.splitlines():
+                if not re.search(rf"\[\s*{agent}\s*\]", line, flags=re.I):
+                    continue
+                if "both VMs quiet" in line:
+                    states.append("quiet")
+                states.extend(re.findall(rf"\b{self.domain}\s*(busy|quiet)\b", line, flags=re.I))
+            if not states or states[-1].lower() != "quiet":
                 raise RuntimeError(f"{self.domain}: waiting for {agent} to post quiet")
 
     def board(self, status):
@@ -200,7 +209,7 @@ class Guest:
         tree = ET.fromstring(template)
         namespace = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
         mode = "plain" if self.domain == "win7" else "vt"
-        tabs = "single" if terminal in ("conhost", "alacritty") else "tabs"
+        tabs = "single" if terminal in ("conhost", "alacritty") or profile == "stream" else "tabs"
         for tag, value in (("Command", BASE + r"\controller.exe"),
                            ("Arguments", f"{terminal} {mode} {tabs} {profile}"),
                            ("WorkingDirectory", BASE + r"\work")):
@@ -230,12 +239,12 @@ class Guest:
             for name in ("work", "home", "roaming", "local", "temp"):
                 self.execute(rf"mkdir {BASE}\{name} 2>nul & exit /b 0")
             names = ["controller.exe", "fixture.exe", "ConEmu.xml",
-                     "voyager7", "conemu"]
+                     "voyager7", "conemu", "sample-ascii.utf16"]
             if self.domain == "win7":
                 names += ["voyager7-plain.config", "sample-plain.utf16"]
             else:
                 names += ["voyager7-vt.config", "sample-vt.utf16", "wt", "wezterm",
-                          "wezterm.lua", "alacritty.exe", "alacritty.toml"]
+                          "wezterm.lua", "alacritty.exe", "alacritty.toml", "sample-cursor.utf16"]
             # Windows 10 tar is built in. Preserve the official portable folder
             # layouts and marker while keeping the transfer in a single archive.
             if self.domain == "win10":
@@ -245,11 +254,17 @@ class Guest:
                         path = source / name
                         files = sorted(path.rglob("*")) if path.is_dir() else (path,)
                         for file in files:
-                            if file.is_file():
-                                bundle.write(file, str(file.relative_to(source)))
+                            member = file.relative_to(source).as_posix()
+                            if file.is_file() and member not in (
+                                "wezterm/wezterm.exe", "wezterm/wezterm-mux-server.exe",
+                            ):
+                                bundle.write(file, member)
                 self.vm("push", archive, BASE + r"\stage.zip")
-                self.verify_content(archive, BASE + r"\stage.zip")
-                self.execute(rf"tar -xf {BASE}\stage.zip -C {BASE}", 35)
+                try:
+                    self.verify_content(archive, BASE + r"\stage.zip")
+                    self.execute(rf"tar -xf {BASE}\stage.zip -C {BASE}", 35)
+                finally:
+                    self.execute(rf"del /q {BASE}\stage.zip", check=False)
             else:
                 for name in names:
                     path = source / name
@@ -262,15 +277,28 @@ class Guest:
         finally:
             self.board("quiet")
 
+    def refresh(self, source):
+        self.check_quiet()
+        self.guard()
+        names = ["controller.exe", "fixture.exe", "sample-ascii.utf16"]
+        if self.domain == "win10":
+            names += ["sample-cursor.utf16", "wezterm.lua", "wt/settings/settings.json"]
+        for name in names:
+            path = source / name
+            destination = BASE + "\\" + name.replace("/", "\\")
+            self.vm("push", path, destination)
+            self.verify_content(path, destination)
+
     def clear_work(self):
         self.execute(rf"del /q {BASE}\work\client-*.csv {BASE}\work\*.done {BASE}\work\*.go "
-                     rf"{BASE}\work\*.bmp {BASE}\work\*.tmp {BASE}\work\result.csv "
+
+                     rf"{BASE}\work\*.bmp {BASE}\work\*.tmp {BASE}\work\result.csv {BASE}\work\app.log {BASE}\work\fixture-error.txt "
                      rf"{BASE}\work\*.memory.txt {BASE}\work\stop {BASE}\work\close-tabs 2>nul & exit /b 0")
 
     def run(self, terminal, repeat, profile):
         self.check_quiet()
         self.guard()
-        label = f"{terminal}-profile" if profile == "details" else terminal
+        label = f"{terminal}-{profile}" if profile != "standard" else terminal
         output = self.output / f"{label}-{repeat}"
         if output.exists():
             raise RuntimeError(f"output already exists: {output}")
@@ -295,6 +323,8 @@ class Guest:
                         raise RuntimeError(result.stderr)
                 else:
                     raise TimeoutError("scheduled controller returned no result")
+                if terminal in ("alacritty", "wezterm"):
+                    self.vm("pull", BASE + r"\work\app.log", output / "app.log", check=False)
                 if terminal == "voyager7":
                     self.vm("pull", BASE + r"\work\version.txt", output / "version.txt", check=False)
                 if profile == "details":
@@ -348,6 +378,9 @@ def main():
     transfer = sub.add_parser("stage")
     transfer.add_argument("domain", choices=TERMINALS)
     transfer.add_argument("source", type=Path)
+    refresh = sub.add_parser("refresh")
+    refresh.add_argument("domain", choices=TERMINALS)
+    refresh.add_argument("source", type=Path)
     audit = sub.add_parser("audit")
     audit.add_argument("domain", choices=TERMINALS)
     measure = sub.add_parser("measure")
@@ -355,13 +388,22 @@ def main():
     measure.add_argument("--terminals", nargs="+")
     measure.add_argument("--repeats", type=int, default=3)
     measure.add_argument("--first", type=int, default=1)
-    measure.add_argument("--profile", action="store_true")
+    modes = measure.add_mutually_exclusive_group()
+    modes.add_argument("--profile", action="store_const", dest="mode", const="details")
+
+    modes.add_argument("--layout", action="store_const", dest="mode", const="layout")
+    modes.add_argument("--group", dest="group", choices=("2", "5", "10"))
+    modes.add_argument("--tabs-only", action="store_const", dest="mode", const="tabs-only")
+    modes.add_argument("--stream-only", action="store_const", dest="mode", const="stream")
+    measure.set_defaults(mode="standard")
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(args.stage.resolve(), args.downloads.resolve(), args.package.resolve(),
                 args.sevenzip, args.zig)
     elif args.action == "stage":
         Guest(args.domain).stage(args.source)
+    elif args.action == "refresh":
+        Guest(args.domain).refresh(args.source)
     elif args.action == "audit":
         Guest(args.domain).audit()
     else:
@@ -371,7 +413,7 @@ def main():
             parser.error(f"unsupported terminal for {args.domain}: {terminals}")
         for i in range(args.first, args.first + args.repeats):
             for terminal in terminals:
-                guest.run(terminal, i, "details" if args.profile else "standard")
+                guest.run(terminal, i, "group" + args.group if args.group else args.mode)
 
 
 if __name__ == "__main__":

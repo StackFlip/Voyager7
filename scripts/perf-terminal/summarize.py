@@ -60,19 +60,36 @@ def write_report(directory, output):
         output.write(f"## {domain}\n\n")
         output.write("| Terminal | Complete trials | Startup rendered / console ms |"
                      " Burst rendered / console s | Idle CPU ms/5s | Burst CPU ms |"
-                     " Idle private / WS MiB | 10 tabs | After tab closure |"
+                     " Idle private / WS MiB | 5 tabs | 10 tabs | Two panes | After tab closure |"
                      " After emitting 100k | After burst |\n")
-        output.write("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+        output.write("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
         for terminal in terminals:
             samples = [read_trial(path) for path in sorted((directory / domain).glob(f"{terminal}-[0-9]*/result.csv"))]
+            layouts = {}
+            for group, stage in ((2, "split2"), (5, "tabs5"), (10, "tabs10")):
+                paths = sorted((directory / domain).glob(f"{terminal}-group{group}-[0-9]*/result.csv"))
+                layouts[stage] = [read_trial(path) for path in paths]
+            layouts["split2"].extend(
+                read_trial(path) for path in sorted((directory / domain).glob(f"{terminal}-layout-[0-9]*/result.csv"))
+            )
             parts = [
                 LABELS[terminal], f'{sum(row.get("status") == 0 for row in samples)}/{len(samples)}',
                 f'{metrics(samples, "startup_present_ms")} / {metrics(samples, "startup_console_ms")}',
                 f'{metrics(samples, "burst_present_ms", 1000)} / {metrics(samples, "burst_console_ms", 1000)}',
                 metrics(samples, "idle_cpu_ms_over_5s"), metrics(samples, "burst_cpu_ms"),
-                *[memory(samples, stage) for stage in ("idle", "tabs10", "tabs_closed", "history", "burst")],
+                memory(samples, "idle"),
+                *[memory(layouts[stage] or samples, stage) for stage in ("tabs5", "tabs10", "split2")],
+                memory(layouts["tabs10"] or samples, "tabs_closed"),
+                *[memory(samples, stage) for stage in ("history", "burst")],
             ]
             output.write("| " + " | ".join(parts) + " |\n")
+        output.write("\n| Terminal | 10 MB ASCII rendered / console s | 10 MB cursor rendered / console s | Posted key to frame ms |\n")
+        output.write("|---|---:|---:|---:|\n")
+        for terminal in terminals:
+            samples = [read_trial(path) for path in sorted((directory / domain).glob(f"{terminal}-[0-9]*/result.csv"))]
+            sequence = " | ".join(f"{metrics(samples, name + '_present_ms', 1000)} / {metrics(samples, name + '_console_ms', 1000)}"
+                                  for name in ("ascii", "cursor"))
+            output.write(f"| {LABELS[terminal]} | {sequence} | {metrics(samples, 'input_to_frame_ms')} |\n")
         output.write("\n")
 
 

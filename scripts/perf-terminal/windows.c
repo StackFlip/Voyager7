@@ -57,7 +57,7 @@ static int write_console(HANDLE out, const wchar_t *buffer, DWORD length) {
     return 1;
 }
 
-static int print_workload(HANDLE out, const wchar_t *filename, unsigned limit) {
+static int print_workload(HANDLE out, const wchar_t *filename, unsigned limit, int count_rows) {
     FILE *file = _wfopen(filename, L"rb");
     if (!file) return 0;
     wchar_t buffer[BUFFER_UNITS];
@@ -72,11 +72,16 @@ static int print_workload(HANDLE out, const wchar_t *filename, unsigned limit) {
             }
             continue;
         }
-        for (size_t i = 0; i < size; i++) {
-            if (buffer[i] == L'\n' && ++rows == limit) {
-                size = i + 1;
-                break;
+        if (count_rows) {
+            for (size_t i = 0; i < size; i++) {
+                if (buffer[i] == L'\n' && ++rows == limit) {
+                    size = i + 1;
+                    break;
+                }
             }
+        } else {
+            if (size > limit - rows) size = limit - rows;
+            rows += (unsigned)size;
         }
         if (!write_console(out, buffer, (DWORD)size) || exists(WORK L"\\stop")) {
             ok = 0;
@@ -87,8 +92,11 @@ static int print_workload(HANDLE out, const wchar_t *filename, unsigned limit) {
     return ok;
 }
 
-static const BYTE native_colors[] = {13, 10, 12, 9};
-static const BYTE colors[][3] = {{241, 21, 181}, {26, 222, 154}, {213, 64, 25}, {89, 182, 219}};
+static const BYTE native_colors[] = {13, 10, 12, 9, 14, 11};
+static const BYTE colors[][3] = {
+    {241, 21, 181}, {26, 222, 154}, {213, 64, 25}, {89, 182, 219},
+    {217, 170, 71}, {57, 207, 231},
+};
 
 static int mark(HANDLE out, int vt, int stage) {
     wchar_t line[128];
@@ -142,8 +150,8 @@ static int fixture(int force_plain, int main_window) {
     fclose(client);
 
     if (main_window) {
-        const wchar_t *names[] = {L"ready", L"history", L"burst"};
-        for (int stage = 0; stage < 3; stage++) {
+        const wchar_t *names[] = {L"ready", L"history", L"burst", L"ascii", L"cursor"};
+        for (int stage = 0; stage < (force_plain ? 4 : 5); stage++) {
             LONGLONG begin = now();
             wchar_t data_path[MAX_PATH], go[MAX_PATH], done[MAX_PATH];
             swprintf(done, MAX_PATH, WORK L"\\%ls.done", names[stage]);
@@ -151,11 +159,21 @@ static int fixture(int force_plain, int main_window) {
                 swprintf(go, MAX_PATH, WORK L"\\%ls.go", names[stage]);
                 if (!wait_file(go, 65000)) return 3;
                 begin = now();
-                swprintf(data_path, MAX_PATH, BASE L"\\sample-%ls.utf16",
-                         force_plain ? L"plain" : L"vt");
-                if (!print_workload(output, data_path, stage == 1 ? 100000 : 673400)) return 4;
+                const wchar_t *name = stage < 3 ? (force_plain ? L"plain" : L"vt") : names[stage];
+                swprintf(data_path, MAX_PATH, BASE L"\\sample-%ls.utf16", name);
+                const unsigned limits[] = {0, 100000, 673400, 10000000, 9998997};
+                unsigned limit = limits[stage];
+                if (!print_workload(output, data_path, limit, stage < 3)) {
+                    FILE *failure = _wfopen(WORK L"\\fixture-error.txt", L"wb");
+                    if (failure) {
+                        fprintf(failure, "stage=%d win32=%lu\n", stage, (unsigned long)GetLastError());
+                        fclose(failure);
+                    }
+                    return 4;
+                }
             }
-            if (!mark(output, vt, stage)) return 5;
+            int color = stage >= 3 ? stage + 1 : stage;
+            if (!mark(output, vt, color)) return 5;
             LONGLONG finish = now();
             wchar_t temporary[MAX_PATH];
             swprintf(temporary, MAX_PATH, L"%ls.tmp", done);
@@ -204,19 +222,29 @@ static int unlocked(void) {
 
 static DWORD found_pid;
 static HWND found_window;
+static const wchar_t *required_class;
+static DWORD prior_conhosts[512];
+static unsigned prior_count;
+static DWORD console_session;
+static int legacy_hosts;
 
 static BOOL CALLBACK own_window(HWND window, LPARAM pid) {
     DWORD actual = 0;
     GetWindowThreadProcessId(window, &actual);
     if (actual == (DWORD)pid && IsWindowVisible(window) && !GetWindow(window, GW_OWNER)) {
+        if (required_class) {
+            wchar_t name[96];
+            if (!GetClassNameW(window, name, 96) || wcscmp(name, required_class)) return TRUE;
+        }
         found_window = window;
         return FALSE;
     }
     return TRUE;
 }
 
-static HWND find_window(DWORD pid) {
+static HWND find_window(DWORD pid, const wchar_t *class_name) {
     found_window = NULL;
+    required_class = class_name;
     if (pid) EnumWindows(own_window, (LPARAM)pid);
     return found_window;
 }
@@ -337,6 +365,32 @@ static int is_descendant(DWORD pid, DWORD root, const Proc *table, int count) {
     return 0;
 }
 
+static int new_native_host(DWORD pid, const wchar_t *name) {
+    if (!legacy_hosts || _wcsicmp(name, L"conhost.exe")) return 0;
+    DWORD session;
+    if (!ProcessIdToSessionId(pid, &session) || session != console_session) return 0;
+    for (unsigned i = 0; i < prior_count; i++) {
+        if (prior_conhosts[i] == pid) return 0;
+    }
+    return 1;
+}
+
+static void remember_native_hosts(void) {
+    prior_count = 0;
+    if (!legacy_hosts || !ProcessIdToSessionId(GetCurrentProcessId(), &console_session)) return;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W entry = {.dwSize = sizeof(entry)};
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (new_native_host(entry.th32ProcessID, entry.szExeFile))
+                prior_conhosts[prior_count++] = entry.th32ProcessID;
+        } while (prior_count < sizeof(prior_conhosts) / sizeof(prior_conhosts[0])
+                 && Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+}
+
 static double sample(FILE *log, const char *stage, DWORD root, DWORD console_pid) {
     const int capacity = 2048;
     Proc *table = calloc((size_t)capacity, sizeof(*table));
@@ -356,13 +410,26 @@ static double sample(FILE *log, const char *stage, DWORD root, DWORD console_pid
     } while (count < capacity && Process32NextW(snapshot, &entry));
     CloseHandle(snapshot);
     Client clients[16];
-    int client_total = read_clients(clients, 16);
+    int client_total = read_clients(clients, 16), live_clients = 0, native_candidates = 0;
+    if (legacy_hosts) {
+        for (int i = 0; i < client_total; i++) {
+            HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, clients[i].pid);
+            if (process) {
+                live_clients += WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+                CloseHandle(process);
+            }
+        }
+        for (int i = 0; i < count; i++)
+            native_candidates += new_native_host(table[i].pid, table[i].name);
+    }
+    int use_native = native_candidates != 0 && native_candidates == live_clients;
     double cpu = 0;
     for (int i = 0; i < count; i++) {
         DWORD pid = table[i].pid;
         if (!pid) continue;
         if (pid != console_pid && !is_descendant(pid, root, table, count)
-            && !attached_console(pid, table[i].name, clients, client_total)) continue;
+            && !attached_console(pid, table[i].name, clients, client_total)
+            && !(use_native && new_native_host(pid, table[i].name))) continue;
         // Controlled fixtures and their benchmark writes are excluded.
         if (!_wcsicmp(table[i].name, L"fixture.exe")) continue;
         HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
@@ -465,11 +532,37 @@ static int launch(const wchar_t *exe, const wchar_t *args, DWORD flags,
                           NULL, WORK, &startup, process);
 }
 
+static int launch_logged(const wchar_t *exe, const wchar_t *args, PROCESS_INFORMATION *process) {
+    wchar_t command[4096];
+    swprintf(command, 4096, L"\"%ls\" %ls", exe, args);
+    SECURITY_ATTRIBUTES share = {sizeof(share), NULL, TRUE};
+    HANDLE output = CreateFileW(WORK L"\\app.log", GENERIC_WRITE, FILE_SHARE_READ,
+                                &share, CREATE_ALWAYS, 0, NULL);
+    if (output == INVALID_HANDLE_VALUE) return 0;
+    STARTUPINFOW startup = {.cb = sizeof(startup)};
+    startup.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+    startup.wShowWindow = SW_SHOWNOACTIVATE;
+    startup.hStdOutput = startup.hStdError = output;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    int result = CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, WORK, &startup, process);
+    CloseHandle(output);
+    return result;
+}
+
 static int phase(FILE *log, HWND window, DWORD pid, int stage, int vt, LONGLONG started) {
-    const char *names[] = {"startup", "history", "burst"};
-    const wchar_t *paths[] = {WORK L"\\ready.done", WORK L"\\history.done", WORK L"\\burst.done"};
-    if (!wait_file(paths[stage], stage == 2 ? 75000 : stage == 1 ? 25000 : 15000)) {
+    const char *names[] = {"startup", "history", "burst", "ascii", "cursor"};
+    const wchar_t *paths[] = {
+        WORK L"\\ready.done", WORK L"\\history.done", WORK L"\\burst.done",
+        WORK L"\\ascii.done", WORK L"\\cursor.done"
+    };
+    if (!wait_file(paths[stage], stage == 2 ? 85000 : stage == 1 ? 42000 : 15000)) {
         fprintf(log, "error,%s timeout\n", names[stage]);
+        FILE *failure = _wfopen(WORK L"\\fixture-error.txt", L"rb");
+        if (failure) {
+            char reason[128];
+            if (fgets(reason, sizeof(reason), failure)) fprintf(log, "fixture_error,%s", reason);
+            fclose(failure);
+        }
         return 0;
     }
     LONGLONG begin, end;
@@ -480,7 +573,7 @@ static int phase(FILE *log, HWND window, DWORD pid, int stage, int vt, LONGLONG 
     if (parsed != 2) return 0;
     LONGLONG observed = now();
     while (elapsed(observed, now()) < 900 && unlocked()) {
-        if (frame(window, pid, stage, vt, NULL)) {
+        if (frame(window, pid, stage >= 3 ? stage + 1 : stage, vt, NULL)) {
             fprintf(log, "metric,%s_present_ms,%.3f\n", names[stage], elapsed(started, now()));
             break;
         }
@@ -493,21 +586,22 @@ static int phase(FILE *log, HWND window, DWORD pid, int stage, int vt, LONGLONG 
     return 1;
 }
 
-static int start_tab(const wchar_t *app, HWND window, DWORD pid, int plain) {
+static int start_surface(const wchar_t *app, HWND window, DWORD pid, int plain, int split) {
     if (!unlocked() || !verify_window(window, pid)) return 0;
     if (!wcscmp(app, L"voyager7"))
-        return PostMessageW(window, WM_COMMAND, 0x4009, 0);
+        return PostMessageW(window, WM_COMMAND, split ? 0x4079 : 0x4009, 0);
     // A key posted to the PID-matched application window never targets the foreground window.
     if (!wcscmp(app, L"wezterm") || !wcscmp(app, L"wt")) {
-        UINT key = VK_F8;
+        UINT key = split ? VK_F9 : VK_F8;
         LPARAM down = 1 | (MapVirtualKeyW(key, MAPVK_VK_TO_VSC) << 16);
         return PostMessageW(window, WM_KEYDOWN, key, down)
             && PostMessageW(window, WM_KEYUP, key, down | 0xc0000000);
     }
     if (!wcscmp(app, L"conemu")) {
         wchar_t args[512];
-        swprintf(args, 512, L"-GuiMacro:%lu Shell(\"new_console\",@\"%ls\",\"%ls tab\")",
-                 (unsigned long)pid, FIXTURE, plain ? L"plain" : L"vt");
+        swprintf(args, 512, L"-GuiMacro:%lu Shell(\"%ls\",@\"%ls\",\"%ls tab\")",
+                 (unsigned long)pid, split ? L"new_console:s50Hn" : L"new_console:n",
+                 FIXTURE, plain ? L"plain" : L"vt");
         PROCESS_INFORMATION child = {0};
         if (!launch(BASE L"\\conemu\\ConEmu\\ConEmuC64.exe", args, CREATE_NO_WINDOW, &child))
             return 0;
@@ -517,6 +611,37 @@ static int start_tab(const wchar_t *app, HWND window, DWORD pid, int plain) {
         return outcome == WAIT_OBJECT_0;
     }
     return 0;
+}
+
+static void measure_split(FILE *log, const wchar_t *app, HWND window, DWORD owner,
+                          DWORD root, DWORD console, int plain) {
+    Client original[2];
+    if (read_clients(original, 2) != 1 || !start_surface(app, window, owner, plain, 1)) return;
+    Client clients[2];
+    LONGLONG begin = now();
+    int count;
+    do {
+        count = read_clients(clients, 2);
+        if (count == 2) break;
+        Sleep(30);
+    } while (elapsed(begin, now()) < 2500 && unlocked());
+    if (count != 2) return;
+    Client split = clients[0].pid == original[0].pid ? clients[1] : clients[0];
+    Sleep(750);
+    sample(log, "split2", root, console);
+    signal_file(WORK L"\\close-tabs");
+    HANDLE child = OpenProcess(SYNCHRONIZE, FALSE, split.pid);
+    if (child) {
+        WaitForSingleObject(child, 2300);
+        CloseHandle(child);
+    }
+    fprintf(log, "client,%lu,%lu,%llu,%d\n", (unsigned long)split.pid,
+            (unsigned long)split.console, (unsigned long long)(UINT_PTR)split.window, split.vt);
+    wchar_t record[MAX_PATH];
+    swprintf(record, MAX_PATH, WORK L"\\client-%lu.csv", (unsigned long)split.pid);
+    DeleteFileW(record);
+    DeleteFileW(WORK L"\\close-tabs");
+    Sleep(300);
 }
 
 static void input_latency(FILE *log, HWND window, DWORD pid, int vt) {
@@ -569,7 +694,8 @@ static void resize_and_scroll(FILE *log, HWND window, DWORD pid, int vt) {
             marker_after_scroll, changed, elapsed(before, now()));
 }
 
-static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagnostics) {
+static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagnostics,
+                   int layout, int startup_group, int tabs_only) {
     wchar_t exe[MAX_PATH], args[2048], fixture_args[256], config[MAX_PATH];
     swprintf(fixture_args, 256, L"%ls %ls main", FIXTURE, plain ? L"plain" : L"vt");
     swprintf(config, MAX_PATH, BASE L"\\voyager7-%ls.config", plain ? L"plain" : L"vt");
@@ -578,8 +704,8 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
     int voyager = !wcscmp(app, L"voyager7");
     if (voyager) {
         wcscpy(exe, BASE L"\\voyager7\\voyager7.exe");
-        swprintf(args, 2048, L"--class=Voyager7.sol-perf --config %ls %ls -e %ls",
-                 config, diagnostics ? L"--diag-file " WORK L"\\v7-diag" : L"", fixture_args);
+        swprintf(args, 2048, L"--class=Voyager7.sol-perf --config %ls %ls %ls -e %ls",
+                 config, plain ? L"--warp" : L"", diagnostics ? L"--diag-file " WORK L"\\v7-diag" : L"", fixture_args);
     } else if (conhost) {
         if (native_console) {
             wcscpy(exe, FIXTURE);
@@ -592,14 +718,21 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
         }
     } else if (!wcscmp(app, L"conemu")) {
         wcscpy(exe, BASE L"\\conemu\\ConEmu64.exe");
-        swprintf(args, 2048, L"-LoadCfgFile " BASE L"\\ConEmu.xml -NoSingle -NoDefTerm -run %ls",
+        swprintf(args, 2048, L"-LoadCfgFile " BASE L"\\ConEmu.xml -Basic -NoSingle -NoDefTerm -NoKeyHooks -NoCloseConfirm -run %ls -cur_console:n",
                  fixture_args);
     } else if (!wcscmp(app, L"wt")) {
         wcscpy(exe, BASE L"\\wt\\WindowsTerminal.exe");
         swprintf(args, 2048, L"-w new new-tab %ls", fixture_args);
+        if (startup_group) {
+            const wchar_t *command = startup_group == 2 ? L" ; split-pane -V " : L" ; new-tab ";
+            for (int i = 1; i < startup_group; i++) {
+                wcscat(args, command);
+                wcscat(args, FIXTURE L" vt tab");
+            }
+        }
     } else if (!wcscmp(app, L"alacritty")) {
         wcscpy(exe, BASE L"\\alacritty.exe");
-        swprintf(args, 2048, L"--config-file " BASE L"\\alacritty.toml -e %ls", fixture_args);
+        swprintf(args, 2048, L"-vv --config-file " BASE L"\\alacritty.toml -e %ls", fixture_args);
     } else if (!wcscmp(app, L"wezterm")) {
         wcscpy(exe, BASE L"\\wezterm\\wezterm-gui.exe");
         swprintf(args, 2048, L"--config-file " BASE L"\\wezterm.lua start --always-new-process -- %ls",
@@ -622,9 +755,14 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
     if (voyager && !exists(WORK L"\\version.txt"))
         fixture_version(BASE L"\\voyager7\\voyager7.com");
     if (!unlocked()) return 2;
+    legacy_hosts = plain;
+    remember_native_hosts();
     PROCESS_INFORMATION process = {0};
     LONGLONG started = now();
-    if (!launch(exe, args, native_console ? CREATE_NEW_CONSOLE : 0, &process)) {
+    int started_ok = (!wcscmp(app, L"wezterm") || !wcscmp(app, L"alacritty"))
+        ? launch_logged(exe, args, &process)
+        : launch(exe, args, native_console ? CREATE_NEW_CONSOLE : 0, &process);
+    if (!started_ok) {
         fprintf(log, "error,CreateProcess,%lu\n", (unsigned long)GetLastError());
         return 2;
     }
@@ -637,12 +775,19 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
     while (elapsed(started, now()) < 13000 && unlocked()) {
         if (conhost) console = client_for(native_console ? root : 0, 1, &vt);
         else client_for(0, 0, &vt);
-        window = find_window(conhost ? console : root);
+        window = find_window(conhost ? console : root, voyager ? L"Voyager7Window" :
+                             conhost ? L"ConsoleWindowClass" : NULL);
         if (!window && !conhost && !voyager) {
             window = portable_window(exe);
             if (window) root = found_pid;
         }
         if (window && exists(WORK L"\\ready.done")) break;
+        if (WaitForSingleObject(process.hProcess, 0) == WAIT_OBJECT_0 && !window) {
+            DWORD code;
+            if (GetExitCodeProcess(process.hProcess, &code))
+                fprintf(log, "exitcode,%lu,0x%08lx\n", (unsigned long)code, (unsigned long)code);
+            break;
+        }
         Sleep(23);
     }
     DWORD owner = conhost ? console : root;
@@ -657,8 +802,30 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
         fprintf(log, "error,no verified window on unlocked desktop\n");
         goto done;
     }
+    if (startup_group) {
+        LONGLONG wait = now();
+        while (client_count() < startup_group && elapsed(wait, now()) < 3000 && unlocked())
+            Sleep(30);
+        if (client_count() == startup_group) {
+            Sleep(750);
+            const char *stage = startup_group == 2 ? "split2" : startup_group == 5 ? "tabs5" : "tabs10";
+            sample(log, stage, root, console);
+            signal_file(WORK L"\\close-tabs");
+            Sleep(1600);
+            sample(log, "tabs_closed", root, console);
+            complete = 1;
+        }
+        goto done;
+    }
     if (!vt && !plain) fprintf(log, "warning,requested VT output mode unavailable\n");
-    if (!phase(log, window, owner, 0, vt, started)) goto done;
+    if (!phase(log, window, owner, 0, vt, started)) {
+        wchar_t title[200] = L"";
+        if (verify_window(window, owner)) {
+            GetWindowTextW(window, title, 200);
+            fprintf(log, "diagnostic,own_window=%ls\n", title);
+        }
+        goto done;
+    }
     if (!verify_window(window, owner)) goto done;
     RECT rect;
     if (GetWindowRect(window, &rect))
@@ -671,14 +838,23 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
     fprintf(log, "metric,idle_cpu_ms_over_5s,%.3f\n", sample(log, "idle_end", root, console) - cpu);
 
     if (voyager && diagnostics) diagnostic_snapshot(window, owner, WORK L"\\idle.memory.txt");
+    if (layout) {
+        if (tabs) measure_split(log, app, window, owner, root, console, plain);
+        complete = 1;
+        goto done;
+    }
     if (tabs && unlocked()) {
         // The tab role is propagated by each app's private default profile.
         for (int count = 1; count < 10; count++) {
-            if (!start_tab(app, window, owner, plain)) break;
+            if (!start_surface(app, window, owner, plain, 0)) break;
             LONGLONG tab_start = now();
             while (client_count() <= count && elapsed(tab_start, now()) < 2500 && unlocked())
                 Sleep(30);
             if (client_count() <= count) break;
+            if (count == 4) {
+                Sleep(500);
+                sample(log, "tabs5", root, console);
+            }
         }
         fprintf(log, "metric,tabs_opened,%d\n", client_count());
         if (client_count() == 10) {
@@ -692,6 +868,10 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
         if (voyager && diagnostics) diagnostic_snapshot(window, owner, WORK L"\\tabs-closed.memory.txt");
     }
 
+    if (tabs_only) {
+        complete = client_count() == 10;
+        goto done;
+    }
     const wchar_t *signals[] = {WORK L"\\history.go", WORK L"\\burst.go"};
     const char *stages[] = {"history", "burst"};
     for (int i = 0; i < 2; i++) {
@@ -716,8 +896,15 @@ static int measure(FILE *log, const wchar_t *app, int plain, int tabs, int diagn
         ClientToScreen(window, &point);
         PostMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, (WORD)-960), MAKELPARAM(point.x, point.y));
         Sleep(120);
-        input_latency(log, window, owner, vt);
     }
+    const wchar_t *suite[] = {WORK L"\\ascii.go", WORK L"\\cursor.go"};
+    for (int i = 0; i < (plain ? 1 : 2); i++) {
+        if (!unlocked()) goto done;
+        LONGLONG begin = now();
+        signal_file(suite[i]);
+        if (!phase(log, window, owner, 3 + i, vt, begin)) goto done;
+    }
+    input_latency(log, window, owner, vt);
     complete = 1;
 
 done:
@@ -734,15 +921,7 @@ done:
     return complete ? 0 : 3;
 }
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR command, int show) {
-    (void)instance;
-    (void)previous;
-    (void)command;
-    (void)show;
-    /* A separate console-subsystem build of this file supplies wmain below. */
-    int argc;
-    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv || argc != 5) return 2;
+static int controller(wchar_t **argv) {
     SetEnvironmentVariableW(L"APPDATA", BASE L"\\roaming");
     SetEnvironmentVariableW(L"LOCALAPPDATA", BASE L"\\local");
     SetEnvironmentVariableW(L"USERPROFILE", BASE L"\\home");
@@ -753,16 +932,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR command, int 
 
     FILE *log = _wfopen(WORK L"\\result.tmp", L"wb");
     if (!log) return 2;
+    int startup_group = !_wcsicmp(argv[4], L"group2") ? 2 : !_wcsicmp(argv[4], L"group5") ? 5
+                      : !_wcsicmp(argv[4], L"group10") ? 10 : 0;
     int result = measure(log, argv[1], !_wcsicmp(argv[2], L"plain"),
-                         !_wcsicmp(argv[3], L"tabs"), !_wcsicmp(argv[4], L"details"));
+                         !_wcsicmp(argv[3], L"tabs"), !_wcsicmp(argv[4], L"details"),
+                         !_wcsicmp(argv[4], L"layout"), startup_group,
+                         !_wcsicmp(argv[4], L"tabs-only"));
     fprintf(log, "status,%d\n", result);
     fclose(log);
     MoveFileExW(WORK L"\\result.tmp", WORK L"\\result.csv", MOVEFILE_REPLACE_EXISTING);
-    LocalFree(argv);
     return result;
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 5) return controller(argv);
     if (argc != 3) return 2;
     return fixture(!_wcsicmp(argv[1], L"plain"), !_wcsicmp(argv[2], L"main"));
 }

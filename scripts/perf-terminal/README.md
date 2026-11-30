@@ -2,11 +2,13 @@
 
 The Windows controller runs in the unlocked interactive session. It uses a controlled console client so the shell and workload stay the same across terminals. The client writes mixed UTF-8 source text converted to UTF-16 for `WriteConsoleW`. The Win7 pass removes SGR from the shared workload because the native host has no VT output mode. This pass emits 100,000 and 673,400 rows. The latter is 49,999,950 bytes in the original UTF-8 and SGR fixture.
 
+The suite also emits the same 10 MB ASCII stream and 9,998,997-byte colored cursor-update sequence as the Linux reference. Win7 omits the cursor-update case, which needs VT. The Win7 mixed-output pass uses the original row count with SGR removed.
+
 The controller reports the interval from launch to the console accepting a startup marker and the interval from beginning each write to the console accepting its final marker. When `PrintWindow` captures the terminal's surface, the controller also reports when a unique color block becomes visible. The two measurements have separate columns. A console can return from a write while there is still pending terminal work. Confirmed rendering is necessary for a direct throughput comparison. Input uses messages posted to the benchmark terminal's own PID-checked window. It measures synthetic input to the terminal client and to the visible response when supported. The controller does not use global synthetic input.
 
 RAM samples report process private bytes and working set. The CSV includes process rows so the terminal and related hosts can be compared individually or as a group. The benchmark client is excluded. Summing working sets can double-count shared pages. One terminal app may allocate GPU resources in Windows or a driver outside its own process. The benchmark uses the observed app and console processes, not system-wide private bytes.
 
-In the tab test nine independent copies of the fixture are opened, then the nine tab clients are asked to exit. The ten-tab sample requires ten clients. Conhost and Alacritty have no native tabs. Voyager7's separate optional `--profile` pass uses its existing diagnostics to measure font and render allocations. The console workload after this pass is unchanged, but snapshot overhead can affect later timing samples.
+In the tab test nine independent copies of the fixture are opened, with samples at five and ten tabs. The nine additional clients then exit. Fresh-window split trials avoid mixing retained tab allocations into the split sample. Windows Terminal uses its portable executable's command list to assemble tabs and panes in a fresh window. The one-tab streaming case remains separate. Conhost and Alacritty have no native tabs. Voyager7's separate optional `--profile` pass uses its existing diagnostics to measure font and render allocations. The console workload after this pass is unchanged, but snapshot overhead can affect later timing samples.
 
 ## Run
 
@@ -29,9 +31,13 @@ python3 scripts/perf-terminal/windows.py measure win7
 python3 scripts/perf-terminal/windows.py stage win10 build/perf-stage
 python3 scripts/perf-terminal/windows.py measure win10
 python3 scripts/perf-terminal/windows.py measure win10 --terminals voyager7 --first 4 --repeats 1 --profile
+python3 scripts/perf-terminal/windows.py measure win10 --terminals wt --group 5
+python3 scripts/perf-terminal/windows.py measure win10 --terminals voyager7 --layout
 python3 scripts/perf-terminal/windows.py audit win7
 python3 scripts/perf-terminal/windows.py audit win10
 ```
+
+The Windows 10 QXL guest exposed OpenGL too old for the default Alacritty and WezTerm startups. The campaign used the portable WezTerm release's Mesa OpenGL DLL beside both executables, with WezTerm's Software front end. It created a hardlink inside the staging folder to avoid storing another DLL copy.
 
 The Windows driver expects the campaign's shared board, guest agent, VM locks and interactive account. It checks for both agents to mark the selected VM quiet, rejects a locked or logged-out desktop, locks the desktop during each trial and posts its own schedule entries. It uses an interactive scheduled task and closes it between trials. Staged files live under `C:\v7\sol-perf\`. The driver only launches the ZIP distribution of Windows Terminal with `.portable` present and the settings file beside that portable copy.
 
