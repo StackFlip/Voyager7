@@ -78,7 +78,15 @@ Showing moves the window from just outside the work area's edge to its place;
 hiding moves it back and then hides it. The move takes
 `quick-terminal-animation-duration` seconds (default 0.2, 0 turns it off,
 capped at 5) with macOS's ease-in curve, stepped by a 10 ms window timer
-against the clock, so a slow machine takes fewer steps, never longer.
+against the clock, so a slow machine takes fewer steps. The clock starts at
+the first step and pauses over a stall (more than 50 ms between steps, such
+as a new quick terminal's first frame on Windows 7), so the slide plays
+whole instead of jumping to its end.
+
+Where the taskbar is on the edge it comes from, the slide passes over the
+taskbar (macOS moves the Dock aside instead); at rest the work area keeps it
+clear of the taskbar. Placing it just under the taskbar in the z-order was
+tried and left its Direct3D content unshown on Windows 10.
 
 - Reduced motion: with Windows' "Show animations in Windows" off
   (`SPI_GETCLIENTAREAANIMATION`), it appears and disappears at once, as the

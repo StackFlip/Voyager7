@@ -43,7 +43,7 @@ and the MIT notice next to the data.
 | `+boo` | Implemented temporarily at the owner's explicit request; remove later |
 | `+new-window` | Implemented; class-selected local IPC, detached startup fallback, `--shell-integration` |
 | `+new-tab` | Implemented; `--surface-id`/`VOYAGER7_SURFACE_ID` or focused window, detached startup fallback |
-| `+toggle-quick-terminal` | Pending |
+| `+toggle-quick-terminal` | Implemented; class-selected local IPC, detached startup fallback (ADR 0018) |
 
 `show-config` describes Voyager7's implemented effective defaults, not imagined
 support for every Ghostty setting. Unsupported configured keys remain visible

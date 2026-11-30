@@ -23,6 +23,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 pub(crate) const TIMER: usize = 0x5753;
 /// A step every 10 ms; Windows rounds it to its timer tick (15.6 ms).
 const STEP_MS: u32 = 10;
+/// A gap between steps longer than this is a stall, not motion.
+const STALL_MS: u64 = 50;
 /// The most monitors looked at for a slide crossing a neighbour.
 const MONITORS_MAX: usize = 16;
 
@@ -47,6 +49,8 @@ pub(crate) struct State {
     /// Shown or sliding in; false once a hide starts.
     shown: Cell<bool>,
     slide: Cell<Option<Slide>>,
+    /// The clock at the slide's last step (0 before its first).
+    stepped: Cell<u64>,
     /// The window in front before it showed, to give the foreground back.
     previous: Cell<usize>,
     /// Its size when last placed: a new size needs a frame before it shows.
@@ -177,12 +181,15 @@ impl Quick<'_> {
         } else {
             0
         };
+        // The clock starts at the first step: a new window's first frame (or a
+        // busy moment) delays it, and the slide still plays whole.
         self.state.slide.set(Some(Slide {
             from,
             to,
-            start_ms: now_ms(),
+            start_ms: 0,
             duration_ms,
         }));
+        self.state.stepped.set(0);
         // SAFETY: A timer on our own live window, killed when the slide ends.
         unsafe {
             SetTimer(self.window, TIMER, STEP_MS, None);
@@ -252,14 +259,25 @@ impl Quick<'_> {
 
 /// `WM_TIMER`: one step of the slide; true when the window moved.
 pub(crate) fn step(window: HWND, state: &State) -> bool {
-    let Some(slide) = state.slide.get() else {
+    let Some(mut slide) = state.slide.get() else {
         // SAFETY: Our own window's timer.
         unsafe {
             KillTimer(window, TIMER);
         }
         return false;
     };
-    let (rect, done) = slide.at(now_ms());
+    // The clock runs while the window can move: it starts at the first step,
+    // and a stall (a new window's first frame on a slow machine) pauses it,
+    // so the slide plays whole instead of jumping.
+    let now = now_ms();
+    let last = state.stepped.replace(now);
+    if slide.start_ms == 0 {
+        slide.start_ms = now;
+    } else if now.saturating_sub(last) > STALL_MS {
+        slide.start_ms += now - last - u64::from(STEP_MS);
+    }
+    state.slide.set(Some(slide));
+    let (rect, done) = slide.at(now);
     // SAFETY: A move of our own live window, without activation.
     unsafe {
         SetWindowPos(
