@@ -181,6 +181,11 @@ Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](do
   `ERROR_NOT_ENOUGH_MEMORY`) and a resize barrier; validated on Windows 7 SP1 (2026-11-10,
   2026-11-15).
 - Does the hook DLL coexist with common antivirus on a stock Windows 7 SP1 machine?
+- Do WSL tabs work end to end? Not verified yet: on the test VM, WSL 2 fails to start under
+  nested virtualization and the WSL 1 Ubuntu never finished its first-run setup. Still to
+  check inside a real distribution: the Ubuntu colour scheme and icon from its Windows
+  Terminal fragment, starting in a `\\wsl.localhost\` or Linux folder (`wsl.exe --cd`), the
+  `WSLENV` variables (`COLORTERM`, `TERM_PROGRAM`), and dropped paths becoming `/mnt/c/…`.
 
 ## Kitty graphics
 
