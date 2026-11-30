@@ -699,17 +699,7 @@ impl Presentation {
         });
         terminal.cmd_directory.enabled = plan.as_ref().is_some_and(|p| p.1.is_some());
         let (cols, rows) = terminal.size().map_err(|_| ())?;
-        // The scraper and old Windows run the command as given.
-        let direct = session.conpty == "scraper" || !v7_backend_conpty::ConPty::available();
-        let prompt = plan
-            .as_ref()
-            .and_then(|p| p.1.as_deref())
-            .filter(|_| !direct);
-        let command = if direct {
-            session.shell
-        } else {
-            plan.as_ref().map(|p| p.0.as_str())
-        };
+        let (prompt, command) = launch_parts(session.shell, session.conpty, plan.as_ref());
         let id = v7_core::launch::surface_id_text(surface);
         // WSL takes its folder as `--cd`, which also reads `\\wsl$` and Linux paths.
         let directory = session.directory.or(session.cwd);
@@ -3492,5 +3482,23 @@ fn reset_terminal(terminal: &mut v7_vt::Terminal, backend: Option<&mut v7_backen
             platform::debug(&format!("ConPTY reset clear failed: {error:#x}\n"));
         }
         _ => {}
+    }
+}
+
+/// The PROMPT a new shell gets and the command it runs: the shell
+/// integration `plan`, except that the scraper and old Windows run the
+/// command as given.
+fn launch_parts<'a>(
+    shell: Option<&'a str>,
+    conpty: &str,
+    plan: Option<&'a (String, Option<String>)>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    if conpty == "scraper" || !v7_backend_conpty::ConPty::available() {
+        (None, shell)
+    } else {
+        (
+            plan.and_then(|p| p.1.as_deref()),
+            plan.map(|p| p.0.as_str()),
+        )
     }
 }
