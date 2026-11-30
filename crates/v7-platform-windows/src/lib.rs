@@ -110,6 +110,8 @@ mod settings_edit;
 mod settings_keys;
 #[cfg(windows)]
 mod settings_profiles;
+#[cfg(windows)]
+mod settings_theme;
 
 #[cfg(windows)]
 mod inspector_ui;

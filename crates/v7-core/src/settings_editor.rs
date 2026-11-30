@@ -195,6 +195,10 @@ pub enum Kind {
     Flags,
     /// `keybind`: shortcuts and actions (`keybind_editor`).
     Keybind,
+    /// `theme`: the theme picker (`theme_picker`).
+    Theme,
+    /// `palette`: the 256 colours as a grid of swatches.
+    Palette,
 }
 /// The flags of a key in Ghostty's packed-struct syntax (`true`, `false`,
 /// or a comma list of names, each optionally prefixed with `no-`, over the
@@ -291,6 +295,8 @@ pub fn kind(key: &str) -> Kind {
     match key {
         "font-family" => Kind::Fonts,
         "keybind" => Kind::Keybind,
+        crate::themes::KEY => Kind::Theme,
+        "palette" => Kind::Palette,
         // Ghostty's font-size is points, fractions allowed; 1 point steps.
         "font-size" => number(10, 2550, 10, 1),
         // Clamped by Ghostty to 0.15..1.
@@ -484,6 +490,8 @@ pub fn valid(key: &str, text: &str) -> bool {
             value.len() <= 96 && !value.contains('\0')
         } else if key == "keybind" {
             bindings.set(value)
+        } else if key == crate::themes::KEY {
+            crate::themes::Theme::parse(value).is_ok()
         } else if crate::profiles::KEYS.contains(&key) {
             crate::profiles::ProfileConfig::default().set(key, value)
         } else {
@@ -632,7 +640,9 @@ fn effective_lists(config: &Config, rows: &mut [Row]) {
         }
     }
     for row in rows {
-        if crate::colors::KEYS.contains(&row.key.as_str()) {
+        // `palette` keeps the lines as written: Settings writes back only
+        // the colours set, so a theme's other colours still show.
+        if crate::colors::KEYS.contains(&row.key.as_str()) && row.key != "palette" {
             row.value = colors
                 .entries()
                 .into_iter()
@@ -674,7 +684,14 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         .filter_map(|l| l.split_once('='))
         .map(|(k, v)| (k.into(), v.into()))
         .collect();
-    entries.extend(crate::colors::Colors::default().entries());
+    // The palette's default is the theme's or Ghostty's: no lines.
+    entries.extend(
+        crate::colors::Colors::default()
+            .entries()
+            .into_iter()
+            .filter(|(key, _)| key != "palette"),
+    );
+    entries.push(("palette".into(), String::new()));
     entries.extend(crate::splits::Splits::default().entries());
     entries.extend(crate::command_finish::CommandFinish::default().entries());
     for (k, v) in [

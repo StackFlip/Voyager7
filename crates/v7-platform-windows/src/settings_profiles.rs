@@ -16,7 +16,7 @@
 )]
 use crate::look::{self, Look, wide};
 use alloc::{format, string::String, vec::Vec};
-use v7_core::profile_editor::{Field, ProfileEditor};
+use v7_core::profile_editor::{Field, ProfileEditor, ProfileTheme};
 use v7_core::profiles::Profiles;
 use v7_core::settings_editor::Editor;
 use windows_sys::Win32::{
@@ -25,8 +25,9 @@ use windows_sys::Win32::{
         Controls::{DRAWITEMSTRUCT, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED},
         Input::KeyboardAndMouse::EnableWindow,
         WindowsAndMessaging::{
-            BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, DI_NORMAL, DrawIconEx,
-            EN_CHANGE, ES_AUTOHSCROLL, LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL,
+            BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, CB_ADDSTRING, CB_GETCURSEL,
+            CB_RESETCONTENT, CB_SETCURSEL, CBN_SELCHANGE, DI_NORMAL, DrawIconEx, EN_CHANGE,
+            ES_AUTOHSCROLL, LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL,
             LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED,
             SW_HIDE, SW_SHOW, SendDlgItemMessageW, ShowWindow, WS_TABSTOP,
         },
@@ -63,6 +64,12 @@ const COMMAND_BROWSE: i32 = 339;
 const DIRECTORY_BROWSE: i32 = 340;
 const ICON_BROWSE: i32 = 341;
 const CLEAR: i32 = 342;
+/// The profile's theme (ADR 0016): a drop-down of theme rows.
+const THEME_LABEL: i32 = 343;
+const THEME: i32 = 344;
+/// The theme drop-down's first rows: the main configuration's theme (or
+/// the profile's built-in default), then Ghostty's colours.
+const THEME_FIRST: usize = 2;
 /// The buttons beside the fields, one width.
 const SIDE_BUTTONS: [(i32, &str); 5] = [
     (COMMAND_BROWSE, "&Browse…"),
@@ -110,6 +117,11 @@ pub(crate) struct Pane {
     /// The default when `v7-default-profile` is unset.
     fallback: String,
     selected: Option<usize>,
+    /// Every theme, for the theme drop-down (`settings_theme::Catalog`).
+    pub themes: Vec<v7_core::theme_picker::Entry>,
+    /// The main configuration's theme, which a profile without its own
+    /// shows.
+    pub main_theme: Option<v7_core::theme_picker::Entry>,
 }
 
 fn send(w: HWND, id: i32, message: u32, word: usize, long: isize) -> isize {
@@ -145,6 +157,8 @@ fn ids() -> impl Iterator<Item = i32> {
         RULE,
         LINK,
         ICON_PREVIEW,
+        THEME_LABEL,
+        THEME,
     ]
     .into_iter()
     .chain(SIDE_BUTTONS.iter().map(|(id, _)| *id))
@@ -236,6 +250,13 @@ pub(crate) fn create(w: HWND, look: &Look) {
             look::control(w, look.body, "BUTTON", "Cl&ear", WS_TABSTOP, 0, CLEAR);
         }
     }
+    look::control(w, look.body, "STATIC", "The&me:", 0, 0, THEME_LABEL);
+    // CBS_OWNERDRAWFIXED | CBS_HASSTRINGS: theme rows, found by typing.
+    let combo = WS_TABSTOP | 0x0020_0000 | 0x0003 | 0x0010 | 0x0200;
+    crate::native::field(w, look.body, "COMBOBOX", combo, THEME, false);
+    crate::native::fit_combo(w, THEME, look.y(14));
+    let rows = crate::settings_theme::row_height(look);
+    send(w, THEME, 0x0153, 0, rows as isize); // CB_SETITEMHEIGHT
     for (id, label) in CHECKS.iter().skip(3) {
         look::control(
             w,
@@ -252,7 +273,7 @@ pub(crate) fn create(w: HWND, look: &Look) {
     send(w, DIRECTORY_FIELD, 0x1501, 1, cue.as_ptr() as isize);
     let cue = wide("None");
     send(w, COLOR_FIELD, 0x1501, 1, cue.as_ptr() as isize);
-    let row = isize::try_from(look.unit.1 + look.y(8)).unwrap_or(22);
+    let row = isize::try_from(look.unit.1 + look::space(look::SECTION)).unwrap_or(22);
     send(w, LIST, 0x01a0, 0, row); // LB_SETITEMHEIGHT
     for id in ids() {
         show(w, id, false);
@@ -308,6 +329,8 @@ impl Pane {
             folder,
             fallback,
             selected: None,
+            themes: Vec::new(),
+            main_theme: None,
         })
     }
 }
@@ -319,6 +342,22 @@ pub(crate) fn visible(w: HWND, on: bool) {
     }
 }
 
+/// Fill the theme drop-down from `pane.themes`.
+pub(crate) fn themes(w: HWND, pane: &Pane) {
+    send(w, THEME, CB_RESETCONTENT, 0, 0);
+    let first = [
+        "Same as the main configuration",
+        "None (Ghostty default colours)",
+    ];
+    for name in first
+        .into_iter()
+        .chain(pane.themes.iter().map(|t| t.name.as_str()))
+    {
+        send(w, THEME, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
+    }
+    // CB_SETMINVISIBLE: a good part of the list at once.
+    send(w, THEME, 0x1701, 8, 0);
+}
 /// A main-file row's value, staged or not.
 fn row_value<'a>(model: &'a Editor, key: &str) -> &'a str {
     model
@@ -384,11 +423,7 @@ pub(crate) fn select(w: HWND, pane: &mut Pane, model: &Editor) {
     pane.selected = index.filter(|i| *i < pane.editor.entries.len());
     let Some(index) = pane.selected else {
         look::set_text(w, HEADING, "Profiles");
-        look::set_text(
-            w,
-            SOURCE,
-            "Select a profile to change it, or choose New profile.",
-        );
+        no_selection_hint(w);
         for (label, field, ..) in FIELDS {
             show(w, label, false);
             show(w, field, false);
@@ -404,6 +439,8 @@ pub(crate) fn select(w: HWND, pane: &mut Pane, model: &Editor) {
             DEFAULT,
             LINK,
             ICON_PREVIEW,
+            THEME_LABEL,
+            THEME,
         ]
         .into_iter()
         .chain(SIDE_BUTTONS.iter().map(|(id, _)| *id))
@@ -433,6 +470,7 @@ pub(crate) fn select(w: HWND, pane: &mut Pane, model: &Editor) {
     check(w, PARENT, inherit);
     enable(w, DIRECTORY_FIELD, !inherit);
     enable(w, DIRECTORY_BROWSE, !inherit);
+    select_theme(w, pane, index);
     check(w, ELEVATE, editor.value(index, Field::Elevate) == "true");
     check(w, HIDDEN, editor.value(index, Field::Hidden) == "true");
     let base = entry.is_some_and(|e| e.base);
@@ -446,6 +484,30 @@ pub(crate) fn select(w: HWND, pane: &mut Pane, model: &Editor) {
     enable(w, DOWN, index + 1 < editor.entries.len());
     enable(w, DEFAULT, entry.is_some_and(|e| e.key != default));
     repaint(w);
+}
+/// The source line while no profile is selected: the whole sentence
+/// shows, as no file link follows it.
+fn no_selection_hint(w: HWND) {
+    let hint = "Select a profile to change it, or choose New.";
+    look::set_text(w, SOURCE, hint);
+    let font = send(w, SOURCE, 0x0031, 0, 0) as windows_sys::Win32::Graphics::Gdi::HFONT;
+    SOURCE_WIDTH.store(
+        Look::width(font, hint) + 4,
+        core::sync::atomic::Ordering::Relaxed,
+    );
+}
+/// Show profile `index`'s theme in the drop-down.
+fn select_theme(w: HWND, pane: &Pane, index: usize) {
+    let row = match pane.editor.theme(index) {
+        ProfileTheme::Inherit => Some(0),
+        ProfileTheme::None => Some(1),
+        ProfileTheme::Named(name) => pane
+            .themes
+            .iter()
+            .position(|t| v7_core::profiles::same(&t.name, &name))
+            .map(|i| i + THEME_FIRST),
+    };
+    send(w, THEME, CB_SETCURSEL, row.unwrap_or(usize::MAX), 0);
 }
 /// The fields' frames are painted by the window (`theme::frames`) and the
 /// swatch draws the colour field: both follow a newly shown profile.
@@ -586,7 +648,7 @@ pub(crate) fn command(
         }
         return edited(w, pane, model, *field, &look::text_of(w, id), status);
     }
-    if code != BN_CLICKED && id != LIST {
+    if code != BN_CLICKED && id != LIST && id != THEME {
         return Outcome::None;
     }
     match id {
@@ -629,6 +691,29 @@ pub(crate) fn command(
             };
             let value = if checked(w, id) { "true" } else { "false" };
             edited(w, pane, model, field, value, status)
+        }
+        THEME if code == CBN_SELCHANGE => {
+            let Some(index) = pane.selected else {
+                return Outcome::None;
+            };
+            let row = usize::try_from(send(w, THEME, CB_GETCURSEL, 0, 0)).unwrap_or(0);
+            let theme = match row {
+                0 => ProfileTheme::Inherit,
+                1 => ProfileTheme::None,
+                row => pane
+                    .themes
+                    .get(row - THEME_FIRST)
+                    .map_or(ProfileTheme::Inherit, |t| {
+                        ProfileTheme::Named(t.name.clone())
+                    }),
+            };
+            match pane.editor.set_theme(index, &theme) {
+                Ok(()) => Outcome::Edited,
+                Err(error) => {
+                    status(error);
+                    Outcome::None
+                }
+            }
         }
         PICK => {
             if crate::settings_edit::pick_into(w, COLOR_FIELD) {
@@ -878,25 +963,30 @@ pub(crate) fn layout(
     positions: &mut Vec<(i32, [i32; 4])>,
 ) -> i32 {
     let field = look.y(14);
-    let gap = look.y(4);
+    let gap = look::space(look::GAP);
     let [left, top, width, height] = list;
-    // One row of equal buttons when they fit, else as wide as their text.
+    // One row of buttons under the list, as wide as the list: the spare
+    // width is shared out, so the buttons keep even padding.
     let count = BUTTONS.len() as i32;
-    let space = look.x(3);
     let texts: Vec<i32> = BUTTONS
         .iter()
         .map(|(_, label)| Look::width(look.body, &label.replace('&', "")) + look.x(12))
         .collect();
-    // The row's spare width is shared out, so the buttons fill the row
-    // with even padding.
-    let used: i32 = texts.iter().sum::<i32>() + space * (count - 1);
-    let extra = ((width - used) / count).max(0);
+    let used: i32 = texts.iter().sum::<i32>() + gap * (count - 1);
+    let spare = (width - used).max(0);
     positions.push((LIST, [left, top, width, (height - field - gap).max(field)]));
     let row = top + height - field;
     let mut x = left;
-    for ((id, _), text) in BUTTONS.iter().zip(&texts) {
-        positions.push((*id, [x, row, text + extra, field]));
-        x += text + extra + space;
+    for (index, ((id, _), text)) in BUTTONS.iter().zip(&texts).enumerate() {
+        // The last button takes what rounding left, so the row ends flush
+        // with the list.
+        let extra = if index as i32 == count - 1 {
+            left + width - x - text
+        } else {
+            spare / count
+        };
+        positions.push((*id, [x, row, text + extra.max(0), field]));
+        x += text + extra.max(0) + gap;
     }
     detail_layout(look, detail, positions)
 }
@@ -908,31 +998,36 @@ fn detail_layout(
 ) -> i32 {
     let field = look.y(14);
     let line = look.unit.1;
-    let check = line + look.y(2);
+    let tight = look::space(look::TIGHT);
+    let gap = look::space(look::GAP);
+    let gutter = look::space(look::GUTTER);
+    let check = line + tight;
     let mut y = top;
     // The switches for every profile, under their own heading.
     positions.push((MENU_HEADING, [left, y, width, line]));
-    y += line + look.y(3);
+    y += line + tight;
     for id in [ENABLED, DETECT] {
         positions.push((id, [left, y, width, check]));
-        y += check + look.y(1);
+        y += check;
     }
-    y += look.y(5);
+    y += gutter;
     positions.push((RULE, [left, y, width, look.line.max(1)]));
-    y += look.y(6);
+    y += look.line.max(1) + gutter;
     positions.push((HEADING, [left, y, width, look.title_height]));
-    y += look.title_height + look.y(2);
+    y += look.title_height + tight;
     let source =
         SOURCE_WIDTH.load(core::sync::atomic::Ordering::Relaxed) + Look::width(look.body, " ") + 2;
     positions.push((SOURCE, [left, y, source.min(width), line + 2]));
     positions.push((LINK, [left + source, y, (width - source).max(1), line + 2]));
-    y += line + look.y(8);
+    y += line + gutter;
     let label = FIELDS
         .iter()
-        .map(|(.., text)| Look::width(look.body, &text.replace('&', "")))
+        .map(|(.., text)| *text)
+        .chain(["Theme:"])
+        .map(|text| Look::width(look.body, &text.replace('&', "")))
         .max()
         .unwrap_or(0)
-        + look.x(6);
+        + gap;
     let button = SIDE_BUTTONS
         .iter()
         .map(|(_, text)| Look::width(look.body, &text.replace('&', "")))
@@ -944,7 +1039,8 @@ fn detail_layout(
     let side = |id: i32, y: i32, positions: &mut Vec<(i32, [i32; 4])>| {
         positions.push((id, [left + width - button, y, button, field]));
     };
-    let beside = rest - button - look.x(3);
+    // A text box never touches its button: a gap between them.
+    let beside = rest - button - gap;
     for (label_id, field_id, option, _) in FIELDS {
         positions.push((label_id, [left, y + (field - line) / 2, label, line]));
         match option {
@@ -955,7 +1051,7 @@ fn detail_layout(
             Field::Directory => {
                 // The choice first: the folder applies only without it.
                 positions.push((PARENT, [x, y + (field - check) / 2, rest, check]));
-                y += field + look.y(2);
+                y += field + tight;
                 positions.push((field_id, [x, y, beside, field]));
                 side(DIRECTORY_BROWSE, y, positions);
             }
@@ -963,30 +1059,32 @@ fn detail_layout(
                 // The icon as it shows in menus, then its file.
                 let preview = field;
                 positions.push((ICON_PREVIEW, [x, y, preview, field]));
-                let start = x + preview + look.x(3);
-                positions.push((field_id, [start, y, beside - preview - look.x(3), field]));
+                let start = x + preview + gap;
+                positions.push((field_id, [start, y, beside - preview - gap, field]));
                 side(ICON_BROWSE, y, positions);
             }
             Field::TabColor => {
                 // A swatch (or "None"), the colour as written, Pick and Clear.
                 let swatch = field * 2;
                 positions.push((SWATCH, [x, y, swatch, field]));
-                let start = x + swatch + look.x(3);
-                let hex = (beside - swatch - look.x(3) - button - look.x(3)).max(look.x(30));
+                let start = x + swatch + gap;
+                let hex = (beside - swatch - gap - button - gap).max(look.x(30));
                 positions.push((field_id, [start, y, hex, field]));
-                positions.push((PICK, [start + hex + look.x(3), y, button, field]));
+                positions.push((PICK, [start + hex + gap, y, button, field]));
                 side(CLEAR, y, positions);
             }
             _ => positions.push((field_id, [x, y, rest, field])),
         }
-        y += field + look.y(5);
+        y += field + gap;
     }
-    y += look.y(2);
+    positions.push((THEME_LABEL, [left, y + (field - line) / 2, label, line]));
+    positions.push((THEME, [x, y, rest, field + look.unit.1 * 20]));
+    y += field + gap;
     for id in [ELEVATE, HIDDEN] {
         positions.push((id, [left, y, width, check]));
-        y += check + look.y(1);
+        y += check;
     }
-    y + look.y(4)
+    y + gap
 }
 
 /// Draw a profile row (icon, name, default and source), the colour swatch,
@@ -1001,6 +1099,7 @@ pub(crate) fn draw(
     let p = crate::theme::palette();
     match item.CtlID as i32 {
         LIST => draw_row(pane, model, look, item),
+        THEME => draw_theme(pane, look, item),
         SWATCH => {
             look::fill(item.hDC, &item.rcItem, p.window);
             if let Some(rgb) = v7_core::colors::rgb(&look::text_of(w, COLOR_FIELD)) {
@@ -1041,6 +1140,87 @@ pub(crate) fn draw(
         _ => return false,
     }
     true
+}
+/// A row of the theme drop-down, or its closed face: the theme drawn as
+/// the Settings theme list draws it.
+fn draw_theme(pane: &Pane, look: &Look, item: &DRAWITEMSTRUCT) {
+    use crate::settings_theme::Edge;
+    if item.itemID == u32::MAX {
+        return;
+    }
+    let p = crate::theme::palette();
+    let under = if crate::native::on() {
+        look::sys(windows_sys::Win32::Graphics::Gdi::COLOR_WINDOW)
+    } else {
+        p.input
+    };
+    look::fill(item.hDC, &item.rcItem, under);
+    let row = item.itemID as usize;
+    let entry = theme_entry(pane, row);
+    let closed = item.itemState & windows_sys::Win32::UI::Controls::ODS_COMBOBOXEDIT != 0;
+    let selected = item.itemState & ODS_SELECTED != 0;
+    let edge = if selected && !closed {
+        Edge::Focus
+    } else {
+        Edge::Plain
+    };
+    let inset = if closed {
+        1
+    } else {
+        crate::native::row_inset()
+    };
+    let half = if closed {
+        0
+    } else {
+        look::space(look::TIGHT) / 2
+    };
+    let chip = RECT {
+        left: item.rcItem.left + inset,
+        top: item.rcItem.top + half,
+        right: item.rcItem.right - inset,
+        bottom: item.rcItem.bottom - half,
+    };
+    crate::settings_theme::chip_draw(
+        look,
+        item.hDC,
+        &chip,
+        &entry,
+        under,
+        edge,
+        row < THEME_FIRST,
+    );
+}
+/// The theme drop-down's row `row`.
+fn theme_entry(pane: &Pane, row: usize) -> v7_core::theme_picker::Entry {
+    let mut entry = match row {
+        0 => {
+            // The profile's built-in default, else the main theme.
+            let default = pane.selected.and_then(|i| pane.editor.default_theme(i));
+            let base = default
+                .and_then(|name| {
+                    pane.themes
+                        .iter()
+                        .find(|t| v7_core::profiles::same(&t.name, name))
+                })
+                .or(pane.main_theme.as_ref())
+                .cloned()
+                .unwrap_or_else(crate::settings_theme::none_row);
+            let mut entry = base;
+            entry.name = match default {
+                Some(name) => format!("Built-in default ({name})"),
+                None => String::from("Same as the main configuration"),
+            };
+            entry
+        }
+        1 => crate::settings_theme::none_row(),
+        row => pane
+            .themes
+            .get(row - THEME_FIRST)
+            .cloned()
+            .unwrap_or_else(crate::settings_theme::none_row),
+    };
+    entry.user = false;
+    entry
 }
 /// No colour: an empty sample crossed by a diagonal, as Windows' own
 /// "no colour" swatches.
@@ -1110,21 +1290,23 @@ fn draw_row(pane: &Pane, model: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
         focused,
         hot,
     );
-    let r = item.rcItem;
+    // The modified dot, the icon and the text inside the highlight's
+    // padding; the dot's place is kept so that the icons line up.
+    let r = crate::native::row_text(&item.rcItem);
     let hidden = pane.editor.value(index, Field::Hidden) == "true";
-    let mut x = r.left + look.x(3);
+    let mut x = r.left;
+    let dot = (look.unit.1 / 2).max(8);
     if pane.editor.modified(index) {
-        let size = (look.unit.1 / 2).max(8);
-        let top = i32::midpoint(r.top, r.bottom) - size / 2;
-        let dot = RECT {
+        let top = i32::midpoint(r.top, r.bottom) - dot / 2;
+        let rect = RECT {
             left: x,
             top,
-            right: x + size,
-            bottom: top + size,
+            right: x + dot,
+            bottom: top + dot,
         };
-        look::indicator(item.hDC, &dot, true);
+        look::indicator(item.hDC, &rect, true);
     }
-    x += look.x(6);
+    x += dot + look::space(look::TIGHT);
     let size = crate::app_ui::px(16);
     draw_icon(
         item.hDC,
@@ -1132,7 +1314,7 @@ fn draw_row(pane: &Pane, model: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
         (x, i32::midpoint(r.top, r.bottom) - size / 2),
         size,
     );
-    x += size + look.x(4);
+    x += size + look::space(look::GAP);
     let ink = if hidden { p.muted } else { ink };
     let default = entry.key == default_key(pane, model);
     let name = pane.editor.value(index, Field::Name);
@@ -1148,7 +1330,7 @@ fn draw_row(pane: &Pane, model: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
     };
     let format = look::LINE | windows_sys::Win32::Graphics::Gdi::DT_RIGHT;
     let right = RECT {
-        right: r.right - look.x(4),
+        right: r.right,
         ..label
     };
     look::text(
