@@ -8,8 +8,8 @@ A modern terminal emulator for Windows 7 and later, built on
 > Voyager7 runs interactively on 64-bit Windows 7 SP1 (Hook + Scraper) and Windows 10 1809+
 > (ConPTY), with tabs, Ghostty configuration and CLI actions, native Settings and Inspector
 > windows, and a Windows installer. Current builds: 1,180 active workspace tests, `standalone-min`
-> at 4,645,376 bytes (budget 5,000,000 bytes; see [docs/size.md](docs/size.md)), and
-> `Voyager7-Setup.exe` at about 16.1 MB.
+> at 4,916,736 bytes (budget 5,000,000 bytes; see [docs/size.md](docs/size.md)), and
+> `Voyager7-Setup.exe` at about 16.2 MB.
 > Decisions live in [docs/adr/](docs/adr/); vocabulary is fixed in [GLOSSARY.md](GLOSSARY.md).
 
 ## Goal
