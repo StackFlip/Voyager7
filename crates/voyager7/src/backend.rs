@@ -1,4 +1,4 @@
-//! Surface Backend seam for `ConPTY` and the future Scraper and Hook.
+//! Surface Backend seam for `ConPTY` and the Win7 Scraper.
 use v7_backend_conpty::ConPty;
 pub trait Backend {
     fn console_input(&self) -> bool {

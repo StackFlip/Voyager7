@@ -106,9 +106,6 @@ impl Surface {
         if let Some(output) = output {
             crate::session_files::show_output(&mut terminal, output);
         }
-        if !v7_backend_conpty::ConPty::available() {
-            terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
-        }
         let id = next_id();
         let (input, mouse) = scene.surface_input(window, &mut terminal, session, id)?;
         let mut surface = Self::with(id, terminal, input, mouse, session, font_size);
@@ -2034,9 +2031,6 @@ fn open_window(
         .map_err(|_| ())?;
     if let Some(output) = output {
         crate::session_files::show_output(&mut terminal, output);
-    }
-    if !v7_backend_conpty::ConPty::available() {
-        terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
     }
     let (window, scene) = super::prepare(
         &mut terminal,
