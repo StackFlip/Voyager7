@@ -1,6 +1,7 @@
 //! One-way CLI compatibility with pinned Ghostty. No window is created here.
 mod boo;
 pub mod config;
+mod config_docs;
 mod help;
 mod inventory;
 mod list_themes;

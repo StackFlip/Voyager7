@@ -4,6 +4,7 @@ mod anakron;
 mod cli;
 mod decoder_size;
 mod desktop;
+mod docs_reference;
 mod fonts;
 mod hook;
 mod hook_report;
@@ -83,6 +84,11 @@ fn dispatch() -> TaskResult {
         Some("size") => size::size(),
         Some("sidecar") => sidecar::sidecar(),
         Some("anakron") => anakron::anakron(args.next().as_deref() == Some("--check")),
+        Some("docs-reference") => match args.next().as_deref() {
+            None => docs_reference::docs_reference(false),
+            Some("--check") => docs_reference::docs_reference(true),
+            _ => Err("usage: cargo xtask docs-reference [--check]".into()),
+        },
         Some("themes") => themes::themes(args.next().as_deref() == Some("--check")),
         Some("lint") => lint(),
         Some("vm-smoke") => vm_smoke(),

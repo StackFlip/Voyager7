@@ -1,5 +1,11 @@
 # Configuration and CLI
 
+Every key, with its default and full description, is in the
+[configuration reference](reference/config.md), and every keybind action in the
+[keybind action reference](reference/actions.md). Both pages are generated from
+the documentation built into `voyager7.exe`, which `+explain-config`,
+`+show-config --docs` and `+list-actions --docs` print.
+
 ## Configuration files and themes
 
 Configuration loads `%APPDATA%\Voyager7\config`, then `config.ghostty`.
@@ -134,5 +140,5 @@ host, as `ghostty +ssh` does; `TERM` is `xterm-256color` where that fails.
 ssh-env,ssh-terminfo`, PowerShell's `ssh` goes through `+ssh`.
 `+show-config` now prints to stdout with `--default`, `--changes-only` and
 `--docs`. The temporary `+boo` animation and generated documentation contain
-MIT data from Ghostty; see [licenses](../licenses/README.md) and
+MIT data from Ghostty; see [licenses](https://github.com/StackFlip/Voyager7/blob/main/licenses/README.md) and
 [ADR 0010](adr/0010-cli-superset-of-ghostty.md).
