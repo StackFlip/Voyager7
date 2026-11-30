@@ -31,7 +31,7 @@ extern crate alloc;
 #[cfg(windows)]
 mod files;
 #[cfg(windows)]
-pub use files::{Trace, create_file, read_file, write_file};
+pub use files::{Trace, create_file, delete_file, read_file, write_file};
 #[cfg(windows)]
 pub use heap::{allocation_bytes, allocation_count};
 #[cfg(windows)]
@@ -49,6 +49,8 @@ pub mod diagnostics;
 pub mod placement;
 #[cfg(windows)]
 pub mod profiles;
+#[cfg(windows)]
+pub mod session_end;
 /// Exercise allocator, memory and independent native window ownership.
 /// # Panics
 /// Panics if any platform smoke invariant fails.

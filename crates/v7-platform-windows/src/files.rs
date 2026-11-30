@@ -87,6 +87,22 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, u32> {
 pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), u32> {
     write_with(path, bytes, CREATE_ALWAYS)
 }
+/// Delete a file; a missing one is not an error.
+/// # Errors
+/// Returns the Win32 error for any other failure.
+pub fn delete_file(path: &str) -> Result<(), u32> {
+    let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: The path is NUL-terminated and outlives the call.
+    unsafe {
+        if windows_sys::Win32::Storage::FileSystem::DeleteFileW(wide.as_ptr()) == 0 {
+            let error = GetLastError();
+            if error != 2 && error != 3 {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
 /// Write a new file; an existing file is left as it is (error 80,
 /// `ERROR_FILE_EXISTS`).
 /// # Errors

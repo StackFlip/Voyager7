@@ -493,6 +493,7 @@ pub const EXTRA: &[(Action, &str)] = &[
     (Action::CopyUrl, "Copy URL to Clipboard"),
     (Action::CopyTitle, "Copy Terminal Title to Clipboard"),
     (Action::CopyVersionInfo, "Copy Version Info to Clipboard"),
+    (Action::Undo, "Undo"),
     (
         Action::PromptTitle(TitleTarget::Surface),
         "Change Terminal Title…",
@@ -661,6 +662,7 @@ pub fn description(action: Action) -> &'static str {
             "Copy the terminal title to the clipboard. If the terminal title is not set this has no effect."
         }
         Action::CopyVersionInfo => "Copy the version and system details for a bug report.",
+        Action::Undo => "Undo the last close, within undo-timeout.",
         Action::WriteFile(w) => write_description(w),
         Action::PromptTitle(TitleTarget::Surface) => {
             "Prompt for a new title for the current terminal."

@@ -1969,6 +1969,12 @@ unsafe fn window_message(
                 windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(window, WM_WAKE, 0, 0);
                 0
             }
+            // WM_QUERYENDSESSION, WM_ENDSESSION (`window-save-state`).
+            0x0011 => crate::session_end::query(window),
+            0x0016 => {
+                crate::session_end::end(word != 0);
+                0
+            }
             WM_PAINT => paint_damage(state, window),
             0x0014 => erase(state, window, word as HDC),
             WM_SIZE => {

@@ -86,7 +86,7 @@ impl<'a> Session<'a> {
     }
 }
 
-#[allow(clippy::too_many_lines)] // One initial presentation transaction.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // One initial presentation transaction.
 pub fn render(
     terminal: &mut v7_vt::Terminal,
     font: &str,
@@ -95,11 +95,12 @@ pub fn render(
     smoke: bool,
     start: i64,
     session: Session<'_>,
+    restore: Option<&v7_core::session::Session>,
 ) -> Result<(), ()> {
     if let Some((window, scene)) = prepare(
         terminal, font, output, warp, smoke, start, session, None, None,
     )? {
-        window_loop(window, terminal, scene, session)?;
+        window_loop(window, terminal, scene, session, restore)?;
     }
     Ok(())
 }
@@ -465,6 +466,7 @@ mod host_crash;
 mod splits;
 #[path = "tabs.rs"]
 mod tabs;
+pub use tabs::session_state::first as restored_first;
 #[path = "thumbnails.rs"]
 mod thumbnails;
 fn window_loop(
@@ -472,8 +474,9 @@ fn window_loop(
     terminal: &mut v7_vt::Terminal,
     scene: Presentation,
     session: Session<'_>,
+    restore: Option<&v7_core::session::Session>,
 ) -> Result<(), ()> {
-    tabs::run(window, terminal, scene, session)
+    tabs::run(window, terminal, scene, session, restore)
 }
 impl Presentation {
     /// Show a surface's search highlights from the next frame on.
