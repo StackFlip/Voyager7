@@ -161,33 +161,3 @@ fn selection_rows_span_the_selection_in_screen_rows() {
     t.select(Some((25, 45)), 20).unwrap();
     assert_eq!(t.selection_rows().unwrap(), Some((8, 9)));
 }
-
-#[test]
-fn jumps_between_marks_without_prompt_rows() {
-    // Only C and D: libghostty-vt has no prompt rows, the marks do.
-    let mut t = Terminal::new(20, 4).unwrap();
-    for name in ["one", "two", "three"] {
-        t.write(format!("\x1b]133;D\x07PS> {name}\r\n\x1b]133;C\x07").as_bytes());
-        lines(&mut t, 6);
-    }
-    t.write(b"\x1b]133;D\x07PS> ");
-    let top = |t: &mut Terminal| {
-        let offset = t.scrollbar().unwrap().offset;
-        let (cols, _) = t.size().unwrap();
-        t.select(Some((0, u32::from(cols) - 1)), cols).unwrap();
-        let text = t.selected_text(true).unwrap();
-        t.select(None, cols).unwrap();
-        (offset, text)
-    };
-    let before = t.scrollbar().unwrap().offset;
-    t.scroll_to(Scroll::Prompts(-1));
-    assert_eq!(t.scrollbar().unwrap().offset, before);
-    assert!(t.jump_to_mark(-1));
-    assert_eq!(top(&mut t).1, "PS> three");
-    assert!(t.jump_to_mark(-2));
-    assert_eq!(top(&mut t).1, "PS> one");
-    assert!(!t.jump_to_mark(-1));
-    assert!(t.jump_to_mark(1));
-    assert_eq!(top(&mut t).1, "PS> two");
-    assert!(!t.jump_to_mark(0));
-}

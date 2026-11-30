@@ -230,39 +230,6 @@ impl Terminal {
         }
         assert!(out.len() <= PROMPT_MARKS_MAX);
     }
-    /// Scroll the viewport's top to the `prompts`th prompt mark above it
-    /// (negative) or below it. False without one there. This is
-    /// `jump_to_prompt` for routes that lose `OSC 133;A`, where
-    /// libghostty-vt has no prompt rows to jump between.
-    pub fn jump_to_mark(&mut self, prompts: i64) -> bool {
-        let Ok(top) = self.scrollbar().map(|s| s.offset) else {
-            return false;
-        };
-        let Ok(count) = usize::try_from(prompts.unsigned_abs()) else {
-            return false;
-        };
-        let marks = &self.replies.prompts.marks;
-        let row = |mark: &Mark| screen_row(mark.pin);
-        let nth = count.checked_sub(1);
-        // Marks are oldest first, so in screen order.
-        let target = nth.and_then(|nth| {
-            if prompts < 0 {
-                marks
-                    .iter()
-                    .rev()
-                    .filter_map(row)
-                    .filter(|r| *r < top)
-                    .nth(nth)
-            } else {
-                marks.iter().filter_map(row).filter(|r| *r > top).nth(nth)
-            }
-        });
-        let Some(target) = target else {
-            return false;
-        };
-        self.scroll_to(crate::viewport::Scroll::Row(target));
-        true
-    }
     /// The scrollbar's state (`GHOSTTY_TERMINAL_DATA_SCROLLBAR`): total
     /// rows, the viewport's top row and its height.
     /// # Errors

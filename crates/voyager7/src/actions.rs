@@ -17,7 +17,6 @@ impl Presentation {
     ) -> Result<(), String> {
         if let Some(target) = v7_core::surface_actions::viewport(action, self.screen.rows) {
             use v7_core::surface_actions::Viewport;
-            let before = terminal.scrollbar().map(|s| s.offset);
             terminal.scroll_to(match target {
                 Viewport::Top => Scroll::Top,
                 Viewport::Bottom => Scroll::Bottom,
@@ -25,13 +24,6 @@ impl Presentation {
                 Viewport::Row(row) => Scroll::Row(row),
                 Viewport::Prompts(prompts) => Scroll::Prompts(prompts),
             });
-            // A route that lost OSC 133;A has no prompt rows for
-            // libghostty-vt; the scrollbar's prompt marks still know them.
-            if let Viewport::Prompts(prompts) = target
-                && terminal.scrollbar().map(|s| s.offset) == before
-            {
-                terminal.jump_to_mark(prompts);
-            }
             return Ok(());
         }
         match action {
