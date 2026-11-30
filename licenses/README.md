@@ -10,7 +10,8 @@ The generator extracts factual names and documentation/art only; all Rust
 parsing, dispatch, console handling and animation playback are Voyager7 code.
 
 The shared X11 table now lives in `crates/v7-core/src/colors.txt` so color config
-and `+list-colors` consume the same generated facts. The default color values in
+and `+list-colors` consume the same generated facts (the executable embeds it
+deflated, as `crates/v7-core/data/colors.z`). The default color values in
 `crates/v7-core/src/colors.rs` also come from pinned Ghostty and carry the same
 MIT attribution. Rust color parsing and stream rewriting are our implementations.
 

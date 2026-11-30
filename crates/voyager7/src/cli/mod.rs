@@ -88,7 +88,7 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
         }
         "list-fonts" => fonts(args),
         "show-face" => faces(args),
-        "list-colors" => output(v7_core::colors::X11),
+        "list-colors" => output(&v7_core::colors::x11()),
         "list-themes" => list_themes::run(args),
         "list-keybinds" => lists::keybinds(args),
         "list-actions" => lists::actions(args),

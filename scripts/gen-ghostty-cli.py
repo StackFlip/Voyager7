@@ -81,6 +81,8 @@ for line in (vendor / 'src/terminal/res/rgb.txt').read_text().splitlines():
         r, g, b = (int(v) for v in m.groups()[:3])
         colors.append(f'{m[4]} = #{r:02x}{g:02x}{b:02x}\n')
 (root / 'crates/v7-core/src/colors.txt').write_text(''.join(sorted(colors)))
+# The executable embeds the table deflated; colors.txt stays as the readable copy.
+(root / 'crates/v7-core/data/colors.z').write_bytes(zlib.compress(''.join(sorted(colors)).encode(), 9))
 (out / 'LICENSE').write_text((vendor / 'LICENSE').read_text())
 (root / 'licenses/Ghostty-MIT.txt').write_text((vendor / 'LICENSE').read_text())
 

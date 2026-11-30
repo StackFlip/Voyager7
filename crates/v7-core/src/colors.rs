@@ -14,7 +14,17 @@ pub const KEYS: &[&str] = &[
     "search-selected-foreground",
     "search-selected-background",
 ];
-pub const X11: &str = include_str!("colors.txt");
+const X11_PACKED: &[u8] = include_bytes!("../data/colors.z");
+/// The X11 colour names, one `name = #rrggbb` line each (`colors.txt`, which
+/// the executable carries deflated). Empty only if the embedded table is
+/// corrupt.
+#[must_use]
+pub fn x11() -> String {
+    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(X11_PACKED, 64 * 1024)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .unwrap_or_default()
+}
 pub type Rgb = [u8; 3];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Color {
@@ -246,19 +256,26 @@ fn palette_index(value: &str) -> Option<u8> {
     }
     value.parse().ok()
 }
+/// The `#rrggbb` of an X11 colour name. No name starts with `#`, holds a
+/// `:` or is made of hex digits alone (tested below), so hex and `rgb:`
+/// values, which is every theme, never unpack the table.
+fn named(value: &str) -> Option<String> {
+    if value.starts_with('#') || value.contains(':') || value.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    x11()
+        .lines()
+        .filter_map(|l| l.split_once(" = "))
+        .find(|(name, _)| *name == value)
+        .map(|(_, color)| String::from(color))
+}
 /// Ghostty accepts X11 names, hex, and X11 rgb/rgbi notation.
 #[must_use]
 pub fn rgb(value: &str) -> Option<Rgb> {
     let value = value.trim_matches([' ', '\t']);
-    // No X11 name starts with `#`: skip the table for hex (every theme).
-    let value = if value.starts_with('#') {
-        value
-    } else {
-        X11.lines()
-            .filter_map(|l| l.split_once(" = "))
-            .find(|(name, _)| *name == value)
-            .map_or(value, |(_, color)| color)
-    };
+    let named = named(value);
+    let value = named.as_deref().unwrap_or(value);
     if let Some(value) = value.strip_prefix("rgb:") {
         return components(value, false);
     }
@@ -340,5 +357,24 @@ mod blend_tests {
             [100, 100, 100]
         );
         assert_eq!(super::blend([1, 2, 3], [4, 5, 6], f32::NAN), [1, 2, 3]);
+    }
+}
+#[cfg(test)]
+mod x11_tests {
+    #[test]
+    fn the_packed_table_is_colors_txt() {
+        assert_eq!(super::x11(), include_str!("colors.txt"));
+    }
+    #[test]
+    fn names_resolve_and_never_look_like_hex_or_rgb_values() {
+        for line in super::x11().lines() {
+            let (name, color) = line.split_once(" = ").unwrap();
+            assert!(!name.starts_with('#') && !name.contains(':'), "{name}");
+            assert!(!name.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
+            assert_eq!(super::rgb(name), super::rgb(color), "{name}");
+        }
+        assert_eq!(super::rgb("red"), Some([255, 0, 0]));
+        assert_eq!(super::rgb("fad"), Some([255, 170, 221]));
+        assert_eq!(super::rgb("not a colour"), None);
     }
 }
