@@ -199,7 +199,10 @@ fn validated_keys() -> Vec<&'static str> {
         "image-storage-limit",
     ]);
     keys.extend_from_slice(v7_core::font_config::KEYS);
-    keys.extend_from_slice(&["command", "initial-command", v7_core::themes::KEY]);
+    keys.extend_from_slice(&v7_core::scrollback::KEYS);
+    keys.extend_from_slice(&v7_core::cursor_config::KEYS);
+    keys.extend_from_slice(&v7_core::terminal_options::KEYS);
+    keys.extend_from_slice(&["command", "initial-command", v7_core::themes::KEY, "env"]);
     keys
 }
 fn validate(config: &mut Config) {
@@ -245,6 +248,9 @@ fn validate(config: &mut Config) {
             k if v7_core::notifications::KEYS.contains(&k) => notifications.set(k, &val),
             k if v7_core::splits::KEYS.contains(&k) => splits.set(k, &val),
             k if v7_core::command_finish::KEYS.contains(&k) => command_finish.set(k, &val),
+            k if v7_core::scrollback::KEYS.contains(&k) || surface_key(k) => {
+                v7_core::settings_editor::valid(k, &val)
+            }
             k if v7_core::window_config::KEYS.contains(&k) => {
                 v7_core::window_config::WindowConfig::default().set(k, &val)
             }
@@ -254,6 +260,12 @@ fn validate(config: &mut Config) {
             config.diagnostic(format!("{key}: invalid value: {val}"));
         }
     }
+}
+/// The cursor keys and `env`, which a profile can set too.
+fn surface_key(key: &str) -> bool {
+    v7_core::cursor_config::KEYS.contains(&key)
+        || key == v7_core::env::KEY
+        || v7_core::terminal_options::KEYS.contains(&key)
 }
 /// The profile files' folder: `profiles` beside the configuration file.
 fn profiles_folder(args: &[String]) -> Result<String, String> {
@@ -411,7 +423,7 @@ fn explain(args: &[String]) -> Result<(), String> {
         }
         let docs = unpack(include_bytes!("data/config-docs.z"))?;
         if let Some(text) = lookup(&docs, name) {
-            return output(&format!("{text}\n"));
+            return output(&format!("{text}\n{}", windows_note(name).unwrap_or("")));
         }
     }
     if value(args, "option").is_some() {
@@ -523,5 +535,43 @@ fn profile_extension(key: &str) -> Option<&'static str> {
 
 pub fn documentation(key: &str) -> Result<String, String> {
     let docs = unpack(include_bytes!("data/config-docs.z"))?;
-    Ok(lookup(&docs, key).unwrap_or("").into())
+    let mut text = String::from(lookup(&docs, key).unwrap_or(""));
+    if let Some(note) = windows_note(key) {
+        text.push_str("\n\n");
+        text.push_str(note);
+    }
+    Ok(text)
+}
+/// What Voyager7 adds to Ghostty's own documentation of a key on Windows.
+fn windows_note(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "env" => {
+            "On Windows: variable names ignore case, so Path and PATH are one entry. A profile file can set env for its own tabs. When Windows' environment changes (System Properties, setx), new tabs see the change without restarting Voyager7.\n"
+        }
+        "link-url" => {
+            "On Windows: file paths are links too, with backslashes and drives, such as C:\\src\\main.rs:12:5 or src\\main.rs. Ctrl+click opens the file in its application, relative to the terminal's directory; programs are never run.\n"
+        }
+        "link-previews" => {
+            "On Windows: the target shows in a small label at the bottom of the terminal while Ctrl is held over a link.\n"
+        }
+        "cursor-style-blink" => {
+            "On Windows: the cursor blinks every 600 ms, as in Ghostty. DEC mode 12 is honoured whatever this is set to.\n"
+        }
+        "scrollback-limit" | "scrollback-limit-bytes" | "scrollback-limit-lines" => {
+            "On Windows: applies to new tabs. scrollback-limit is the older name of scrollback-limit-bytes.\n"
+        }
+        "font-variation"
+        | "font-variation-bold"
+        | "font-variation-italic"
+        | "font-variation-bold-italic" => {
+            "On Windows: works with variable fonts such as Cascadia Mono, for every axis the font has. A profile file can set it for its own tabs.\n"
+        }
+        "font-style" | "font-style-bold" | "font-style-italic" | "font-style-bold-italic" => {
+            "On Windows: false draws that style as regular. A style name picks the face of the regular style only; Voyager7 draws bold and italic from the regular face.\n"
+        }
+        "font-family" | "font-size" | "font-feature" | "cursor-style" => {
+            "On Windows: a profile file can set this for its own tabs and splits.\n"
+        }
+        _ => return None,
+    })
 }

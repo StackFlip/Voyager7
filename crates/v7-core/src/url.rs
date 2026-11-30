@@ -6,7 +6,8 @@
 //! The pattern is `(?:SCHEME)(?:IPV6|CHAR+(?:[([]\w*[)\]])?)+(?<![,.])`:
 //! a scheme, then bracketed IPv6 hosts and runs of URL characters, each run
 //! optionally followed by one bracketed word such as `(video_game)`, never
-//! ending in `.` or `,`. Ghostty's file path branches are not ported.
+//! ending in `.` or `,`. Ghostty's file path branches are in
+//! [`crate::path_link`]; [`link_at`] tries both.
 use core::ops::Range;
 
 /// Ghostty's schemes, in its order (`url_schemes`).
@@ -42,6 +43,30 @@ pub fn url_at(line: &[char], index: usize) -> Option<Range<usize>> {
         match url_from(line, start) {
             Some(end) if index < end => return Some(start..end),
             Some(end) => start = end,
+            None => start += 1,
+        }
+    }
+    None
+}
+
+/// Ghostty's whole default link pattern (`link-url`): the URL or file path
+/// ([`crate::path_link`]) in `line` containing the character at `index`,
+/// with whether it is a path. At each start the URL branch is tried first,
+/// as the regex alternation does.
+#[must_use]
+pub fn link_at(line: &[char], index: usize) -> Option<(Range<usize>, bool)> {
+    if index >= line.len() {
+        return None;
+    }
+    let mut start = 0;
+    // Each pass moves `start` forward by at least one character.
+    while start <= index {
+        let found = url_from(line, start)
+            .map(|end| (end, false))
+            .or_else(|| crate::path_link::path_from(line, start).map(|end| (end, true)));
+        match found {
+            Some((end, path)) if index < end => return Some((start..end, path)),
+            Some((end, _)) => start = end,
             None => start += 1,
         }
     }

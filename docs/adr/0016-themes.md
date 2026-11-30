@@ -79,12 +79,14 @@ pair with two different names turns `window-theme = auto` into `system`.
   mbadolato/iTerm2-Color-Schemes in Ghostty's theme-file format: 819
   themes. (Ghostty's main branch has since moved to a later release; we
   follow the tagged v1.4.0.)
-- **Two Windows Terminal schemes**: "Campbell" and "Campbell Powershell",
+- **Three Windows Terminal schemes**: "Campbell", "Campbell Powershell" and
+  "Vintage" (Vintage added 2026-11-30 at the owner's request; no other WT
+  schemes),
   values copied from Windows Terminal v1.25.3131.0
   `src/cascadia/TerminalSettingsModel/defaults.json` (SHA-256
   `5abe4fef…c5c41`), written in Ghostty's format with only the keys WT sets:
   `palette` 0–15, `background`, `foreground`, `cursor-color`. Ghostty's set
-  has no theme with either name. 821 themes in all.
+  has no theme with these names. 822 themes in all.
 - **Licences**: the iTerm2-Color-Schemes collection is MIT (Copyright 2011
   to present Mark Badolato); its licence adds that "the copyright/license for
   each individual theme belongs to the author of that theme". Ghostty

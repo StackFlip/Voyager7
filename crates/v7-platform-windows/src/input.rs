@@ -378,6 +378,16 @@ pub fn is_folder(path: &str) -> bool {
     attributes != u32::MAX && attributes & 0x10 != 0
 }
 
+/// Whether a file or folder exists at `path`.
+#[must_use]
+pub fn path_exists(path: &str) -> bool {
+    let path: alloc::vec::Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: The path is NUL terminated and lives for the call.
+    let attributes =
+        unsafe { windows_sys::Win32::Storage::FileSystem::GetFileAttributesW(path.as_ptr()) };
+    attributes != u32::MAX
+}
+
 /// Open a link target with its registered handler (`ShellExecuteW` "open",
 /// as Ghostty's Windows opener `url.dll,FileProtocolHandler`). The result
 /// is kept in the window's `V7LinkOpenResult` property for tests.

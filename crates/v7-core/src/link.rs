@@ -18,6 +18,38 @@ pub fn hover(mods: u16, reporting: bool, shift_captured: bool) -> bool {
     }
 }
 
+/// Ghostty's `link-previews`: which hovered links show their target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Previews {
+    /// Every link (`true`, the default).
+    #[default]
+    All,
+    /// None (`false`).
+    Never,
+    /// OSC 8 hyperlinks only, whose text can differ from the target.
+    Osc8,
+}
+impl Previews {
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "" | "true" => Self::All,
+            "false" => Self::Never,
+            "osc8" => Self::Osc8,
+            _ => return None,
+        })
+    }
+    /// Whether a hovered link shows its target.
+    #[must_use]
+    pub fn shows(self, osc8: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Never => false,
+            Self::Osc8 => osc8,
+        }
+    }
+}
+
 /// What a clicked link does on Windows (and Linux).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Open<'a> {

@@ -27,6 +27,7 @@ pub mod nostalgia;
 mod reconfigure;
 mod simple;
 pub mod sprite;
+pub mod variation;
 pub use bitmap::{Bitmap, BitmapFormat};
 
 /// Resource caps. Defaults accommodate a long terminal row and 256px glyphs.
@@ -92,6 +93,11 @@ impl Glyph {
     #[must_use]
     pub const fn x(&self) -> f32 {
         self.0.x
+    }
+    /// The weight it was shaped with (400 regular, 700 bold).
+    #[must_use]
+    pub const fn weight(&self) -> u16 {
+        self.0.font_weight.0
     }
     #[must_use]
     pub fn offset(&self) -> (f32, f32) {
@@ -172,6 +178,11 @@ pub struct Engine {
     grid_scratch: Vec<u8>,
     simple: Option<simple::SimpleText>,
     scale: nerd_font::Scale,
+    /// `font-variation*` axes and their rasters; None without any.
+    varied: Option<alloc::boxed::Box<variation::Varied>>,
+    /// `font-style* = false`: bold, italic and bold italic text that draws
+    /// in the regular style instead (index 0 is never off).
+    styles_off: [bool; 4],
 }
 
 impl Engine {
@@ -212,6 +223,8 @@ impl Engine {
             grid_scratch: Vec::new(),
             simple: None,
             scale: nerd_font::Scale::new(),
+            varied: None,
+            styles_off: [false; 4],
         })
     }
 
@@ -245,6 +258,16 @@ impl Engine {
         assert!(size_px <= f32::from(self.limits.size_px));
         out.glyphs.clear();
         out.missing.clear();
+        let regular;
+        let attrs = if self.style_off(attrs) {
+            regular = attrs
+                .clone()
+                .weight(fontdb::Weight::NORMAL)
+                .style(fontdb::Style::Normal);
+            &regular
+        } else {
+            attrs
+        };
         if self.shape_simple(text, attrs, size_px, out) {
             return;
         }

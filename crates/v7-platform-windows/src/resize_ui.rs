@@ -53,6 +53,8 @@ pub(crate) struct Labels {
     tab: u64,
     windows: Vec<(u64, HWND)>,
 }
+/// The longest label text drawn: a link preview's target, cut beyond this.
+const TEXT_UNITS: usize = 1024;
 /// The label font: the message font, made once.
 static FONT: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(ptr::null_mut());
 
@@ -85,8 +87,10 @@ impl Labels {
         let scheme = crate::app_ui::scheme(crate::app_ui::kind(owner, false), ink);
         let under = ink.map_or(scheme.surface, |(back, _)| look::rgb(back));
         let (text_width, line) = look::Look::extent(font, label.text);
-        let (width, height) = (text_width + px(16), line + px(8));
         let [left, top, right, bottom] = label.pane;
+        // A long link preview is cut with an ellipsis to fit its pane.
+        let width = (text_width + px(16)).min((right - left - px(8)).max(px(24)));
+        let height = line + px(8);
         let x = v7_core::resize_overlay::Position::place(left, right - left, width, label.align.0);
         let y = v7_core::resize_overlay::Position::place(top, bottom - top, height, label.align.1);
         let text = wide(label.text);
@@ -184,8 +188,9 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 let mut paint: PAINTSTRUCT = core::mem::zeroed();
                 let dc = BeginPaint(window, &raw mut paint);
                 let [first, second] = [0, 8].map(|i| GetWindowLongPtrW(window, i) as u64);
-                let mut units = [0_u16; 32];
-                let count = GetWindowTextW(window, units.as_mut_ptr(), 32).max(0) as usize;
+                let mut units = [0_u16; TEXT_UNITS];
+                let count =
+                    GetWindowTextW(window, units.as_mut_ptr(), TEXT_UNITS as i32).max(0) as usize;
                 let text =
                     alloc::string::String::from_utf16_lossy(units.get(..count).unwrap_or_default());
                 let mut client = RECT::default();

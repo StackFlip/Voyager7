@@ -57,6 +57,8 @@ struct Surface {
     tab_look: (Option<v7_core::profiles::Icon>, Option<[u8; 3]>),
     /// The profile it started from: its colours on reload (ADR 0016).
     profile: Option<String>,
+    /// Its profile's own font, None for the main one (`surface_fonts`).
+    font: super::surface_fonts::SurfaceFont,
 }
 impl Surface {
     /// A surface laid out at `size` (its pane), or the Presentation's grid
@@ -79,13 +81,16 @@ impl Surface {
         size: (u32, u32),
         output: Option<&[u8]>,
     ) -> Result<Self, ()> {
+        let font = session.font.cloned().map(alloc::rc::Rc::new);
+        let font_size =
+            super::surface_fonts::start_size(session.font, font_size, scene.settings.font.size);
         let (cols, rows) = if size.0 == 0 || size.1 == 0 {
             (scene.screen.cols, scene.screen.rows)
         } else {
             resized_grid(
                 size.0,
                 size.1,
-                scene.geometry_for(font_size)?,
+                scene.geometry_for(font_size, font.as_ref())?,
                 super::padding(&scene.settings),
             )?
         };
@@ -101,7 +106,9 @@ impl Surface {
         }
         let id = next_id();
         let (input, mouse) = scene.surface_input(window, &mut terminal, session, id)?;
-        Ok(Self::with(id, terminal, input, mouse, session, font_size))
+        let mut surface = Self::with(id, terminal, input, mouse, session, font_size);
+        surface.font = font;
+        Ok(surface)
     }
     fn with(
         id: u64,
@@ -131,6 +138,7 @@ impl Surface {
             search: crate::search::SurfaceSearch::default(),
             tab_look: (session.tab_icon.cloned(), session.tab_color),
             profile: session.profile.map(String::from),
+            font: session.font.cloned().map(alloc::rc::Rc::new),
         }
     }
     /// Fill `pane` with this surface's own cell size: resize its Backend
@@ -149,7 +157,7 @@ impl Surface {
         let grid = resized_grid(
             pane_size.0,
             pane_size.1,
-            scene.geometry_for(self.font_size)?,
+            scene.geometry_for(self.font_size, self.font.as_ref())?,
             super::padding(&scene.settings),
         )?;
         let overlay = scene.settings.splits.overlay;
@@ -195,12 +203,7 @@ impl Surface {
         }
     }
     fn cwd(&self) -> Option<String> {
-        self.terminal.cmd_directory.directory.clone().or_else(|| {
-            v7_core::surface_title::working_directory(
-                &self.terminal.inspector_screen().directory,
-                &platform::fonts::environment("COMPUTERNAME"),
-            )
-        })
+        crate::mouse::directory(&self.terminal)
     }
 }
 /// A title the program set (or `set_surface_title:`), resolved: an empty one
@@ -764,7 +767,7 @@ impl Tabs {
             return scene.tab_bitmap(
                 offscreen,
                 &mut surface.terminal,
-                surface.font_size,
+                (surface.font_size, surface.font.as_ref()),
                 surface.mouse.selection,
                 session.sprites,
             );
@@ -1075,17 +1078,42 @@ impl Tabs {
                 surface
                     .titles
                     .reload(configured || surface.fixed_title.is_some());
-                // An adjusted size survives; others follow the new font-size.
-                surface.font_size.reload(scene.settings.font.size);
                 surface.viewport = None;
-                let own = surface.profile.as_deref().and_then(|key| {
-                    let profile = scene.settings.profiles().find(key)?;
-                    scene.settings.profile_colors(&profile.appearance)
-                });
+                let profile = surface
+                    .profile
+                    .as_deref()
+                    .and_then(|key| scene.settings.profiles().find(key));
+                // Its profile's font, cursor and variables, read again.
+                let look = crate::profiles::look(&scene.settings, profile);
+                surface.font = look.font.map(alloc::rc::Rc::new);
+                let cursor = look.cursor.unwrap_or(scene.settings.cursor);
+                surface
+                    .terminal
+                    .set_default_cursor(cursor.style.ffi(), cursor.default_blink())
+                    .map_err(|_| ())?;
+                // An adjusted size survives; others follow the new font-size.
+                surface.font_size.reload(
+                    surface
+                        .font
+                        .as_ref()
+                        .map_or(scene.settings.font.size, |f| f.size),
+                );
+                let own = profile.and_then(|p| scene.settings.profile_colors(&p.appearance));
                 surface
                     .terminal
                     .set_colors(own.as_ref().unwrap_or(&scene.settings.colors))
                     .map_err(|_| ())?;
+                let options = &scene.settings.terminal;
+                surface
+                    .terminal
+                    .set_reports(
+                        options.title_report,
+                        options.checksum_report,
+                        options.checksum_extension,
+                    )
+                    .map_err(|_| ())?;
+                surface.input.scroll_on_key = options.scroll_on_key;
+                surface.mouse.click_repeat_ms = options.click_repeat_ms;
                 surface.input.settings = scene.settings.interaction.clone();
                 surface.mouse.settings = scene.settings.interaction.clone();
                 surface.mouse.notifications = scene.settings.notifications;
@@ -1945,6 +1973,8 @@ impl Presentation {
     fn capture(&mut self, surface: &mut Surface, session: Session<'_>) -> Result<(), ()> {
         let (terminal, mouse) = (&mut surface.terminal, &surface.mouse);
         self.font_size = surface.font_size;
+        self.shown_font.clone_from(&surface.font);
+        self.use_shown_font()?;
         self.state = v7_vt::render::RenderState::new().map_err(|_| ())?;
         self.state.update(terminal).map_err(|_| ())?;
         self.screen = Screen::capture(&mut self.state)?;
@@ -1972,23 +2002,6 @@ impl Presentation {
             mouse.selection,
         )
         .map_err(|_| ())
-    }
-}
-
-impl Presentation {
-    /// Cell geometry at `font_size`: the shown one when it is the focused
-    /// size, else measured (a surface zoomed differently).
-    fn geometry_for(&mut self, font_size: FontSize) -> Result<v7_core::Geometry, ()> {
-        if font_size.points.to_bits() == self.font_size.points.to_bits() {
-            return Ok(self.geometry);
-        }
-        geometry_size(
-            &self.screen,
-            &mut self.engine,
-            &self.attrs,
-            pixels(font_size),
-            super::Place::new(&self.settings, (0, 0)),
-        )
     }
 }
 

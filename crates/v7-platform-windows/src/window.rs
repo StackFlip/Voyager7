@@ -255,6 +255,8 @@ pub struct Window {
     find: crate::search_ui::Bar,
     /// Ghostty's resize overlay, one label per resized surface.
     resize: crate::resize_ui::Labels,
+    /// Ghostty's link preview (`link-previews`): the hovered link's target.
+    link_label: core::cell::RefCell<crate::resize_ui::Labels>,
 }
 /// The window style and placement a fullscreen window returns to.
 #[derive(Clone, Copy)]
@@ -353,6 +355,46 @@ impl Window {
     pub fn link_pointer(&self, over: bool) {
         if over || self.pointer_kind() == 3 {
             self.pointer_shape(if over { 3 } else { 0 });
+        }
+    }
+    /// `mouse-hide-while-typing`: hide the pointer while it is over the
+    /// terminal, until the mouse moves (`show_pointer`).
+    pub fn hide_pointer(&self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetCursor, SetPropW, WindowFromPoint};
+        let (x, y) = cursor();
+        let point = windows_sys::Win32::Foundation::POINT { x, y };
+        // SAFETY: Reads the window under the pointer; the property is a plain
+        // integer of this window's live child on this thread.
+        unsafe {
+            if WindowFromPoint(point) != self.surface {
+                return;
+            }
+            SetPropW(self.surface, windows_sys::w!("V7PointerHidden"), 1 as _);
+            SetCursor(ptr::null_mut());
+        }
+    }
+    /// The pointer back after `hide_pointer`, as the mouse moved.
+    pub fn show_pointer(&self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetPropW, RemovePropW};
+        // SAFETY: A plain integer property of this window's live child.
+        let hidden = unsafe {
+            let hidden = !GetPropW(self.surface, windows_sys::w!("V7PointerHidden")).is_null();
+            if hidden {
+                RemovePropW(self.surface, windows_sys::w!("V7PointerHidden"));
+            }
+            hidden
+        };
+        if hidden {
+            let kind = self.pointer_kind();
+            // SAFETY: As in `pointer_shape`: this window's live child.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::SetPropW(
+                    self.surface,
+                    windows_sys::w!("V7SplitPointer"),
+                    usize::MAX as _,
+                );
+            }
+            self.pointer_shape(kind);
         }
     }
     /// The pointer kind `pointer_shape` last set.
@@ -889,6 +931,7 @@ impl Window {
                 taskbar_tabs: crate::taskbar_tabs::Tabs::default(),
                 find: crate::search_ui::Bar::default(),
                 resize: crate::resize_ui::Labels::default(),
+                link_label: core::cell::RefCell::default(),
             })
         }
     }
@@ -1430,6 +1473,29 @@ impl Window {
         label.pane[3] += top;
         self.resize.show(self.handle, id, &label, self.strip.ink);
     }
+    /// Show the hovered link's target over the bottom of `pane` (terminal-area
+    /// pixels), at its left unless `right`, as Ghostty's link preview does;
+    /// None hides it.
+    pub fn link_preview(&self, preview: Option<([i32; 4], &str, bool)>) {
+        let Ok(mut labels) = self.link_label.try_borrow_mut() else {
+            return;
+        };
+        let Some((mut pane, text, right)) = preview else {
+            labels.hide();
+            return;
+        };
+        let top = i32::try_from(self.top()).unwrap_or(0);
+        pane[1] += top;
+        pane[3] += top;
+        let label = crate::ResizeLabel {
+            pane,
+            text,
+            align: (if right { 2 } else { 0 }, 2),
+            // Shown until the pointer leaves the link.
+            duration_ms: 0x7fff_ffff,
+        };
+        labels.show(self.handle, 0, &label, self.strip.ink);
+    }
     /// The resize overlays belong to tab `id`'s surfaces; another tab's
     /// are hidden.
     pub fn resize_labels_tab(&mut self, id: u64) {
@@ -1900,6 +1966,7 @@ unsafe fn window_message(
         }
         if message == 0x001a {
             crate::theme::setting_changed(word, long);
+            crate::environment::setting_changed(long);
         }
         if message == crate::theme::changed_message() {
             // The tab strip takes the new theme at its next update.

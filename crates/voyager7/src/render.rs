@@ -101,6 +101,13 @@ pub struct Session<'a> {
     pub colors: Option<&'a v7_core::colors::Colors>,
     /// The profile a Surface starts from: it re-reads its colours on reload.
     pub profile: Option<&'a str>,
+    /// A profile's own `cursor-style` and `cursor-style-blink`.
+    pub cursor: Option<&'a v7_core::cursor_config::CursorConfig>,
+    /// A profile's own `env` over the configuration's.
+    pub env: Option<&'a v7_core::env::Env>,
+    /// A profile's own font keys (`font-family`, `font-size`, ...).
+    pub font: Option<&'a v7_core::font_config::FontConfig>,
+
     pub conpty: &'a str,
     /// A console handed over (`--v7-handoff=`, ADR 0014, or the hook's
     /// `--v7-agent=`, ADR 0015), for the first surface created with this
@@ -126,6 +133,9 @@ impl<'a> Session<'a> {
             integration: None,
             colors: None,
             profile: None,
+            cursor: None,
+            env: None,
+            font: None,
             conpty: settings.conpty,
             handoff: None,
         }
@@ -171,10 +181,15 @@ fn prepare(
     let mut state = v7_vt::render::RenderState::new().map_err(|_| ())?;
     state.update(terminal).map_err(|_| ())?;
     let mut screen = Screen::capture(&mut state)?;
-    let (mut engine, fallback) = crate::fonts::configured(&screen, font, &settings.font)?;
-    let attrs = crate::fonts::attrs(&settings.font);
-    let font_size =
-        font_size.unwrap_or_else(|| v7_core::font_size::FontSize::configured(settings.font.size));
+    // The first surface's profile may have its own font (`surface_fonts`).
+    let config = session.font.unwrap_or(&settings.font);
+    let (mut engine, fallback) = crate::fonts::configured(&screen, font, config)?;
+    let attrs = crate::fonts::attrs(config);
+    let font_size = surface_fonts::start_size(
+        session.font,
+        font_size.unwrap_or_else(|| v7_core::font_size::FontSize::configured(settings.font.size)),
+        settings.font.size,
+    );
     let place = Place::new(&settings, (0, 0));
     let geometry = geometry_size(&screen, &mut engine, &attrs, pixels(font_size), place)?;
     if cell_pixels(terminal, geometry)? {
@@ -245,6 +260,7 @@ fn prepare(
     initial_focus(window.as_ref(), &mut screen, state.cursor.shape);
     let mut frame = Frame::new(width, height, session.bidi, &screen);
     frame.base_setting = session.bidi_base;
+    frame.cursor_opacity = settings.terminal.cursor_opacity;
     frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
     renderer
         .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
@@ -290,6 +306,11 @@ fn prepare(
                 state,
                 engine,
                 fallback,
+                blink_epoch: platform::fonts::milliseconds(),
+                previewed: None,
+                font: session.font.cloned().map(Rc::new),
+                shown_font: session.font.cloned().map(Rc::new),
+                fonts: Vec::new(),
             },
         )));
     }
@@ -504,6 +525,17 @@ struct Presentation {
     state: v7_vt::render::RenderState,
     engine: Engine,
     fallback: crate::fonts::Fallback,
+    /// The link target the preview shows (`link-previews`), if any.
+    previewed: Option<String>,
+    /// The font `engine`, `attrs` and `fallback` are for, and the shown
+    /// drawing's font (`surface_fonts`).
+    font: surface_fonts::SurfaceFont,
+    shown_font: surface_fonts::SurfaceFont,
+    /// Engines of the window's other fonts.
+    fonts: Vec<surface_fonts::FontSlot>,
+    /// When the focused cursor's blink last restarted visible (typing,
+    /// focus), in `platform::fonts::milliseconds`.
+    blink_epoch: u64,
 }
 #[path = "actions.rs"]
 mod actions;
@@ -511,6 +543,8 @@ mod actions;
 mod host_crash;
 #[path = "splits.rs"]
 mod splits;
+#[path = "surface_fonts.rs"]
+mod surface_fonts;
 #[path = "tabs.rs"]
 mod tabs;
 pub use tabs::session_state::first as restored_first;
@@ -599,6 +633,43 @@ impl Presentation {
         }
         inspector.cell(c, &report, (cell.foreground, cell.background))
     }
+    /// The variables a new surface's shell gets: `env` (its profile's, else
+    /// the configuration's) and `TERM` when `term` names one.
+    fn spawn_env(&self, session: Session<'_>) -> v7_core::env::Env {
+        let mut env = session.env.unwrap_or(&self.settings.env).clone();
+        if let Some(term) = &self.settings.terminal.term {
+            env.set(&format!("TERM={term}"));
+        }
+        env
+    }
+    /// A new surface's terminal: scrollback limits for a shell, the
+    /// configured or profile cursor, and kitty images.
+    fn configure_terminal(
+        &self,
+        terminal: &mut v7_vt::Terminal,
+        session: Session<'_>,
+        handoff: bool,
+    ) -> Result<(), ()> {
+        if session.shell.is_some() || handoff {
+            let limits = self.settings.scrollback;
+            terminal
+                .set_scrollback_limits(limits.bytes, limits.lines)
+                .map_err(|_| ())?;
+        }
+        let cursor = session.cursor.unwrap_or(&self.settings.cursor);
+        terminal
+            .set_default_cursor(cursor.style.ffi(), cursor.default_blink())
+            .map_err(|_| ())?;
+        let options = &self.settings.terminal;
+        terminal
+            .set_reports(
+                options.title_report,
+                options.checksum_report,
+                options.checksum_extension,
+            )
+            .map_err(|_| ())?;
+        configure_images(terminal, &self.settings)
+    }
     /// The Backend and input of Surface `surface`, whose id its program
     /// sees as `VOYAGER7_SURFACE_ID` (Ghostty's `GHOSTTY_SURFACE_ID`).
     fn surface_input(
@@ -620,11 +691,7 @@ impl Presentation {
         } else {
             session
         };
-        if session.shell.is_some() || handoff.is_some() {
-            let limits = v7_vt::Options::parse("scrollback-max-bytes 10000000").map_err(|_| ())?;
-            terminal.configure(&limits).map_err(|_| ())?;
-        }
-        configure_images(terminal, &self.settings)?;
+        self.configure_terminal(terminal, session, handoff.is_some())?;
         let integration = session.integration.unwrap_or(&self.settings.integration);
         let program = platform::ipc::executable_path().unwrap_or_default();
         let plan = session.shell.map(|shell| {
@@ -646,20 +713,23 @@ impl Presentation {
         let id = v7_core::launch::surface_id_text(surface);
         let mut input = platform::ipc::with_prompt(prompt, || {
             platform::ipc::with_variable(v7_core::launch::SURFACE_ID_VARIABLE, Some(&id), || {
-                platform::ipc::in_directory(session.directory.or(session.cwd), || {
-                    crate::backend::SurfaceInput::new(
-                        window,
-                        terminal,
-                        cols,
-                        rows,
-                        command,
-                        session.conpty,
-                        &self.settings,
-                        handoff.as_ref(),
-                    )
+                platform::environment::with(&self.spawn_env(session), || {
+                    platform::ipc::in_directory(session.directory.or(session.cwd), || {
+                        crate::backend::SurfaceInput::new(
+                            window,
+                            terminal,
+                            cols,
+                            rows,
+                            command,
+                            session.conpty,
+                            &self.settings,
+                            handoff.as_ref(),
+                        )
+                    })
                 })
             })
         })
+        .map_err(|_| ())?
         .map_err(|_| ())?
         .map_err(|_| ())?
         .map_err(|_| ())??;
@@ -673,10 +743,12 @@ impl Presentation {
             self.settings.notifications,
         )?;
         input.settings = self.settings.interaction.clone();
-        let mouse = crate::mouse::Input::new(
+        input.scroll_on_key = self.settings.terminal.scroll_on_key;
+        let mut mouse = crate::mouse::Input::new(
             self.settings.interaction.clone(),
             self.settings.notifications,
         )?;
+        mouse.click_repeat_ms = self.settings.terminal.click_repeat_ms;
         Ok((input, mouse))
     }
 
@@ -696,6 +768,16 @@ impl Presentation {
     }
 
     #[allow(clippy::too_many_arguments)] // All inputs belong to this single presentation transaction.
+    /// Milliseconds to the focused cursor's next blink edge; None when it
+    /// does not blink now.
+    fn blink_due(&self) -> Option<u32> {
+        let cursor = self.state.cursor;
+        (cursor.blinking && cursor.visible && cursor.positioned).then(|| {
+            v7_core::cursor_config::blink_due(
+                platform::fonts::milliseconds().saturating_sub(self.blink_epoch),
+            )
+        })
+    }
     fn present_changes(
         &mut self,
         size: (u32, u32),
@@ -880,9 +962,7 @@ impl Presentation {
         self.settings = Rc::new(next);
         apply_opacity(&self.settings, &self.renderer, Some(window));
         self.font_size = font_size;
-        self.engine = engine;
-        self.fallback = fallback;
-        self.attrs = attrs;
+        self.main_font(engine, fallback, attrs);
         self.state =
             v7_vt::render::RenderState::new().map_err(|_| String::from("capture failed"))?;
         self.state
@@ -920,6 +1000,7 @@ impl Presentation {
         let (highlights, dim) = (core::mem::take(&mut self.frame.highlights), self.frame.dim);
         self.frame = Frame::new(size.0, size.1, self.settings.implicit, &self.screen);
         self.frame.base_setting = self.settings.base;
+        self.frame.cursor_opacity = self.settings.terminal.cursor_opacity;
         self.frame.selection = selection;
         self.frame.dim = dim;
         self.frame.set_highlights(&highlights, &self.screen);
@@ -998,6 +1079,9 @@ impl Presentation {
             }
             return Ok(false);
         }
+        if event.action == 2 {
+            window.show_pointer();
+        }
         mouse.event(event, cell, window, &self.screen, terminal, input)
     }
     /// A mouse event for an unfocused split: reports, wheel and selection,
@@ -1034,17 +1118,34 @@ impl Presentation {
         window: &platform::Window,
         terminal: &v7_vt::Terminal,
     ) {
-        mouse.hover(
-            window,
-            terminal,
-            self.pointer_cell(window),
-            self.screen.cols,
-        );
+        let cell = self.pointer_cell(window);
+        mouse.hover(window, terminal, cell, self.screen.cols);
         let cells = mouse.link.as_ref().map_or(&[][..], |l| &l.cells);
         if self.frame.links != cells {
             self.frame.links = cells.to_vec();
             self.frame.selection_dirty = true;
         }
+        // Ghostty's `link-previews`: the target over the pane's bottom edge,
+        // moved to the right while the pointer is at the bottom left.
+        let preview = mouse
+            .link
+            .as_ref()
+            .filter(|link| mouse.settings.link_previews.shows(link.osc8))
+            .map(|link| link.url.as_str());
+        if preview == self.previewed.as_deref() {
+            return;
+        }
+        self.previewed = preview.map(String::from);
+        let (x, y) = self.pointer_origin;
+        let pane = [
+            x,
+            y,
+            x + i32::try_from(self.frame.width).unwrap_or(0),
+            y + i32::try_from(self.frame.height).unwrap_or(0),
+        ];
+        let right = cell
+            .is_some_and(|c| c.row.0 + 2 >= self.screen.rows && c.column.0 < self.screen.cols / 2);
+        window.link_preview(preview.map(|text| (pane, text, right)));
     }
     fn input(
         &mut self,
@@ -1068,6 +1169,16 @@ impl Presentation {
                 .map_err(|_| ())?;
         }
         let (updated, exited) = input.tick(window, terminal, skip_key)?;
+        let options = &self.settings.terminal;
+        if input.typed {
+            self.blink_epoch = platform::fonts::milliseconds();
+            if options.hide_mouse_typing {
+                window.hide_pointer();
+            }
+        }
+        if updated && options.scroll_on_output {
+            terminal.scroll(None);
+        }
         if input.typed && mouse.settings.clear_typing {
             terminal.select(None, self.screen.cols).map_err(|_| ())?;
         }
@@ -1198,6 +1309,7 @@ impl Presentation {
                 &self.screen,
             );
             self.frame.base_setting = self.settings.base;
+            self.frame.cursor_opacity = self.settings.terminal.cursor_opacity;
             self.frame.selection = selection;
             self.frame.dim = dim;
             self.frame.set_highlights(&highlights, &self.screen);
@@ -1205,6 +1317,14 @@ impl Presentation {
         }
         let shape = cursor_shape(focused, self.state.cursor.shape);
         self.screen.cursor.shape = shape;
+        // Ghostty blinks only the focused cursor, and restarts it visible.
+        let now = platform::fonts::milliseconds();
+        if !focused {
+            self.blink_epoch = now;
+        }
+        self.screen.cursor.visible = self.state.cursor.visible
+            && (!self.state.cursor.blinking
+                || v7_core::cursor_config::blink_visible(now.saturating_sub(self.blink_epoch)));
         let cursor_changed = previous_cursor
             != (
                 cursor_appearance(self.screen.cursor),
@@ -1270,6 +1390,7 @@ impl Presentation {
         self.frame
             .resize(size.0, size.1, &mut self.screen, self.settings.implicit);
         self.frame.base_setting = self.settings.base;
+        self.frame.cursor_opacity = self.settings.terminal.cursor_opacity;
         self.frame.build(
             &self.screen,
             self.geometry,
@@ -1604,6 +1725,8 @@ struct Frame {
     // v7-nostalgia: the bitmap strike and scale step; sprite masks above and
     // bitmap glyphs follow it.
     nostalgia: Option<(alloc::sync::Arc<v7_text::nostalgia::BitmapFont>, u16)>,
+    /// `cursor-opacity`: the cursor over its cell's background.
+    cursor_opacity: f32,
     weight: u16,
     rows: Vec<Vec<Instance>>,
     scratch: Option<Scratch>,
@@ -1664,6 +1787,7 @@ impl Frame {
             sprite_mask: vec![0; 65536],
             nostalgia: None,
             weight: 400,
+            cursor_opacity: 1.0,
             rows: (0..screen.rows)
                 .map(|_| Vec::with_capacity(layout.row_instances as usize))
                 .collect(),
@@ -2947,6 +3071,7 @@ impl Frame {
                 .cursor
                 .map_or(screen.foreground, |c| c.resolve(foreground, background))
         });
+        let color = v7_core::colors::blend(color, background, self.cursor_opacity);
         if cursor.shape == 3 {
             for edges in [
                 [rect.left.0, rect.top.0, rect.right.0, rect.top.0 + 1],

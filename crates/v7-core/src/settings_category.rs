@@ -86,6 +86,9 @@ pub const TABLE: [(Category, &[&str]); 10] = [
             "palette",
             "cursor-color",
             "cursor-text",
+            "cursor-style",
+            "cursor-style-blink",
+            "cursor-opacity",
             "selection-foreground",
             "selection-background",
             "search-foreground",
@@ -101,6 +104,14 @@ pub const TABLE: [(Category, &[&str]); 10] = [
             "font-family",
             "font-size",
             "font-feature",
+            "font-variation",
+            "font-variation-bold",
+            "font-variation-italic",
+            "font-variation-bold-italic",
+            "font-style",
+            "font-style-bold",
+            "font-style-italic",
+            "font-style-bold-italic",
             "v7-nostalgia",
             "v7-nostalgia-font",
         ],
@@ -209,6 +220,9 @@ pub const TABLE: [(Category, &[&str]); 10] = [
             "focus-follows-mouse",
             "link-url",
             "link-osc8",
+            "link-previews",
+            "click-repeat-interval",
+            "mouse-hide-while-typing",
         ],
     ),
 ];
@@ -227,7 +241,15 @@ pub fn category(key: &str) -> Category {
 
 /// Keys this table places in `Terminal` on purpose (the rest of `Terminal`
 /// is the fallback for unnamed keys).
-pub const TERMINAL: [&str; 7] = [
+pub const TERMINAL: [&str; 15] = [
+    "title-report",
+    "vt-xt-checksum-report",
+    "vt-xt-checksum-extension",
+    "term",
+    "scroll-to-bottom",
+    "scrollback-limit-bytes",
+    "scrollback-limit-lines",
+    "env",
     "shell-integration",
     "shell-integration-features",
     "v7-conpty",

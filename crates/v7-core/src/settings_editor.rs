@@ -140,7 +140,19 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         | "link-osc8"
         | "clipboard-trim-trailing-spaces"
         | "clipboard-paste-protection"
-        | "clipboard-paste-bracketed-safe" => &["true", "false"],
+        | "clipboard-paste-bracketed-safe"
+        | "title-report"
+        | "vt-xt-checksum-report"
+        | "mouse-hide-while-typing" => &["true", "false"],
+        _ => surface_choices(key),
+    }
+}
+/// Choices of the cursor and link keys, then the window keys'.
+fn surface_choices(key: &str) -> &'static [&'static str] {
+    match key {
+        "cursor-style" => &["block", "bar", "underline", "block_hollow"],
+        "cursor-style-blink" => &["", "true", "false"],
+        "link-previews" => &["true", "false", "osc8"],
         _ => crate::window_config::choices(key),
     }
 }
@@ -151,7 +163,12 @@ pub fn repeatable(key: &str) -> bool {
         "keybind",
         "font-family",
         "font-feature",
+        "font-variation",
+        "font-variation-bold",
+        "font-variation-italic",
+        "font-variation-bold-italic",
         "v7-profile-order",
+        crate::env::KEY,
     ]
     .contains(&key)
 }
@@ -162,6 +179,13 @@ pub fn repeatable(key: &str) -> bool {
 pub fn options(key: &str) -> Vec<(&'static str, &'static str)> {
     if key == crate::window_theme::KEY {
         return crate::window_theme::CHOICES.to_vec();
+    }
+    if key == "cursor-style-blink" {
+        return alloc::vec![
+            ("", "default (blinks)"),
+            ("true", "true"),
+            ("false", "false")
+        ];
     }
     choices(key).iter().map(|value| (*value, *value)).collect()
 }
@@ -219,6 +243,14 @@ pub fn flags(key: &str) -> &'static [(&'static str, bool)] {
         ],
         "notify-on-command-finish-action" => &[("bell", true), ("notify", false)],
         "split-preserve-zoom" => &[("navigation", false)],
+        "scroll-to-bottom" => &[("keystroke", true), ("output", false)],
+        "vt-xt-checksum-extension" => &[
+            ("negate", true),
+            ("attributes", true),
+            ("trim", true),
+            ("undrawn", false),
+            ("full", false),
+        ],
         // Ghostty's features; Voyager7 acts on `title` (README).
         "shell-integration-features" => &[
             ("cursor", true),
@@ -409,9 +441,21 @@ pub fn expected(key: &str) -> String {
         "font-size" => "a size in points, such as 12",
         "font-family" => "an installed font family name",
         "font-feature" => "an OpenType feature such as calt, -liga or ss01=2",
+        "font-variation"
+        | "font-variation-bold"
+        | "font-variation-italic"
+        | "font-variation-bold-italic" => "an axis and value such as wght=600, one per line",
+        "font-style" | "font-style-bold" | "font-style-italic" | "font-style-bold-italic" => {
+            "default, false, or a style name such as Medium"
+        }
         "keybind" => "trigger=action, such as ctrl+shift+c=copy_to_clipboard",
         "mouse-scroll-multiplier" => "a number, or discrete:N,precision:N",
         "clipboard-write-limit-bytes" => "a number of bytes",
+        "scrollback-limit" | "scrollback-limit-bytes" => "a number of bytes, or unlimited",
+        "scrollback-limit-lines" => "a number of lines, or unlimited",
+        "env" => "NAME=VALUE, one per line; NAME= removes it",
+        "term" => "a terminal name such as xterm-256color, or empty to leave TERM alone",
+        "click-repeat-interval" => "milliseconds; 0 uses Windows' double-click time",
         "selection-word-chars" => "the characters that end a word",
         "app-notifications" => {
             "true, false, or a comma list of clipboard-copy and config-reload, each optionally prefixed with no-"
@@ -426,7 +470,7 @@ pub fn expected(key: &str) -> String {
         "window-padding-x" | "window-padding-y" => "points, such as 2, or two values such as 2,4",
         "window-width" | "window-height" => "a number of cells, or 0",
         "window-position-x" | "window-position-y" => "pixels from -32768 to 32767",
-        "background-opacity" => "a number from 0 to 1",
+        "background-opacity" | "cursor-opacity" => "a number from 0 to 1",
         "background-blur" => "true, false, or an intensity from 0 to 255",
         "v7-default-profile" => "a profile name",
         "command" | "initial-command" => "a command line",
@@ -509,6 +553,14 @@ pub fn valid(key: &str, text: &str) -> bool {
             crate::themes::Theme::parse(value).is_ok()
         } else if crate::profiles::KEYS.contains(&key) {
             crate::profiles::ProfileConfig::default().set(key, value)
+        } else if crate::scrollback::KEYS.contains(&key) {
+            crate::scrollback::Scrollback::default().set(key, value)
+        } else if crate::cursor_config::KEYS.contains(&key) {
+            crate::cursor_config::CursorConfig::default().set(key, value)
+        } else if key == crate::env::KEY {
+            crate::env::Env::default().set(value)
+        } else if crate::terminal_options::KEYS.contains(&key) {
+            crate::terminal_options::TerminalOptions::default().set(key, value)
         } else {
             value.is_empty() || choices(key).contains(value)
         }
@@ -674,12 +726,39 @@ fn effective_lists(config: &Config, rows: &mut [Row]) {
     }
 }
 
+/// Defaults of the keys a profile can also set (ADR 0013), and scrollback.
+const SURFACE_DEFAULTS: [(&str, &str); 21] = [
+    ("title-report", "false"),
+    ("vt-xt-checksum-report", "false"),
+    (
+        "vt-xt-checksum-extension",
+        "negate,attributes,trim,no-undrawn,no-full",
+    ),
+    ("cursor-opacity", "1"),
+    ("term", ""),
+    ("click-repeat-interval", "0"),
+    ("scroll-to-bottom", "keystroke,no-output"),
+    ("mouse-hide-while-typing", "false"),
+    ("font-variation", ""),
+    ("font-variation-bold", ""),
+    ("font-variation-italic", ""),
+    ("font-variation-bold-italic", ""),
+    ("font-style", "default"),
+    ("font-style-bold", "default"),
+    ("font-style-italic", "default"),
+    ("font-style-bold-italic", "default"),
+    ("scrollback-limit-bytes", "50000000"),
+    ("scrollback-limit-lines", "unlimited"),
+    ("cursor-style", "block"),
+    ("cursor-style-blink", ""),
+    (crate::env::KEY, ""),
+];
 #[must_use]
 pub fn defaults_entries() -> Vec<(String, String)> {
     // Only settings Voyager7 implements are effective defaults (ADR 0010).
     let interaction = crate::interaction::Interaction::default();
     let text = format!(
-        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nv7-legacy-default-colors=true\nv7-win7-vt=true\nv7-nostalgia=false\nv7-nostalgia-font=anakron\nv7-tab-animations=true\nv7-taskbar-progress=true\nv7-title-progress=true\nv7-taskbar-tabs=true\napp-notifications=clipboard-copy,config-reload\nprogress-style=true\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\nlink-url=true\nlink-osc8=true\n",
+        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nv7-legacy-default-colors=true\nv7-win7-vt=true\nv7-nostalgia=false\nv7-nostalgia-font=anakron\nv7-tab-animations=true\nv7-taskbar-progress=true\nv7-title-progress=true\nv7-taskbar-tabs=true\napp-notifications=clipboard-copy,config-reload\nprogress-style=true\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\nlink-url=true\nlink-osc8=true\nlink-previews=true\n",
         interaction.clear_typing,
         interaction.clear_copy,
         interaction.reporting,
@@ -741,6 +820,9 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         ("v7-default-profile", ""),
         ("v7-profile-order", ""),
     ] {
+        entries.push((k.into(), v.into()));
+    }
+    for (k, v) in SURFACE_DEFAULTS {
         entries.push((k.into(), v.into()));
     }
     entries

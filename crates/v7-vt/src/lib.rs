@@ -184,6 +184,76 @@ impl Terminal {
         terminal.init_selection_pins()?;
         Ok(terminal)
     }
+    /// Ghostty's `scrollback-limit-bytes` and `scrollback-limit-lines`: None
+    /// removes that limit.
+    /// # Errors
+    /// Returns a VT option error.
+    pub fn set_scrollback_limits(
+        &mut self,
+        bytes: Option<usize>,
+        lines: Option<usize>,
+    ) -> Result<(), Error> {
+        for (key, value) in [(27, bytes), (28, lines)] {
+            let pointer = value
+                .as_ref()
+                .map_or(core::ptr::null(), |v| core::ptr::from_ref(v).cast());
+            // SAFETY: Options 27 and 28 take a size_t pointer or NULL (no
+            // limit), consumed synchronously.
+            unsafe {
+                check(ffi::ghostty_terminal_set(self.raw, key, pointer))?;
+            }
+        }
+        Ok(())
+    }
+    /// Ghostty's `title-report`, `vt-xt-checksum-report` and
+    /// `vt-xt-checksum-extension` (XTCHECKSUM's bits, at most 31).
+    /// # Errors
+    /// Returns a VT option error.
+    pub fn set_reports(&mut self, title: bool, checksum: bool, extension: u8) -> Result<(), Error> {
+        // SAFETY: Options 32 and 44 take a bool pointer and option 45 a
+        // uint8_t pointer, all consumed synchronously.
+        unsafe {
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                32,
+                core::ptr::from_ref(&title).cast(),
+            ))?;
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                44,
+                core::ptr::from_ref(&checksum).cast(),
+            ))?;
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                45,
+                core::ptr::from_ref(&extension).cast(),
+            ))
+        }
+    }
+    /// Ghostty's `cursor-style` and `cursor-style-blink`: what DECSCUSR 0,
+    /// RIS and DECSTR return to, applied now unless the program chose a
+    /// cursor (`GhosttyTerminalCursorStyle` values for `style`).
+    /// # Errors
+    /// Returns a VT option error, or an invalid style.
+    pub fn set_default_cursor(&mut self, style: i32, blink: bool) -> Result<(), Error> {
+        if !(0..=3).contains(&style) {
+            return Err(Error(-1));
+        }
+        // SAFETY: Option 22 takes a GhosttyTerminalCursorStyle pointer and
+        // option 23 a bool pointer, both consumed synchronously.
+        unsafe {
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                22,
+                core::ptr::from_ref(&style).cast(),
+            ))?;
+            check(ffi::ghostty_terminal_set(
+                self.raw,
+                23,
+                core::ptr::from_ref(&blink).cast(),
+            ))
+        }
+    }
     /// Match a Backend whose screen cannot retrieve rows from terminal history.
     /// # Errors
     /// Returns a VT option error.

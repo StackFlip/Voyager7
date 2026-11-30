@@ -18,6 +18,8 @@ pub struct Input {
     pub link: Option<v7_vt::link::Link>,
     link_at: Option<(u16, u16)>,
     mods: u16,
+    /// `click-repeat-interval`; 0 is Windows' double-click time.
+    pub click_repeat_ms: u32,
 }
 impl Input {
     pub fn new(
@@ -32,6 +34,7 @@ impl Input {
             selection: Selection::default(),
             last_click: None,
             clicks: 0,
+            click_repeat_ms: 0,
             wheel: 0.0,
             copied_key: None,
             paste_failure: None,
@@ -202,7 +205,12 @@ impl Input {
         let index = u32::from(cell.row.0) * u32::from(screen.cols) + u32::from(cell.column.0);
         if event.button == 1 && event.action == 0 {
             self.clicks = if self.last_click.is_some_and(|(time, i)| {
-                event.time.wrapping_sub(time) <= platform::double_click_time() && i == index
+                let interval = if self.click_repeat_ms == 0 {
+                    platform::double_click_time()
+                } else {
+                    self.click_repeat_ms
+                };
+                event.time.wrapping_sub(time) <= interval && i == index
             }) {
                 self.clicks % 3 + 1
             } else {
@@ -251,7 +259,11 @@ impl Input {
             if self.last_click.is_some_and(|(_, i)| i == index)
                 && let Some(link) = &self.link
             {
-                self.open(window, &link.url);
+                if link.path {
+                    self.open_path(window, terminal, &link.url);
+                } else {
+                    self.open(window, &link.url);
+                }
             }
         } else if event.button == 2 && event.action == 0 {
             let action = self.settings.right_click.as_str();
@@ -365,6 +377,37 @@ impl Input {
         self.copied_toast(window);
         Ok(())
     }
+    /// Open a clicked file path (`v7_core::path_link`) with its application:
+    /// relative to the surface's directory, its `:LINE:COL` dropped, under
+    /// the same rules as a link. A path that is not there is offered for
+    /// copying instead.
+    fn open_path(&self, window: &platform::Window, terminal: &v7_vt::Terminal, text: &str) {
+        let directory = directory(terminal);
+        let resolved = v7_core::path_link::resolve(
+            text,
+            directory.as_deref(),
+            &platform::fonts::environment("USERPROFILE"),
+            |name| {
+                let value = platform::fonts::environment(name);
+                (!value.is_empty()).then_some(value)
+            },
+        );
+        match resolved {
+            Some(path) if platform::path_exists(&path) => self.open(window, &path),
+            _ => {
+                let message = alloc::string::String::from(
+                    "Voyager7 could not find this file from the terminal's directory.",
+                ) + "\n\n"
+                    + text
+                    + "\n\nCopy the path?";
+                if platform::confirm_paste(window, "File Not Found", &message)
+                    && platform::set_clipboard(window, text).is_ok()
+                {
+                    self.copied_toast(window);
+                }
+            }
+        }
+    }
     /// Open a clicked link as Ghostty on Linux does, at once
     /// (`v7_core::link::open`); a target Windows would run as a program, or
     /// a file on another computer, is offered for copying instead.
@@ -385,4 +428,15 @@ impl Input {
             self.copied_toast(window);
         }
     }
+}
+
+/// A surface's working directory: cmd's shell integration, else the
+/// program's OSC 7 report when it is on this computer.
+pub fn directory(terminal: &v7_vt::Terminal) -> Option<alloc::string::String> {
+    terminal.cmd_directory.directory.clone().or_else(|| {
+        v7_core::surface_title::working_directory(
+            &terminal.inspector_screen().directory,
+            &platform::fonts::environment("COMPUTERNAME"),
+        )
+    })
 }

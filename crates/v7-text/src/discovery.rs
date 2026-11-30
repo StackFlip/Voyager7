@@ -388,3 +388,31 @@ fn shape_face(data: &[u8], index: u32, cluster: &str) -> Option<harfrust::GlyphB
     buffer.guess_segment_properties();
     Some(shaper.shape(buffer, &[]))
 }
+
+/// A face's style name, such as `Medium` or `Bold Italic`: its typographic
+/// subfamily (name 17), else its subfamily (name 2). Ghostty's `font-style`
+/// matches against this.
+#[must_use]
+pub fn style_name(data: &[u8], index: u32) -> Option<String> {
+    let face = ttf_parser::RawFace::parse(data, index).ok()?;
+    let names = face
+        .table(ttf_parser::Tag::from_bytes(b"name"))
+        .and_then(ttf_parser::name::Table::parse)?;
+    let text = |id: u16| {
+        names
+            .names
+            .into_iter()
+            .find(|n| n.name_id == id && n.is_unicode())
+            .and_then(|n| {
+                String::from_utf16(
+                    &n.name
+                        .chunks_exact(2)
+                        .filter_map(|b| <[u8; 2]>::try_from(b).ok())
+                        .map(u16::from_be_bytes)
+                        .collect::<Vec<_>>(),
+                )
+                .ok()
+            })
+    };
+    text(17).or_else(|| text(2))
+}

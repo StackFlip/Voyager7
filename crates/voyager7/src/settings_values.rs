@@ -62,6 +62,14 @@ pub struct Settings {
     pub themes: core::cell::OnceCell<Option<v7_core::themes::Collection>>,
     /// `image-storage-limit`: kitty image bytes per screen; 0 turns images off.
     pub image_storage_limit: u64,
+    /// `scrollback-limit-bytes` (and its old name) and `scrollback-limit-lines`.
+    pub scrollback: v7_core::scrollback::Scrollback,
+    /// `cursor-style`, `cursor-style-blink`.
+    pub cursor: v7_core::cursor_config::CursorConfig,
+    /// Ghostty's `env`: variables for the commands surfaces start.
+    pub env: v7_core::env::Env,
+    /// `title-report`, `cursor-opacity`, `term` and the other smaller keys.
+    pub terminal: v7_core::terminal_options::TerminalOptions,
     /// Padding, initial size and position, decorations, opacity, close
     /// confirmation and saved window state (`v7_core::window_config`).
     pub window: v7_core::window_config::WindowConfig,
@@ -87,6 +95,10 @@ impl Settings {
         implemented.extend_from_slice(v7_core::font_config::KEYS);
         implemented.extend_from_slice(INHERIT_KEYS);
         implemented.extend_from_slice(&v7_core::profiles::KEYS);
+        implemented.extend_from_slice(&v7_core::scrollback::KEYS);
+        implemented.extend_from_slice(&v7_core::cursor_config::KEYS);
+        implemented.push(v7_core::env::KEY);
+        implemented.extend_from_slice(&v7_core::terminal_options::KEYS);
         implemented.extend_from_slice(&v7_core::window_config::KEYS);
         implemented.extend_from_slice(&[
             "shell-integration",
@@ -234,6 +246,10 @@ impl Settings {
             theme_problems: String::new(),
             themes: core::cell::OnceCell::new(),
             image_storage_limit: v7_vt::graphics::STORAGE_LIMIT,
+            scrollback: v7_core::scrollback::Scrollback::default(),
+            cursor: v7_core::cursor_config::CursorConfig::default(),
+            env: v7_core::env::Env::default(),
+            terminal: v7_core::terminal_options::TerminalOptions::default(),
             window: v7_core::window_config::WindowConfig::default(),
         }
     }
@@ -270,6 +286,14 @@ impl Settings {
             Some(self.command_finish.set(key, value))
         } else if v7_core::profiles::KEYS.contains(&key) {
             Some(self.profile_config.set(key, value))
+        } else if v7_core::scrollback::KEYS.contains(&key) {
+            Some(self.scrollback.set(key, value))
+        } else if v7_core::cursor_config::KEYS.contains(&key) {
+            Some(self.cursor.set(key, value))
+        } else if key == v7_core::env::KEY {
+            Some(self.env.set(value))
+        } else if v7_core::terminal_options::KEYS.contains(&key) {
+            Some(self.terminal.set(key, value))
         } else if v7_core::window_config::KEYS.contains(&key) {
             Some(self.window.set(key, value))
         } else if key == "image-storage-limit" {

@@ -52,6 +52,8 @@ pub mod desktop;
 #[cfg(windows)]
 pub mod diagnostics;
 #[cfg(windows)]
+pub mod environment;
+#[cfg(windows)]
 pub mod placement;
 #[cfg(windows)]
 pub mod profiles;
@@ -90,7 +92,7 @@ pub use input::confirm_paste;
 #[cfg(windows)]
 pub use input::set_clipboard;
 #[cfg(windows)]
-pub use input::{is_folder, shell_open};
+pub use input::{is_folder, path_exists, shell_open};
 #[cfg(windows)]
 pub use mouse::{Mouse, double_click_time};
 

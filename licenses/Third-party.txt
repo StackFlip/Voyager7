@@ -37,7 +37,7 @@ Colour themes built into v7-core (crates/v7-core/data/themes.v7t.z, ADR 0016)
       Its licence adds: "This license covers the iTerm-Color-Schemes
       repository collection of themes. The copyright/license for each
       individual theme belongs to the author of that theme."
-  Campbell and Campbell Powershell, colour values from Windows Terminal
+  Campbell, Campbell Powershell and Vintage, colour values from Windows Terminal
   v1.25.3131.0 (src/cascadia/TerminalSettingsModel/defaults.json):
       MIT
       Copyright (c) Microsoft Corporation. All rights reserved.

@@ -308,3 +308,37 @@ fn components(value: &str, intensity: bool) -> Option<Rgb> {
     }
     Some(result)
 }
+
+/// `over` at `alpha` (0..=1) on `under`, per channel, rounded.
+#[must_use]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Clamped to 0..=255.
+pub fn blend(over: Rgb, under: Rgb, alpha: f32) -> Rgb {
+    let alpha = if alpha.is_finite() {
+        alpha.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let mut out = [0_u8; 3];
+    for ((o, a), b) in out.iter_mut().zip(over).zip(under) {
+        let mixed = f32::from(a) * alpha + f32::from(b) * (1.0 - alpha);
+        *o = libm::roundf(mixed).clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+#[cfg(test)]
+mod blend_tests {
+    #[test]
+    fn opacity_mixes_with_the_cell() {
+        assert_eq!(
+            super::blend([255, 255, 255], [0, 0, 0], 1.0),
+            [255, 255, 255]
+        );
+        assert_eq!(super::blend([255, 255, 255], [0, 0, 0], 0.0), [0, 0, 0]);
+        assert_eq!(
+            super::blend([200, 100, 0], [0, 100, 200], 0.5),
+            [100, 100, 100]
+        );
+        assert_eq!(super::blend([1, 2, 3], [4, 5, 6], f32::NAN), [1, 2, 3]);
+    }
+}

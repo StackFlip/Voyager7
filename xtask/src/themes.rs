@@ -2,8 +2,9 @@
 //!
 //! Sources, SHA-256 checked: the iTerm2-Color-Schemes release Ghostty v1.4.0
 //! pins in its `build.zig.zon` (`iterm2_themes`, Ghostty's theme-file format)
-//! and Windows Terminal's defaults.json, which the two checked-in Campbell
-//! files in `crates/v7-core/data/themes/` must match. `--check` fails when the
+//! and Windows Terminal's defaults.json, which the three checked-in Windows
+//! Terminal files (Campbell, Campbell Powershell, Vintage) in
+//! `crates/v7-core/data/themes/` must match. `--check` fails when the
 //! checked-in table differs from what the sources produce.
 use crate::TaskResult;
 use std::{fs, path::Path, process::Command};
@@ -174,7 +175,7 @@ fn untar(bytes: &[u8]) -> Result<Vec<(String, String)>, Box<dyn std::error::Erro
     Ok(files)
 }
 
-/// The checked-in Campbell file has exactly Windows Terminal's values.
+/// A checked-in Windows Terminal file has exactly Windows Terminal's values.
 fn matches_windows_terminal(name: &str, text: &str, defaults: &str) -> TaskResult {
     let start = defaults
         .find(&format!("\"name\": \"{name}\""))

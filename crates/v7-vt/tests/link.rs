@@ -188,3 +188,19 @@ fn link_at_cells_follow_a_scrolled_viewport() {
     assert_eq!(link.url, "https://s.example");
     assert_eq!(link.cells, (22..39).collect::<Vec<u32>>());
 }
+#[test]
+fn file_paths_are_links_too() {
+    let mut terminal = Terminal::new(40, 3).unwrap();
+    terminal.write(b"error: C:\\src\\main.rs:12:5 failed\r\nsee https://a.example/x.rs");
+    let link = terminal.link_at(10, 0, true, true).unwrap().unwrap();
+    assert_eq!(link.url, "C:\\src\\main.rs:12:5");
+    assert!(link.path);
+    assert!(!link.osc8);
+    assert_eq!(link.cells.first(), Some(&7));
+    // A URL is still a URL, though its text looks like a path.
+    let url = terminal.link_at(10, 1, true, true).unwrap().unwrap();
+    assert_eq!(url.url, "https://a.example/x.rs");
+    assert!(!url.path);
+    // link-url = false turns paths off with URLs (Ghostty's one pattern).
+    assert_eq!(terminal.link_at(10, 0, true, false).unwrap(), None);
+}

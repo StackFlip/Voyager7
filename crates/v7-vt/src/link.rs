@@ -51,6 +51,10 @@ pub struct Line {
 pub struct Link {
     pub url: String,
     pub cells: Vec<u32>,
+    /// A file path from Ghostty's path branches, not a URL.
+    pub path: bool,
+    /// An OSC 8 hyperlink (`link-previews = osc8` shows only these).
+    pub osc8: bool,
 }
 
 impl Terminal {
@@ -115,7 +119,12 @@ impl Terminal {
                     }
                 }
             }
-            return Ok(Some(Link { url: target, cells }));
+            return Ok(Some(Link {
+                url: target,
+                cells,
+                path: false,
+                osc8: true,
+            }));
         }
         let Some(line) = (if url {
             self.line_at(column, row)?
@@ -124,10 +133,13 @@ impl Terminal {
         }) else {
             return Ok(None);
         };
-        let Some(range) = v7_core::url::url_at(&line.text, line.pointer) else {
+        let Some((range, path)) = v7_core::url::link_at(&line.text, line.pointer) else {
             return Ok(None);
         };
-        let mut found = Link::default();
+        let mut found = Link {
+            path,
+            ..Link::default()
+        };
         for i in range {
             let (Some(c), Some(&(x, y))) = (line.text.get(i), line.cells.get(i)) else {
                 break;
