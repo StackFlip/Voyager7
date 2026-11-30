@@ -17,7 +17,6 @@ extern crate alloc;
 use crate::profile_detect::{Probe, join};
 use crate::profiles::{DefaultTheme, Detected, Icon, NAME_BYTES_MAX, PROFILES_MAX, ThemeOrigin};
 use alloc::{format, string::String, vec::Vec};
-use core::fmt::Write;
 
 /// A fragment file larger than this is skipped.
 pub const FILE_BYTES_MAX: usize = 256 * 1024;
@@ -150,7 +149,9 @@ pub fn generated_guid(name: &str) -> String {
             8 => (byte & 0x3f) | 0x80,
             _ => *byte,
         };
-        let _ = write!(text, "{byte:02x}");
+        for nibble in [byte >> 4, byte & 0x0f] {
+            text.push(char::from_digit(u32::from(nibble), 16).unwrap_or('0'));
+        }
     }
     text.push('}');
     text
@@ -302,9 +303,8 @@ fn folder(
     package: &str,
     out: &mut Vec<FragmentFile>,
 ) {
-    let mut names = probe.files(path, ".json");
-    names.sort_by_key(|n| n.to_lowercase());
-    for name in names {
+    // In the order the folder lists them, as Windows Terminal reads them.
+    for name in probe.files(path, ".json") {
         if out.len() >= FILES_MAX {
             return;
         }
@@ -952,6 +952,7 @@ impl Parser<'_> {
 mod tests {
     use super::*;
     use alloc::vec;
+    use core::fmt::Write;
 
     #[test]
     fn sha1_matches_fips_vectors() {
