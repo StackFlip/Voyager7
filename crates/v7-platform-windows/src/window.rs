@@ -350,6 +350,46 @@ impl Window {
             self.pointer_shape(if over { 3 } else { 0 });
         }
     }
+    /// `mouse-hide-while-typing`: hide the pointer while it is over the
+    /// terminal, until the mouse moves (`show_pointer`).
+    pub fn hide_pointer(&self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetCursor, SetPropW, WindowFromPoint};
+        let (x, y) = cursor();
+        let point = windows_sys::Win32::Foundation::POINT { x, y };
+        // SAFETY: Reads the window under the pointer; the property is a plain
+        // integer of this window's live child on this thread.
+        unsafe {
+            if WindowFromPoint(point) != self.surface {
+                return;
+            }
+            SetPropW(self.surface, windows_sys::w!("V7PointerHidden"), 1 as _);
+            SetCursor(ptr::null_mut());
+        }
+    }
+    /// The pointer back after `hide_pointer`, as the mouse moved.
+    pub fn show_pointer(&self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetPropW, RemovePropW};
+        // SAFETY: A plain integer property of this window's live child.
+        let hidden = unsafe {
+            let hidden = !GetPropW(self.surface, windows_sys::w!("V7PointerHidden")).is_null();
+            if hidden {
+                RemovePropW(self.surface, windows_sys::w!("V7PointerHidden"));
+            }
+            hidden
+        };
+        if hidden {
+            let kind = self.pointer_kind();
+            // SAFETY: As in `pointer_shape`: this window's live child.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::SetPropW(
+                    self.surface,
+                    windows_sys::w!("V7SplitPointer"),
+                    usize::MAX as _,
+                );
+            }
+            self.pointer_shape(kind);
+        }
+    }
     /// The pointer kind `pointer_shape` last set.
     #[must_use]
     pub fn pointer_kind(&self) -> usize {

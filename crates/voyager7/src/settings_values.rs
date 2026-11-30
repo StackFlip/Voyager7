@@ -68,6 +68,8 @@ pub struct Settings {
     pub cursor: v7_core::cursor_config::CursorConfig,
     /// Ghostty's `env`: variables for the commands surfaces start.
     pub env: v7_core::env::Env,
+    /// `title-report`, `cursor-opacity`, `term` and the other smaller keys.
+    pub terminal: v7_core::terminal_options::TerminalOptions,
 }
 const INHERIT_KEYS: &[&str] = &[
     "tab-inherit-working-directory",
@@ -93,6 +95,7 @@ impl Settings {
         implemented.extend_from_slice(&v7_core::scrollback::KEYS);
         implemented.extend_from_slice(&v7_core::cursor_config::KEYS);
         implemented.push(v7_core::env::KEY);
+        implemented.extend_from_slice(&v7_core::terminal_options::KEYS);
         implemented.extend_from_slice(&[
             "shell-integration",
             "shell-integration-features",
@@ -242,6 +245,7 @@ impl Settings {
             scrollback: v7_core::scrollback::Scrollback::default(),
             cursor: v7_core::cursor_config::CursorConfig::default(),
             env: v7_core::env::Env::default(),
+            terminal: v7_core::terminal_options::TerminalOptions::default(),
         }
     }
     fn inherit(&mut self, key: &str, value: &str) -> Result<(), ()> {
@@ -283,6 +287,8 @@ impl Settings {
             Some(self.cursor.set(key, value))
         } else if key == v7_core::env::KEY {
             Some(self.env.set(value))
+        } else if v7_core::terminal_options::KEYS.contains(&key) {
+            Some(self.terminal.set(key, value))
         } else if key == "image-storage-limit" {
             let limit = storage_limit(value);
             self.image_storage_limit = limit.unwrap_or(self.image_storage_limit);

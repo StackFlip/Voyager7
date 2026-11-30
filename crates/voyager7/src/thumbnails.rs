@@ -111,6 +111,7 @@ impl Presentation {
             geometry_size(&screen, &mut self.engine, &self.attrs, pixels(font_size)).ok()?;
         let mut frame = Frame::new(size.0, size.1, self.settings.implicit, &screen);
         frame.base_setting = self.settings.base;
+        frame.cursor_opacity = self.settings.terminal.cursor_opacity;
         frame.selection = selection;
         frame
             .build(&screen, geometry, &mut self.engine, &self.attrs, sprites)

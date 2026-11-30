@@ -52,3 +52,23 @@ fn scrollback_limits_bound_history_and_can_be_lifted() {
     }
     assert!(terminal.inspector_screen().scrollback_rows >= 190);
 }
+
+fn replies(terminal: &mut Terminal, query: &[u8]) -> String {
+    terminal.write(query);
+    let mut output = [0; 4096];
+    let count = terminal.replies(&mut output).unwrap();
+    String::from_utf8(output.get(..count).unwrap().to_vec()).unwrap()
+}
+
+#[test]
+fn title_and_checksum_reports_follow_the_configuration() {
+    let mut terminal = Terminal::new(10, 2).unwrap();
+    terminal.write(b"\x1b]2;hello\x07");
+    // Ghostty's defaults: neither is answered.
+    assert_eq!(replies(&mut terminal, b"\x1b[21t"), "");
+    assert_eq!(replies(&mut terminal, b"\x1b[1;1;1;1;2;2*y"), "");
+    terminal.set_reports(true, true, 0).unwrap();
+    assert!(replies(&mut terminal, b"\x1b[21t").contains("hello"));
+    assert!(replies(&mut terminal, b"\x1b[1;1;1;1;2;2*y").starts_with("\x1bP1!~"));
+    assert!(terminal.set_reports(false, false, 32).is_err());
+}

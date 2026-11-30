@@ -516,6 +516,7 @@ pub mod scrollback;
 pub mod split_tree;
 pub mod splits;
 pub mod taskbar_tabs;
+pub mod terminal_options;
 pub mod theme_preview;
 pub mod themes;
 pub mod trace_log;

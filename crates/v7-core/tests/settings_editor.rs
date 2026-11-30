@@ -142,6 +142,7 @@ fn defaults_cover_exactly_the_implemented_inventory() {
         v7_core::env::KEY,
     ]);
     keys.extend_from_slice(&v7_core::cursor_config::KEYS);
+    keys.extend_from_slice(&v7_core::terminal_options::KEYS);
     // Profile metadata lives in profile files, not the main file's rows.
     keys.retain(|key| !v7_core::profiles::FILE_KEYS.contains(key));
     keys.sort_unstable();

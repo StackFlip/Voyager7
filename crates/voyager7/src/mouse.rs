@@ -18,6 +18,8 @@ pub struct Input {
     pub link: Option<v7_vt::link::Link>,
     link_at: Option<(u16, u16)>,
     mods: u16,
+    /// `click-repeat-interval`; 0 is Windows' double-click time.
+    pub click_repeat_ms: u32,
 }
 impl Input {
     pub fn new(
@@ -32,6 +34,7 @@ impl Input {
             selection: Selection::default(),
             last_click: None,
             clicks: 0,
+            click_repeat_ms: 0,
             wheel: 0.0,
             copied_key: None,
             paste_failure: None,
@@ -202,7 +205,12 @@ impl Input {
         let index = u32::from(cell.row.0) * u32::from(screen.cols) + u32::from(cell.column.0);
         if event.button == 1 && event.action == 0 {
             self.clicks = if self.last_click.is_some_and(|(time, i)| {
-                event.time.wrapping_sub(time) <= platform::double_click_time() && i == index
+                let interval = if self.click_repeat_ms == 0 {
+                    platform::double_click_time()
+                } else {
+                    self.click_repeat_ms
+                };
+                event.time.wrapping_sub(time) <= interval && i == index
             }) {
                 self.clicks % 3 + 1
             } else {

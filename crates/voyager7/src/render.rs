@@ -176,6 +176,7 @@ fn prepare(
     initial_focus(window.as_ref(), &mut screen, state.cursor.shape);
     let mut frame = Frame::new(width, height, session.bidi, &screen);
     frame.base_setting = session.bidi_base;
+    frame.cursor_opacity = settings.terminal.cursor_opacity;
     frame.build(&screen, geometry, &mut engine, &attrs, sprites)?;
     renderer
         .configure(&frame.atlas, &frame.color_atlas, &frame.instances)
@@ -546,6 +547,15 @@ impl Presentation {
         }
         inspector.cell(c, &report, (cell.foreground, cell.background))
     }
+    /// The variables a new surface's shell gets: `env` (its profile's, else
+    /// the configuration's) and `TERM` when `term` names one.
+    fn spawn_env(&self, session: Session<'_>) -> v7_core::env::Env {
+        let mut env = session.env.unwrap_or(&self.settings.env).clone();
+        if let Some(term) = &self.settings.terminal.term {
+            env.set(&format!("TERM={term}"));
+        }
+        env
+    }
     /// A new surface's terminal: scrollback limits for a shell, the
     /// configured or profile cursor, and kitty images.
     fn configure_terminal(
@@ -563,6 +573,14 @@ impl Presentation {
         let cursor = session.cursor.unwrap_or(&self.settings.cursor);
         terminal
             .set_default_cursor(cursor.style.ffi(), cursor.default_blink())
+            .map_err(|_| ())?;
+        let options = &self.settings.terminal;
+        terminal
+            .set_reports(
+                options.title_report,
+                options.checksum_report,
+                options.checksum_extension,
+            )
             .map_err(|_| ())?;
         configure_images(terminal, &self.settings)
     }
@@ -600,7 +618,7 @@ impl Presentation {
                 }
             }),
             || {
-                platform::environment::with(session.env.unwrap_or(&self.settings.env), || {
+                platform::environment::with(&self.spawn_env(session), || {
                     platform::ipc::in_directory(session.directory.or(session.cwd), || {
                         crate::backend::SurfaceInput::new(
                             window,
@@ -635,10 +653,12 @@ impl Presentation {
             self.settings.notifications,
         )?;
         input.settings = self.settings.interaction.clone();
-        let mouse = crate::mouse::Input::new(
+        input.scroll_on_key = self.settings.terminal.scroll_on_key;
+        let mut mouse = crate::mouse::Input::new(
             self.settings.interaction.clone(),
             self.settings.notifications,
         )?;
+        mouse.click_repeat_ms = self.settings.terminal.click_repeat_ms;
         Ok((input, mouse))
     }
 
@@ -886,6 +906,7 @@ impl Presentation {
         let (highlights, dim) = (core::mem::take(&mut self.frame.highlights), self.frame.dim);
         self.frame = Frame::new(size.0, size.1, self.settings.implicit, &self.screen);
         self.frame.base_setting = self.settings.base;
+        self.frame.cursor_opacity = self.settings.terminal.cursor_opacity;
         self.frame.selection = selection;
         self.frame.dim = dim;
         self.frame.set_highlights(&highlights, &self.screen);
@@ -963,6 +984,9 @@ impl Presentation {
                 inspector.last_click = Some(point);
             }
             return Ok(false);
+        }
+        if event.action == 2 {
+            window.show_pointer();
         }
         mouse.event(event, cell, window, &self.screen, terminal, input)
     }
@@ -1051,8 +1075,15 @@ impl Presentation {
                 .map_err(|_| ())?;
         }
         let (updated, exited) = input.tick(window, terminal, skip_key)?;
+        let options = &self.settings.terminal;
         if input.typed {
             self.blink_epoch = platform::fonts::milliseconds();
+            if options.hide_mouse_typing {
+                window.hide_pointer();
+            }
+        }
+        if updated && options.scroll_on_output {
+            terminal.scroll(None);
         }
         if input.typed && mouse.settings.clear_typing {
             terminal.select(None, self.screen.cols).map_err(|_| ())?;
@@ -1184,6 +1215,7 @@ impl Presentation {
                 &self.screen,
             );
             self.frame.base_setting = self.settings.base;
+            self.frame.cursor_opacity = self.settings.terminal.cursor_opacity;
             self.frame.selection = selection;
             self.frame.dim = dim;
             self.frame.set_highlights(&highlights, &self.screen);
@@ -1263,6 +1295,7 @@ impl Presentation {
         self.frame
             .resize(size.0, size.1, &mut self.screen, self.settings.implicit);
         self.frame.base_setting = self.settings.base;
+        self.frame.cursor_opacity = self.settings.terminal.cursor_opacity;
         self.frame.build(
             &self.screen,
             self.geometry,
@@ -1524,6 +1557,8 @@ struct Frame {
     // v7-nostalgia: the bitmap strike and scale step; sprite masks above and
     // bitmap glyphs follow it.
     nostalgia: Option<(alloc::sync::Arc<v7_text::nostalgia::BitmapFont>, u16)>,
+    /// `cursor-opacity`: the cursor over its cell's background.
+    cursor_opacity: f32,
     weight: u16,
     rows: Vec<Vec<Instance>>,
     scratch: Option<Scratch>,
@@ -1584,6 +1619,7 @@ impl Frame {
             sprite_mask: vec![0; 65536],
             nostalgia: None,
             weight: 400,
+            cursor_opacity: 1.0,
             rows: (0..screen.rows)
                 .map(|_| Vec::with_capacity(layout.row_instances as usize))
                 .collect(),
@@ -2778,6 +2814,7 @@ impl Frame {
                 .cursor
                 .map_or(screen.foreground, |c| c.resolve(foreground, background))
         });
+        let color = v7_core::colors::blend(color, background, self.cursor_opacity);
         if cursor.shape == 3 {
             for edges in [
                 [rect.left.0, rect.top.0, rect.right.0, rect.top.0 + 1],

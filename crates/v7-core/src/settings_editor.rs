@@ -140,7 +140,10 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         | "link-osc8"
         | "clipboard-trim-trailing-spaces"
         | "clipboard-paste-protection"
-        | "clipboard-paste-bracketed-safe" => &["true", "false"],
+        | "clipboard-paste-bracketed-safe"
+        | "title-report"
+        | "vt-xt-checksum-report"
+        | "mouse-hide-while-typing" => &["true", "false"],
         _ => &[],
     }
 }
@@ -227,6 +230,14 @@ pub fn flags(key: &str) -> &'static [(&'static str, bool)] {
         ],
         "notify-on-command-finish-action" => &[("bell", true), ("notify", false)],
         "split-preserve-zoom" => &[("navigation", false)],
+        "scroll-to-bottom" => &[("keystroke", true), ("output", false)],
+        "vt-xt-checksum-extension" => &[
+            ("negate", true),
+            ("attributes", true),
+            ("trim", true),
+            ("undrawn", false),
+            ("full", false),
+        ],
         // Ghostty's features; Voyager7 acts on `title` (README).
         "shell-integration-features" => &[
             ("cursor", true),
@@ -423,6 +434,9 @@ pub fn expected(key: &str) -> String {
         "scrollback-limit" | "scrollback-limit-bytes" => "a number of bytes, or unlimited",
         "scrollback-limit-lines" => "a number of lines, or unlimited",
         "env" => "NAME=VALUE, one per line; NAME= removes it",
+        "cursor-opacity" => "a number from 0 to 1",
+        "term" => "a terminal name such as xterm-256color, or empty to leave TERM alone",
+        "click-repeat-interval" => "milliseconds; 0 uses Windows' double-click time",
         "selection-word-chars" => "the characters that end a word",
         "app-notifications" => {
             "true, false, or a comma list of clipboard-copy and config-reload, each optionally prefixed with no-"
@@ -517,6 +531,8 @@ pub fn valid(key: &str, text: &str) -> bool {
             crate::cursor_config::CursorConfig::default().set(key, value)
         } else if key == crate::env::KEY {
             crate::env::Env::default().set(value)
+        } else if crate::terminal_options::KEYS.contains(&key) {
+            crate::terminal_options::TerminalOptions::default().set(key, value)
         } else {
             value.is_empty() || choices(key).contains(value)
         }
@@ -681,7 +697,18 @@ fn effective_lists(config: &Config, rows: &mut [Row]) {
 }
 
 /// Defaults of the keys a profile can also set (ADR 0013), and scrollback.
-const SURFACE_DEFAULTS: [(&str, &str); 13] = [
+const SURFACE_DEFAULTS: [(&str, &str); 21] = [
+    ("title-report", "false"),
+    ("vt-xt-checksum-report", "false"),
+    (
+        "vt-xt-checksum-extension",
+        "negate,attributes,trim,no-undrawn,no-full",
+    ),
+    ("cursor-opacity", "1"),
+    ("term", ""),
+    ("click-repeat-interval", "0"),
+    ("scroll-to-bottom", "keystroke,no-output"),
+    ("mouse-hide-while-typing", "false"),
     ("font-variation", ""),
     ("font-variation-bold", ""),
     ("font-variation-italic", ""),

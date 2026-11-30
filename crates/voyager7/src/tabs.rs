@@ -1056,6 +1056,17 @@ impl Tabs {
                     .terminal
                     .set_colors(own.as_ref().unwrap_or(&scene.settings.colors))
                     .map_err(|_| ())?;
+                let options = &scene.settings.terminal;
+                surface
+                    .terminal
+                    .set_reports(
+                        options.title_report,
+                        options.checksum_report,
+                        options.checksum_extension,
+                    )
+                    .map_err(|_| ())?;
+                surface.input.scroll_on_key = options.scroll_on_key;
+                surface.mouse.click_repeat_ms = options.click_repeat_ms;
                 surface.input.settings = scene.settings.interaction.clone();
                 surface.mouse.settings = scene.settings.interaction.clone();
                 surface.mouse.notifications = scene.settings.notifications;

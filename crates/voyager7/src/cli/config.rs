@@ -196,6 +196,7 @@ fn validated_keys() -> Vec<&'static str> {
     keys.extend_from_slice(v7_core::font_config::KEYS);
     keys.extend_from_slice(&v7_core::scrollback::KEYS);
     keys.extend_from_slice(&v7_core::cursor_config::KEYS);
+    keys.extend_from_slice(&v7_core::terminal_options::KEYS);
     keys.extend_from_slice(&["command", "initial-command", v7_core::themes::KEY, "env"]);
     keys
 }
@@ -254,7 +255,9 @@ fn validate(config: &mut Config) {
 }
 /// The cursor keys and `env`, which a profile can set too.
 fn surface_key(key: &str) -> bool {
-    v7_core::cursor_config::KEYS.contains(&key) || key == v7_core::env::KEY
+    v7_core::cursor_config::KEYS.contains(&key)
+        || key == v7_core::env::KEY
+        || v7_core::terminal_options::KEYS.contains(&key)
 }
 /// The profile files' folder: `profiles` beside the configuration file.
 fn profiles_folder(args: &[String]) -> Result<String, String> {

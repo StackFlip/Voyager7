@@ -142,9 +142,12 @@ pub fn paste(
     Ok(count != 0)
 }
 
+#[allow(clippy::struct_excessive_bools)] // Independent per-surface input switches.
 pub struct SurfaceInput {
     pub settings: v7_core::interaction::Interaction,
     pub typed: bool,
+    /// `scroll-to-bottom = keystroke`.
+    pub scroll_on_key: bool,
     pub backend: Option<ConPty>,
     grid: (u16, u16),
     encoder: v7_vt::key::Encoder,
@@ -234,6 +237,7 @@ impl SurfaceInput {
         Ok(Self {
             settings: v7_core::interaction::Interaction::default(),
             typed: false,
+            scroll_on_key: true,
             backend,
             grid: (cols, rows),
             encoder: v7_vt::key::Encoder::new().map_err(|_| ())?,
@@ -305,7 +309,7 @@ impl SurfaceInput {
             // Only a key that types returns to the bottom (Ghostty's
             // scroll-to-bottom on keystroke): not a modifier or a release,
             // such as the Shift up after Shift+PgUp scrolled the view.
-            if self.typed {
+            if self.typed && self.scroll_on_key {
                 terminal.scroll(None);
             }
             // Enter at cmd's marked prompt starts the command (OSC 133;C).
