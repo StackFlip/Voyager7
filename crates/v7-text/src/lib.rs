@@ -300,28 +300,37 @@ impl Engine {
                 out.glyphs.push(Glyph(glyph.clone()));
             }
         }
+        missing_clusters(text, out);
         // cosmic-text's RTL layout traversal can run right to left. Present one
         // consistent visual ordering, including nested bidi embeddings.
-        for (offset, cluster) in text.grapheme_indices(true) {
-            let end = offset + cluster.len();
-            if out
-                .glyphs
-                .iter()
-                .any(|g| g.glyph_id() == 0 && g.0.start < end && g.0.end > offset)
-            {
-                assert!(out.missing.len() < out.limit as usize);
-                out.missing.push(
-                    u32::try_from(offset).unwrap_or(u32::MAX)
-                        ..u32::try_from(end).unwrap_or(u32::MAX),
-                );
-            }
-        }
         out.glyphs.sort_unstable_by(|a, b| {
             a.0.x
                 .total_cmp(&b.0.x)
                 .then_with(|| b.0.start.cmp(&a.0.start))
                 .then_with(|| a.0.w.total_cmp(&b.0.w))
         });
+    }
+}
+
+/// The grapheme clusters of `text` that a missing glyph (id 0) covers.
+fn missing_clusters(text: &str, out: &mut GlyphRun) {
+    // Only a row with a missing glyph can have missing clusters; skip the
+    // per-cluster scan for the rest.
+    if !out.glyphs.iter().any(|g| g.glyph_id() == 0) {
+        return;
+    }
+    for (offset, cluster) in text.grapheme_indices(true) {
+        let end = offset + cluster.len();
+        if out
+            .glyphs
+            .iter()
+            .any(|g| g.glyph_id() == 0 && g.0.start < end && g.0.end > offset)
+        {
+            assert!(out.missing.len() < out.limit as usize);
+            out.missing.push(
+                u32::try_from(offset).unwrap_or(u32::MAX)..u32::try_from(end).unwrap_or(u32::MAX),
+            );
+        }
     }
 }
 
