@@ -73,8 +73,8 @@ impl Splits {
                 let parsed = if value.is_empty() {
                     OPACITY_DEFAULT
                 } else {
-                    match value.parse::<f32>() {
-                        Ok(v) if v.is_finite() => v,
+                    match crate::number::float32(value) {
+                        Some(v) if v.is_finite() => v,
                         _ => return false,
                     }
                 };

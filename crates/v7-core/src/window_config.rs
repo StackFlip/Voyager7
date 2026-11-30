@@ -233,7 +233,7 @@ fn opacity(value: &str) -> Option<f64> {
     if value.is_empty() {
         return Some(1.0);
     }
-    let parsed = value.parse::<f64>().ok().filter(|v| v.is_finite())?;
+    let parsed = crate::number::float(value).filter(|v| v.is_finite())?;
     Some(parsed.clamp(0.0, 1.0))
 }
 

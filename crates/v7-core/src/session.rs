@@ -239,7 +239,7 @@ impl Session {
                         "v" => Layout::Vertical,
                         _ => return None,
                     },
-                    ratio: ratio.parse().ok().filter(|r: &f32| r.is_finite())?,
+                    ratio: crate::number::float32(ratio).filter(|r| r.is_finite())?,
                 });
             }
             ["leaf", points, profile, cwd, title, output] => {

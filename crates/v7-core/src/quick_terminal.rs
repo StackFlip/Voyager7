@@ -66,7 +66,7 @@ impl Size {
         if let Some(pixels) = value.strip_suffix("px") {
             return pixels.parse().ok().map(Self::Pixels);
         }
-        let percent: f32 = value.strip_suffix('%')?.parse().ok()?;
+        let percent = crate::number::float32(value.strip_suffix('%')?)?;
         (percent >= 0.0 && percent.is_finite()).then_some(Self::Percent(percent))
     }
     /// Ghostty's `toPixels` of `dimension`, at `dpi`: `px` are 96-DPI
@@ -265,7 +265,7 @@ fn duration_ms(value: &str) -> Option<u32> {
     if value.is_empty() {
         return Some(DURATION_DEFAULT_MS);
     }
-    let seconds: f64 = value.parse().ok()?;
+    let seconds = crate::number::float(value)?;
     if seconds.is_nan() {
         return None;
     }

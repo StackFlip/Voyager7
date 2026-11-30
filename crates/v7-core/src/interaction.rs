@@ -239,7 +239,7 @@ impl Interaction {
                 },
                 None => None,
             };
-            let Ok(number) = decoded.as_deref().unwrap_or(value).parse::<f64>() else {
+            let Some(number) = crate::number::float(decoded.as_deref().unwrap_or(value)) else {
                 return false;
             };
             if !number.is_finite() {

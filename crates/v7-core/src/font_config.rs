@@ -47,11 +47,7 @@ fn styled(key: &str) -> Option<(&'static str, usize)> {
 pub fn variation(value: &str) -> Option<([u8; 4], f32)> {
     let (id, number) = value.split_once('=')?;
     let id = <[u8; 4]>::try_from(id.trim().as_bytes()).ok()?;
-    let number = number
-        .trim()
-        .parse::<f32>()
-        .ok()
-        .filter(|n| n.is_finite())?;
+    let number = crate::number::float32(number.trim()).filter(|n| n.is_finite())?;
     Some((id, number))
 }
 /// Voyager7 extensions parsed by [`FontConfig::set`] too (ADR 0009 namespace).
@@ -149,7 +145,9 @@ impl FontConfig {
                 }
             }
             "font-size" => {
-                let Ok(size) = (if value.is_empty() { "12" } else { value }).parse::<f32>() else {
+                let Some(size) =
+                    crate::number::float32(if value.is_empty() { "12" } else { value })
+                else {
                     return false;
                 };
                 if !size.is_finite() || !(1.0..=128.0).contains(&size) {

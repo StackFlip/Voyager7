@@ -509,6 +509,7 @@ pub mod profiles;
 pub mod wt_fragments;
 
 pub mod notifications;
+pub mod number;
 
 pub mod progress;
 

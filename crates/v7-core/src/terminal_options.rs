@@ -106,7 +106,7 @@ impl TerminalOptions {
                     return true;
                 }
                 // Ghostty clamps out-of-range values.
-                let Ok(opacity) = value.parse::<f32>() else {
+                let Some(opacity) = crate::number::float32(value) else {
                     return false;
                 };
                 if !opacity.is_finite() {

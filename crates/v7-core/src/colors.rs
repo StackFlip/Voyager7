@@ -307,7 +307,7 @@ fn components(value: &str, intensity: bool) -> Option<Rgb> {
     for target in &mut result {
         let value = values.next()?;
         *target = if intensity {
-            let n: f64 = value.parse().ok()?;
+            let n = crate::number::float(value)?;
             if !(0.0..=1.0).contains(&n) {
                 return None;
             }

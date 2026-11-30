@@ -284,7 +284,7 @@ pub const FONT_SIZE_MAX: f32 = 128.0;
 /// Ghostty parses these parameters as floats; Voyager7 keeps hundredths so
 /// actions stay `Copy + Eq`. Negative steps are no-ops, as Ghostty clamps them.
 fn hundredths(value: &str) -> Option<u32> {
-    let value: f32 = value.parse().ok()?;
+    let value = crate::number::float32(value)?;
     if !value.is_finite() {
         return None;
     }
@@ -292,7 +292,7 @@ fn hundredths(value: &str) -> Option<u32> {
     Some((value.clamp(0.0, 25_500.0) * 100.0 + 0.5) as u32)
 }
 fn signed_hundredths(value: &str) -> Option<i32> {
-    let value: f32 = value.parse().ok()?;
+    let value = crate::number::float32(value)?;
     if !value.is_finite() {
         return None;
     }

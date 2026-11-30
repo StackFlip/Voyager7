@@ -199,7 +199,7 @@ impl CommandFinish {
                 let Some(volume) = (if value.is_empty() {
                     Some(AUDIO_VOLUME)
                 } else {
-                    value.parse::<f64>().ok().filter(|v| v.is_finite())
+                    crate::number::float(value).filter(|v| v.is_finite())
                 }) else {
                     return false;
                 };
