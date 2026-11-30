@@ -473,7 +473,8 @@ pub fn absolute_directory(path: &str) -> Result<String, u32> {
 }
 /// Run a synchronous process creation transaction with a temporary directory.
 /// # Errors
-/// Returns directory query/change errors. Always restores the process directory.
+/// Returns directory query/change errors before `create` runs. Restores the
+/// process directory; a failed restore is traced, and `create`'s result kept.
 pub fn in_directory<T>(directory: Option<&str>, create: impl FnOnce() -> T) -> Result<T, u32> {
     use windows_sys::Win32::System::Environment::{GetCurrentDirectoryW, SetCurrentDirectoryW};
     let Some(directory) = directory else {
@@ -487,8 +488,12 @@ pub fn in_directory<T>(directory: Option<&str>, create: impl FnOnce() -> T) -> R
             return Err(GetLastError());
         }
         let result = create();
+        // The program has started: keep it, as dropping it would end it.
         if SetCurrentDirectoryW(original.as_ptr()) == 0 {
-            return Err(GetLastError());
+            crate::trace(format_args!(
+                "the working directory could not be restored ({})",
+                GetLastError()
+            ));
         }
         Ok(result)
     }
@@ -521,7 +526,8 @@ pub fn with_prompt<T>(prompt: Option<&str>, create: impl FnOnce() -> T) -> Resul
 /// Temporarily set one spawn environment variable on the UI thread; the old
 /// value (or its absence) is restored afterwards.
 /// # Errors
-/// Returns Windows environment update errors.
+/// Returns a Windows error when the variable cannot be set, before `create`
+/// runs. A failed restore is traced, and `create`'s result kept.
 pub fn with_variable<T>(
     name: &str,
     value: Option<&str>,
@@ -545,6 +551,7 @@ pub fn with_variable<T>(
             return Err(GetLastError());
         }
         let result = create();
+        // The program has started: keep it, as dropping it would end it.
         if SetEnvironmentVariableW(
             key.as_ptr(),
             if old.is_empty() {
@@ -554,7 +561,10 @@ pub fn with_variable<T>(
             },
         ) == 0
         {
-            return Err(GetLastError());
+            crate::trace(format_args!(
+                "{name} could not be restored ({})",
+                GetLastError()
+            ));
         }
         Ok(result)
     }
