@@ -54,6 +54,8 @@ pub struct GpuObjects {
     swap: Com,
     target: Com,
     view: Com,
+    /// CPU-readable copy of `target`, created by the first readback
+    /// (`bitmap_into`) and dropped by `resize`; most targets only present.
     staging: Com,
     /// Layer 0 fills the target unless layers are placed (`set_layers`).
     layers: Vec<Layer>,
@@ -273,16 +275,29 @@ impl GpuObjects {
                 com!(self.device.0,9,fn(Raw,*const c_void,*mut Raw)->i32;self.target.0,ptr::null(),&raw mut self.view.0),
             )?;
         }
-        self.staging = self.texture(
+        Ok(())
+    }
+    /// The staging texture `bitmap_into` copies `target` into: the target's
+    /// description, CPU-readable.
+    fn create_staging(&self) -> Result<Com, i32> {
+        self.texture(
             &Texture {
+                width: self.width,
+                height: self.height,
+                mips: 1,
+                arrays: 1,
+                format: 87,
+                sample: Sample {
+                    count: 1,
+                    quality: 0,
+                },
                 usage: 3,
                 bind: 0,
                 access: 0x20000,
-                ..desc
+                misc: 0,
             },
             None,
-        )?;
-        Ok(())
+        )
     }
     fn create_pipeline(&mut self) -> Result<(), i32> {
         let vertex = if self.warp { VS_WARP } else { VS };
@@ -890,7 +905,7 @@ impl GpuObjects {
     /// Read into a preallocated BMP buffer, avoiding allocation during strip frames.
     /// # Errors
     /// Returns Map failure or invalid buffer dimensions.
-    pub fn bitmap_into(&self, out: &mut [u8]) -> Result<(), i32> {
+    pub fn bitmap_into(&mut self, out: &mut [u8]) -> Result<(), i32> {
         let bytes = self
             .width
             .checked_mul(self.height)
@@ -900,6 +915,9 @@ impl GpuObjects {
             return Err(-1);
         }
         bmp_header(out, self.width, self.height, bytes)?;
+        if self.staging.0.is_null() {
+            self.staging = self.create_staging()?;
+        }
         let mut mapped = Mapped::default();
         // SAFETY: Staging matches target dimensions, is CPU-readable, and is unmapped after copying each pitched row.
         unsafe {

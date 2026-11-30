@@ -300,6 +300,15 @@ mod probe {
                 d3d(retained.paint())?;
             }
         }
+        // Every readback above reused a staging texture made by an earlier
+        // capture, resize (step 110/128) or recreated device (step 72). A
+        // renderer's very first capture of the same scene must agree.
+        let mut first = d3d(Renderer::new(None, 256, 256, true))?;
+        d3d(first.configure(&atlas, &colors, &frame(199)))?;
+        d3d(first.paint())?;
+        if d3d(first.bitmap())? != d3d(reference.bitmap())? {
+            return Err("first readback differs from reused staging".into());
+        }
         // A -> B -> repeated Present -> A must repaint the old scene, rather
         // than accidentally comparing A with keys retained from before B.
         for repeats in 0..5 {
