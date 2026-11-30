@@ -41,33 +41,31 @@ On first run, Voyager7 creates a commented config template at `%APPDATA%\Voyager
 
 ## Features
 
-- **Configuration, themes and CLI:** Ghostty configuration superset (`v7-*` extensions),
-  821 built-in themes (`+list-themes`), native Settings editor, and Ghostty `+action` CLI
-  including `+ssh` — [docs/configuration.md](docs/configuration.md).
-- **Tabs and titles:** File Pilot-style GPU tab strip (native caption on Windows 10, native
-  Aero caption on Windows 7), per-tab taskbar thumbnails, and manual tab/window/split titles —
-  [docs/tabs-and-titles.md](docs/tabs-and-titles.md).
-- **Shell profiles and drag-and-drop:** automatic detection of installed shells and WSL
-  distributions, Windows Terminal JSON fragments, taskbar jump list, and shell-aware path
-  quoting when dropping files — [docs/shell-profiles.md](docs/shell-profiles.md).
-- **Splits:** horizontal and vertical splits with independent Backends, zoom, resize overlay,
-  per-split search, and Ghostty key bindings — [docs/splits.md](docs/splits.md).
-- **Quick terminal:** edge-docked drop-down terminal bound with `global:` hotkeys or
-  `voyager7 +toggle-quick-terminal` — [docs/quick-terminal.md](docs/quick-terminal.md).
-- **Keyboard selection, URLs and moving tabs:** `adjust_selection`, block selection, Mark mode
-  (`Ctrl+Shift+M`), rich HTML/RTF clipboard copy, Ctrl+click links, and tab tear-off/drag —
-  [docs/keyboard-selection-and-urls.md](docs/keyboard-selection-and-urls.md).
-- **Kitty graphics:** inline, file, and shared-memory images, Unicode placeholders, and
-  animation on bundled ConPTY and the Windows 7 Hook —
-  [docs/kitty-graphics.md](docs/kitty-graphics.md).
-- **Toasts, progress and notifications:** clipboard/reload tooltips, OSC 9;4 progress bars
-  and taskbar progress, OSC 133 command-finish alerts, and configurable bell —
-  [docs/notifications.md](docs/notifications.md).
-- **80- and 132-column mode:** DECCOLM (`ESC[?40h`, `ESC[?3h`/`?3l`) window and console
-  resizing on ConPTY and Windows 7 — [docs/column-modes.md](docs/column-modes.md).
-- **Default terminal:** native default-terminal registration on Windows 10 22H2/11 and
-  optional Explorer hook (`v7-defterm.dll`) on Windows 7–10 —
-  [docs/default-terminal.md](docs/default-terminal.md).
+- **[Configuration, themes and CLI](docs/configuration.md):** Ghostty configuration superset
+  (`v7-*` extensions), 821 built-in themes (`+list-themes`), native Settings editor, and
+  Ghostty `+action` CLI including `+ssh`.
+- **[Tabs and titles](docs/tabs-and-titles.md):** File Pilot-style GPU tab strip (native
+  caption on Windows 10, native Aero caption on Windows 7), per-tab taskbar thumbnails, and
+  manual tab/window/split titles.
+- **[Shell profiles and drag-and-drop](docs/shell-profiles.md):** automatic detection of
+  installed shells and WSL distributions, Windows Terminal JSON fragments, taskbar jump list,
+  and shell-aware path quoting when dropping files.
+- **[Splits](docs/splits.md):** horizontal and vertical splits with independent Backends,
+  zoom, resize overlay, per-split search, and Ghostty key bindings.
+- **[Quick terminal](docs/quick-terminal.md):** edge-docked drop-down terminal bound with
+  `global:` hotkeys or `voyager7 +toggle-quick-terminal`.
+- **[Keyboard selection, URLs and moving tabs](docs/keyboard-selection-and-urls.md):**
+  `adjust_selection`, block selection, Mark mode (`Ctrl+Shift+M`), rich HTML/RTF clipboard
+  copy, Ctrl+click links, and tab tear-off/drag.
+- **[Kitty graphics](docs/kitty-graphics.md):** inline, file, and shared-memory images,
+  Unicode placeholders, and animation on bundled ConPTY and the Windows 7 Hook.
+- **[Toasts, progress and notifications](docs/notifications.md):** clipboard/reload tooltips,
+  OSC 9;4 progress bars and taskbar progress, OSC 133 command-finish alerts, and configurable
+  bell.
+- **[80- and 132-column mode](docs/column-modes.md):** DECCOLM (`ESC[?40h`, `ESC[?3h`/`?3l`)
+  window and console resizing on ConPTY and Windows 7.
+- **[Default terminal](docs/default-terminal.md):** native default-terminal registration on
+  Windows 10 22H2/11 and optional Explorer hook (`v7-defterm.dll`) on Windows 7 to 10.
 
 ## Documentation
 
