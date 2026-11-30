@@ -166,6 +166,14 @@ fn space_segment(line: &[char], i: usize, dotted: bool) -> Option<usize> {
         (end > body).then_some(end)
     }
 }
+/// Whether `line[start..end]` ends in `:DIGITS`.
+fn located(line: &[char], start: usize, end: usize) -> bool {
+    let mut i = end;
+    while i > start && at(line, i - 1).is_some_and(|c| c.is_ascii_digit()) {
+        i -= 1;
+    }
+    i < end && i > start && at(line, i - 1) == Some(':')
+}
 /// `(?<!:)`: back off trailing colons, never below `floor`.
 fn no_trailing_colon(line: &[char], floor: usize, mut end: usize) -> Option<usize> {
     while end > floor && at(line, end - 1) == Some(':') {
@@ -181,8 +189,12 @@ fn rooted(line: &[char], start: usize) -> Option<usize> {
     if end == body {
         return None;
     }
-    // Bounded: each space segment consumes at least two characters.
-    while let Some(next) = space_segment(line, end, dotted) {
+    // Bounded: each space segment consumes at least two characters. A path
+    // that already ends in `:LINE` or `:LINE:COL` takes no more words
+    // (Voyager7: `C:\x\config:3:1 and` is the file `config`, line 3).
+    while !located(line, body, end)
+        && let Some(next) = space_segment(line, end, dotted)
+    {
         end = next;
     }
     no_trailing_colon(line, body, end)
@@ -416,6 +428,11 @@ mod tests {
                 "C:\\Program Files\\Voyager7\\voyager7.exe",
             ),
             ("  --> src/main.rs:10:5", "src/main.rs:10:5"),
+            ("see C:\\v7\\config:3:1 and more", "C:\\v7\\config:3:1"),
+            (
+                "see C:\\v7\\my folder\\config:3 and",
+                "C:\\v7\\my folder\\config:3",
+            ),
         ] {
             assert_eq!(first(input).as_deref(), Some(expected), "{input}");
         }
