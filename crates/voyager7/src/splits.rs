@@ -18,6 +18,8 @@ pub(super) struct View {
     state: v7_vt::render::RenderState,
     geometry: v7_core::Geometry,
     font_size: FontSize,
+    /// Its surface's font (`surface_fonts`).
+    font: super::surface_fonts::SurfaceFont,
     layer: usize,
 }
 impl Presentation {
@@ -29,12 +31,32 @@ impl Presentation {
         core::mem::swap(&mut self.state, &mut view.state);
         core::mem::swap(&mut self.geometry, &mut view.geometry);
         core::mem::swap(&mut self.font_size, &mut view.font_size);
+        core::mem::swap(&mut self.shown_font, &mut view.font);
         core::mem::swap(&mut self.layer, &mut view.layer);
+        self.use_shown_font()?;
         self.renderer.select(self.layer).map_err(|_| ())
     }
     /// A fresh drawing of `terminal` at `size` with an unfocused (hollow)
     /// cursor, uploaded to `layer`.
     pub(super) fn build_view(
+        &mut self,
+        terminal: &mut v7_vt::Terminal,
+        selection: crate::selection::Selection,
+        font: (FontSize, super::surface_fonts::SurfaceFont),
+        place: ((u32, u32), usize),
+        sprites: bool,
+        dim: Option<[f32; 4]>,
+    ) -> Result<View, ()> {
+        let (font_size, font) = font;
+        self.use_font(font.as_ref())?;
+        let view = self.build_view_now(terminal, selection, font_size, place, sprites, dim);
+        self.use_shown_font()?;
+        let mut view = view?;
+        view.font = font;
+        Ok(view)
+    }
+    /// `build_view` with the view's font already active.
+    fn build_view_now(
         &mut self,
         terminal: &mut v7_vt::Terminal,
         selection: crate::selection::Selection,
@@ -73,6 +95,7 @@ impl Presentation {
             state,
             geometry,
             font_size,
+            font: None,
             layer,
         })
     }
@@ -149,6 +172,21 @@ impl Presentation {
     /// cursor hollow (typing does not reach it), dimmed when unfocused; and
     /// its default background.
     pub(super) fn thumbnail_frame(
+        &mut self,
+        terminal: &mut v7_vt::Terminal,
+        font: (FontSize, super::surface_fonts::SurfaceFont),
+        selection: crate::selection::Selection,
+        drawing: ((u32, u32), bool),
+        dim: Option<[f32; 4]>,
+    ) -> Option<(Frame, [u8; 3])> {
+        let (font_size, font) = font;
+        self.use_font(font.as_ref()).ok()?;
+        let frame = self.thumbnail_frame_now(terminal, font_size, selection, drawing, dim);
+        self.use_shown_font().ok()?;
+        frame
+    }
+    /// `thumbnail_frame` with that surface's font active.
+    fn thumbnail_frame_now(
         &mut self,
         terminal: &mut v7_vt::Terminal,
         font_size: FontSize,

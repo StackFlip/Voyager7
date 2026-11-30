@@ -55,6 +55,61 @@ pub const APPEARANCE_PENDING: [&str; 5] = [
     "palette-harmonious",
     "faint-opacity",
 ];
+/// The font keys, the cursor keys and `env` a profile file may set: its
+/// Surfaces draw with its font and cursor and start with its variables,
+/// over the main configuration's.
+#[must_use]
+pub fn surface_key(key: &str) -> bool {
+    crate::font_config::KEYS.contains(&key)
+        || crate::cursor_config::KEYS.contains(&key)
+        || key == crate::env::KEY
+}
+/// Whether `value` is valid for surface key `key`.
+fn surface_valid(key: &str, value: &str) -> bool {
+    if crate::font_config::KEYS.contains(&key) {
+        crate::font_config::FontConfig::default().set(key, value)
+    } else if crate::cursor_config::KEYS.contains(&key) {
+        crate::cursor_config::CursorConfig::default().set(key, value)
+    } else {
+        crate::env::Env::default().set(value)
+    }
+}
+/// What a profile's surface entries ([`surface_key`]) make of the main
+/// configuration's font, cursor and variables: each one only when the
+/// profile sets a key of its kind.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SurfaceLook {
+    pub font: Option<crate::font_config::FontConfig>,
+    pub cursor: Option<crate::cursor_config::CursorConfig>,
+    pub env: Option<crate::env::Env>,
+}
+impl SurfaceLook {
+    /// `entries` over the main configuration's values.
+    #[must_use]
+    pub fn over(
+        entries: &[(String, String)],
+        font: &crate::font_config::FontConfig,
+        cursor: &crate::cursor_config::CursorConfig,
+        env: &crate::env::Env,
+    ) -> Self {
+        let mut look = Self::default();
+        for (key, value) in entries {
+            if crate::font_config::KEYS.contains(&key.as_str()) {
+                // Repeatable keys append, as Ghostty includes do: a profile
+                // writes `font-family =` first for a family of its own
+                // (ADR 0013, trade-off 1).
+                look.font
+                    .get_or_insert_with(|| font.clone())
+                    .set(key, value);
+            } else if crate::cursor_config::KEYS.contains(&key.as_str()) {
+                look.cursor.get_or_insert(*cursor).set(key, value);
+            } else if key == crate::env::KEY {
+                look.env.get_or_insert_with(|| env.clone()).set(value);
+            }
+        }
+        look
+    }
+}
 /// The theme a detected PowerShell older than 7 gets by default (ADR 0016).
 pub const POWERSHELL_THEME: &str = "Campbell Powershell";
 /// A profile file's extension, as Ghostty's `config.ghostty`.
@@ -179,6 +234,8 @@ pub struct ProfileFile {
     pub integration: Vec<(String, String)>,
     /// `theme` and colour entries, in order (ADR 0016).
     pub appearance: Vec<(String, String)>,
+    /// Font, cursor and `env` entries, in order ([`surface_key`]).
+    pub surface: Vec<(String, String)>,
 }
 impl ProfileFile {
     /// Read the entries of profile `key`'s file (includes already loaded, in
@@ -237,6 +294,12 @@ impl ProfileFile {
             key if APPEARANCE_PENDING.contains(&key) => {
                 return Err(Problem::Scope("not supported yet"));
             }
+            key if surface_key(key) => {
+                if !surface_valid(key, value) {
+                    return Err(Problem::Invalid);
+                }
+                self.surface.push((key.into(), value.into()));
+            }
             "v7-profile-icon" => self.icon = (!empty).then(|| Icon::parse(value)).flatten(),
             "v7-profile-tab-color" => {
                 self.tab_color = if empty {
@@ -270,7 +333,6 @@ enum Problem {
 /// The diagnostic for a key a profile cannot change.
 fn scope(key: &str) -> &'static str {
     let appearance = crate::colors::KEYS.contains(&key)
-        || crate::font_config::KEYS.contains(&key)
         || [
             "cursor-",
             "font-",
@@ -391,6 +453,8 @@ pub struct Profile {
     /// Its `theme` and colour entries (ADR 0016): the profile file's, else a
     /// built-in default theme. Empty: the main configuration's colours.
     pub appearance: Vec<(String, String)>,
+    /// The profile file's font, cursor and `env` entries ([`surface_key`]).
+    pub surface: Vec<(String, String)>,
 }
 
 /// Every profile in menu order, and the default.
@@ -583,6 +647,7 @@ fn base(
         source,
         integration: Vec::new(),
         appearance: Vec::new(),
+        surface: Vec::new(),
     }
 }
 fn apply(profile: &mut Profile, file: &ProfileFile, comspec: &str) {
@@ -608,6 +673,7 @@ fn apply(profile: &mut Profile, file: &ProfileFile, comspec: &str) {
     profile.hidden = file.hidden.unwrap_or(false);
     profile.integration.clone_from(&file.integration);
     profile.appearance.clone_from(&file.appearance);
+    profile.surface.clone_from(&file.surface);
 }
 /// `v7-profile-order`'s profiles first, in its order; the rest keep theirs.
 fn order(list: &mut [Profile], names: &[String]) {
@@ -951,6 +1017,80 @@ mod tests {
     }
 
     #[test]
+    fn fonts_cursors_and_env_are_profile_scoped() {
+        let (file, problems) = file(
+            "F",
+            "font-family =\nfont-family = Consolas\nfont-size = 14\nfont-feature = -calt\nfont-variation = wght=300\nfont-style-bold = false\ncursor-style = bar\ncursor-style-blink = false\nenv = EDITOR=notepad\nenv = NOPE\nadjust-cell-height = 10%\nfont-size = huge\n",
+        );
+        let text = problems.join("\n");
+        assert!(text.contains("env: invalid value"), "{text}");
+        assert!(text.contains("font-size: invalid value"), "{text}");
+        assert!(
+            text.contains("adjust-cell-height: not supported in a profile yet"),
+            "{text}"
+        );
+        assert_eq!(problems.len(), 3, "{text}");
+        assert_eq!(file.surface.len(), 9);
+        let mut main_font = crate::font_config::FontConfig::default();
+        main_font.set("font-family", "Cascadia Mono");
+        main_font.set("font-family", "Segoe UI Symbol");
+        main_font.set("font-feature", "ss01");
+        let mut main_env = crate::env::Env::default();
+        main_env.set("LANG=C");
+        let look = SurfaceLook::over(
+            &file.surface,
+            &main_font,
+            &crate::cursor_config::CursorConfig::default(),
+            &main_env,
+        );
+        let font = look.font.unwrap();
+        // `font-family =` first: the profile's own family list.
+        assert_eq!(font.families, ["Consolas"]);
+        assert_eq!(font.family, "Consolas");
+        assert!((font.size - 14.0).abs() < f32::EPSILON);
+        assert_eq!(font.features, [("ss01".into(), 1), ("calt".into(), 0)]);
+        assert_eq!(font.variations[0], [(*b"wght", 300.0)]);
+        assert!(font.style_disabled(1));
+        let cursor = look.cursor.unwrap();
+        assert_eq!(cursor.style, crate::cursor_config::Style::Bar);
+        assert_eq!(cursor.blink, Some(false));
+        let env = look.env.unwrap();
+        assert_eq!(env.get("LANG"), Some("C"));
+        assert_eq!(env.get("EDITOR"), Some("notepad"));
+    }
+
+    #[test]
+    fn a_profile_without_surface_keys_keeps_the_main_ones() {
+        let look = SurfaceLook::over(
+            &[("cursor-style".into(), "underline".into())],
+            &crate::font_config::FontConfig::default(),
+            &crate::cursor_config::CursorConfig::default(),
+            &crate::env::Env::default(),
+        );
+        assert_eq!(look.font, None);
+        assert_eq!(look.env, None);
+        assert!(look.cursor.is_some());
+        // A size alone keeps the main family list.
+        let mut main = crate::font_config::FontConfig::default();
+        main.set("font-family", "Consolas");
+        let sized = SurfaceLook::over(
+            &[("font-size".into(), "20".into())],
+            &main,
+            &crate::cursor_config::CursorConfig::default(),
+            &crate::env::Env::default(),
+        );
+        assert_eq!(sized.font.unwrap().families, ["Consolas"]);
+        // Without the reset line a family appends, as a Ghostty include does.
+        let appended = SurfaceLook::over(
+            &[("font-family".into(), "Courier New".into())],
+            &main,
+            &crate::cursor_config::CursorConfig::default(),
+            &crate::env::Env::default(),
+        );
+        assert_eq!(appended.font.unwrap().families, ["Consolas", "Courier New"]);
+    }
+
+    #[test]
     fn colours_and_themes_are_profile_scoped() {
         let (file, problems) = file(
             "W",
@@ -965,14 +1105,13 @@ mod tests {
             ]
         );
         let text = problems.join("\n");
-        assert!(
-            text.contains("font-size: not supported in a profile yet"),
-            "{text}"
-        );
+        // Fonts are profile-scoped too.
+        assert!(!text.contains("font-size"), "{text}");
+        assert_eq!(file.surface, [("font-size".into(), "9".into())]);
         assert!(text.contains("bold-color: not supported yet"), "{text}");
         assert!(text.contains("cursor-color: invalid value"), "{text}");
         assert!(text.contains("theme: invalid value"), "{text}");
-        assert_eq!(problems.len(), 4);
+        assert_eq!(problems.len(), 3);
     }
 
     fn shells() -> Vec<Detected> {

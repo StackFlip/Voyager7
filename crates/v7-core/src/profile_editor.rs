@@ -319,6 +319,7 @@ fn bare(name: &str, command: &str) -> Profile {
         source: Source::Config,
         integration: Vec::new(),
         appearance: Vec::new(),
+        surface: Vec::new(),
     }
 }
 /// A value as the config parser reads it back: surrounding whitespace and a

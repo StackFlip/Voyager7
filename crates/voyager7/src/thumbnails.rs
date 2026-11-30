@@ -80,6 +80,23 @@ impl Presentation {
         &mut self,
         offscreen: &mut Offscreen,
         terminal: &mut v7_vt::Terminal,
+        font: (
+            v7_core::font_size::FontSize,
+            Option<&alloc::rc::Rc<v7_core::font_config::FontConfig>>,
+        ),
+        selection: crate::selection::Selection,
+        sprites: bool,
+    ) -> Option<(Vec<u8>, [u8; 3])> {
+        self.use_font(font.1).ok()?;
+        let bitmap = self.tab_bitmap_now(offscreen, terminal, font.0, selection, sprites);
+        self.use_shown_font().ok()?;
+        bitmap
+    }
+    /// `tab_bitmap` with that tab's font active.
+    fn tab_bitmap_now(
+        &mut self,
+        offscreen: &mut Offscreen,
+        terminal: &mut v7_vt::Terminal,
         font_size: v7_core::font_size::FontSize,
         selection: crate::selection::Selection,
         sprites: bool,

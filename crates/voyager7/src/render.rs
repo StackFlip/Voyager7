@@ -36,6 +36,8 @@ pub struct Session<'a> {
     pub cursor: Option<&'a v7_core::cursor_config::CursorConfig>,
     /// A profile's own `env` over the configuration's.
     pub env: Option<&'a v7_core::env::Env>,
+    /// A profile's own font keys (`font-family`, `font-size`, ...).
+    pub font: Option<&'a v7_core::font_config::FontConfig>,
 
     pub conpty: &'a str,
     /// A console handed over (`--v7-handoff=`, ADR 0014, or the hook's
@@ -64,6 +66,7 @@ impl<'a> Session<'a> {
             profile: None,
             cursor: None,
             env: None,
+            font: None,
             conpty: settings.conpty,
             handoff: None,
         }
@@ -108,10 +111,15 @@ fn prepare(
     let mut state = v7_vt::render::RenderState::new().map_err(|_| ())?;
     state.update(terminal).map_err(|_| ())?;
     let mut screen = Screen::capture(&mut state)?;
-    let (mut engine, fallback) = crate::fonts::configured(&screen, font, &settings.font)?;
-    let attrs = crate::fonts::attrs(&settings.font);
-    let font_size =
-        font_size.unwrap_or_else(|| v7_core::font_size::FontSize::configured(settings.font.size));
+    // The first surface's profile may have its own font (`surface_fonts`).
+    let config = session.font.unwrap_or(&settings.font);
+    let (mut engine, fallback) = crate::fonts::configured(&screen, font, config)?;
+    let attrs = crate::fonts::attrs(config);
+    let font_size = surface_fonts::start_size(
+        session.font,
+        font_size.unwrap_or_else(|| v7_core::font_size::FontSize::configured(settings.font.size)),
+        settings.font.size,
+    );
     let geometry = geometry_size(&screen, &mut engine, &attrs, pixels(font_size))?;
     if cell_pixels(terminal, geometry)? {
         state.update(terminal).map_err(|_| ())?;
@@ -215,6 +223,9 @@ fn prepare(
                 fallback,
                 blink_epoch: platform::fonts::milliseconds(),
                 previewed: None,
+                font: session.font.cloned().map(Rc::new),
+                shown_font: session.font.cloned().map(Rc::new),
+                fonts: Vec::new(),
             },
         )));
     }
@@ -431,6 +442,12 @@ struct Presentation {
     fallback: crate::fonts::Fallback,
     /// The link target the preview shows (`link-previews`), if any.
     previewed: Option<String>,
+    /// The font `engine`, `attrs` and `fallback` are for, and the shown
+    /// drawing's font (`surface_fonts`).
+    font: surface_fonts::SurfaceFont,
+    shown_font: surface_fonts::SurfaceFont,
+    /// Engines of the window's other fonts.
+    fonts: Vec<surface_fonts::FontSlot>,
     /// When the focused cursor's blink last restarted visible (typing,
     /// focus), in `platform::fonts::milliseconds`.
     blink_epoch: u64,
@@ -441,6 +458,8 @@ mod actions;
 mod host_crash;
 #[path = "splits.rs"]
 mod splits;
+#[path = "surface_fonts.rs"]
+mod surface_fonts;
 #[path = "tabs.rs"]
 mod tabs;
 #[path = "thumbnails.rs"]
@@ -830,9 +849,7 @@ impl Presentation {
         .map_err(|()| String::from("clipboard failed"))?;
         self.settings = Rc::new(next);
         self.font_size = font_size;
-        self.engine = engine;
-        self.fallback = fallback;
-        self.attrs = attrs;
+        self.main_font(engine, fallback, attrs);
         self.state =
             v7_vt::render::RenderState::new().map_err(|_| String::from("capture failed"))?;
         self.state

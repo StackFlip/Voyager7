@@ -335,7 +335,7 @@ impl Tabs {
             let view = scene.build_view(
                 &mut surface.terminal,
                 surface.mouse.selection,
-                surface.font_size,
+                (surface.font_size, surface.font.clone()),
                 (size(pane.rect)?, layer),
                 session.sprites,
                 dim,
@@ -445,7 +445,7 @@ impl Tabs {
                 let grid = super::resized_grid(
                     pane_size.0,
                     pane_size.1,
-                    scene.geometry_for(surface.font_size)?,
+                    scene.geometry_for(surface.font_size, surface.font.as_ref())?,
                 )?;
                 surface.viewport = Some((pane_size, grid));
             }
@@ -660,7 +660,7 @@ pub(super) fn tab_bitmap(
         let surface = tab.surfaces.iter_mut().find(|s| s.id == pane.id)?;
         let (frame, color) = scene.thumbnail_frame(
             &mut surface.terminal,
-            surface.font_size,
+            (surface.font_size, surface.font.clone()),
             surface.mouse.selection,
             (size(pane.rect).ok()?, session.sprites),
             (pane.id != focused).then_some(dim).flatten(),
