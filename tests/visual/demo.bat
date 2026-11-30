@@ -1,6 +1,8 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 rem ASCII-only commands; keep CRLF for native Win7 cmd under CP 65001.
+rem shift moves the script path out of parameter 0: keep its folder first.
+set "DEMO_DIR=%~dp0"
 set "DEMO_NAME="
 set "DEMO_NOPAUSE="
 set "DEMO_STATUS=0"
@@ -21,7 +23,7 @@ for /f "tokens=2 delims=:" %%C in ('chcp') do set "DEMO_CODEPAGE=%%C"
 chcp 65001 >nul
 set "DEMO_ESC="
 set "DEMO_FOUND="
-for /f "usebackq tokens=1-4 delims=|" %%A in ("%~dp0demos.txt") do call :select "%%A" "%%B" "%%C"
+for /f "usebackq tokens=1-4 delims=|" %%A in ("%DEMO_DIR%demos.txt") do call :select "%%A" "%%B" "%%C"
 if not defined DEMO_FOUND goto unknown
 goto cleanup
 :select
@@ -31,7 +33,7 @@ if "%~2"=="interactive" exit /b
 :play
 if defined DEMO_FOUND if not defined DEMO_NOPAUSE pause
 set "DEMO_FOUND=1"
-type "%~dp0%~3"
+type "%DEMO_DIR%%~3"
 if errorlevel 1 set "DEMO_STATUS=1"
 exit /b
 :unknown
@@ -42,7 +44,7 @@ set "DEMO_STATUS=2"
 if defined DEMO_CODEPAGE chcp %DEMO_CODEPAGE% >nul
 endlocal & exit /b %DEMO_STATUS%
 :list
-for /f "usebackq tokens=1-4 delims=|" %%A in ("%~dp0demos.txt") do echo %%A - %%D
+for /f "usebackq tokens=1-4 delims=|" %%A in ("%DEMO_DIR%demos.txt") do echo %%A - %%D
 endlocal & exit /b 0
 :usage
 echo Usage: demo.bat [name^|all] [--no-pause] 1>&2

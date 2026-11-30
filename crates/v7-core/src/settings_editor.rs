@@ -756,6 +756,31 @@ const SURFACE_DEFAULTS: [(&str, &str); 21] = [
     ("cursor-style-blink", ""),
     (crate::env::KEY, ""),
 ];
+/// What `+show-config --changes-only` (its default) prints of `entries`:
+/// those not at their default. As in Ghostty, `palette` is one value: its
+/// 256 lines all show when any colour differs from the default palette,
+/// and none show otherwise.
+#[must_use]
+pub fn changed_entries(entries: Vec<(String, String)>) -> Vec<(String, String)> {
+    let defaults = defaults_entries();
+    let palette = |e: &(String, String)| e.0 == "palette";
+    let default_palette: Vec<_> = crate::colors::Colors::default()
+        .entries()
+        .into_iter()
+        .filter(palette)
+        .collect();
+    let palette_changed = !entries.iter().filter(|e| palette(e)).eq(&default_palette);
+    entries
+        .into_iter()
+        .filter(|e| {
+            if palette(e) {
+                palette_changed
+            } else {
+                !defaults.contains(e)
+            }
+        })
+        .collect()
+}
 #[must_use]
 pub fn defaults_entries() -> Vec<(String, String)> {
     // Only settings Voyager7 implements are effective defaults (ADR 0010).

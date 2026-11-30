@@ -348,11 +348,11 @@ fn show(args: &[String]) -> Result<(), String> {
     } else {
         None
     };
+    if changes {
+        entries = v7_core::settings_editor::changed_entries(entries);
+    }
     let mut report = String::new();
     for (key, val) in &entries {
-        if changes && defaults_entries().contains(&(key.clone(), val.clone())) {
-            continue;
-        }
         if let Some(data) = &documentation
             && let Some(text) = lookup(data, key)
         {
