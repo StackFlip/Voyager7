@@ -1327,9 +1327,9 @@ impl LiveWindow {
             events,
             ..
         } = self;
-        let arguments = platform::arguments();
-        let diagnostic = diagnostic_path(&arguments);
         events.merge(window.events());
+        let arguments = diagnostic_arguments(*events);
+        let diagnostic = diagnostic_path(&arguments);
         // Another monitor's DPI (WM_DPICHANGED): every surface measures its
         // cells again and the window lays out anew (ADR 0020).
         if window.dpi() != scene.dpi {
@@ -1391,6 +1391,15 @@ impl LiveWindow {
             scene.snapshot_grid(path, &surface.terminal, &arguments)?;
         }
         Ok(())
+    }
+}
+/// The command line for a pass with a test harness's diagnostic event, else
+/// nothing: an ordinary pass neither reads nor allocates it.
+fn diagnostic_arguments(events: platform::Events) -> Vec<String> {
+    if events.surface() || events.diagnostic() {
+        platform::arguments()
+    } else {
+        Vec::new()
     }
 }
 #[allow(clippy::too_many_lines)] // Application dispatch and bounded surface creation transaction.
