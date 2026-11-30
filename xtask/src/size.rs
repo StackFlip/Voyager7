@@ -2,10 +2,6 @@ use crate::{EXE, TARGET, TaskResult, run};
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
 const BUDGET_BYTES: u64 = 5_000_000;
-/// Temporary hard ceiling while the owner allows the build over the 5 MB
-/// budget (kitty graphics and the 2026-11-29 feature round); a size pass
-/// brings it back under `BUDGET_BYTES`, then this goes back to the budget.
-const CEILING_BYTES: u64 = 5_400_000;
 const RUST_CRATES: &[&str] = &[
     "cosmic_text",
     "harfrust",
@@ -79,14 +75,8 @@ pub fn size() -> TaskResult {
     gate(length)
 }
 fn gate(bytes: u64) -> TaskResult {
-    if bytes > CEILING_BYTES {
-        Err("executable exceeds the temporary 5.4 MB ceiling".into())
-    } else if bytes > BUDGET_BYTES {
-        eprintln!(
-            "warning: executable exceeds the 5 MB budget by {} bytes (allowed until the size pass)",
-            bytes - BUDGET_BYTES
-        );
-        Ok(())
+    if bytes > BUDGET_BYTES {
+        Err("executable exceeds 5 MB".into())
     } else {
         Ok(())
     }
@@ -311,7 +301,6 @@ mod tests {
     #[test]
     fn gate_uses_decimal_megabytes() {
         assert!(gate(BUDGET_BYTES).is_ok());
-        assert!(gate(CEILING_BYTES).is_ok());
-        assert!(gate(CEILING_BYTES + 1).is_err());
+        assert!(gate(BUDGET_BYTES + 1).is_err());
     }
 }
