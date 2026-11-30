@@ -64,6 +64,12 @@ On first run, Voyager7 creates a commented config template at `%APPDATA%\Voyager
   copy, Ctrl+click links, and tab tear-off/drag.
 - **[Kitty graphics](docs/kitty-graphics.md):** inline, file, and shared-memory images,
   Unicode placeholders, and animation on bundled ConPTY and the Windows 7 Hook.
+- **[Right-to-left text and complex scripts](docs/adr/0007-paragraph-bidi-policy.md):**
+  per-row implicit BiDi reordering (UAX #9) with logical cursor and selection mapping, Arabic
+  joining and shaping across cells, combining marks, and per-cluster fallback fonts (`v7-bidi`,
+  `v7-bidi-base`). Levels resolve per row rather than across wrapped paragraphs, BiDi escape
+  sequences are not implemented yet, and mixed Arabic/Latin paragraphs stay left-to-right under
+  `auto` ([known limits in ADR 0007](docs/adr/0007-paragraph-bidi-policy.md#consequences)).
 - **[Toasts, progress and notifications](docs/notifications.md):** clipboard/reload tooltips,
   OSC 9;4 progress bars and taskbar progress, OSC 133 command-finish alerts, and configurable
   bell.
@@ -84,6 +90,10 @@ and on the Microsoft Basic Render Driver). Up to three runs each, medians. Times
 | Windows 10, 50 MB | 12.9 to 16.6 s | 27.8 s | **8.0 s** | did not finish | 43.4 s | did not finish |
 | Windows 10, 1 tab | 73 MiB | 17 MiB | 75 MiB | 47 MiB | 65 MiB | 82 MiB |
 | Windows 10, 10 tabs | **174 MiB** | n/a | 223 MiB | 317 MiB | n/a | 175 MiB |
+
+In these runs Voyager7 printed 50 MB in about 13 to 17 s on Windows 10, where Alacritty took
+43 s and WezTerm did not finish, at similar or lower memory than WezTerm (73 vs 82 MiB for one
+tab, 174 vs 175 MiB for ten). Unlike both, it also runs on Windows 7.
 
 Versions: ConEmu 230724, Windows Terminal 1.25.2733.0, Alacritty 0.17.0, WezTerm 20240203.
 Results on real GPUs will differ. Method, raw numbers and the Nushell comparison:
@@ -121,6 +131,16 @@ Full index: [docs/README.md](docs/README.md). Vocabulary is fixed in [GLOSSARY.m
   [memory.md](docs/guides/memory.md), [emoji-sidecars.md](docs/guides/emoji-sidecars.md),
   [filepilot.md](docs/guides/filepilot.md), [references.md](docs/guides/references.md), and
   [test-results.md](docs/guides/test-results.md).
+
+## Acknowledgements
+
+Thanks to [cosmic-text](https://github.com/pop-os/cosmic-text), which serves as Voyager7's
+`no_std` Text Engine on every platform, including Windows 7. It gives Voyager7 OpenType shaping
+through HarfRust (including Arabic joining and complex-script shaping), glyph and color-emoji
+rasterization through swash, and font database and fallback handling over our loaded fonts.
+
+Voyager7 is also built on [Ghostty](https://github.com/ghostty-org/ghostty): `libghostty-vt`
+is the VT engine, and Ghostty defines the configuration, theme, and `+action` CLI model.
 
 ## Licensing and signing
 
