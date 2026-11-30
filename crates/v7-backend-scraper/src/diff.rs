@@ -38,11 +38,17 @@ impl Diff {
     /// # Errors
     /// Rejects zero or excessive budgets.
     pub fn new(limit: usize) -> Result<Self, Error> {
+        Self::with_initial_capacity(limit, limit)
+    }
+    /// Set the output cap independently of the initial allocation.
+    /// # Errors
+    /// Rejects zero or excessive output budgets.
+    pub fn with_initial_capacity(limit: usize, initial: usize) -> Result<Self, Error> {
         if limit == 0 || limit > 128 * 1024 * 1024 {
             return Err(Error::OutputLimit);
         }
         Ok(Self {
-            output: String::with_capacity(limit),
+            output: String::with_capacity(initial.min(limit)),
             limit,
             source_hashes: vec![0; usize::from(ROWS_MAX)],
             target_hashes: vec![0; usize::from(ROWS_MAX)],
@@ -65,7 +71,7 @@ impl Diff {
     /// # Errors
     /// Returns allocation/configuration errors from creating its bounded scratch.
     pub fn fork(&self) -> Result<Self, Error> {
-        let mut result = Self::new(self.limit)?;
+        let mut result = Self::with_initial_capacity(self.limit, self.output.capacity())?;
         result.set_startup_colors(self.default_attributes, self.startup_palette);
         result.startup_cursor_size = self.startup_cursor_size;
         Ok(result)

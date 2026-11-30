@@ -355,7 +355,7 @@ fn start_shell(
     Ok(child)
 }
 fn startup_diff(console: HANDLE) -> Result<Diff, u32> {
-    let mut diff = Diff::new(8 * 1024 * 1024).map_err(|_| 8_u32)?;
+    let mut diff = Diff::with_initial_capacity(8 * 1024 * 1024, 256 * 1024).map_err(|_| 8_u32)?;
     // SAFETY: Live console and initialized size-tagged output structure.
     let mut info: CONSOLE_SCREEN_BUFFER_INFOEX = unsafe { zeroed() };
     info.cbSize = u32::try_from(size_of_val(&info)).map_err(|_| 87_u32)?;
