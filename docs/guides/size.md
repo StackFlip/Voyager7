@@ -64,7 +64,8 @@ Saved experimental artifacts and raw reports are in ignored `build/w10/`.
   image storage, pixel operations, and Wuffs together. Re-enable with
   `KITTY_GRAPHICS=true nix develop -c scripts/build-vt.sh`; raw Zig builds support
   `-Dvoyager7-kitty-graphics=true`, or an explicit `-Dvt-features` list, which takes
-  precedence. Kitty image rendering is post-alpha. Other VT features remain enabled.
+  precedence. Kitty image rendering was deferred at the time (implemented later; see
+  [kitty-graphics.md](../kitty-graphics.md)). Other VT features remain enabled.
 - **Panic/debug machinery:** upstream already uses its tiny panic handler in both
   release modes and rejects accidental use of the full debug Io machinery at compile
   time (`src/lib_vt.zig`). No extra panic patch is justified. Assertions in Voyager7

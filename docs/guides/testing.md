@@ -25,7 +25,7 @@ changes.
 6. **Replay files are the simulator.** Recorded VT byte streams and recorded input
    event logs, with timestamps, replay through the full pipeline deterministically.
    The existing [VT corpus](../../tests/README.md#vt-corpus-harness) is the first set.
-7. **Budgets are tests.** The alpha budgets below are measured by scripts on the VMs
+7. **Budgets are tests.** The budgets below are measured by scripts on the VMs
    and fail the build like any other test.
 
 ## Seams
@@ -58,7 +58,7 @@ Deterministic tests use small licensed fonts checked into the repo, as COSMIC di
 with its test subsets. Tests against installed system fonts are a separate,
 `ignored`-by-default group run on the VMs, where the installed set is known.
 
-## Alpha budgets
+## Budgets
 
 Measured on the Windows 7 VM under WARP unless stated. Tightening a number needs a
 commit; loosening one needs an ADR.

@@ -116,7 +116,7 @@ small, short-lived records.
 
 ## Lessons for Voyager7
 
-These map the observations onto the architecture in the [README](../../README.md). They are design
+These map the observations onto the [architecture](../architecture.md). They are design
 guidance, not decisions.
 
 | File Pilot does | Voyager7 equivalent |

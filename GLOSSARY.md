@@ -25,8 +25,8 @@ calls, and forwards VT bytes directly. The Scraper runs underneath it as a fallb
 _Avoid_: hook DLL (as a concept; the file is still a DLL), ConEmuHk-style injection
 
 **Surface**:
-One terminal instance: its own libghostty-vt state and its own Backend. The alpha
-has exactly one Surface per window.
+One terminal instance: its own libghostty-vt state and its own Backend. A window
+can hold multiple Surfaces across tabs and splits.
 _Avoid_: tab, pane, session, terminal (when the instance is meant)
 
 **Profile**:

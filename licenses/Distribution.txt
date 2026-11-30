@@ -1,4 +1,4 @@
-Voyager7 alpha distribution
+Voyager7 1.0.0 distribution
 
 This distribution does not grant a license to Voyager7's original source code.
 See the repository for its licensing status. The following third-party notices
