@@ -1,0 +1,96 @@
+# Both generated Unicode tables have at most 256 distinct property sets.
+# Use byte indices in stage 2 without adding any work to a lookup.
+--- a/src/unicode/lut.zig
++++ b/src/unicode/lut.zig
+@@ -22,7 +22,7 @@
+         const Self = @This();
+ 
+         const block_size = 256;
+-        const Block = [block_size]u16;
++        const Block = [block_size]u8;
+ 
+         /// Mapping of a block to its index in the stage2 array.
+         const BlockMap = std.HashMap(
+@@ -38,7 +38,7 @@
+ 
+                 pub fn eql(ctx: @This(), a: Block, b: Block) bool {
+                     _ = ctx;
+-                    return std.mem.eql(u16, &a, &b);
++                    return std.mem.eql(u8, &a, &b);
+                 }
+             },
+             std.hash_map.default_max_load_percentage,
+@@ -55,7 +55,7 @@
+ 
+             // Our stages
+             var stage1: std.ArrayList(u16) = .empty;
+-            var stage2: std.ArrayList(u16) = .empty;
++            var stage2: std.ArrayList(u8) = .empty;
+             var stage3: std.ArrayList(Elem) = .empty;
+             defer {
+                 stage1.deinit(alloc);
+@@ -81,7 +81,7 @@
+                 };
+ 
+                 // The block stores the mapping to the stage3 index
+-                block[block_len] = std.math.cast(u16, block_idx) orelse return error.BlockTooLarge;
++                block[block_len] = std.math.cast(u8, block_idx) orelse return error.Stage3TooLarge;
+                 block_len += 1;
+ 
+                 // If we still have space and we're not done with codepoints,
+@@ -106,10 +106,9 @@
+                 block_len = 0;
+             }
+ 
+-            // All of our lengths must fit in a u16 for this to work
++            // Stage 1 stores u16 offsets into stage 2.
+             assert(stage1.items.len <= std.math.maxInt(u16));
+             assert(stage2.items.len <= std.math.maxInt(u16));
+-            assert(stage3.items.len <= std.math.maxInt(u16));
+ 
+             const stage1_owned = try stage1.toOwnedSlice(alloc);
+             errdefer alloc.free(stage1_owned);
+@@ -134,7 +133,8 @@
+         const Self = @This();
+ 
+         stage1: []const u16,
+-        stage2: []const u16,
++        // Each index selects one of at most 256 distinct values.
++        stage2: []const u8,
+         stage3: []const Elem,
+ 
+         /// Given a codepoint, returns the mapping for that codepoint.
+@@ -161,7 +161,7 @@
+                 \\
+                 \\}};
+                 \\
+-                \\pub const stage2: [{}]u16 = .{{
++                \\pub const stage2: [{}]u8 = .{{
+             , .{self.stage2.len});
+             for (self.stage2) |entry| try writer.print("{},", .{entry});
+             try writer.writeAll("};");
+--- a/src/unicode/props_uucode.zig
++++ b/src/unicode/props_uucode.zig
+@@ -67,16 +67,12 @@
+     const testing = std.testing;
+     const table = @import("props_table.zig").table;
+ 
+-    const min = 0xFF + 1; // start outside ascii
+-    const max = std.math.maxInt(u21) + 1;
+-    for (min..max) |cp| {
+-        const t = table.get(@intCast(cp));
+-        const uu = if (cp > uucode.config.max_code_point)
+-            1
+-        else
+-            uucode.get(.width, @intCast(cp));
+-        if (t.width != uu) {
+-            std.log.warn("mismatch cp=U+{x} t={} uu={}", .{ cp, t.width, uu });
++    for (0..std.math.maxInt(u21) + 1) |cp| {
++        const codepoint: u21 = @intCast(cp);
++        const actual = table.get(codepoint);
++        const expected = get(codepoint);
++        if (!actual.eql(expected)) {
++            std.log.warn("mismatch cp=U+{x} actual={f} expected={f}", .{ cp, actual, expected });
+             try testing.expect(false);
+         }
+     }
