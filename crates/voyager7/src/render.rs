@@ -1919,15 +1919,16 @@ impl Frame {
             .copied()
             .unwrap_or(0)
     }
-    /// Whether the selection covers a viewport cell. A block takes a wide
-    /// character whole when either of its cells is inside, as Ghostty's
-    /// copy does; its columns are logical, so a row that bidi reorders
-    /// shows them where they are drawn (ADR 0009).
+    /// Whether the selection covers a viewport cell. A wide character is
+    /// taken whole when either of its cells is inside, as Ghostty's copy
+    /// does (a block's edge, a one-cell mark). A block's columns are
+    /// logical, so a row that bidi reorders shows them where they are
+    /// drawn (ADR 0009).
     fn selected(&self, screen: &Screen, index: u32) -> bool {
         if self.selection.contains(index) {
             return true;
         }
-        if !self.selection.rectangle {
+        if self.selection.anchor.is_none() {
             return false;
         }
         let column = index % u32::from(screen.cols.max(1));
@@ -3163,7 +3164,8 @@ impl Frame {
             rect.right.0 += geometry.cell_width_px().0;
         }
         let color = marked_colors(screen, source, 3).1;
-        let t = 2 * i32::from(self.pixel_scale());
+        // One pixel (a font pixel in nostalgia mode): a cell's glyph stays legible.
+        let t = i32::from(self.pixel_scale());
         let (left, top, right, bottom) = (rect.left.0, rect.top.0, rect.right.0, rect.bottom.0);
         for edges in [
             [left, top, right, top + t],
