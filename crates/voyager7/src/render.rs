@@ -1360,6 +1360,22 @@ fn layers_backdrop(divider: [f32; 3]) -> [f32; 4] {
         [divider[0], divider[1], divider[2], 1.0]
     }
 }
+/// Ghostty's `extend` keeps the padding beside this row plain: a cell with
+/// the default background, or a powerline glyph.
+fn plain_row(screen: &Screen, row: u16) -> bool {
+    let cols = usize::from(screen.cols);
+    (0..cols).any(|col| {
+        screen
+            .cells
+            .get(usize::from(row) * cols + col)
+            .is_none_or(|c| {
+                c.background == screen.background
+                    || c.text
+                        .chars()
+                        .any(|ch| ('\u{e0b0}'..='\u{e0d7}').contains(&ch))
+            })
+    })
+}
 /// A colour at `opacity`, premultiplied as the renderer blends.
 fn translucent(color: [f32; 4], opacity: f32) -> [f32; 4] {
     let alpha = color[3] * opacity;
@@ -2050,19 +2066,6 @@ impl Frame {
                 .get(usize::from(row) * usize::from(cols) + usize::from(col))
                 .map_or(screen.background, |c| c.background)
         };
-        let plain_row = |row: u16| {
-            (0..cols).any(|col| {
-                let cell = screen
-                    .cells
-                    .get(usize::from(row) * usize::from(cols) + usize::from(col));
-                cell.is_none_or(|c| {
-                    c.background == screen.background
-                        || c.text
-                            .chars()
-                            .any(|ch| ('\u{e0b0}'..='\u{e0d7}').contains(&ch))
-                })
-            })
-        };
         let cell = |row: u16, col: u16| {
             geometry.cell_rect(Cell {
                 column: Column(col),
@@ -2072,7 +2075,7 @@ impl Frame {
         let extend_rows = mode == 2 || screen.alternate;
         // Top and bottom: runs of one colour along the edge row.
         for (row, top, bottom) in [(0, 0, grid.top.0), (rows - 1, grid.bottom.0, height)] {
-            if bottom <= top || (!extend_rows && plain_row(row)) {
+            if bottom <= top || (!extend_rows && plain_row(screen, row)) {
                 continue;
             }
             let mut col = 0;

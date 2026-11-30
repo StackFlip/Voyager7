@@ -164,7 +164,11 @@ Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](do
   `resize_split`, `equalize_splits`), each split with its own Backend; search in the screen
   and scrollback (`start_search` and its find bar); `adjust_selection`,
   `copy_url_to_clipboard` and `move_tab_to_new_window`; Windows 7 SSH and TUI fixes; and
-  the [kitty graphics protocol](#kitty-graphics) (images, placeholders, animation).
+  the [kitty graphics protocol](#kitty-graphics) (images, placeholders, animation);
+  Ghostty's window keys (`window-padding-*`, `window-width`/`-height`,
+  `window-position-*`, `window-decoration`, `window-step-resize`,
+  `window-new-tab-position`, `background-opacity`, `background-blur`),
+  `confirm-close-surface`, `window-save-state` and `undo`.
 - **Deferred:** Linux (`wgpu`) and macOS ports.
 - **Dropped:** CRT/scanline shader.
 
@@ -339,6 +343,10 @@ keys; CLI forms like `--v7-bidi=off` also work). Run `voyager7 +explain-config
 - `v7-taskbar-tabs` (`true` | `false`, default `true`): show a separate Windows
   taskbar thumbnail for each tab when a window has two or more tabs. Requires
   Windows desktop composition (Aero on Windows 7).
+- `v7-window-save-scrollback` (`true` | `false`, default `true`): keep each
+  terminal's recent output in saved window state (`window-save-state`) and show
+  it again when the window comes back. At most 512 KiB per terminal and 16 MiB
+  in all, in `%LOCALAPPDATA%\Voyager7\session`, read once and then deleted.
 - `v7-nostalgia` (`true` | `false`, default `false`): draw terminal text with a
   crisp bitmap font scaled in whole pixels, like the classic Windows console.
   Missing characters fall back to normal fonts. For conhost's colors too, set
