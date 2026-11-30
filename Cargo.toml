@@ -54,6 +54,11 @@ opt-level = "s"
 [profile.release.package.v7-tab-strip]
 opt-level = "s"
 
+# The application (windows, tabs, settings, CLI). The `voyager7` executable
+# crate itself stays at 3: its level is the one whole-program LTO runs at.
+[profile.release.package.voyager7-app]
+opt-level = "s"
+
 # Launch/setup are cold paths; optimize these new native tools for disk size.
 [profile.release.package.voyager7-console]
 opt-level = "z"

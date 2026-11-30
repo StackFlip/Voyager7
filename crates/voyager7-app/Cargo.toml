@@ -1,0 +1,38 @@
+# The application behind voyager7.exe, as a library so it can be optimized
+# for size while the executable crate keeps opt-level 3: the executable's
+# level is the one the whole-program LTO runs at, and the hot crates
+# (v7-text, v7-vt, v7-gpu-d3d11, the backends) rely on it. See docs/size.md.
+# The sources stay in ../voyager7/src; only this manifest and the build
+# script (build facts for `+version`) live here.
+[package]
+name = "voyager7-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+path = "../voyager7/src/app.rs"
+test = false
+doctest = false
+bench = false
+
+[dependencies]
+ttf-parser = { version = "=0.25.1", default-features = false }
+v7-backend-conpty = { path = "../v7-backend-conpty" }
+v7-gpu-d3d11 = { path = "../v7-gpu-d3d11" }
+v7-text = { path = "../v7-text" }
+v7-core = { path = "../v7-core" }
+miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }
+v7-vt = { path = "../v7-vt" }
+v7-platform-windows = { path = "../v7-platform-windows" }
+# The installer owns its registry format (Choices); `+version` reads it.
+voyager7-setup = { path = "../voyager7-setup", default-features = false }
+
+[lints]
+workspace = true
+
+[features]
+conpty-experiment = ["v7-backend-conpty/experiment"]
+# Crash triggers for testing crash reports; never in packages.
+crash-test = ["v7-platform-windows/crash-test"]

@@ -463,6 +463,14 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "voyager7"
 version = "0.0.0"
 dependencies = [
+ "v7-platform-windows",
+ "voyager7-app",
+]
+
+[[package]]
+name = "voyager7-app"
+version = "0.0.0"
+dependencies = [
  "miniz_oxide 0.8.9",
  "ttf-parser",
  "v7-backend-conpty",

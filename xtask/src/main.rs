@@ -148,6 +148,8 @@ fn lint() -> TaskResult {
         "--workspace",
         "--exclude",
         "voyager7",
+        "--exclude",
+        "voyager7-app",
         "--all-targets",
         "--",
         "-D",
