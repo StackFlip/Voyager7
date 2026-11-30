@@ -146,6 +146,8 @@ fn interactive(
     let Ok(settings) = settings::Settings::load(arguments) else {
         return 1;
     };
+    // The first window keeps this load: the configuration is read once.
+    let settings = alloc::rc::Rc::new(settings);
     // `window-width` and `window-height`, else 80 x 24.
     let (columns, rows) = settings.window.initial_grid().unwrap_or((80, 24));
     let Ok(mut terminal) = Terminal::new(columns, rows) else {
@@ -205,13 +207,14 @@ fn interactive(
         ..render::Session::new(&settings, !arguments.iter().any(|a| a == "--no-sprites"))
     });
     let failed = render::render(
-        &mut terminal,
+        terminal,
         font,
         None,
         arguments.iter().any(|a| a == "--warp"),
         false,
         start,
         session,
+        alloc::rc::Rc::clone(&settings),
         restore.as_ref(),
     )
     .is_err();
@@ -290,7 +293,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
     let (mut input, mut expected, mut output) = (None, None, None);
     let mut font = "";
     let (mut warp, mut smoke, mut sprites) = (false, false, true);
-    let settings = settings::Settings::load(arguments).map_err(|_| ())?;
+    let settings = alloc::rc::Rc::new(settings::Settings::load(arguments).map_err(|_| ())?);
     let (mut cols, mut rows) = (40, 12);
     let mut args = arguments.iter().skip(1);
     while let Some(flag) = args.next() {
@@ -338,13 +341,14 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
             .set_default_cursor(settings.cursor.style.ffi(), settings.cursor.default_blink())
             .map_err(|_| ())?;
         return render::render(
-            &mut terminal,
+            terminal,
             font,
             output,
             warp,
             smoke,
             start,
             render::Session::new(&settings, sprites),
+            alloc::rc::Rc::clone(&settings),
             None,
         );
     };

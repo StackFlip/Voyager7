@@ -153,6 +153,9 @@ impl Settings {
     pub fn default_profile(&self) -> Option<v7_core::profiles::Profile> {
         let config = &self.profile_config;
         if self.profiles.get().is_none() {
+            if let Some(quick) = self.quick_default.get() {
+                return quick.clone();
+            }
             let shell = crate::platform::profiles::detect(false);
             let fallback = config.command.as_deref().map_or_else(
                 || shell.first().map_or("", |d| d.name.as_str()),
@@ -176,7 +179,10 @@ impl Settings {
                     &crate::platform::shell(),
                 );
                 quick.default_themes(self.colors_configured, major_version);
-                return quick.default_profile().cloned();
+                return self
+                    .quick_default
+                    .get_or_init(|| quick.default_profile().cloned())
+                    .clone();
             }
         }
         self.profiles().default_profile().cloned()

@@ -149,19 +149,29 @@ impl<'a> Session<'a> {
 
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)] // One initial presentation transaction.
 pub fn render(
-    terminal: &mut v7_vt::Terminal,
+    mut terminal: v7_vt::Terminal,
     font: &str,
     output: Option<&String>,
     warp: bool,
     smoke: bool,
     start: i64,
     session: Session<'_>,
+    settings: Rc<crate::settings::Settings>,
     restore: Option<&v7_core::session::Session>,
 ) -> Result<(), ()> {
+    // The caller's settings: the configuration is read once per start.
     if let Some((window, scene)) = prepare(
-        terminal, font, output, warp, smoke, start, session, None, None,
+        &mut terminal,
+        font,
+        output,
+        warp,
+        smoke,
+        start,
+        session,
+        Some(settings),
+        None,
     )? {
-        window_loop(window, terminal, scene, session, restore)?;
+        tabs::run(window, terminal, scene, session, restore)?;
     }
     Ok(())
 }
@@ -565,15 +575,6 @@ mod tabs;
 pub use tabs::session_state::first as restored_first;
 #[path = "thumbnails.rs"]
 mod thumbnails;
-fn window_loop(
-    window: platform::Window,
-    terminal: &mut v7_vt::Terminal,
-    scene: Presentation,
-    session: Session<'_>,
-    restore: Option<&v7_core::session::Session>,
-) -> Result<(), ()> {
-    tabs::run(window, terminal, scene, session, restore)
-}
 impl Presentation {
     /// Show a surface's search highlights from the next frame on.
     fn search_highlights(&mut self, cells: &[u8]) {

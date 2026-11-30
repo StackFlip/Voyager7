@@ -41,6 +41,9 @@ pub struct Settings {
     /// Detected and configured profiles, merged on first use
     /// (`Settings::profiles`): detection stays off the startup path.
     pub profiles: core::cell::OnceCell<v7_core::profiles::Profiles>,
+    /// The default profile found without every profile
+    /// (`Settings::default_profile`): a start detects shells once.
+    pub quick_default: core::cell::OnceCell<Option<v7_core::profiles::Profile>>,
     /// The folder of profile files (`profiles\NAME.ghostty`).
     pub profiles_dir: String,
     /// Ghostty's `theme` (ADR 0016).
@@ -215,6 +218,7 @@ impl Settings {
             win7_vt: true,
             profile_config: v7_core::profiles::ProfileConfig::default(),
             profiles: core::cell::OnceCell::new(),
+            quick_default: core::cell::OnceCell::new(),
             profiles_dir: String::new(),
             theme: None,
             appearance: alloc::vec::Vec::new(),

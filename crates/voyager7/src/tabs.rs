@@ -1241,13 +1241,12 @@ struct LiveWindow {
 impl LiveWindow {
     fn new(
         window: platform::Window,
-        terminal: &mut v7_vt::Terminal,
+        mut terminal: v7_vt::Terminal,
         scene: Presentation,
         session: Session<'_>,
     ) -> Result<Self, ()> {
         let id = next_id();
-        let (input, mouse) = scene.surface_input(&window, terminal, session, id)?;
-        let terminal = core::mem::replace(terminal, v7_vt::Terminal::new(1, 1).map_err(|_| ())?);
+        let (input, mouse) = scene.surface_input(&window, &mut terminal, session, id)?;
         let surface = Surface::with(id, terminal, input, mouse, session, scene.font_size);
         let tab = Tab::new(surface);
         let tabs = Tabs {
@@ -1397,7 +1396,7 @@ impl LiveWindow {
 #[allow(clippy::too_many_lines)] // Application dispatch and bounded surface creation transaction.
 pub(super) fn run(
     window: platform::Window,
-    terminal: &mut v7_vt::Terminal,
+    terminal: v7_vt::Terminal,
     scene: Presentation,
     session: Session<'_>,
     restore: Option<&v7_core::session::Session>,
@@ -2044,7 +2043,7 @@ fn open_window(
         font_size,
     )?
     .ok_or(())?;
-    LiveWindow::new(window, &mut terminal, scene, session)
+    LiveWindow::new(window, terminal, scene, session)
 }
 
 /// `move_tab_to_new_window`: a new window that takes over the tab with every
