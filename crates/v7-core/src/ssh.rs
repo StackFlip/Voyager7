@@ -39,11 +39,82 @@ const SEND_ENV: [&str; 6] = [
     "SendEnv=TERM_PROGRAM_VERSION",
 ];
 
-/// Keep the install connection out of any multiplexing the user's ssh config
-/// sets up. Ghostty makes it its own short-lived master (`ControlMaster=yes`,
-/// `ControlPersist=no`, a temporary `ControlPath`); Win32-OpenSSH has no
-/// connection sharing, so here the same isolation is no sharing at all.
-const ISOLATE: [&str; 4] = ["-o", "ControlMaster=no", "-o", "ControlPath=none"];
+/// The install connection's own settings, ahead of the user's so they win
+/// (ssh keeps the first value it reads). It joins no multiplexed connection:
+/// Ghostty makes it a private short-lived master (`ControlMaster=yes`,
+/// `ControlPersist=no`, a temporary `ControlPath`), which Win32-OpenSSH cannot
+/// create. It gets no terminal (`-T`), runs no `RemoteCommand` and forwards no
+/// ports, whatever the command line or ssh config asks for the session, so
+/// `tic` reads the entry from a pipe and sees its end.
+const ISOLATE: [&str; 9] = [
+    "-o",
+    "ControlMaster=no",
+    "-o",
+    "ControlPath=none",
+    "-T",
+    "-o",
+    "RemoteCommand=none",
+    "-o",
+    "ClearAllForwardings=yes",
+];
+
+/// ssh's options that take a value (OpenSSH `ssh.c` getopt string).
+const VALUE_OPTIONS: &str = "bceilmopBDEFIJLOPQRSWw";
+/// Options the install connection keeps: how to reach and log in to the
+/// host, and how much to report. The rest shape the session (terminal,
+/// forwarding, background, control commands) and are left out.
+const KEPT_VALUE_OPTIONS: &str = "bcilmopBEFIJP";
+const KEPT_FLAGS: &str = "1246aCkKqvy";
+
+/// The install connection's arguments from the session's: the options in
+/// [`KEPT_VALUE_OPTIONS`] and [`KEPT_FLAGS`] and the destination, without
+/// `-t`, `-tt`, `-N`, forwards or a remote command. Upstream passes every
+/// argument, so `ghostty +ssh -tt host cmd` waits forever on `tic`. Options
+/// may follow the destination, as ssh allows; the first argument after it
+/// that is not an option starts the remote command. `None` without a
+/// destination.
+#[must_use]
+pub fn install_args(args: &[String]) -> Option<Vec<String>> {
+    let mut kept = Vec::new();
+    let mut destination = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--" {
+            destination = destination.or_else(|| rest.next().cloned());
+            break;
+        }
+        let Some(group) = arg.strip_prefix('-').filter(|g| !g.is_empty()) else {
+            if destination.is_some() {
+                break;
+            }
+            destination = Some(arg.clone());
+            continue;
+        };
+        for (index, option) in group.char_indices() {
+            if !VALUE_OPTIONS.contains(option) {
+                if KEPT_FLAGS.contains(option) {
+                    kept.push(format!("-{option}"));
+                }
+                continue;
+            }
+            let attached = group.get(index + option.len_utf8()..).unwrap_or_default();
+            let value = if attached.is_empty() {
+                rest.next().cloned()
+            } else {
+                Some(attached.into())
+            };
+            if let Some(value) = value
+                && KEPT_VALUE_OPTIONS.contains(option)
+            {
+                kept.push(format!("-{option}"));
+                kept.push(value);
+            }
+            break;
+        }
+    }
+    kept.push(destination?);
+    Some(kept)
+}
 
 /// The remote install, run by the login shell with the entry on stdin.
 #[must_use]
@@ -355,9 +426,16 @@ fn session(
     host.stderr(&format!(
         "Setting up xterm-ghostty terminfo on {destination}...\n"
     ));
+    let Some(install) = install_args(&options.ssh_args) else {
+        warn(
+            host,
+            "could not resolve ssh destination; skipping terminfo install",
+        );
+        return (TERM_FALLBACK, None);
+    };
     let mut argv = Vec::from([options.ssh.clone()]);
     argv.extend(ISOLATE.map(String::from));
-    argv.extend(options.ssh_args.iter().cloned());
+    argv.extend(install);
     argv.push(install_script(options.verbose).into());
     verbose(options, host, &format!("exec: {}", argv.join(" ")));
     if !host.install(&argv, terminfo.entry) {

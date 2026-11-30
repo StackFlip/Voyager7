@@ -184,12 +184,12 @@ fn the_first_connection_installs_terminfo_and_the_next_one_skips_it() {
     assert_eq!(ssh::run(&o, TERMINFO, &mut host), 0);
     let (argv, entry) = &host.installs[0];
     assert_eq!(
-        &argv[..5],
-        ["ssh", "-o", "ControlMaster=no", "-o", "ControlPath=none"]
+        argv[..10].join(" "),
+        "ssh -o ControlMaster=no -o ControlPath=none -T -o RemoteCommand=none -o ClearAllForwardings=yes"
     );
-    assert_eq!(&argv[5..7], ["-F", "cfg"]);
-    assert_eq!(argv[7], "host");
-    assert!(argv[8].contains("tic -x - 2>/dev/null"));
+    assert_eq!(&argv[10..12], ["-F", "cfg"]);
+    assert_eq!(argv[12], "host");
+    assert!(argv[13].contains("tic -x - 2>/dev/null"));
     assert_eq!(entry, TERMINFO.entry);
     let (argv, term) = &host.execs[0];
     assert_eq!(
@@ -286,7 +286,11 @@ fn verbose_reports_each_step() {
     );
     assert!(lines[2].starts_with("+ssh: exec: ssh -o ControlMaster=no"));
     assert!(
-        host.installs[0].0[6].contains("tic -x - && exit 0"),
+        host.installs[0]
+            .0
+            .last()
+            .unwrap()
+            .contains("tic -x - && exit 0"),
         "remote errors stay visible"
     );
     assert!(
@@ -361,4 +365,59 @@ fn ssh_that_cannot_start_or_no_arguments_are_errors() {
             .starts_with("Error: no ssh arguments provided.\n\nUsage:")
     );
     assert!(host.execs.is_empty());
+}
+
+#[test]
+fn the_install_connection_gets_no_terminal_forwards_or_remote_command() {
+    let install = |line: &str| ssh::install_args(&args(line)).map(|a| a.join(" "));
+    // The session's -tt, forwards and command would make tic wait forever on a pty.
+    assert_eq!(
+        install("-tt -L 8080:x:80 -p 2222 -i C:\\k host htop -d 5").as_deref(),
+        Some("-p 2222 -i C:\\k host")
+    );
+    assert_eq!(
+        install("-vAtp2222 host").as_deref(),
+        Some("-v -p 2222 host")
+    );
+    assert_eq!(
+        install("host -l me -N -f").as_deref(),
+        Some("-l me host"),
+        "options after the destination"
+    );
+    assert_eq!(
+        install("-o RequestTTY=force -J jump host ls -la").as_deref(),
+        Some("-o RequestTTY=force -J jump host")
+    );
+    assert_eq!(
+        install("-W h:22 -D 1080 -S ctl -O check -- host").as_deref(),
+        Some("host")
+    );
+    assert_eq!(
+        install("-46Cq -F cfg h").as_deref(),
+        Some("-4 -6 -C -q -F cfg h")
+    );
+    assert_eq!(
+        install("-p"),
+        None,
+        "a value option at the end leaves no destination"
+    );
+    assert_eq!(install("-t -v"), None);
+
+    let mut host = fake();
+    let o = options("-tt -R 9000:localhost:9000 host tmux attach");
+    assert_eq!(ssh::run(&o, TERMINFO, &mut host), 0);
+    let install = &host.installs[0].0;
+    assert!(install.contains(&"-T".to_string()));
+    assert!(
+        !install
+            .iter()
+            .any(|a| a == "-tt" || a == "tmux" || a == "-R")
+    );
+    assert_eq!(install[install.len() - 2], "host");
+    let exec = &host.execs[0].0;
+    assert_eq!(
+        exec[7..].join(" "),
+        "-tt -R 9000:localhost:9000 host tmux attach",
+        "the session is unchanged"
+    );
 }

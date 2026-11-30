@@ -163,6 +163,14 @@ Windows-specific behaviour:
   instead of upstream's private short-lived master, which Win32-OpenSSH cannot
   create. Both keep the install out of a multiplexed connection from the
   user's ssh config. `ssh -G` output may end lines in CRLF.
+- The install connection gets its own arguments, not all of the session's
+  (`v7_core::ssh::install_args`): the destination plus only the options that
+  say how to reach and log in to the host (`-p -l -i -F -o -J -b -c -m -B -E
+  -I -P` and `-1 -2 -4 -6 -a -C -k -K -q -v -y`), led by `-T -o
+  RemoteCommand=none -o ClearAllForwardings=yes`. Upstream appends its script
+  to every argument, so `ghostty +ssh -tt host` gives `tic` a pty whose input
+  never ends and waits forever, `-L`/`-R` forwards are opened twice, and a
+  remote command (`+ssh host tmux attach`) receives the script as arguments.
 - `-h` before ssh's arguments prints help, as for every action above;
   upstream would run `ssh -h`. As upstream, a second `+word` anywhere is a
   second action and an error.
