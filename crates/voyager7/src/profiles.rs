@@ -50,7 +50,7 @@ impl Launch {
             tab_color: profile
                 .tab_color
                 .filter(|_| settings.profile_config.enabled),
-            colors: settings.profile_colors(&profile.appearance),
+            colors: settings.profile_colors_of(profile),
         }
     }
     /// The default profile: what +, `new_tab`, `new_window` and `new_split`

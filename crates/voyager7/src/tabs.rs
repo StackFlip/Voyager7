@@ -1080,7 +1080,7 @@ impl Tabs {
                 surface.viewport = None;
                 let own = surface.profile.as_deref().and_then(|key| {
                     let profile = scene.settings.profiles().find(key)?;
-                    scene.settings.profile_colors(&profile.appearance)
+                    scene.settings.profile_colors_of(profile)
                 });
                 surface
                     .terminal

@@ -36,10 +36,23 @@ impl Settings {
         Ok(settings)
     }
     /// A profile's colours (ADR 0016): the main configuration's, then the
-    /// profile's theme, then its colour keys. None when it sets none.
-    pub fn profile_colors(
+    /// profile's theme, then its colour keys. None when it sets none. A default theme from a
+    /// Windows Terminal fragment is that fragment's scheme even where a
+    /// theme of the same name exists, as in Windows Terminal (ADR 0018):
+    /// WSL's own fragment names its scheme "Ubuntu".
+    pub fn profile_colors_of(
+        &self,
+        profile: &v7_core::profiles::Profile,
+    ) -> Option<v7_core::colors::Colors> {
+        let fragment = profile.default_theme.as_ref().is_some_and(|theme| {
+            matches!(theme.origin, v7_core::profiles::ThemeOrigin::Fragment(_))
+        });
+        self.colors_of(&profile.appearance, fragment)
+    }
+    fn colors_of(
         &self,
         appearance: &[(String, String)],
+        fragment_first: bool,
     ) -> Option<v7_core::colors::Colors> {
         if appearance.is_empty() {
             return None;
@@ -61,9 +74,12 @@ impl Settings {
         };
         if let Some(Ok(Some(theme))) = theme.map(v7_core::themes::Theme::parse) {
             let name = theme.name(self.dark);
-            match crate::themes::load(name, &self.themes_dir, &self.themes)
-                .or_else(|problems| self.fragment_scheme(name).ok_or(problems))
-            {
+            let found = match self.fragment_scheme(name).filter(|_| fragment_first) {
+                Some(scheme) => Ok(scheme),
+                None => crate::themes::load(name, &self.themes_dir, &self.themes)
+                    .or_else(|problems| self.fragment_scheme(name).ok_or(problems)),
+            };
+            match found {
                 Ok(entries) => {
                     for (key, value) in &entries.entries {
                         if v7_core::colors::KEYS.contains(&key.as_str()) {

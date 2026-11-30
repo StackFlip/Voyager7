@@ -74,13 +74,13 @@ mod platform {
             use v7_core::wt_fragments::{FragmentProfile, Fragments, Scheme, generated_guid};
             Fragments {
                 schemes: vec![Scheme {
-                    name: "Git-Scheme".into(),
+                    name: "Dracula".into(),
                     source: "Git".into(),
                     text: "background = #102030\npalette = 1=#aa0000\n".into(),
                 }],
                 profiles: vec![FragmentProfile {
                     updates: Some(generated_guid("Git Bash")),
-                    scheme: Some(("Git-Scheme".into(), "Git-Scheme".into())),
+                    scheme: Some(("Dracula".into(), "Dracula".into())),
                     source: "Git".into(),
                     ..FragmentProfile::default()
                 }],
@@ -350,14 +350,15 @@ fn profiles_have_their_own_colours() -> Result<(), Box<dyn std::error::Error>> {
     let plain = load()?;
     let colors = |s: &settings::Settings, key: &str| {
         let profile = s.profiles().find(key).cloned().ok_or("profile")?;
-        Ok::<_, &str>(s.profile_colors(&profile.appearance))
+        Ok::<_, &str>(s.profile_colors_of(&profile))
     };
     let ps = colors(&plain, "Windows PowerShell")?.ok_or("themed")?;
     assert_eq!(ps.background, [0x01, 0x24, 0x56]);
     assert!(colors(&plain, "PowerShell (path)")?.is_some());
     assert!(colors(&plain, "PowerShell")?.is_none());
     assert!(colors(&plain, "Command Prompt")?.is_none());
-    // A Windows Terminal fragment's scheme, by the same rules (ADR 0018).
+    // A Windows Terminal fragment's scheme, by the same rules (ADR 0018),
+    // even where a built-in theme has its name (Dracula's is #282a36).
     let git = colors(&plain, "Git Bash")?.ok_or("fragment theme")?;
     assert_eq!(git.background, [0x10, 0x20, 0x30]);
     write(

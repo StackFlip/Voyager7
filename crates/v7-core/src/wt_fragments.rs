@@ -267,9 +267,34 @@ pub fn locate(probe: &impl Probe) -> Vec<FragmentFile> {
             folder(probe, &path, &family, &root, &mut files);
         }
     }
+    // WSL 2.4 and later write a fragment for each distribution they install
+    // and name it in the registry (`TerminalProfilePath`): usually in the
+    // per-user folder above, read here when it is elsewhere.
+    for guid in probe.subkeys(LXSS) {
+        let Some(path) = probe.registry(&join(LXSS, &guid), "TerminalProfilePath") else {
+            continue;
+        };
+        let json = path
+            .rsplit_once('.')
+            .is_some_and(|(_, e)| e.eq_ignore_ascii_case("json"));
+        if json
+            && crate::themes::absolute(&path)
+            && !files.iter().any(|f| f.path.eq_ignore_ascii_case(&path))
+            && probe.file(&path)
+            && files.len() < FILES_MAX
+        {
+            files.push(FragmentFile {
+                source: String::from(WSL_SOURCE),
+                path,
+                package: String::new(),
+            });
+        }
+    }
     files.truncate(FILES_MAX);
     files
 }
+/// The `Fragments` folder WSL writes its distributions' fragments to.
+const WSL_SOURCE: &str = "Microsoft.WSL";
 fn folder(
     probe: &impl Probe,
     path: &str,
@@ -451,7 +476,7 @@ fn fragment(
                 .map(|c| expand(probe, c.trim()))
                 .filter(|c| !c.is_empty()),
             directory: text("startingDirectory")
-                .map(|d| expand(probe, &d))
+                .map(|d| if d == "~" { d } else { expand(probe, &d) })
                 .filter(|d| !d.is_empty()),
             icon: text("icon").and_then(|i| icon(probe, &i, base, &file.package)),
             scheme: color_scheme(get(profile, "colorScheme")),
@@ -632,7 +657,7 @@ pub fn apply(fragments: &Fragments, detected: &mut Vec<Detected>, known: impl Fn
                 {
                     target.label = Some(name.clone());
                 }
-                change(target, profile, theme(profile), Some(hidden));
+                change(target, profile, theme(profile), Some(hidden), false);
             }
             continue;
         }
@@ -647,7 +672,7 @@ pub fn apply(fragments: &Fragments, detected: &mut Vec<Detected>, known: impl Fn
             command: command.clone(),
             ..Detected::default()
         };
-        change(&mut added, profile, theme(profile), None);
+        change(&mut added, profile, theme(profile), None, true);
         detected.push(added);
     }
 }
@@ -668,7 +693,7 @@ fn updates(
             continue;
         };
         if let Some(target) = detected.get_mut(at) {
-            change(target, profile, theme(profile), profile.hidden);
+            change(target, profile, theme(profile), profile.hidden, false);
         }
         if profile.hidden == Some(true) {
             match hid.iter_mut().find(|(file, _)| *file == profile.file) {
@@ -709,6 +734,7 @@ fn change(
     profile: &FragmentProfile,
     theme: Option<DefaultTheme>,
     hidden: Option<bool>,
+    added: bool,
 ) {
     if theme.is_some() {
         target.theme = theme;
@@ -716,8 +742,14 @@ fn change(
     if let Some(icon) = &profile.icon {
         target.icon = Some(icon.clone());
     }
-    if let Some(directory) = &profile.directory {
-        target.directory = crate::profiles::Directory::Path(directory.clone());
+    // A detected profile keeps its own start: a WSL fragment's `~` is the
+    // Linux home, which its `wsl.exe --cd ~` command already gives.
+    if added && let Some(directory) = &profile.directory {
+        target.directory = if directory == "~" {
+            crate::profiles::Directory::Home
+        } else {
+            crate::profiles::Directory::Path(directory.clone())
+        };
     }
     if let Some(hidden) = hidden {
         target.hidden = hidden;
@@ -1236,6 +1268,64 @@ mod tests {
             crate::profiles::Directory::Path(r"C:\ProgramData".into())
         );
         assert_eq!(tool.theme, None);
+    }
+
+    /// WSL 2.4's own fragment for a distribution it installed (abridged
+    /// from the owner's Windows 10, 2026-11-30).
+    const WSL: &str = r##"{
+      "profiles": [
+        { "hidden": true, "updates": "{2c4de342-38b7-51cf-b940-2309a097f518}" },
+        { "colorScheme": "Ubuntu",
+          "commandline": "C:\\Windows\\system32\\wsl.exe --distribution-id {6a648987-27a4-4046-bba3-cb8c0ac7a913}",
+          "guid": "{0116a667-96ae-5078-b894-06715b426554}",
+          "icon": "C:\\Users\\Sal\\AppData\\Local\\wsl\\{6a648987-27a4-4046-bba3-cb8c0ac7a913}\\shortcut.ico",
+          "name": "Ubuntu", "startingDirectory": "~", "wsl.distribution-type": "ubuntu" } ],
+      "schemes": [ { "background": "#300A24", "name": "Ubuntu" }, { "background": "#F8F8F8", "name": "Ubuntu Light" } ]
+    }"##;
+
+    #[test]
+    fn wsls_own_fragment_is_found_from_the_registry_and_merged() {
+        let key = format!(r"{LXSS}\{{6a648987-27a4-4046-bba3-cb8c0ac7a913}}");
+        let path = String::from(
+            r"D:\elsewhere\Fragments\Microsoft.WSL\{0116a667-96ae-5078-b894-06715b426554}.json",
+        );
+        let icon =
+            r"C:\Users\Sal\AppData\Local\wsl\{6a648987-27a4-4046-bba3-cb8c0ac7a913}\shortcut.ico";
+        let disk = Disk {
+            files: vec![(path.clone(), WSL.into()), (icon.into(), String::new())],
+            registry: vec![(key.clone(), "TerminalProfilePath", path.clone())],
+            subkeys: vec![(
+                LXSS.into(),
+                vec![key.rsplit('\\').next().unwrap_or("").into()],
+            )],
+            ..Disk::default()
+        };
+        let files = locate(&disk);
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            files.first().map(|f| f.source.as_str()),
+            Some("Microsoft.WSL")
+        );
+        let fragments = read(&disk, files);
+        let mut detected = vec![wsl("Ubuntu")];
+        // "Ubuntu" is also a built-in theme; the fragment's scheme is used.
+        apply(&fragments, &mut detected, |name| name == "Ubuntu");
+        let ubuntu = detected.first().expect("Ubuntu");
+        assert_eq!(detected.len(), 1);
+        assert!(!ubuntu.hidden);
+        assert_eq!(
+            ubuntu.command,
+            r"C:\Windows\System32\wsl.exe -d Ubuntu --cd ~"
+        );
+        assert_eq!(ubuntu.directory, crate::profiles::Directory::Inherit);
+        assert_eq!(ubuntu.icon.as_ref().map(|i| i.path.as_str()), Some(icon));
+        assert_eq!(
+            ubuntu.theme,
+            Some(DefaultTheme {
+                theme: "Ubuntu".into(),
+                origin: ThemeOrigin::Fragment("Microsoft.WSL".into()),
+            })
+        );
     }
 
     #[test]

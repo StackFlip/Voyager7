@@ -426,9 +426,24 @@ fn wsl(probe: &impl Probe, system: &str, found: &mut Vec<Detected>) {
         {
             continue;
         }
+        // An `.ico` (WSL before 2.4); 2.4's Start menu `.lnk` is no icon,
+        // but it keeps the distribution's icon beside its disk.
+        let ico = |path: &String| {
+            path.rsplit_once('.').is_some_and(|(_, e)| {
+                ["ico", "exe", "dll"]
+                    .iter()
+                    .any(|x| e.eq_ignore_ascii_case(x))
+            }) && probe.file(path)
+        };
         let icon = probe
             .registry(&key, "ShortcutPath")
-            .filter(|path| probe.file(path))
+            .filter(ico)
+            .or_else(|| {
+                probe
+                    .registry(&key, "BasePath")
+                    .map(|base| join(&base, "shortcut.ico"))
+                    .filter(ico)
+            })
             .unwrap_or_else(|| wsl.clone());
         push(
             found,
@@ -696,6 +711,41 @@ mod tests {
                 "Ubuntu",
                 "Debian"
             ]
+        );
+        // Ubuntu has Voyager7's Ubuntu theme by default (ADR 0018); Debian none.
+        let theme = |name: &str| {
+            found
+                .iter()
+                .find(|d| d.name == name)
+                .and_then(|d| d.theme.as_ref())
+                .map(|t| t.theme.clone())
+        };
+        assert_eq!(theme("Ubuntu").as_deref(), Some(UBUNTU_THEME));
+        assert_eq!(theme("Debian"), None);
+        // WSL 2.4 names a Start menu shortcut, which is no icon; the
+        // distribution's own icon is beside its disk.
+        let key = join(LXSS, "{33333333-3333-3333-3333-333333333333}");
+        t.registry.push((
+            key.clone(),
+            "ShortcutPath",
+            r"C:\Users\me\Start Menu\Debian.lnk",
+        ));
+        t.registry
+            .push((key, "BasePath", r"C:\Users\me\AppData\Local\wsl\{3}"));
+        t.files.push(r"C:\Users\me\Start Menu\Debian.lnk");
+        let debian = |t: &Table| {
+            windows(t, true)
+                .into_iter()
+                .find(|d| d.name == "Debian")
+                .and_then(|d| d.icon)
+                .map(|i| i.path)
+        };
+        assert_eq!(debian(&t).as_deref(), Some(r"C:\Windows\System32\wsl.exe"));
+        t.files
+            .push(r"C:\Users\me\AppData\Local\wsl\{3}\shortcut.ico");
+        assert_eq!(
+            debian(&t).as_deref(),
+            Some(r"C:\Users\me\AppData\Local\wsl\{3}\shortcut.ico")
         );
         // Before build 19041 wsl.exe has no --cd.
         t.build = 18363;

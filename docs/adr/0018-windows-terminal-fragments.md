@@ -40,7 +40,18 @@ the owner's Windows 10 VM (Ubuntu 2604.1.75.0 from the Store, Windows Terminal
   - the schemes "Ubuntu-ColorScheme" (background `#300A24`) and
     "Ubuntu-Light-ColorScheme".
   The file has `//` comments, which Windows Terminal's JSON parser accepts.
-- There are no per-user or machine `Fragments` folders on that VM.
+- Later the same day the owner finished Ubuntu's setup, and WSL (2.4 or
+  later) re-registered it as a "Modern" distribution: the Lxss key no longer
+  names a package but has `Modern = 1`, `ShortcutPath` (a Start menu `.lnk`),
+  `BasePath` (with `shortcut.ico` beside the disk) and
+  `TerminalProfilePath`, a fragment WSL itself wrote:
+  `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\Microsoft.WSL\{0116a667-…}.json`.
+  It hides the generated "Ubuntu" the same way and adds "Ubuntu" running
+  `wsl.exe --distribution-id {…}` with `startingDirectory "~"`, the
+  distribution's `shortcut.ico` and `"colorScheme": "Ubuntu"`, and defines
+  the schemes "Ubuntu" (Canonical's values, as in the Store package's) and
+  "Ubuntu Light". So both kinds of install give Windows Terminal a fragment.
+- There was no machine `Fragments` folder on that VM.
 - Windows records app extensions in its state repository database, not in
   the registry: no registry key or value names
   `com.microsoft.windows.terminal.settings`. The registry does list each
@@ -56,7 +67,10 @@ Terminal there). In this order, at most 32 files of at most 256 KiB:
 1. `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\<app>\*.json`;
 2. `%ProgramData%\Microsoft\Windows Terminal\Fragments\<app>\*.json`
    (Windows Terminal's two folders; `<app>` is the source);
-3. for each WSL distribution with a `PackageFamilyName`: that family's main
+3. for each WSL distribution with a `TerminalProfilePath` (WSL 2.4 and
+   later) that is a local `.json` file not already read: that file, with
+   the source `Microsoft.WSL`;
+4. for each WSL distribution with a `PackageFamilyName`: that family's main
    package (not a `_split.` resource package or a `_~_` bundle), its
    `AppxManifest.xml` (at most 256 KiB), the `PublicFolder` of its
    `com.microsoft.windows.terminal.settings` extension (a plain relative
@@ -108,7 +122,9 @@ matches Windows PowerShell's `{61c54bbd-…}`, PowerShell 7's and every WSL
 distribution's).
 
 1. An `updates` entry changes the detected profile with that GUID: its
-   scheme, icon, starting directory and `hidden`. Its command and name stay.
+   scheme, icon and `hidden`. Its command, name and starting directory
+   stay (a WSL fragment's `~` is the Linux home, which Voyager7's
+   `wsl.exe --cd ~` already gives).
 2. A new profile (with `guid` or `name`) matching a detected profile by GUID
    or by name (ignoring case) changes that profile in the same way, and its
    `hidden` (default false) replaces the detected one's. So Ubuntu's fragment
@@ -119,7 +135,8 @@ distribution's).
    unmatched new profile replaces it: the detected profile takes the new
    one's name as its shown name (so "Ubuntu-22.04" shows "Ubuntu 22.04
    LTS") and keeps its key, command and profile file.
-4. Any other new profile with a `name` and a `commandline` is added, after
+4. Any other new profile with a `name` and a `commandline` is added (its
+   `startingDirectory` too, `~` as `home`), after
    the detected ones, unless it is hidden; at most 64 profiles in all, and a
    name already listed is not added again. It behaves like a detected
    profile.
@@ -133,7 +150,11 @@ profile a fragment hid stays hidden until its file says
 A fragment's `colorScheme` becomes the profile's default theme when every
 name it uses is a fragment scheme or a built-in theme. Fragment schemes are
 found as themes after the themes folder and the built-in collection, so a
-profile file's `theme = Ubuntu-ColorScheme` finds it too. A light/dark pair
+profile file's `theme = Ubuntu-ColorScheme` finds it too. A **default**
+theme from a fragment is looked up in the fragments first: WSL's own
+fragment names its scheme "Ubuntu", the name of a different built-in theme,
+and in Windows Terminal a fragment's scheme wins over an inbox scheme of the
+same name. A `theme =` the user writes keeps Ghostty's order. A light/dark pair
 becomes `theme = light:A,dark:B` and follows the app mode (ADR 0016).
 
 The rule is ADR 0016's for Campbell Powershell, unchanged: the default theme
@@ -144,8 +165,8 @@ Unlike the PowerShell rule, which follows the command, a fragment's theme
 belongs to the profile: a profile file that changes only `command` keeps it,
 as Windows Terminal keeps a profile's scheme when you change its command.
 
-**Ubuntu without a fragment** (installed with `wsl --install` from a tar
-file, or with fragments off): a detected distribution whose name starts with
+**Ubuntu without a fragment** (an older WSL, a distribution imported with
+`wsl --import`, or fragments off): a detected distribution whose name starts with
 "Ubuntu" has the built-in **Ubuntu** theme by default, by the same rule.
 Ghostty's "Ubuntu" theme (iTerm2-Color-Schemes, MIT) has the same
 `#300a24` background and the Tango palette that Ubuntu's terminal used;
@@ -159,6 +180,10 @@ source line ("Installed shell in Ubuntu-ColorScheme, from Ubuntu (Windows
 Terminal)"). `+version --full` lists the apps whose fragments were read
 ("WT fragments") and each profile's default theme ("profile themes"), and
 `--diag-profiles` lists the files, schemes and timings.
+
+Detection also gets a WSL distribution's icon right on WSL 2.4: its
+`ShortcutPath` is a `.lnk`, which is not an icon, so the distribution's
+`shortcut.ico` beside its disk (`BasePath`) is used, else `wsl.exe`'s.
 
 ## The key
 

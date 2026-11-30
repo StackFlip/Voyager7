@@ -206,17 +206,19 @@ impl DefaultTheme {
     }
 }
 /// A fragment's app as people know it: `CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc`
-/// (a package family: `publisher.name_hash`) is "Ubuntu"; a folder name is kept.
+/// (a package family: `publisher.name_hash`) is "Ubuntu", the folder
+/// `Microsoft.WSL` is "WSL" and `Git` stays "Git".
 #[must_use]
 pub fn app_name(source: &str) -> &str {
-    match source.rsplit_once('_') {
+    let name = match source.rsplit_once('_') {
         Some((name, hash))
             if hash.len() == 13 && hash.chars().all(|c| c.is_ascii_alphanumeric()) =>
         {
-            name.split_once('.').map_or(name, |(_, rest)| rest)
+            name
         }
         _ => source,
-    }
+    };
+    name.split_once('.').map_or(name, |(_, rest)| rest).trim()
 }
 
 /// One parsed profile file: `profiles\NAME.ghostty`. None is unset, so the
@@ -1204,7 +1206,7 @@ mod tests {
             Some("Campbell Powershell, Windows Terminal's default")
         );
         assert_eq!(app_name("Git"), "Git");
-        assert_eq!(app_name("Microsoft.WSL"), "Microsoft.WSL");
+        assert_eq!(app_name("Microsoft.WSL"), "WSL");
     }
 
     #[test]
