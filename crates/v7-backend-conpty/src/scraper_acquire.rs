@@ -185,6 +185,12 @@ impl Frames {
 }
 
 /// Keep an initially visible native cursor visible when the viewport shrinks.
+///
+/// A cursor on the window's last row stays there when the window grows too: the
+/// UI terminal then pulls rows down out of its history (Ghostty does exactly when
+/// its cursor is on the last row), so the window shows the rows conhost retains
+/// above it. Growing into blank rows below instead, the next repaint from native
+/// cells would overwrite the rows the UI pulled down and they would be lost.
 pub(super) fn resized_top(
     top: u16,
     bottom: u16,
@@ -192,6 +198,12 @@ pub(super) fn resized_top(
     height: u16,
     buffer_rows: u16,
 ) -> u16 {
+    if cursor == bottom && cursor >= top {
+        return cursor
+            .saturating_add(1)
+            .saturating_sub(height)
+            .min(buffer_rows.saturating_sub(height));
+    }
     let top = top.min(buffer_rows.saturating_sub(height));
     if cursor >= top && cursor <= bottom {
         top.max(cursor.saturating_add(1).saturating_sub(height))

@@ -97,6 +97,65 @@ fn shrinking_viewport_keeps_a_previously_visible_cursor_inside() {
     assert_eq!(acquisition::resized_top(25, 54, 100, 24, 2048), 25);
 }
 
+/// Row `y` of the UI terminal's viewport, without trailing blanks.
+fn row_text(terminal: &Terminal, y: u16) -> String {
+    let columns = terminal.size().map_or(0, |size| size.0);
+    let text: String = (0..columns)
+        .map(|x| {
+            terminal
+                .inspector_cell(x, y)
+                .map_or_else(|_| String::from("?"), |cell| cell.text)
+        })
+        .collect();
+    String::from(text.trim_end())
+}
+
+/// Fable's Win7 resize storm (cmd output, 40 window resizes): after a shrink left
+/// the cursor on the last row, each grow pulled history rows down in the UI while
+/// the native window grew into blank rows below, and the repaint from native cells
+/// overwrote the pulled rows. The last output lines vanished from the screen.
+#[test]
+fn a_resize_storm_keeps_the_native_window_on_the_rows_the_terminal_shows() {
+    const BUFFER: u16 = 2101;
+    for (last, start) in [(300_u16, 30_u16), (2063, 39)] {
+        // cmd's output: buffer row y reads R{y}; the cursor ends on row `last`.
+        let mut terminal = Terminal::new(20, start).unwrap();
+        terminal.set_resize_reflow(false);
+        let lines: Vec<String> = (0..=last).map(|y| format!("R{y}")).collect();
+        terminal.write(lines.join("\r\n").as_bytes());
+        let (mut top, mut height) = (last + 1 - start, start);
+        for rows in [17, 32, 6, 11, 36, 39, 2, 25, 17, 32, 6, 11, 2, 40, 25] {
+            top = acquisition::resized_top(top, top + height - 1, last, rows, BUFFER);
+            height = rows;
+            // The host resizes the UI after a native pause barrier: no reflow.
+            terminal.resize(20, rows).unwrap();
+            for y in 0..rows {
+                let row = top + y;
+                let native = if row <= last {
+                    format!("R{row}")
+                } else {
+                    String::new()
+                };
+                assert_eq!(row_text(&terminal, y), native, "{rows} rows, row {y}");
+            }
+            assert_eq!(terminal.cursor_position().unwrap().1, last - top);
+        }
+    }
+}
+
+#[test]
+fn a_window_grows_into_blank_rows_below_a_cursor_above_its_last_row() {
+    // After cls the prompt sits at the top: neither the UI nor conhost pulls history.
+    let mut terminal = Terminal::new(20, 10).unwrap();
+    terminal.set_resize_reflow(false);
+    terminal.write(b"R0\r\nR1\r\nR2");
+    let top = acquisition::resized_top(0, 9, 2, 25, 2048);
+    assert_eq!(top, 0);
+    terminal.resize(20, 25).unwrap();
+    assert_eq!(row_text(&terminal, 0), "R0");
+    assert_eq!(terminal.cursor_position().unwrap().1, 2);
+}
+
 #[test]
 fn streamed_text_replays_in_order_and_stops_when_the_stream_closes() {
     let mut native = Snapshot::new(8, 8).unwrap();
