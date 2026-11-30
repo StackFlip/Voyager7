@@ -959,7 +959,7 @@ mod tests {
     fn plain_lists_user_and_built_in_themes() {
         let themes = themes();
         let all = plain(&themes, Filter::All, false);
-        assert_eq!(all.lines().count(), 823);
+        assert_eq!(all.lines().count(), 824);
         assert!(all.starts_with("0x96f (resources)\n"), "{}", &all[..40]);
         assert!(all.contains("Dracula (user)\nDracula (resources)\n"));
         let paths = plain(&themes, Filter::Light, true);
@@ -1008,11 +1008,11 @@ mod tests {
         );
         preview.key(Key::Escape);
         preview.key(Key::Ctrl('x'));
-        assert_eq!(preview.shown().count(), 823);
+        assert_eq!(preview.shown().count(), 824);
         // The selection survives the filter change.
         assert_eq!(preview.selected().unwrap().name, "Campbell Powershell");
         preview.key(Key::Char('f'));
-        assert!(preview.shown().count() < 823);
+        assert!(preview.shown().count() < 824);
         preview.key(Key::Char('q'));
         assert!(preview.quit);
     }

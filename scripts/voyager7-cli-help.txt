@@ -87,8 +87,8 @@ Options:
 [list-themes] Preview or list color themes
 Preview or list the color themes the theme config key can name: the themes
 in the themes folder beside your configuration (%APPDATA%\Voyager7\themes),
-then the themes built into Voyager7 (Ghostty's collection, plus Campbell and
-Campbell Powershell from Windows Terminal). A theme in the themes folder wins
+then the themes built into Voyager7 (Ghostty's collection, plus Campbell,
+Campbell Powershell and Vintage from Windows Terminal). A theme in the themes folder wins
 over a built-in theme with the same name.
 
 In a console, an interactive preview shows the list and the selected theme's

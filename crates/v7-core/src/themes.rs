@@ -1,6 +1,6 @@
 //! Ghostty's `theme` key (ADR 0016): the value, where a named theme is found
 //! and the built-in collection, Ghostty v1.4.0's themes plus Windows
-//! Terminal's two Campbell schemes, packed by `cargo xtask themes`.
+//! Terminal's Campbell, Campbell Powershell and Vintage, packed by `cargo xtask themes`.
 //!
 //! Theme data: iTerm2-Color-Schemes release-20261019-151001-86a776d (MIT,
 //! Copyright (c) 2011 to Present Mark Badolato; each theme's copyright belongs
@@ -500,7 +500,7 @@ mod tests {
     #[test]
     fn the_collection_has_ghosttys_themes_and_campbell() {
         let collection = Collection::bundled().unwrap();
-        assert_eq!(collection.names().len(), 821);
+        assert_eq!(collection.names().len(), 822);
         let names = collection.names();
         assert!(names.windows(2).all(|w| order(&w[0], &w[1]).is_lt()));
         let dracula = collection.find("dracula").unwrap();
@@ -520,6 +520,9 @@ mod tests {
             19
         );
         assert!(collection.find("Campbell Powershell").is_some());
+        let vintage = collection.text(collection.find("Vintage").unwrap());
+        assert!(vintage.contains("palette = 1=#800000\n"));
+        assert!(vintage.contains("background = #000000\nforeground = #c0c0c0\n"));
         assert_eq!(collection.find("Nope"), None);
     }
 
