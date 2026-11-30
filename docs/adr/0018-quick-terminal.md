@@ -48,6 +48,9 @@ the Inspector, like any other. What differs:
   terminal.
 - Taskbar tab thumbnails (`v7-taskbar-tabs`) are off for it: they would put
   its tabs in the taskbar.
+- `window-save-state` does not save it, and an instance started for it
+  (`--v7-quick-terminal`, below) restores no saved windows: Ghostty does not
+  restore its quick terminal either.
 
 ## Placement
 
