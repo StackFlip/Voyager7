@@ -406,7 +406,13 @@ menu are now wired into the application. See [Part A](https://github.com/StackFl
 for the grammar, action/default table and live/restart inventory. The approved
 Ctrl+, default opens `v7_open_settings`, now implemented by the native
 [Part B Settings editor](https://github.com/StackFlip/Voyager7/blob/main/docs/history/step6b-2026-11-07.md).
-Errors appear in a nonactivating native diagnostic window. Inspector toggle is
+Errors appear in a nonactivating native diagnostic window. As in Ghostty,
+an invalid value, or a non-optional `config-file` (or `--config` file) that
+cannot be read, never stops startup or a reload, whether it comes from the
+main file, an include or the CLI: the key keeps its previous value and the
+problem is listed in the "Configuration applied with warnings" notice when
+the window opens. The Settings editor still refuses to save one, and
+`+validate-config` still fails on one. Inspector toggle is
 reserved as a bindable no-op until Part C. The former statement that all font
 keys are unsupported is superseded for font-family/font-size/font-feature.
 

@@ -61,6 +61,10 @@ pub struct Settings {
     pub dark: bool,
     /// Why the theme could not be loaded, shown when the window opens.
     pub theme_problems: String,
+    /// Invalid values and unreadable `config-file` includes, one per line.
+    /// Like Ghostty, each is ignored (the key keeps its previous value) and
+    /// shown when the window opens; the Settings editor still rejects them.
+    pub errors: String,
     /// The built-in themes, unpacked on first use.
     pub themes: core::cell::OnceCell<Option<v7_core::themes::Collection>>,
     /// `image-storage-limit`: kitty image bytes per screen; 0 turns images off.
@@ -136,6 +140,8 @@ impl Settings {
                         error.push('\t');
                         error.push_str(&location);
                     }
+                    settings.diagnostics.push_str(&error);
+                    settings.diagnostics.push('\n');
                     errors.push(error);
                 }
             }
@@ -148,8 +154,10 @@ impl Settings {
             settings.diagnostics.push_str(diagnostic);
             settings.diagnostics.push('\n');
         }
-        if !errors.is_empty() {
-            return Err(errors.join("\n"));
+        // Never fatal (Ghostty): the key keeps its previous value.
+        for error in errors {
+            settings.errors.push_str(&error);
+            settings.errors.push('\n');
         }
         // Different light and dark themes make `auto` follow Windows (Ghostty).
         if settings
@@ -226,6 +234,7 @@ impl Settings {
             themes_dir: String::new(),
             dark: false,
             theme_problems: String::new(),
+            errors: String::new(),
             themes: core::cell::OnceCell::new(),
             image_storage_limit: v7_vt::graphics::STORAGE_LIMIT,
             scrollback: v7_core::scrollback::Scrollback::default(),

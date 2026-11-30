@@ -255,8 +255,11 @@ fn load_config(
         })
         .transpose()?;
     if let Some(path) = explicit {
-        let bytes = read(path).map_err(|e| format!("config: {e}"))?;
-        config.file(path, &bytes);
+        // Unreadable is a diagnostic, never fatal, as for `config-file`.
+        match read(path) {
+            Ok(bytes) => config.file(path, &bytes),
+            Err(_) => config.diagnostic(format!("{path}: cannot read config")),
+        }
     } else {
         default_files(&mut config, &mut read);
     }
@@ -411,5 +414,11 @@ pub fn validate_editor(path: &str, text: &str) -> Result<(), String> {
             crate::platform::read_file(name)
         }
     })?;
-    Settings::from_config(config).map(|_| ())
+    // The editor saves only a configuration without errors.
+    let settings = Settings::from_config(config)?;
+    if settings.errors.is_empty() {
+        Ok(())
+    } else {
+        Err(settings.errors.trim_end().into())
+    }
 }

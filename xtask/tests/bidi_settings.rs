@@ -139,10 +139,8 @@ fn display_configuration_and_cli_precedence() -> Result<(), Box<dyn std::error::
         "bidi off",
     ] {
         std::fs::write(&path, text)?;
-        assert_eq!(
-            settings::Settings::load(&args).is_err(),
-            text.starts_with("v7-")
-        );
+        let loaded = settings::Settings::load(&args).map_err(|_| "never fatal")?;
+        assert_eq!(!loaded.errors.is_empty(), text.starts_with("v7-"));
     }
     std::fs::write(&path, "#".repeat(65537))?;
     assert!(settings::Settings::load(&args).is_ok());
@@ -265,10 +263,10 @@ fn profiles_and_ghosttys_command() -> Result<(), Box<dyn std::error::Error>> {
         command.profiles().find("Plain").map(|p| p.command.as_str()),
         Some("nu --login")
     );
-    // Profile metadata in the main file is a warning; bad values still fail.
+    // Profile metadata in the main file is a warning; bad values are errors.
     let misplaced = load(&["--v7-profile-hidden=true"])?;
     assert!(misplaced.diagnostics.contains("only in a profile file"));
-    assert!(load(&["--v7-profiles=maybe"]).is_err());
+    assert!(load(&["--v7-profiles=maybe"]).is_ok_and(|s| s.errors.contains("v7-profiles")));
     // An unknown default falls back to Command Prompt; a detected one is
     // found after detection.
     let unknown = load(&["--v7-default-profile=Nobody"])?;
@@ -332,7 +330,7 @@ fn themes_follow_ghostty_and_profiles() -> Result<(), Box<dyn std::error::Error>
         "{}",
         unknown.theme_problems
     );
-    assert!(load(&["--theme=light:x"]).is_err());
+    assert!(load(&["--theme=light:x"])?.errors.contains("theme"));
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -392,6 +390,138 @@ fn profiles_have_their_own_colours() -> Result<(), Box<dyn std::error::Error>> {
         Some(v7_core::colors::Color::Rgb([0x22; 3]))
     );
     assert_eq!(layered.colors.foreground, [0x11; 3]);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+/// Fable's campaign: each of these lines alone made startup exit 1 with no
+/// window. `MISSING` stands for a non-optional `config-file` that is absent.
+const BAD_LINES: [&str; 7] = [
+    "font-size = enormous",
+    "cursor-style = wobble",
+    "background = #zzzzzz",
+    "palette = 300=#ffffff",
+    "config-file = MISSING",
+    "scrollback-limit = -5",
+    "window-padding-x = many",
+];
+/// A fresh folder for one test, with paths for the main file, an include
+/// and an include that does not exist.
+fn bad_config_root(name: &str) -> Result<(std::path::PathBuf, [String; 3]), &'static str> {
+    let root = std::env::temp_dir().join(format!("v7-bad-config-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&root).map_err(|_| "folder")?;
+    let path = |file: &str| root.join(file).to_str().map(String::from).ok_or("path");
+    let paths = [path("config")?, path("included")?, path("missing-include")?];
+    Ok((root, paths))
+}
+/// The Debug text of the settings group `key` belongs to.
+fn group(s: &settings::Settings, key: &str) -> String {
+    match key {
+        "font-size" => format!("{:?}", s.font),
+        "cursor-style" => format!("{:?}", s.cursor),
+        "background" | "palette" => format!("{:?}", s.colors),
+        "scrollback-limit" => format!("{:?}", s.scrollback),
+        "window-padding-x" => format!("{:?}", s.window),
+        _ => String::new(),
+    }
+}
+/// Ghostty ignores the line (the key keeps its default here), reports it,
+/// and starts. Startup and reload both call `Settings::load`: each line is
+/// loaded over a good configuration, from the main file, an include and
+/// the CLI.
+#[test]
+fn invalid_values_never_stop_startup_or_reload() -> Result<(), Box<dyn std::error::Error>> {
+    let (root, [main, included, missing]) = bad_config_root("sources")?;
+    let defaults = settings::Settings::load(&["--config".into(), main.clone()])?;
+    for line in BAD_LINES {
+        let line = line.replace("MISSING", &missing);
+        let (key, value) = line.split_once(" = ").ok_or("line")?;
+        let cli = format!("--{key}={value}");
+        for (text, extra, source) in [
+            (format!("{line}\n"), None, main.as_str()),
+            (
+                format!("config-file = {included}\n"),
+                None,
+                included.as_str(),
+            ),
+            (String::new(), Some(cli.as_str()), "CLI"),
+        ] {
+            std::fs::write(&main, "background = #010203\n")?;
+            let mut args = vec![String::from("--config"), main.clone()];
+            let good = settings::Settings::load(&args)?;
+            assert_eq!(good.colors.background, [1, 2, 3]);
+            std::fs::write(&main, &text)?;
+            std::fs::write(&included, format!("{line}\n"))?;
+            args.extend(extra.map(String::from));
+            let loaded = settings::Settings::load(&args)
+                .map_err(|e| format!("{line} ({source}) stopped the load: {e}"))?;
+            let errors = &loaded.errors;
+            if key == "config-file" {
+                assert!(errors.contains("cannot read config-file"), "{errors}");
+            } else {
+                assert!(errors.contains(key), "{line} ({source}): {errors}");
+                assert_eq!(group(&loaded, key), group(&defaults, key), "{line}");
+                assert!(source == "CLI" || errors.contains(source), "{errors}");
+            }
+            // In the configuration notice's list and the log as well.
+            for error in errors.lines() {
+                assert!(loaded.diagnostics.contains(error), "{error}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+/// An earlier valid line for the same key keeps its value (Ghostty).
+#[test]
+fn invalid_value_keeps_the_previous_one() -> Result<(), Box<dyn std::error::Error>> {
+    let (root, [main, ..]) = bad_config_root("previous")?;
+    let args = vec![String::from("--config"), main.clone()];
+    let defaults = settings::Settings::load(&args)?;
+    for (valid, line) in [
+        ("font-size = 14", BAD_LINES[0]),
+        ("cursor-style = underline", BAD_LINES[1]),
+        ("background = #445566", BAD_LINES[2]),
+        ("palette = 3=#445566", BAD_LINES[3]),
+        ("scrollback-limit = 1000", BAD_LINES[5]),
+        ("window-padding-x = 7", BAD_LINES[6]),
+    ] {
+        let key = line.split_once(" = ").ok_or("line")?.0;
+        std::fs::write(&main, format!("{valid}\n"))?;
+        let expected = group(&settings::Settings::load(&args)?, key);
+        assert_ne!(expected, group(&defaults, key), "{valid}");
+        std::fs::write(&main, format!("{valid}\n{line}\n"))?;
+        let kept = settings::Settings::load(&args)?;
+        assert_eq!(group(&kept, key), expected, "{line}");
+        assert!(!kept.errors.is_empty(), "{line}");
+    }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+/// All of them at once; an unreadable `--config` file; an optional include.
+#[test]
+fn every_bad_line_is_reported_and_optional_includes_are_quiet()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (root, [main, _, missing]) = bad_config_root("all")?;
+    let args = vec![String::from("--config"), main.clone()];
+    std::fs::write(&main, BAD_LINES.join("\n").replace("MISSING", &missing))?;
+    let all = settings::Settings::load(&args)?;
+    assert_eq!(
+        all.errors.lines().count(),
+        BAD_LINES.len(),
+        "{}",
+        all.errors
+    );
+    let gone = root.join("gone").to_str().map(String::from).ok_or("path")?;
+    let gone = settings::Settings::load(&["--config".into(), gone])?;
+    assert!(
+        gone.errors.contains("cannot read config"),
+        "{}",
+        gone.errors
+    );
+    std::fs::write(&main, format!("config-file = ?{missing}\n"))?;
+    let optional = settings::Settings::load(&args)?;
+    assert!(optional.errors.is_empty(), "{}", optional.errors);
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

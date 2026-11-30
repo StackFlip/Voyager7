@@ -4,21 +4,30 @@ extern crate alloc;
 mod settings;
 use settings::Settings;
 use v7_core::config::Config;
-fn parse(text: &[u8]) -> Result<Settings, String> {
+/// Invalid values do not make this an error; they are in `errors`.
+fn load(text: &[u8]) -> Result<Settings, String> {
     let mut config = Config::default();
     config.file("config", text);
     Settings::from_config(config)
 }
-#[test]
-fn reload_rejects_whole_candidate_and_keeps_good_config() {
-    let mut active = parse(b"background=#112233\nfont-size=14\n").unwrap();
-    let candidate = parse(b"background=#aabbcc\nfont-size=invalid\n");
-    assert!(candidate.as_ref().err().unwrap().contains("font-size"));
-    if let Ok(candidate) = candidate {
-        active = candidate;
+/// The configuration, or its invalid values as the Settings editor sees them.
+fn parse(text: &[u8]) -> Result<Settings, String> {
+    let settings = load(text)?;
+    if settings.errors.is_empty() {
+        Ok(settings)
+    } else {
+        Err(settings.errors)
     }
-    assert_eq!(active.colors.background, [0x11, 0x22, 0x33]);
-    assert_eq!(active.font.size.to_bits(), 14.0_f32.to_bits());
+}
+#[test]
+fn invalid_values_are_ignored_and_reported() {
+    // Ghostty: the rest of the configuration applies, the bad key keeps its
+    // previous value, and the problem is a diagnostic.
+    let applied = load(b"background=#aabbcc\nfont-size=14\nfont-size=invalid\n").unwrap();
+    assert_eq!(applied.colors.background, [0xaa, 0xbb, 0xcc]);
+    assert_eq!(applied.font.size.to_bits(), 14.0_f32.to_bits());
+    assert!(applied.errors.contains("font-size"), "{}", applied.errors);
+    assert!(applied.diagnostics.contains("font-size"));
     assert!(parse(b"foreground=bad-color").is_err());
     assert!(parse(b"clipboard-read=bad").is_err());
     assert!(parse(b"keybind=ctrl+madeup=reload_config").is_err());
@@ -72,7 +81,7 @@ fn nostalgia_is_a_reloadable_font_setting() {
     assert!(on.font.nostalgia);
     assert_eq!(on.font.nostalgia_font, NostalgiaFont::Terminal);
     assert!(on.diagnostics.is_empty(), "{}", on.diagnostics);
-    // Empty resets to the default; anything else rejects the reload.
+    // Empty resets to the default; anything else is an error.
     let reset = parse(
         b"v7-nostalgia=true\nv7-nostalgia=\nv7-nostalgia-font=terminal\nv7-nostalgia-font=\n",
     )

@@ -243,9 +243,11 @@ fn prepare(
             settings.window.initial_position()
         });
         crate::profiles::serve(window, &settings);
-        // A theme that cannot be found is said at once (ADR 0016).
-        if !settings.theme_problems.is_empty() {
-            reload_notice(window, &settings.theme_problems, false);
+        // Invalid values and a theme that cannot be found are said at once
+        // (ADR 0016); the window opens with them ignored, as in Ghostty.
+        if !settings.errors.is_empty() || !settings.theme_problems.is_empty() {
+            let problems = format!("{}{}", settings.errors, settings.theme_problems);
+            reload_notice(window, &problems, false);
         }
         if initial_top != 0 {
             if warp {
