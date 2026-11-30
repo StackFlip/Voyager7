@@ -1021,9 +1021,7 @@ impl Presentation {
     ) -> Result<(), String> {
         let (highlights, dim) = (core::mem::take(&mut self.frame.highlights), self.frame.dim);
         let scrollbar = core::mem::take(&mut self.frame.scrollbar);
-        self.frame = Frame::new(size.0, size.1, self.settings.implicit, &self.screen);
-        self.frame.base_setting = self.settings.base;
-        self.frame.cursor_opacity = self.settings.terminal.cursor_opacity;
+        self.frame = Frame::configured(size, &self.settings, &self.screen);
         self.frame.selection = selection;
         self.frame.dim = dim;
         self.frame.scrollbar = scrollbar;
@@ -1337,14 +1335,8 @@ impl Presentation {
             let (selection, dim) = (self.frame.selection, self.frame.dim);
             let highlights = core::mem::take(&mut self.frame.highlights);
             let scrollbar = core::mem::take(&mut self.frame.scrollbar);
-            self.frame = Frame::new(
-                self.frame.width,
-                self.frame.height,
-                self.settings.implicit,
-                &self.screen,
-            );
-            self.frame.base_setting = self.settings.base;
-            self.frame.cursor_opacity = self.settings.terminal.cursor_opacity;
+            let size = (self.frame.width, self.frame.height);
+            self.frame = Frame::configured(size, &self.settings, &self.screen);
             self.frame.selection = selection;
             self.frame.dim = dim;
             self.frame.scrollbar = scrollbar;
@@ -1796,6 +1788,14 @@ struct Frame {
     color_glyphs: usize,
 }
 impl Frame {
+    /// A frame of `size` for `screen` with the configuration's bidi and
+    /// cursor opacity, as every frame after the first window's uses.
+    fn configured(size: (u32, u32), settings: &crate::settings::Settings, screen: &Screen) -> Self {
+        let mut frame = Self::new(size.0, size.1, settings.implicit, screen);
+        frame.base_setting = settings.base;
+        frame.cursor_opacity = settings.terminal.cursor_opacity;
+        frame
+    }
     fn new(width: u32, height: u32, implicit_bidi: bool, screen: &Screen) -> Self {
         let layout = v7_gpu_d3d11::row_cache::Layout::for_grid(screen.cols, screen.rows);
         let mut atlas = vec![0; (ATLAS_SIZE * ATLAS_SIZE) as usize];

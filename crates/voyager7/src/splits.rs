@@ -83,9 +83,7 @@ impl Presentation {
             screen = Screen::capture(&mut state)?;
             screen.cursor.shape = super::cursor_shape(false, state.cursor.shape);
         }
-        let mut frame = Frame::new(size.0, size.1, self.settings.implicit, &screen);
-        frame.base_setting = self.settings.base;
-        frame.cursor_opacity = self.settings.terminal.cursor_opacity;
+        let mut frame = Frame::configured(size, &self.settings, &screen);
         frame.selection = selection;
         frame.dim = dim;
         frame.build(&screen, geometry, &mut self.engine, &self.attrs, sprites)?;
@@ -192,8 +190,9 @@ impl Presentation {
         self.use_shown_font().ok()?;
         frame
     }
-    /// `thumbnail_frame` with that surface's font active.
-    fn thumbnail_frame_now(
+    /// `thumbnail_frame` with that surface's font active; also a single
+    /// tab's taskbar thumbnail (`tab_bitmap_now`), undimmed.
+    pub(super) fn thumbnail_frame_now(
         &mut self,
         terminal: &mut v7_vt::Terminal,
         font_size: FontSize,
@@ -205,6 +204,7 @@ impl Presentation {
         let mut state = v7_vt::render::RenderState::new().ok()?;
         state.update(terminal).ok()?;
         let mut screen = Screen::capture(&mut state).ok()?;
+        // Typing does not reach a background tab: hollow, as unfocused.
         screen.cursor.shape = v7_core::taskbar_tabs::cursor(false, screen.cursor.shape);
         let geometry = geometry_size(
             &screen,
@@ -214,9 +214,7 @@ impl Presentation {
             super::Place::new(&self.settings, size, self.dpi),
         )
         .ok()?;
-        let mut frame = Frame::new(size.0, size.1, self.settings.implicit, &screen);
-        frame.base_setting = self.settings.base;
-        frame.cursor_opacity = self.settings.terminal.cursor_opacity;
+        let mut frame = Frame::configured(size, &self.settings, &screen);
         frame.selection = selection;
         frame.dim = dim;
         frame

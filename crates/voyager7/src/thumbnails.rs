@@ -15,7 +15,7 @@
 //! window's own frame. The offscreen target is a WARP
 //! device created on the first request and freed once Windows has not asked
 //! for a while (`Events::iconic_idle`).
-use super::{Frame, Presentation, Renderer, Screen, Vec, geometry_size, pixels};
+use super::{Frame, Presentation, Renderer, Vec};
 
 /// The offscreen target and its size.
 #[derive(Debug, Default)]
@@ -102,28 +102,10 @@ impl Presentation {
         sprites: bool,
     ) -> Option<(Vec<u8>, [u8; 3])> {
         let size = self.terminal_size();
-        let mut state = v7_vt::render::RenderState::new().ok()?;
-        state.update(terminal).ok()?;
-        let mut screen = Screen::capture(&mut state).ok()?;
-        // Typing does not reach a background tab: hollow, as unfocused.
-        screen.cursor.shape = v7_core::taskbar_tabs::cursor(false, screen.cursor.shape);
-        let geometry = geometry_size(
-            &screen,
-            &mut self.engine,
-            &self.attrs,
-            pixels(font_size),
-            super::Place::new(&self.settings, size, self.dpi),
-        )
-        .ok()?;
-        let mut frame = Frame::new(size.0, size.1, self.settings.implicit, &screen);
-        frame.base_setting = self.settings.base;
-        frame.cursor_opacity = self.settings.terminal.cursor_opacity;
-        frame.selection = selection;
-        frame
-            .build(&screen, geometry, &mut self.engine, &self.attrs, sprites)
-            .ok()?;
+        let (frame, background) =
+            self.thumbnail_frame_now(terminal, font_size, selection, (size, sprites), None)?;
         let renderer = offscreen.target(size)?;
-        Some((draw(renderer, &frame, size)?, screen.background))
+        Some((draw(renderer, &frame, size)?, background))
     }
 }
 
