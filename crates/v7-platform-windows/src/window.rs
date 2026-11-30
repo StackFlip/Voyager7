@@ -248,6 +248,8 @@ pub struct Window {
     find: crate::search_ui::Bar,
     /// Ghostty's resize overlay, one label per resized surface.
     resize: crate::resize_ui::Labels,
+    /// Ghostty's link preview (`link-previews`): the hovered link's target.
+    link_label: core::cell::RefCell<crate::resize_ui::Labels>,
 }
 /// The window style and placement a fullscreen window returns to.
 #[derive(Clone, Copy)]
@@ -878,6 +880,7 @@ impl Window {
                 taskbar_tabs: crate::taskbar_tabs::Tabs::default(),
                 find: crate::search_ui::Bar::default(),
                 resize: crate::resize_ui::Labels::default(),
+                link_label: core::cell::RefCell::default(),
             })
         }
     }
@@ -1418,6 +1421,29 @@ impl Window {
         label.pane[1] += top;
         label.pane[3] += top;
         self.resize.show(self.handle, id, &label, self.strip.ink);
+    }
+    /// Show the hovered link's target over the bottom of `pane` (terminal-area
+    /// pixels), at its left unless `right`, as Ghostty's link preview does;
+    /// None hides it.
+    pub fn link_preview(&self, preview: Option<([i32; 4], &str, bool)>) {
+        let Ok(mut labels) = self.link_label.try_borrow_mut() else {
+            return;
+        };
+        let Some((mut pane, text, right)) = preview else {
+            labels.hide();
+            return;
+        };
+        let top = i32::try_from(self.top()).unwrap_or(0);
+        pane[1] += top;
+        pane[3] += top;
+        let label = crate::ResizeLabel {
+            pane,
+            text,
+            align: (if right { 2 } else { 0 }, 2),
+            // Shown until the pointer leaves the link.
+            duration_ms: 0x7fff_ffff,
+        };
+        labels.show(self.handle, 0, &label, self.strip.ink);
     }
     /// The resize overlays belong to tab `id`'s surfaces; another tab's
     /// are hidden.

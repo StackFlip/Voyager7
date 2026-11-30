@@ -79,7 +79,7 @@ pub use input::confirm_paste;
 #[cfg(windows)]
 pub use input::set_clipboard;
 #[cfg(windows)]
-pub use input::{is_folder, shell_open};
+pub use input::{is_folder, path_exists, shell_open};
 #[cfg(windows)]
 pub use mouse::{Mouse, double_click_time};
 

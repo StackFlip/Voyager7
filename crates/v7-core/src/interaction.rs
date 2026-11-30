@@ -18,6 +18,7 @@ pub const KEYS: &[&str] = &[
     "clipboard-write-limit-bytes",
     "link-url",
     "link-osc8",
+    "link-previews",
 ];
 // Independent user preferences, not mutually exclusive states.
 #[allow(clippy::struct_excessive_bools)]
@@ -46,6 +47,8 @@ pub struct Interaction {
     /// `link-url`, `link-osc8`: Ctrl+hover finds URLs, OSC 8 hyperlinks.
     pub link_url: bool,
     pub link_osc8: bool,
+    /// `link-previews`: a hovered link shows its target.
+    pub link_previews: crate::link::Previews,
 }
 impl Default for Interaction {
     fn default() -> Self {
@@ -68,6 +71,7 @@ impl Default for Interaction {
             right_click: "context-menu".into(),
             link_url: true,
             link_osc8: true,
+            link_previews: crate::link::Previews::All,
         }
     }
 }
@@ -83,6 +87,13 @@ impl Interaction {
             .contains(&key)
         {
             return self.clipboard(key, value);
+        }
+        if key == "link-previews" {
+            let Some(previews) = crate::link::Previews::parse(value) else {
+                return false;
+            };
+            self.link_previews = previews;
+            return true;
         }
         if key == "selection-word-chars" {
             self.boundaries = if value.is_empty() {

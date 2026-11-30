@@ -214,6 +214,7 @@ fn prepare(
                 engine,
                 fallback,
                 blink_epoch: platform::fonts::milliseconds(),
+                previewed: None,
             },
         )));
     }
@@ -428,6 +429,8 @@ struct Presentation {
     state: v7_vt::render::RenderState,
     engine: Engine,
     fallback: crate::fonts::Fallback,
+    /// The link target the preview shows (`link-previews`), if any.
+    previewed: Option<String>,
     /// When the focused cursor's blink last restarted visible (typing,
     /// focus), in `platform::fonts::milliseconds`.
     blink_epoch: u64,
@@ -980,17 +983,34 @@ impl Presentation {
         window: &platform::Window,
         terminal: &v7_vt::Terminal,
     ) {
-        mouse.hover(
-            window,
-            terminal,
-            self.pointer_cell(window),
-            self.screen.cols,
-        );
+        let cell = self.pointer_cell(window);
+        mouse.hover(window, terminal, cell, self.screen.cols);
         let cells = mouse.link.as_ref().map_or(&[][..], |l| &l.cells);
         if self.frame.links != cells {
             self.frame.links = cells.to_vec();
             self.frame.selection_dirty = true;
         }
+        // Ghostty's `link-previews`: the target over the pane's bottom edge,
+        // moved to the right while the pointer is at the bottom left.
+        let preview = mouse
+            .link
+            .as_ref()
+            .filter(|link| mouse.settings.link_previews.shows(link.osc8))
+            .map(|link| link.url.as_str());
+        if preview == self.previewed.as_deref() {
+            return;
+        }
+        self.previewed = preview.map(String::from);
+        let (x, y) = self.pointer_origin;
+        let pane = [
+            x,
+            y,
+            x + i32::try_from(self.frame.width).unwrap_or(0),
+            y + i32::try_from(self.frame.height).unwrap_or(0),
+        ];
+        let right = cell
+            .is_some_and(|c| c.row.0 + 2 >= self.screen.rows && c.column.0 < self.screen.cols / 2);
+        window.link_preview(preview.map(|text| (pane, text, right)));
     }
     fn input(
         &mut self,

@@ -193,6 +193,7 @@ pub const TABLE: [(Category, &[&str]); 10] = [
             "focus-follows-mouse",
             "link-url",
             "link-osc8",
+            "link-previews",
         ],
     ),
 ];

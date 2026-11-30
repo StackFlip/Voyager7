@@ -167,12 +167,7 @@ impl Surface {
         }
     }
     fn cwd(&self) -> Option<String> {
-        self.terminal.cmd_directory.directory.clone().or_else(|| {
-            v7_core::surface_title::working_directory(
-                &self.terminal.inspector_screen().directory,
-                &platform::fonts::environment("COMPUTERNAME"),
-            )
-        })
+        crate::mouse::directory(&self.terminal)
     }
 }
 /// A title the program set (or `set_surface_title:`), resolved: an empty one

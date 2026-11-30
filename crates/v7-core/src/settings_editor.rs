@@ -99,6 +99,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "v7-nostalgia-font" => &["anakron", "terminal"],
         "cursor-style" => &["block", "bar", "underline", "block_hollow"],
         "cursor-style-blink" => &["", "true", "false"],
+        "link-previews" => &["true", "false", "osc8"],
         "mouse-shift-capture" => &["false", "true", "always", "never"],
         "copy-on-select" => &["none", "clipboard", "primary", "both", "true", "false"],
         "clipboard-read" | "clipboard-write" => &["allow", "deny", "ask"],
@@ -673,7 +674,7 @@ pub fn defaults_entries() -> Vec<(String, String)> {
     // Only settings Voyager7 implements are effective defaults (ADR 0010).
     let interaction = crate::interaction::Interaction::default();
     let text = format!(
-        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nv7-legacy-default-colors=true\nv7-win7-vt=true\nv7-nostalgia=false\nv7-nostalgia-font=anakron\nv7-tab-animations=true\nv7-taskbar-progress=true\nv7-title-progress=true\nv7-taskbar-tabs=true\napp-notifications=clipboard-copy,config-reload\nprogress-style=true\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\nlink-url=true\nlink-osc8=true\n",
+        "v7-bidi=implicit\nv7-bidi-base=auto\nv7-conpty=auto\nv7-legacy-default-colors=true\nv7-win7-vt=true\nv7-nostalgia=false\nv7-nostalgia-font=anakron\nv7-tab-animations=true\nv7-taskbar-progress=true\nv7-title-progress=true\nv7-taskbar-tabs=true\napp-notifications=clipboard-copy,config-reload\nprogress-style=true\nselection-clear-on-typing={}\nselection-clear-on-copy={}\nselection-word-chars=\"\\t '\\\"│`|:;,()[]{{}}<>$\"\nmouse-reporting={}\nmouse-shift-capture={}\nmouse-scroll-multiplier=discrete:{},precision:{}\ncopy-on-select=none\nclipboard-trim-trailing-spaces={}\nclipboard-paste-protection={}\nclipboard-paste-bracketed-safe={}\nright-click-action={}\nclipboard-read={}\nclipboard-write={}\nclipboard-write-limit-bytes={}\nlink-url=true\nlink-osc8=true\nlink-previews=true\n",
         interaction.clear_typing,
         interaction.clear_copy,
         interaction.reporting,
