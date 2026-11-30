@@ -8,8 +8,7 @@ A terminal emulator for 64-bit Windows 7 and later, built in Rust on
 > Inspector windows, and a Windows installer. Current builds: 1,180 active workspace tests,
 > `standalone-min` at 4,916,736 bytes (budget 5,000,000 bytes; see
 > [docs/guides/size.md](docs/guides/size.md)), and `Voyager7-Setup.exe` at about 16.2 MB.
-> Packages are unsigned, and source-code licensing is pending (see
-> [Licensing and signing](#licensing-and-signing)).
+> Packages are unsigned; see [Licensing and signing](#licensing-and-signing).
 
 ## Goal
 
@@ -98,10 +97,8 @@ Full index: [docs/README.md](docs/README.md). Vocabulary is fixed in [GLOSSARY.m
 
 ## Licensing and signing
 
-<!-- TODO(owner): licence -->
-
-Voyager7's original source code does not have a licence yet; the release distribution grants no
-licence to it. Third-party notices for libghostty-vt, Ghostty data, ConPTY sidecars, Rust
-crates, and bundled fonts are in [licenses/Distribution.txt](licenses/Distribution.txt) and
-[licenses/README.md](licenses/README.md). Windows release packages are currently unsigned, so
-SmartScreen may warn on first run.
+Voyager7's own code is MIT-licensed; see [LICENSE](LICENSE). Bundled components (libghostty-vt,
+Ghostty data, ConPTY sidecars, Rust crates, and sidecar fonts) keep their own licences; see
+[licenses/](licenses/) ([Distribution.txt](licenses/Distribution.txt),
+[README.md](licenses/README.md)) and the `NOTICE` file shipped with release packages. Windows
+release packages are unsigned, so SmartScreen may warn on first run.

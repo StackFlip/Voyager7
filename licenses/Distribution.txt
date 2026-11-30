@@ -1,8 +1,7 @@
 Voyager7 1.0.0 distribution
 
-This distribution does not grant a license to Voyager7's original source code.
-See the repository for its licensing status. The following third-party notices
-apply to the bundled components and data:
+Voyager7's own code is under the MIT licence (see LICENSE). The third-party
+notices below still apply to the bundled components and data:
 
 Ghostty CLI documentation, color data, boo frames and libghostty-vt: MIT;
 see NOTICE. Microsoft ConPTY sidecars: MIT; see Microsoft-ConPTY-MIT.txt.
