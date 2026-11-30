@@ -1274,6 +1274,10 @@ unsafe extern "system" fn procedure(
             crate::look::dpi_changed(window, word, long);
             return 0;
         }
+        if message == crate::dpi::DIAG_CHANGE && crate::dpi::diagnostic() {
+            crate::dpi::fake_change(window, u16::try_from(word).unwrap_or(0));
+            return 0;
+        }
         if message == look::RESCALE {
             reopen(window, &*data);
             return 0;

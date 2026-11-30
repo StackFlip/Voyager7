@@ -306,6 +306,10 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             crate::look::dpi_changed(w, wp, lp);
             return 0;
         }
+        if msg == crate::dpi::DIAG_CHANGE && crate::dpi::diagnostic() {
+            crate::dpi::fake_change(w, u16::try_from(wp).unwrap_or(0));
+            return 0;
+        }
         let _dpi = crate::dpi::Scope::enter(w);
         if msg == look::RESCALE {
             rescale(w, data);
