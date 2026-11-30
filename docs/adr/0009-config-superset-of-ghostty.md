@@ -292,6 +292,10 @@ before paste protection, so such a line needs no confirmation, and in
 bracketed paste mode too: the break would only be inserted there, but it is
 never wanted.
 
+Size cost of block selection, mark mode, formatted copy and the paste trim:
+32,256 bytes (`cargo xtask size`, 5,312,000 on main 9eba872, 5,344,256 with
+them).
+
 Adopt Ghostty defaults for mouse reporting, shift capture, scroll multipliers,
 copy-on-select, paste protection and application clipboard access. Windows has
 no primary selection: `primary` has no effect, `both` uses the clipboard.
