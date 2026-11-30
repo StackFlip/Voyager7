@@ -339,6 +339,9 @@ fn vt_copy_carries_styles_for_formatted_copies() {
         "{vt:?}"
     );
     assert!(vt.contains("red") && vt.contains(" plain"), "{vt:?}");
+    // Only the selection, as Ghostty's `vt` copy: no palette (OSC 4) first.
+    assert!(!vt.contains("\x1b]4;"), "{vt:?}");
+    assert!(vt.starts_with("\x1b[0m"), "{vt:?}");
     let (foreground, background, palette) = terminal.current_colors().unwrap();
     assert_ne!(foreground, background);
     assert_ne!(palette[1], palette[2]);

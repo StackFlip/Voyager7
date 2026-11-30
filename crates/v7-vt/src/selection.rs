@@ -425,7 +425,18 @@ impl Terminal {
     /// # Errors
     /// Returns a formatting, UTF-8 or allocation error.
     pub fn selected_vt(&self, trim: bool) -> Result<alloc::string::String, Error> {
-        self.selected_as(true, trim)
+        let mut vt = self.selected_as(true, trim)?;
+        // The C API's terminal formatter starts with the palette as OSC 4;
+        // Ghostty's `vt` copy (a screen formatter) has only the selection.
+        let mut start = 0;
+        while let Some(rest) = vt.get(start..).filter(|r| r.starts_with("\x1b]4;")) {
+            let Some(end) = rest.find("\x1b\\") else {
+                break;
+            };
+            start += end + 2;
+        }
+        vt.drain(..start);
+        Ok(vt)
     }
     fn selected_as(&self, vt: bool, trim: bool) -> Result<alloc::string::String, Error> {
         if !self.selection_pins_valid() {
