@@ -37,13 +37,16 @@ fn provenance() {
     let toolchain = run(&compiler, &["--version"]).unwrap_or_else(|| "unknown".into());
     let lock = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock");
     println!("cargo:rerun-if-changed={}", lock.display());
-    let cosmic = std::fs::read_to_string(&lock)
-        .ok()
-        .and_then(|text| {
-            let rest = text.split("name = \"cosmic-text\"\nversion = \"").nth(1)?;
-            Some(rest.split('"').next()?.to_owned())
-        })
-        .unwrap_or_else(|| "unknown".into());
+    let lock_text = std::fs::read_to_string(&lock).ok();
+    let crate_version = |name: &str| {
+        let needle = format!("name = \"{name}\"\nversion = \"");
+        let rest = lock_text.as_deref()?.split(&needle).nth(1)?;
+        Some(rest.split('"').next()?.to_owned())
+    };
+    let text_engine = match (crate_version("harfrust"), crate_version("swash")) {
+        (Some(h), Some(s)) => format!("harfrust {h} + swash {s}"),
+        _ => "unknown".into(),
+    };
     let profile = std::env::var("PROFILE").unwrap_or_default();
     let opt = std::env::var("OPT_LEVEL").unwrap_or_default();
     let channel = std::env::var("VOYAGER7_CHANNEL").unwrap_or_else(|_| "alpha".into());
@@ -53,6 +56,6 @@ fn provenance() {
         toolchain.trim_start_matches("rustc ")
     );
     println!("cargo:rustc-env=V7_BUILD_MODE={profile} (opt-level {opt})");
-    println!("cargo:rustc-env=V7_COSMIC_TEXT={cosmic}");
+    println!("cargo:rustc-env=V7_TEXT_ENGINE={text_engine}");
     println!("cargo:rustc-env=V7_CHANNEL={channel}");
 }

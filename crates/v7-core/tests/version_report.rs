@@ -259,7 +259,7 @@ fn win7_report(full: bool) -> Report<'static> {
         build: Build {
             rust: "1.96.0",
             mode: "release (opt-level 3)",
-            cosmic_text: "0.19.0",
+            text_engine: "harfrust 0.5.2 + swash 0.2.10",
             gpu: Ok(Gpu {
                 warp: true,
                 feature_level: 0xa100,
@@ -369,7 +369,7 @@ Build Config
   - Rust version  : 1.96.0
   - build mode    : release (opt-level 3)
   - app runtime   : Win32
-  - text engine   : cosmic-text 0.19.0
+  - text engine   : harfrust 0.5.2 + swash 0.2.10
   - renderer      : D3D11 WARP (software), feature level 10_1, Software Adapter
   - libghostty-vt : 0.1.0-dev (ReleaseFast, SIMD), Ghostty v1.4.0-148-gc7f68a7f4 + 9 patches
   - Zig version   : 0.17.0
@@ -385,7 +385,7 @@ Build Config
   - Rust version     : 1.96.0
   - build mode       : release (opt-level 3)
   - app runtime      : Win32
-  - text engine      : cosmic-text 0.19.0
+  - text engine      : harfrust 0.5.2 + swash 0.2.10
   - renderer         : D3D11 WARP (software), feature level 10_1, Software Adapter
   - libghostty-vt    : 0.1.0-dev (ReleaseFast, SIMD), Ghostty v1.4.0-148-gc7f68a7f4 + 9 patches
   - Zig version      : 0.17.0

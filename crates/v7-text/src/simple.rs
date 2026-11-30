@@ -1,8 +1,8 @@
 //! Fixed Latin cmap cache built only at explicit reconfiguration. Glyphs touched
 //! by default OpenType features are excluded conservatively, including kern.
+use crate::attrs::AttrsOwned;
 use crate::{Attrs, Engine, Glyph, GlyphRun};
 use alloc::vec::Vec;
-use cosmic_text::AttrsOwned;
 use read_fonts::tables::gpos::{PairPos, PositionSubtables, SinglePos};
 use read_fonts::tables::gsub::{SingleSubst, SubstitutionSubtables};
 use read_fonts::tables::layout::{
@@ -52,23 +52,19 @@ impl Engine {
             if glyph.font_id() != primary || glyph.offset() != (0.0, 0.0) {
                 continue;
             }
-            let safe = self
-                .fonts
-                .db()
-                .with_face_data(primary, |data, index| {
-                    let Ok(face) = FontRef::from_index(data, index) else {
-                        return false;
-                    };
-                    let coords = weight_coords(&face, attrs.weight.0);
-                    let Some(id) = face.cmap().ok().and_then(|c| c.map_codepoint(character)) else {
-                        return false;
-                    };
-                    let Some(id) = simple_variation_glyph(&face, &coords, id) else {
-                        return false;
-                    };
-                    id.to_u32() == u32::from(glyph.glyph_id()) && simple_glyph(&face, &coords, id)
-                })
-                .unwrap_or(false);
+            let safe = self.fonts.face(primary).is_some_and(|entry| {
+                let Ok(face) = FontRef::from_index(entry.bytes(), entry.index) else {
+                    return false;
+                };
+                let coords = weight_coords(&face, attrs.weight.0);
+                let Some(id) = face.cmap().ok().and_then(|c| c.map_codepoint(character)) else {
+                    return false;
+                };
+                let Some(id) = simple_variation_glyph(&face, &coords, id) else {
+                    return false;
+                };
+                id.to_u32() == u32::from(glyph.glyph_id()) && simple_glyph(&face, &coords, id)
+            });
             if safe && let Some(slot) = table.glyphs.get_mut(usize::from(code)) {
                 *slot = Some(glyph.clone());
             }
@@ -87,7 +83,7 @@ impl Engine {
         let Some(table) = &self.simple else {
             return false;
         };
-        if table.size_px.to_bits() != size_px.to_bits() || table.attrs.as_attrs() != *attrs {
+        if table.size_px.to_bits() != size_px.to_bits() || !table.attrs.matches(attrs) {
             return false;
         }
         text.chars()
@@ -113,9 +109,9 @@ impl Engine {
                 return false;
             };
             let mut glyph = template.clone();
-            glyph.0.start = start;
-            glyph.0.end = start + character.len_utf8();
-            glyph.0.x = x;
+            glyph.start = start;
+            glyph.end = start + character.len_utf8();
+            glyph.x = x;
             x += glyph.advance();
             assert!(out.glyphs.len() < out.limit as usize);
             out.glyphs.push(glyph);

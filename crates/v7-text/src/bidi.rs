@@ -21,10 +21,12 @@ pub struct Classes {
     pub ltr: bool,
 }
 
-struct TerminalData;
-impl BidiDataSource for TerminalData {
+pub(crate) struct BidiData {
+    pub(crate) box_as_ltr: bool,
+}
+impl BidiDataSource for BidiData {
     fn bidi_class(&self, c: char) -> BidiClass {
-        if ('\u{2500}'..='\u{259f}').contains(&c) {
+        if self.box_as_ltr && ('\u{2500}'..='\u{259f}').contains(&c) {
             BidiClass::L
         } else {
             HardcodedBidiData.bidi_class(c)
@@ -36,8 +38,9 @@ impl BidiDataSource for TerminalData {
 #[must_use]
 pub fn classify(text: &str) -> Classes {
     let mut classes = Classes::default();
+    let data = BidiData { box_as_ltr: true };
     for c in text.chars() {
-        match TerminalData.bidi_class(c) {
+        match data.bidi_class(c) {
             BidiClass::L => classes.ltr = true,
             BidiClass::R | BidiClass::AL => classes.rtl = true,
             _ => {}
@@ -228,7 +231,7 @@ impl RowLayout {
             && (base == Base::Rtl || cells.iter().any(|cell| contains_rtl(cell.text)));
         if self.used_bidi {
             let bidi = ParagraphBidiInfo::new_with_data_source(
-                &TerminalData,
+                &BidiData { box_as_ltr: true },
                 &self.text,
                 Some(if base == Base::Rtl {
                     Level::rtl()
@@ -389,8 +392,8 @@ impl RowLayout {
         if engine.simple_text_eligible(plain, attrs, size_px) {
             engine.shape(plain, attrs, size_px, &mut self.shaped);
             for glyph in &mut self.shaped.glyphs {
-                glyph.0.start += 3;
-                glyph.0.end += 3;
+                glyph.start += 3;
+                glyph.end += 3;
             }
         } else {
             engine.shape(
@@ -403,11 +406,11 @@ impl RowLayout {
         // Directional controls affect shaping and BiDi, but their zero-width
         // glyphs must not bind adjacent visual groups.
         self.shaped.glyphs.retain(|glyph| {
-            glyph.0.start >= self.row_start
-                && glyph.0.start < self.row_end
+            glyph.start >= self.row_start
+                && glyph.start < self.row_end
                 && !self
                     .text
-                    .get(glyph.0.start..glyph.0.end)
+                    .get(glyph.start..glyph.end)
                     .is_some_and(directional_controls_only)
         });
         self.glyphs.clear();
@@ -436,7 +439,7 @@ impl RowLayout {
                 Direction::LeftToRight
             };
             let mut glyph = source.clone();
-            glyph.0.x += spare - origin;
+            glyph.x += spare - origin;
             let anchored = AnchoredGlyph {
                 glyph,
                 logical_column: entry.column,
@@ -516,10 +519,11 @@ impl RowLayout {
             None
         };
         let (spare, fill) = self.rtl_spare(start, end, extent, free, kashida.is_some());
-        let first =
-            self.shaped.glyphs().iter().find(|g| {
-                g.0.start >= start && g.0.end <= end && g.direction() == source.direction()
-            });
+        let first = self
+            .shaped
+            .glyphs()
+            .iter()
+            .find(|g| g.start >= start && g.end <= end && g.direction() == source.direction());
         match (fill, kashida, first) {
             (Some(span), Some(kashida), Some(first)) if core::ptr::eq(first, source) => {
                 (spare, Some((span, kashida)))
@@ -645,8 +649,8 @@ fn ordered_level(entries: &[Entry], order: &[usize], index: usize) -> u8 {
 // Touching ordinary cell advances do not group; overlapping advances and shared
 // origins do. Expand to a fixed point to include every glyph of each cluster.
 fn glyph_group(glyphs: &[Glyph], source: &Glyph) -> (usize, usize, f32, f32) {
-    let mut start = source.0.start;
-    let mut end = source.0.end;
+    let mut start = source.start;
+    let mut end = source.end;
     let mut left = source.x();
     let mut right = source.x() + source.advance();
     for _ in 0..glyphs.len() {
@@ -656,10 +660,10 @@ fn glyph_group(glyphs: &[Glyph], source: &Glyph) -> (usize, usize, f32, f32) {
                 continue;
             }
             let overlaps = glyph.x() < right - 0.001 && glyph.x() + glyph.advance() > left + 0.001;
-            let same_cluster = glyph.0.start < end && glyph.0.end > start;
+            let same_cluster = glyph.start < end && glyph.end > start;
             if same_cluster || overlaps || (glyph.x() - left).abs() < 0.001 {
-                start = start.min(glyph.0.start);
-                end = end.max(glyph.0.end);
+                start = start.min(glyph.start);
+                end = end.max(glyph.end);
                 left = left.min(glyph.x());
                 right = right.max(glyph.x() + glyph.advance());
             }

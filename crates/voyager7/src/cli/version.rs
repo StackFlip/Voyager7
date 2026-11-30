@@ -21,7 +21,7 @@ pub fn text(full: bool) -> String {
         build: report::Build {
             rust: env!("V7_RUSTC"),
             mode: env!("V7_BUILD_MODE"),
-            cosmic_text: env!("V7_COSMIC_TEXT"),
+            text_engine: env!("V7_TEXT_ENGINE"),
             gpu: v7_gpu_d3d11::probe().map(|p| report::Gpu {
                 warp: p.warp,
                 feature_level: p.feature_level,
