@@ -59,7 +59,19 @@ for name, data in [('config-docs', config), ('keybind-docs', keys)]:
 frames = []
 for frame in sorted((vendor / 'src/build/framegen/frames').glob('*.txt')):
     frames.append(re.sub(r'<[^>]*>', lambda m: '\x02' if m[0].startswith('</') else '\x01', frame.read_text()).encode())
-raw = b'\0'.join(frames)
+# Stored by row, not by frame: each row's line in every frame, in frame order,
+# with \x03 for a line equal to the frame before. A row changes little from
+# frame to frame, so this deflates to about 60% of the frame-by-frame text.
+# cli/boo.rs rebuilds the frames.
+rows = [frame.split(b'\n') for frame in frames]
+assert len({len(lines) for lines in rows}) == 1 and not any(b'\x03' in f for f in frames)
+streams = []
+for row in range(len(rows[0])):
+    lines = [frame[row] for frame in rows]
+    streams.append(b'\n'.join(
+        b'\x03' if index and line == lines[index - 1] else line
+        for index, line in enumerate(lines)))
+raw = b'\0'.join(streams)
 (out / 'boo.z').write_bytes(zlib.compress(raw, 9))
 print('boo', len(frames), len(raw), '->', (out / 'boo.z').stat().st_size)
 colors = []

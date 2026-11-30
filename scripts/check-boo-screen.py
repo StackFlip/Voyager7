@@ -4,9 +4,18 @@ import pathlib
 import re
 import zlib
 
-frames = [f.replace('\x01', '').replace('\x02', '').splitlines()
-          for f in zlib.decompress(pathlib.Path(
-              'crates/voyager7/src/cli/data/boo.z').read_bytes()).decode().split('\0') if f]
+def unpack():
+    """The frames from boo.z, which stores each row's lines in frame order
+    (\\x03: same as the frame before); see scripts/gen-ghostty-cli.py."""
+    streams = [s.split('\n') for s in zlib.decompress(pathlib.Path(
+        'crates/voyager7/src/cli/data/boo.z').read_bytes()).decode().split('\0')]
+    for lines in streams:
+        for index, line in enumerate(lines):
+            if line == '\x03':
+                lines[index] = lines[index - 1]
+    return ['\n'.join(frame) for frame in zip(*streams)]
+
+frames = [f.replace('\x01', '').replace('\x02', '').splitlines() for f in unpack() if f]
 
 def screen(path):
     text = path.read_text()
