@@ -5,6 +5,8 @@ $global:V7LastTitle = $Host.UI.RawUI.WindowTitle
 $global:V7OwnTitle = $true
 $global:V7LastExit = $global:LASTEXITCODE
 # Write-Error -ErrorAction Ignore (PowerShell 3+) sets $? without touching $Error.
+# Ghostty's ssh-env/ssh-terminfo: ssh runs voyager7 +ssh (empty when off).
+# __SSH__
 $global:V7Quiet = if ($PSVersionTable.PSVersion.Major -ge 3) { 'Ignore' } else { 'SilentlyContinue' }
 function global:prompt {
     $v7Ok = $?

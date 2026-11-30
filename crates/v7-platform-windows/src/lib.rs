@@ -31,19 +31,30 @@ extern crate alloc;
 #[cfg(windows)]
 mod files;
 #[cfg(windows)]
-pub use files::{Trace, create_file, read_file, write_file};
+pub use files::{
+    Trace, create_directory, create_file, delete_file, read_file, replace_file, write_file,
+};
 #[cfg(windows)]
 pub use heap::{allocation_bytes, allocation_count};
 #[cfg(windows)]
 pub use runtime::{arguments, debug, exit, pause_ms, shell, trace};
 #[cfg(windows)]
-pub use window::{Events, Message, Window, cursor, place_next_window, system_dpi, window_through};
+pub use window::{
+    Events, Message, Window, cursor, next_window_placed, place_next_window, system_dpi,
+    window_through,
+};
+#[cfg(windows)]
+mod backdrop;
 #[cfg(windows)]
 pub mod desktop;
 #[cfg(windows)]
 pub mod diagnostics;
 #[cfg(windows)]
+pub mod placement;
+#[cfg(windows)]
 pub mod profiles;
+#[cfg(windows)]
+pub mod session_end;
 /// Exercise allocator, memory and independent native window ownership.
 /// # Panics
 /// Panics if any platform smoke invariant fails.
@@ -88,6 +99,8 @@ pub use input::clipboard_bytes;
 pub use input::{confirm_clipboard, set_clipboard_owner};
 
 #[cfg(windows)]
+pub mod child;
+#[cfg(windows)]
 pub mod cli;
 
 #[cfg(windows)]
@@ -110,6 +123,8 @@ mod settings_edit;
 mod settings_keys;
 #[cfg(windows)]
 mod settings_profiles;
+#[cfg(windows)]
+mod settings_theme;
 
 #[cfg(windows)]
 mod inspector_ui;
@@ -201,6 +216,12 @@ mod app_ui;
 
 #[cfg(windows)]
 mod title_ui;
+
+#[cfg(windows)]
+mod confirm_ui;
+
+#[cfg(windows)]
+pub mod processes;
 
 #[cfg(windows)]
 mod menu_ui;

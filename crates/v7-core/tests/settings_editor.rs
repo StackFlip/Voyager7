@@ -63,6 +63,7 @@ fn validates_actual_types_and_enumerations() {
     for (key, yes, no) in [
         ("background", "#123456", "#xyz"),
         ("palette", "1=red\n2=blue", "256=red"),
+        ("theme", "light:3024 Day,dark:Abandoned", "light:x"),
         ("font-size", "18", "NaN"),
         ("font-feature", "-liga\ncalt=1", "xx"),
         ("keybind", "ctrl+a=ignore", "ctrl+a=unknown"),
@@ -121,6 +122,12 @@ fn defaults_cover_exactly_the_implemented_inventory() {
     keys.extend_from_slice(v7_core::font_config::KEYS);
     keys.extend_from_slice(&v7_core::splits::KEYS);
     keys.extend_from_slice(&v7_core::command_finish::KEYS);
+    // `v7-window-save-scrollback` is an extension key, already listed.
+    keys.extend(
+        v7_core::window_config::KEYS
+            .iter()
+            .filter(|key| !v7_core::config::EXTENSION_KEYS.contains(key)),
+    );
     keys.extend_from_slice(&[
         "keybind",
         "class",
@@ -150,15 +157,11 @@ fn defaults_cover_exactly_the_implemented_inventory() {
         m.rows.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
         keys
     );
+    // The palette holds only the lines a file sets (none here), so
+    // Settings never writes Ghostty's defaults over a theme.
     assert_eq!(
-        m.rows
-            .iter()
-            .find(|r| r.key == "palette")
-            .unwrap()
-            .value
-            .lines()
-            .count(),
-        256
+        m.rows.iter().find(|r| r.key == "palette").unwrap().value,
+        ""
     );
     for row in &m.rows {
         assert!(valid(&row.key, &row.value), "{}", row.key);
@@ -186,6 +189,28 @@ fn boolean_aliases_display_the_effective_value() {
             .value,
         "true"
     );
+}
+
+#[test]
+fn palette_keeps_only_the_lines_written_and_writes_back_only_those() {
+    let original = b"theme = Dracula\npalette = 1=red\npalette = 4=#abcdef\n";
+    let mut c = Config::default();
+    c.file("config", original);
+    let mut m = Editor::new(
+        &c,
+        v7_core::settings_editor::defaults_entries(),
+        Some(original.to_vec()),
+    );
+    let row = m.rows.iter_mut().find(|r| r.key == "palette").unwrap();
+    assert_eq!(row.value, "1=red\n4=#abcdef");
+    let lines = v7_core::theme_picker::set_palette(&row.value, 1, Some([0, 0x11, 0x22]));
+    row.stage(lines);
+    let text = m.render().unwrap();
+    assert!(
+        text.contains("palette = 1=#001122\npalette = 4=#abcdef\n"),
+        "{text}"
+    );
+    assert_eq!(text.matches("palette").count(), 2, "{text}");
 }
 
 #[test]

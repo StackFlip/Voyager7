@@ -327,12 +327,22 @@ impl GlassCaption {
         })
     }
 }
-/// Whether the tab row is shown. A Windows 10+ caption always is. `auto` shows
+/// Whether the tab row is shown. A Windows 10+ caption always is (it is the
+/// title bar; `title_bar` decides whether it shows the tabs). `auto` shows
 /// it from two tabs, and also with one tab under Windows 7 Aero composition
 /// without the custom frame (Vista and Windows 7 have it; `aero` is then false).
 #[must_use]
 pub fn strip_visible(mode: &str, tabs: usize, caption: bool, aero: bool) -> bool {
     caption || mode == "always" || (mode == "auto" && (tabs >= 2 || aero))
+}
+/// Windows 10+ caption (always shown, as it is the title bar): whether it
+/// shows the active tab's title alone, centred, instead of the tabs. `auto`
+/// does with fewer than two tabs (a tab carried over the window counts, so
+/// its slot can open), as the Windows 7 caption does when its strip hides;
+/// `never` always does, since that caption has no other place for the title.
+#[must_use]
+pub fn title_bar(mode: &str, tabs: usize) -> bool {
+    mode == "never" || (mode == "auto" && tabs < 2)
 }
 #[cfg(test)]
 mod tests {
@@ -407,6 +417,16 @@ mod tests {
         assert!(strip_visible("always", 1, false, false));
         assert!(!strip_visible("never", 5, false, true));
         assert!(strip_visible("never", 1, true, false));
+    }
+    #[test]
+    fn the_windows_10_caption_shows_a_lone_tab_as_its_title() {
+        use super::title_bar;
+        assert!(title_bar("auto", 1));
+        assert!(title_bar("auto", 0));
+        assert!(!title_bar("auto", 2));
+        assert!(!title_bar("always", 1));
+        assert!(title_bar("never", 1));
+        assert!(title_bar("never", 5));
     }
     #[test]
     fn title_paint_hole_never_reaches_the_caption_buttons() {

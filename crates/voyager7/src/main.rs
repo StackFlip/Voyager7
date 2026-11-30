@@ -20,6 +20,7 @@ mod scraper_smoke;
 mod screen;
 mod search;
 mod selection;
+mod session_files;
 mod settings;
 mod themes;
 use alloc::{format, string::String};
@@ -102,6 +103,7 @@ fn run() -> u32 {
         }
     }
 }
+#[allow(clippy::too_many_lines)] // One first-window launch transaction.
 fn interactive(
     arguments: &[String],
     start: i64,
@@ -110,7 +112,7 @@ fn interactive(
     // Everything that names the command must travel: a second process hands
     // these to the running instance instead of opening its own window.
     let surface_args = v7_core::launch::surface_arguments(arguments);
-    let Ok(options) = instances::Options::parse(&surface_args) else {
+    let Ok(mut options) = instances::Options::parse(&surface_args) else {
         return 1;
     };
     let font = arguments
@@ -118,10 +120,12 @@ fn interactive(
         .position(|a| a == "--font")
         .and_then(|i| arguments.get(i + 1))
         .map_or("", String::as_str);
-    let Ok(mut terminal) = Terminal::new(80, 24) else {
+    let Ok(settings) = settings::Settings::load(arguments) else {
         return 1;
     };
-    let Ok(settings) = settings::Settings::load(arguments) else {
+    // `window-width` and `window-height`, else 80 x 24.
+    let (columns, rows) = settings.window.initial_grid().unwrap_or((80, 24));
+    let Ok(mut terminal) = Terminal::new(columns, rows) else {
         return 1;
     };
     // A shell/taskbar launch of the standalone exe must join the existing
@@ -151,6 +155,7 @@ fn interactive(
     if terminal.set_colors(&settings.colors).is_err() {
         return 1;
     }
+    let restore = saved_windows(&settings, &mut options, &mut terminal, handoff.is_some());
     // `--shell` arrives as `options.command` through `surface_arguments`.
     let launch = first_launch(&settings, &options);
     if let Some(colors) = &launch.colors
@@ -181,12 +186,46 @@ fn interactive(
         false,
         start,
         session,
+        restore.as_ref(),
     )
     .is_err();
     if failed {
         platform::trace(format_args!("stopped after an internal error"));
     }
     u32::from(failed)
+}
+
+/// `window-save-state`: a plain start (no command, directory, profile or
+/// console handed over) opens the saved windows; its first terminal starts
+/// as the saved first one did, showing its saved output. `never` deletes
+/// what an earlier run saved.
+fn saved_windows(
+    settings: &settings::Settings,
+    options: &mut instances::Options,
+    terminal: &mut Terminal,
+    handoff: bool,
+) -> Option<v7_core::session::Session> {
+    if settings.window.save_state == v7_core::window_config::SaveState::Never {
+        session_files::discard(&settings.class);
+        return None;
+    }
+    let plain = options.command.is_none()
+        && options.cwd.is_none()
+        && options.profile.is_none()
+        && options.handoff.is_none()
+        && !handoff;
+    if !plain {
+        return None;
+    }
+    let saved = session_files::take(&settings.class)?;
+    if let Some(first) = render::restored_first(&saved) {
+        options.profile.clone_from(&first.profile);
+        options.cwd = first.cwd.clone().filter(|d| platform::is_folder(d));
+        if let Some(output) = session_files::output(&settings.class, first.output.as_deref()) {
+            session_files::show_output(terminal, &output);
+        }
+    }
+    Some(saved)
 }
 
 /// The first Surface's launch: the launch options, else Ghostty's
@@ -258,6 +297,7 @@ fn replay(arguments: &[String], start: i64) -> Result<(), ()> {
             smoke,
             start,
             render::Session::new(&settings, sprites),
+            None,
         );
     };
     let actual = terminal.dump().map_err(|_| ())?;

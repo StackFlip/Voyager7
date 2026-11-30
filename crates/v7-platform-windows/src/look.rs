@@ -31,6 +31,25 @@ pub(crate) const ERROR_TEXT: COLORREF = 0x001C_2BC4;
 /// Single-line, vertically centered text that ends in an ellipsis when cut.
 pub(crate) const LINE: DRAW_TEXT_FORMAT =
     DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
+/// The Settings spacing scale, in pixels at 96 DPI (`space` scales them):
+/// every margin, gutter and gap is one of these four.
+/// Between a label and its control, and inside a list's frame.
+pub(crate) const TIGHT: i32 = 4;
+/// Between controls in a row and between rows of a form.
+pub(crate) const GAP: i32 = 8;
+/// The window's margin, the gutter between panes and the command bar's
+/// padding.
+pub(crate) const GUTTER: i32 = 12;
+/// Between sections of a pane.
+pub(crate) const SECTION: i32 = 16;
+/// One step of the spacing scale at the window's DPI.
+#[inline(never)]
+pub(crate) fn space(pixels: i32) -> i32 {
+    crate::app_ui::px(pixels)
+}
+/// The corner radius of Windows 7's buttons, drop-downs and text boxes
+/// (the dark theme's Aero shapes), at 96 DPI.
+pub(crate) const RADIUS: i32 = 3;
 /// System icons by resource number (`OIC_*`), loaded at the requested size.
 pub(crate) const ICON_ERROR: u16 = 32513;
 pub(crate) const ICON_WARNING: u16 = 32515;
@@ -630,11 +649,36 @@ pub(crate) fn rounded(
     border: COLORREF,
     stroke: f32,
 ) {
+    rounded_part(dc, rect, rect, radius, under, fill, border, stroke);
+}
+/// The part `clip` of the rounded rectangle `shape` (see `rounded`), for a
+/// child that paints the corners of the frame it sits in.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::too_many_arguments,
+    clippy::similar_names
+)] // Pixel geometry; the shape, its paint and the clip.
+#[inline(never)]
+pub(crate) fn rounded_part(
+    dc: HDC,
+    shape: &RECT,
+    clip: &RECT,
+    radius: f32,
+    under: COLORREF,
+    fill: [COLORREF; 2],
+    border: COLORREF,
+    stroke: f32,
+) {
     let (w, h) = (
-        (rect.right - rect.left) as f32,
-        (rect.bottom - rect.top) as f32,
+        (shape.right - shape.left) as f32,
+        (shape.bottom - shape.top) as f32,
     );
-    raster(dc, rect, under, &|x, y| {
+    let (dx, dy) = (
+        (clip.left - shape.left) as f32,
+        (clip.top - shape.top) as f32,
+    );
+    raster(dc, clip, under, &|x, y| {
+        let (x, y) = (x + dx, y + dy);
         let distance = rounded_distance(x, y, w, h, radius);
         let outer = (0.5 - distance).clamp(0.0, 1.0);
         let inner = (0.5 - distance - stroke).clamp(0.0, 1.0);

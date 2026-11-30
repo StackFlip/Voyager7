@@ -10,7 +10,7 @@
 )]
 extern crate alloc;
 use alloc::{string::String, vec, vec::Vec};
-use v7_core::tab_strip::{Host, Layout, Motion, Rect, drop_slot};
+use v7_core::tab_strip::{Host, Layout, Motion, Rect, centred_title, drop_slot, pixels};
 use v7_gpu_d3d11::{ATLAS_SIZE, Instance};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, GlyphRun, UnicodeSegmentation};
 
@@ -93,6 +93,10 @@ struct Tab {
     x: Motion,
     width: Motion,
     glyphs: Vec<Instance>,
+    /// The shaped title's advance after any "…", and before: a truncated
+    /// title bar title starts on the ☰ side (`title_at`).
+    advance: f32,
+    natural: f32,
 }
 #[derive(Clone, Copy, Debug)]
 struct Drag {
@@ -148,6 +152,12 @@ pub struct Widget {
     dropdown: bool,
     profiles: Vec<TabProfile>,
     retext: bool,
+    /// The title bar (`set_title_bar`): the window width the active tab's
+    /// title centres on, instead of showing the tabs.
+    title_bar: Option<f32>,
+    /// Put the "+" where the new mode has it at the next `update`, without
+    /// sliding across the row.
+    replace_plus: bool,
 }
 impl Widget {
     #[must_use]
@@ -183,7 +193,58 @@ impl Widget {
             dropdown: false,
             profiles: Vec::new(),
             retext: false,
+            title_bar: None,
+            replace_plus: false,
         }
+    }
+    /// Windows 10+ caption with one tab (`v7_core::caption::title_bar`):
+    /// `Some(window width)` shows no tab, only the active tab's title centred
+    /// on the window (`centred_title`) and "+" ▾ at the row's right end, as
+    /// Ghostty's GTK header bar does; None shows the tabs. The row keeps its
+    /// height in both, so the terminal below never moves.
+    pub fn set_title_bar(&mut self, window: Option<f32>) {
+        #[allow(clippy::float_cmp)] // Client widths are exact cache keys.
+        if self.title_bar == window {
+            return;
+        }
+        if self.title_bar.is_some() != window.is_some() {
+            // Titles are shaped to the room the mode gives them.
+            self.retext = true;
+            self.replace_plus = true;
+            self.cancel();
+        }
+        self.title_bar = window;
+        self.dirty = true;
+    }
+    /// Whether the row shows the active tab's title instead of the tabs.
+    #[must_use]
+    pub fn titled(&self) -> bool {
+        self.title_bar.is_some()
+    }
+    /// The title bar's "+": at the row's right end, the ▾ after it.
+    fn title_plus(&self) -> f32 {
+        self.layout.row.right() - self.dropdown_width() - self.layout.button
+    }
+    /// The span the title bar's title stays in: half a unit clear of the ☰
+    /// cell on the left (the row starts after it) and of the "+" on the right.
+    #[must_use]
+    pub fn title_span(&self) -> (f32, f32) {
+        let pad = pixels(self.layout.unit * 0.5);
+        let left = self.layout.row.x + pad;
+        (left, (self.title_plus() - pad).max(left))
+    }
+    /// The title bar's title: its tab and where it starts. None when the row
+    /// shows the tabs.
+    #[must_use]
+    pub fn title_at(&self) -> Option<(usize, f32)> {
+        let window = self.title_bar?;
+        let i = self.model.iter().position(|t| t.2).unwrap_or(0);
+        let tab = self.tabs.get(i)?;
+        let (left, right) = self.title_span();
+        Some((
+            i,
+            centred_title(window, left, right, self.icon_space(i) + tab.natural),
+        ))
     }
     /// Returns whether text atlas contents changed. Stable IDs retain motion.
     #[allow(clippy::float_cmp)] // Layout inputs are pixel-snapped cache keys.
@@ -237,6 +298,8 @@ impl Widget {
                                 },
                             ),
                             glyphs: Vec::new(),
+                            advance: 0.0,
+                            natural: 0.0,
                         },
                         |n| previous.remove(n),
                     )
@@ -252,10 +315,19 @@ impl Widget {
             self.text(engine);
         }
         self.scroll_target = self.layout.scroll(self.scroll_target);
-        if first {
-            self.plus = Motion::new(self.plus_target());
-        }
+        self.place_plus(first);
         changed
+    }
+    /// Put the "+" in place at once: on the first layout, in the title bar
+    /// (it follows the row's end), and out of it after the tabs already
+    /// shown, so a tab being added (or carried in) pushes it as usual.
+    fn place_plus(&mut self, first: bool) {
+        if first || self.title_bar.is_some() {
+            self.plus = Motion::new(self.plus_target());
+        } else if core::mem::take(&mut self.replace_plus) {
+            let shown = self.tabs.iter().filter(|t| t.width.value > 0.0).count();
+            self.plus = Motion::new(self.layout.viewport.x + shown as f32 * self.layout.pitch());
+        }
     }
     /// Replace the progress marks; returns whether they changed.
     /// A tab dragged from another window hovers at `x` (None: it left):
@@ -316,6 +388,15 @@ impl Widget {
         if !self.layout.row.contains(x, y) {
             return Hit::Empty;
         }
+        if self.title_bar.is_some() {
+            return if self.new_tab_bounds().contains(x, y) {
+                Hit::New
+            } else if self.dropdown_bounds().contains(x, y) {
+                Hit::Profiles
+            } else {
+                Hit::Empty
+            };
+        }
         if x < self.layout.viewport.x {
             return if x < self.layout.row.x + self.layout.unit * 1.8 {
                 Hit::Left
@@ -352,8 +433,13 @@ impl Widget {
     /// "+ ▾" control) extends this slot to the right.
     #[must_use]
     pub fn new_tab_bounds(&self) -> Rect {
+        let scroll = if self.title_bar.is_some() {
+            0.0
+        } else {
+            self.scroll.value
+        };
         Rect::new(
-            self.plus.value - self.scroll.value,
+            self.plus.value - scroll,
             self.layout.row.y,
             self.layout.button,
             self.layout.row.height,
@@ -380,7 +466,11 @@ impl Widget {
         }
     }
     #[must_use]
+    /// Tab `index`'s rectangle; None in the title bar, which shows no tab.
     pub fn tab_bounds(&self, index: usize) -> Option<Rect> {
+        if self.title_bar.is_some() {
+            return None;
+        }
         self.tabs.get(index).map(|tab| self.tab_rect(tab))
     }
     #[must_use]
@@ -522,6 +612,9 @@ impl Widget {
     /// Where the new-tab button rests: after every laid-out slot (Windows
     /// Terminal and Chrome keep it there while a tab is dragged).
     fn plus_target(&self) -> f32 {
+        if self.title_bar.is_some() {
+            return self.title_plus();
+        }
         let slots = self.tabs.len()
             + usize::from(self.incoming.is_some())
             + usize::from(self.copy_slot().is_some());
@@ -566,7 +659,12 @@ impl Widget {
     pub fn frame(&mut self, dt: f32, animations: bool) -> bool {
         self.instances.clear();
         let mut moving = self.scroll.step(self.scroll_target, dt, animations);
-        moving |= self.plus.step(self.plus_target(), dt, animations);
+        // The title bar's "+" follows the row's end at once, as on a resize.
+        moving |= self.plus.step(
+            self.plus_target(),
+            dt,
+            animations && self.title_bar.is_none(),
+        );
         let mut position = self.layout.viewport.x;
         let drag = self.moving();
         let incoming = self
@@ -715,11 +813,19 @@ impl Widget {
         let size = self.layout.unit;
         let mut cursor = (1_u32, 1_u32, 0_u32);
         let spaces: Vec<f32> = (0..self.tabs.len()).map(|i| self.icon_space(i)).collect();
+        // The title bar's title may take the whole span between its buttons.
+        let room = self.title_bar.map(|_| {
+            let (left, right) = self.title_span();
+            right - left
+        });
         for ((tab, (_, title, _)), space) in self.tabs.iter_mut().zip(&self.model).zip(spaces) {
             tab.glyphs.clear();
-            let width = (self.layout.width - self.layout.button - size - space).max(0.0);
+            let width =
+                room.map_or(self.layout.width - self.layout.button - size, |room| room) - space;
+            let width = width.max(0.0);
             let mut text: String = title.chars().take(256).collect();
             engine.shape(&text, &attrs, size, &mut run);
+            tab.natural = run.glyphs().last().map_or(0.0, |g| g.x() + g.advance());
             if run
                 .glyphs()
                 .last()
@@ -734,6 +840,7 @@ impl Widget {
                 text.push('…');
                 engine.shape(&text, &attrs, size, &mut run);
             }
+            tab.advance = run.glyphs().last().map_or(0.0, |g| g.x() + g.advance());
             for glyph in run.glyphs() {
                 engine.rasterize(glyph, size, &mut bitmap);
                 let (w, h) = (bitmap.width(), bitmap.height());
@@ -803,6 +910,13 @@ impl Widget {
     fn draw(&mut self) {
         let row = self.layout.row;
         quad(&mut self.instances, row, row, self.theme.background, None);
+        if self.title_bar.is_some() {
+            self.draw_title();
+            let right = self.new_tab_bounds().x;
+            self.new_tab(right);
+            self.draw_dropdown(self.theme.foreground, self.theme.hover, self.theme.active);
+            return;
+        }
         let clip = self.layout.viewport;
         if let Some(gap) = self.gap() {
             let mut slot = self.layout.tab(gap as u16, self.scroll.value);
@@ -862,6 +976,62 @@ impl Widget {
             }
         }
     }
+    /// The title bar's title (`title_at`), in the active tab's text colour,
+    /// which dims with the window. It sits on the caption buttons' centre
+    /// line, as the elevated status label does (`caption::status_rows`): the
+    /// middle of Segoe UI's cap height and x-height on the row's middle.
+    /// A coloured tab (`v7-profile-tab-color`) keeps its colour as a short
+    /// accent line under the title, where a background tab's progress mark
+    /// runs; the bar itself stays neutral, so the title keeps its contrast.
+    fn draw_title(&mut self) {
+        let Some((i, x)) = self.title_at() else {
+            return;
+        };
+        let unit = self.layout.unit;
+        let row = self.layout.row;
+        let bottom = row.y + row.height;
+        let baseline = libm::roundf(bottom * 0.5 + unit * 0.3);
+        let (left, right) = self.title_span();
+        let clip = Rect::new(left, row.y, right - left, row.height);
+        let space = self.icon_space(i);
+        // `draw_profile` sets the icon half a unit into the rect it is given.
+        let icon = Rect::new(x - pixels(unit * 0.5), row.y, space, row.height);
+        self.draw_profile(i, icon, baseline - unit * 0.3, clip);
+        let foreground = rgba(self.theme.active_foreground);
+        let accent = self.tab_color(i);
+        let Some(tab) = self.tabs.get(i) else {
+            return;
+        };
+        let text = x + space;
+        let advance = tab.advance;
+        for glyph in &tab.glyphs {
+            let r = glyph.rect;
+            let color = if glyph.color[3] < 0.0 {
+                COLOR_ARTWORK
+            } else {
+                foreground
+            };
+            quad_rgba(
+                &mut self.instances,
+                clip,
+                Rect::new(text + r[0], baseline - unit * 1.6 + r[1], r[2], r[3]),
+                color,
+                Some(glyph.uv),
+            );
+        }
+        if let Some(color) = accent {
+            let thickness = pixels(unit / 6.0).max(2.0);
+            let y = bottom - thickness - pixels(unit / 12.0).max(1.0);
+            let width = libm::ceilf(advance).min(right - text);
+            quad(
+                &mut self.instances,
+                clip,
+                Rect::new(text, y, width, thickness),
+                color,
+                None,
+            );
+        }
+    }
     /// The new-tab "+" right of the last tab.
     fn new_tab(&mut self, right: f32) {
         let clip = self.layout.viewport;
@@ -870,31 +1040,39 @@ impl Widget {
         // (the active tab's colour), narrowed to the "+" slot.
         let tab = self.layout.tab(0, 0.0);
         let slot = Rect::new(right, tab.y, self.layout.button, tab.height);
+        let plate = self.control_plate(slot);
         if self.hover == Hit::New {
-            let unit = self.layout.unit;
-            let height = v7_core::tab_strip::pixels(unit * 2.0);
-            let width = self.layout.button - v7_core::tab_strip::pixels(unit / 3.0);
-            let plate = Rect::new(
-                slot.x + (slot.width - width) * 0.5,
-                libm::floorf(slot.y + slot.height * 0.5) - height * 0.5,
-                width,
-                height,
-            );
             let color = if self.down {
                 self.theme.active
             } else {
                 self.theme.hover
             };
-            rounded_close(&mut self.instances, clip, plate, unit * 7.0 / 12.0, color);
+            let radius = self.layout.unit * 7.0 / 12.0;
+            rounded_close(&mut self.instances, clip, plate, radius, color);
         }
+        // Centred on the plate, so the "+" sits in it whether it shows or not.
         icon(
             &mut self.instances,
             clip,
-            slot,
+            plate,
             '+',
             self.theme.foreground,
             self.layout.unit,
         );
+    }
+    /// The hover plate of the "+" or ▾ in `slot`: two units tall on the
+    /// tabs' centre, a third of a unit narrower than the slot, on whole
+    /// pixels so the glyph centred on it is centred on what shows.
+    pub(crate) fn control_plate(&self, slot: Rect) -> Rect {
+        let unit = self.layout.unit;
+        let height = pixels(unit * 2.0);
+        let width = slot.width - pixels(unit / 3.0);
+        Rect::new(
+            slot.x + libm::floorf((slot.width - width) * 0.5),
+            libm::floorf(slot.y + slot.height * 0.5) - libm::floorf(height * 0.5),
+            width,
+            height,
+        )
     }
     #[allow(clippy::too_many_lines)] // Ordered background, title and close overlays.
     fn draw_tab(&mut self, i: usize) {
@@ -1100,9 +1278,11 @@ fn quad_rgba(
         color,
     });
 }
+/// A one-pixel glyph centred on `rect`: on its middle pixel, or right of
+/// and below its middle when that falls on a pixel edge.
 fn icon(out: &mut Vec<Instance>, clip: Rect, rect: Rect, symbol: char, color: [u8; 3], unit: f32) {
-    let cx = rect.x + rect.width * 0.5;
-    let cy = rect.y + rect.height * 0.5;
+    let cx = libm::floorf(rect.x + rect.width * 0.5);
+    let cy = libm::floorf(rect.y + rect.height * 0.5);
     let radius = (unit / 3.0) as i32;
     for n in -radius..=radius {
         let n = n as f32;

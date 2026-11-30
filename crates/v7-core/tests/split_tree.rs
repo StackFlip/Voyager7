@@ -460,3 +460,66 @@ fn generation_changes_with_every_layout_change() {
     assert!(!tree.split(9, Direction::Right, 3));
     assert_eq!(tree.generation(), zoomed);
 }
+
+#[test]
+fn shape_round_trips_a_nested_tree() {
+    use v7_core::split_tree::Shape;
+    let mut tree = SplitTree::new(1);
+    assert!(tree.split(1, Direction::Right, 2));
+    assert!(tree.split(2, Direction::Down, 3));
+    assert!(tree.split(1, Direction::Left, 4));
+    let area = rect(0, 0, 400, 300);
+    assert!(tree.resize(3, Direction::Up, 40, area, METRICS));
+    let (shape, leaves) = tree.shape();
+    assert_eq!(leaves, tree.leaves());
+    assert_eq!(shape.iter().filter(|s| **s == Shape::Leaf).count(), 4);
+    // Other ids, same layout.
+    let ids: Vec<u64> = leaves.iter().map(|id| id + 100).collect();
+    let rebuilt = SplitTree::from_shape(&shape, &ids).unwrap();
+    assert_eq!(rebuilt.leaves(), ids);
+    let mut a = Panes::default();
+    let mut b = Panes::default();
+    tree.layout(area, METRICS, &mut a);
+    rebuilt.layout(area, METRICS, &mut b);
+    for (old, new) in leaves.iter().zip(&ids) {
+        assert_eq!(a.rect(*old), b.rect(*new));
+    }
+}
+
+#[test]
+fn shape_rejects_what_is_not_one_tree() {
+    use v7_core::split_tree::Shape;
+    let split = Shape::Split {
+        layout: Layout::Horizontal,
+        ratio: 0.5,
+    };
+    assert!(SplitTree::from_shape(&[], &[]).is_none());
+    assert!(SplitTree::from_shape(&[Shape::Leaf], &[]).is_none());
+    assert!(SplitTree::from_shape(&[Shape::Leaf], &[1, 2]).is_none());
+    assert!(SplitTree::from_shape(&[split, Shape::Leaf], &[1]).is_none());
+    assert!(SplitTree::from_shape(&[Shape::Leaf, Shape::Leaf], &[1, 2]).is_none());
+    assert!(SplitTree::from_shape(&[split, Shape::Leaf, Shape::Leaf], &[1, 1]).is_none());
+    let tree = SplitTree::from_shape(&[split, Shape::Leaf, Shape::Leaf], &[7, 8]).unwrap();
+    assert_eq!(tree.leaves(), vec![7, 8]);
+    // A wild ratio comes back inside the tree's range.
+    let odd = Shape::Split {
+        layout: Layout::Vertical,
+        ratio: f32::NAN,
+    };
+    let tree = SplitTree::from_shape(&[odd, Shape::Leaf, Shape::Leaf], &[1, 2]).unwrap();
+    assert_eq!(
+        tree.shape().0[0],
+        Shape::Split {
+            layout: Layout::Vertical,
+            ratio: 0.5
+        }
+    );
+    // More leaves than a tab holds.
+    let mut shape = Vec::new();
+    for _ in 0..SPLITS_MAX {
+        shape.push(split);
+    }
+    shape.extend(std::iter::repeat_n(Shape::Leaf, SPLITS_MAX + 1));
+    let ids: Vec<u64> = (0..=SPLITS_MAX as u64).collect();
+    assert!(SplitTree::from_shape(&shape, &ids).is_none());
+}

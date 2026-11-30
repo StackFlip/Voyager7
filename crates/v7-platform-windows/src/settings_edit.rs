@@ -109,6 +109,12 @@ pub(crate) struct Editor {
     pub default_fonts: Vec<String>,
     /// The `keybind` editor's state.
     pub keys: crate::settings_keys::Keys,
+    /// The `theme` and `palette` editors' state.
+    pub themes: crate::settings_theme::Picker,
+    /// What those editors need from the model, set before `load`.
+    pub colors: Vec<(String, String)>,
+    pub theme: String,
+    pub folder: String,
 }
 impl Drop for Editor {
     fn drop(&mut self) {
@@ -147,6 +153,7 @@ pub(crate) fn create(w: HWND, look: &Look) {
     crate::native::field(w, look.body, "EDIT", edit, VALUE, false);
     let combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
     crate::native::field(w, look.body, "COMBOBOX", combo, CHOICE, false);
+    crate::native::fit_combo(w, CHOICE, look.y(14));
     look::control(w, look.body, "STATIC", "", 13, 0, SWATCH);
     let check = WS_TABSTOP | BS_AUTOCHECKBOX as u32;
     look::control(w, look.body, "BUTTON", "&Enabled", check, 0, CHECK);
@@ -196,13 +203,14 @@ pub(crate) fn create(w: HWND, look: &Look) {
         look::control(w, look.body, "BUTTON", "", check, 0, FLAG + index);
     }
     crate::settings_keys::create(w, look);
+    crate::settings_theme::create(w, look);
     look::control(w, look.body, "STATIC", "", 13, 0, PREVIEW);
-    let row = isize::try_from(look.unit.1 + look.y(3)).unwrap_or(18);
+    let row = isize::try_from(look.unit.1 + look::space(look::GAP)).unwrap_or(18);
     for id in [ITEMS, FONTS] {
         // LB_SETITEMHEIGHT: WM_MEASUREITEM arrived while the state was borrowed.
         send(w, id, 0x01a0, 0, row);
     }
-    for id in CONTROLS.iter().chain(&crate::settings_keys::CONTROLS) {
+    for id in all_controls() {
         show(w, *id, false);
     }
 }
@@ -230,14 +238,24 @@ fn uses(kind: Kind) -> &'static [i32] {
         ],
         Kind::Flags => &[FLAG, FLAG + 1, FLAG + 2, FLAG + 3, FLAG + 4, FLAG + 5],
         Kind::Keybind => &crate::settings_keys::CONTROLS,
+        Kind::Theme => &crate::settings_theme::THEME,
+        Kind::Palette => &crate::settings_theme::PALETTE,
     }
+}
+/// Every editor control, for hiding the ones a kind does not use.
+fn all_controls() -> impl Iterator<Item = &'static i32> {
+    CONTROLS
+        .iter()
+        .chain(&crate::settings_keys::CONTROLS)
+        .chain(&crate::settings_theme::THEME)
+        .chain(&crate::settings_theme::PALETTE)
 }
 /// Show only the editor of `key` (None: no key selected) and fill it with
 /// `value`.
 pub(crate) fn load(w: HWND, editor: &mut Editor, key: Option<&str>, value: &str) {
     let current = key.map(kind);
     let flags = key.map_or(0, |k| v7_core::settings_editor::flags(k).len());
-    for id in CONTROLS.iter().chain(&crate::settings_keys::CONTROLS) {
+    for id in all_controls() {
         let used = current.is_some_and(|k| uses(k).contains(id));
         let spare = (FLAG..FLAG + FLAGS_MAX).contains(id) && *id - FLAG >= flags as i32;
         show(w, *id, used && !spare);
@@ -278,6 +296,22 @@ pub(crate) fn load(w: HWND, editor: &mut Editor, key: Option<&str>, value: &str)
             }
         }
         Kind::Keybind => crate::settings_keys::load(w, &mut editor.keys, value),
+        Kind::Theme | Kind::Palette => {
+            let context = crate::settings_theme::Context {
+                folder: &editor.folder,
+                theme: if kind == Kind::Theme {
+                    value
+                } else {
+                    &editor.theme
+                },
+                colors: editor.colors.clone(),
+            };
+            if kind == Kind::Theme {
+                crate::settings_theme::load_theme(w, &mut editor.themes, &context);
+            } else {
+                crate::settings_theme::load_palette(w, &mut editor.themes, &context, value);
+            }
+        }
         _ => crate::look::set_text(w, VALUE, value),
     }
     // SAFETY: Repaint request for a live child.
@@ -367,6 +401,8 @@ pub(crate) fn value(w: HWND, editor: &Editor) -> Option<String> {
             Some(v7_core::settings_editor::flag_value(&editor.key, &states))
         }
         Kind::Keybind => Some(crate::settings_keys::value(&editor.keys)),
+        Kind::Theme => Some(crate::settings_theme::theme_value(&editor.themes)),
+        Kind::Palette => Some(crate::settings_theme::palette_value(&editor.themes)),
         // An empty entry would reset the whole list in the file: left out.
         Kind::List | Kind::Fonts => Some(
             editor
@@ -388,6 +424,8 @@ pub(crate) enum Change {
     Value,
     /// Only the editor's own state changed.
     None,
+    /// The editor's controls moved: lay the pane out again.
+    Layout,
 }
 /// `WM_COMMAND` from an editor control; None when it is not one.
 pub(crate) fn command(w: HWND, editor: &mut Editor, id: i32, code: u32) -> Option<Change> {
@@ -400,6 +438,17 @@ pub(crate) fn command(w: HWND, editor: &mut Editor, id: i32, code: u32) -> Optio
         && let Some(changed) = crate::settings_keys::command(w, &mut editor.keys, id, code)
     {
         return Some(if changed { Change::Value } else { Change::None });
+    }
+    if matches!(kind(&editor.key), Kind::Theme | Kind::Palette)
+        && let Some(outcome) =
+            crate::settings_theme::command(w, &mut editor.themes, &editor.colors, id, code)
+    {
+        use crate::settings_theme::Outcome;
+        return Some(match outcome {
+            Outcome::Value => Change::Value,
+            Outcome::Layout => Change::Layout,
+            Outcome::None => Change::None,
+        });
     }
     Some(match (id, code) {
         (id, BN_CLICKED) if (FLAG..FLAG + FLAGS_MAX).contains(&id) => Change::Value,
@@ -582,10 +631,22 @@ fn pick(w: HWND) -> Change {
 /// Windows' colour picker for the colour in field `id`; true when one was
 /// chosen and written there as `#rrggbb`.
 pub(crate) fn pick_into(w: HWND, id: i32) -> bool {
+    let start = v7_core::colors::rgb(&crate::look::text_of(w, id));
+    let Some([r, g, b]) = choose_colour(w, start) else {
+        return false;
+    };
+    let text = alloc::format!("#{r:02x}{g:02x}{b:02x}");
+    crate::look::set_text(w, id, &text);
+    invalidate(w, SWATCH);
+    true
+}
+/// Windows' colour picker over `w`, starting at `start`; the colour chosen,
+/// if any.
+pub(crate) fn choose_colour(w: HWND, start: Option<[u8; 3]>) -> Option<[u8; 3]> {
     use core::sync::atomic::{AtomicU32, Ordering};
     // The picker's 16 custom colours, kept for the process like Paint does.
     static CUSTOM: [AtomicU32; 16] = [const { AtomicU32::new(0x00ff_ffff) }; 16];
-    let start = v7_core::colors::rgb(&crate::look::text_of(w, id)).map_or(0, look::rgb);
+    let start = start.map_or(0, look::rgb);
     let mut custom: [COLORREF; 16] = core::array::from_fn(|i| {
         CUSTOM
             .get(i)
@@ -608,11 +669,9 @@ pub(crate) fn pick_into(w: HWND, id: i32) -> bool {
         use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
         let dll = LoadLibraryW(windows_sys::core::w!("comdlg32.dll"));
         if dll.is_null() {
-            return false;
+            return None;
         }
-        let Some(address) = GetProcAddress(dll, c"ChooseColorW".as_ptr().cast()) else {
-            return false;
-        };
+        let address = GetProcAddress(dll, c"ChooseColorW".as_ptr().cast())?;
         let choose: unsafe extern "system" fn(*mut ChooseColor) -> i32 =
             core::mem::transmute(address);
         choose(&raw mut dialog) != 0
@@ -622,18 +681,10 @@ pub(crate) fn pick_into(w: HWND, id: i32) -> bool {
     }
     // SAFETY: A modal dialog can dispatch the destruction of its owner.
     if !chosen || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(w) } == 0 {
-        return false;
+        return None;
     }
-    let color = dialog.result;
-    let text = alloc::format!(
-        "#{:02x}{:02x}{:02x}",
-        color & 0xff,
-        (color >> 8) & 0xff,
-        (color >> 16) & 0xff
-    );
-    crate::look::set_text(w, id, &text);
-    invalidate(w, SWATCH);
-    true
+    let [r, g, b, _] = dialog.result.to_le_bytes();
+    Some([r, g, b])
 }
 
 /// Fill the installed-font list once: fixed-pitch families first.
@@ -738,7 +789,7 @@ pub(crate) fn draw(w: HWND, editor: &mut Editor, look: &Look, item: &DRAWITEMSTR
         ITEMS | FONTS => row(editor, look, item),
         crate::settings_keys::LIST => crate::settings_keys::draw(&editor.keys, look, item),
         PREVIEW => preview(w, editor, look, item),
-        _ => return false,
+        _ => return crate::settings_theme::draw(&editor.themes, look, item),
     }
     true
 }
@@ -760,11 +811,7 @@ fn row(editor: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
         hot,
     );
     let text = crate::grid::item_text(item.hwndItem, item.itemID);
-    let mut cell = RECT {
-        left: item.rcItem.left + look.x(3),
-        right: item.rcItem.right - look.x(3),
-        ..item.rcItem
-    };
+    let mut cell = crate::native::row_text(&item.rcItem);
     let gray = if ink == look::ink(false) {
         p.muted
     } else {
@@ -879,12 +926,13 @@ fn unsafe_zeroed() -> windows_sys::Win32::Graphics::Gdi::LOGFONTW {
 /// below it.
 pub(crate) fn layout(
     look: &Look,
+    editor: &Editor,
     key: &str,
     [left, top, width, bottom]: [i32; 4],
     positions: &mut Vec<(i32, [i32; 4])>,
 ) -> i32 {
     let field = look.y(14);
-    let gap = look.y(4);
+    let gap = look::space(look::GAP);
     match kind(key) {
         Kind::Text => {
             positions.push((VALUE, [left, top, width, field]));
@@ -901,7 +949,7 @@ pub(crate) fn layout(
         Kind::Color => {
             let swatch = field * 2;
             positions.push((SWATCH, [left, top, swatch, field]));
-            let x = left + swatch + look.x(4);
+            let x = left + swatch + gap;
             positions.push((VALUE, [x, top, width - (x - left), field]));
             let label = "Pick colour…";
             let button = Look::width(look.body, label) + look.x(16);
@@ -911,15 +959,29 @@ pub(crate) fn layout(
         Kind::Number(_) | Kind::Duration => {
             let spin = look.x(10);
             let edit = look.x(70).min(width - spin);
+            // The arrows stand beside the box, apart from it.
             positions.push((VALUE, [left, top, edit, field]));
-            positions.push((SPIN, [left + edit + 1, top, spin, field]));
+            positions.push((
+                SPIN,
+                [left + edit + look::space(look::TIGHT), top, spin, field],
+            ));
             top + field
         }
         Kind::List | Kind::Fonts => list_layout(look, key, [left, top, width, bottom], positions),
         Kind::Keybind => crate::settings_keys::layout(look, [left, top, width, bottom], positions),
+        Kind::Theme => {
+            let pair = matches!(
+                editor.themes.choice,
+                v7_core::theme_picker::Choice::Pair { .. }
+            );
+            crate::settings_theme::layout_theme(look, pair, [left, top, width, bottom], positions)
+        }
+        Kind::Palette => {
+            crate::settings_theme::layout_palette(look, [left, top, width, bottom], positions)
+        }
         Kind::Flags => {
             let count = v7_core::settings_editor::flags(key).len() as i32;
-            let row = look.y(12);
+            let row = look.unit.1 + look::space(look::TIGHT);
             for index in 0..count {
                 positions.push((FLAG + index, [left, top + row * index, width, row]));
             }
@@ -934,7 +996,8 @@ fn list_layout(
     positions: &mut Vec<(i32, [i32; 4])>,
 ) -> i32 {
     let field = look.y(14);
-    let gap = look.y(4);
+    let gap = look::space(look::GAP);
+    let tight = look::space(look::TIGHT);
     let button = LIST_BUTTONS
         .iter()
         .map(|(_, label)| Look::width(look.body, &label.replace('&', "")))
@@ -943,16 +1006,16 @@ fn list_layout(
         + look.x(16);
     let fonts = kind(key) == Kind::Fonts;
     // The buttons run down beside the entries and the entry field.
-    let column = (field + gap) * 5 - gap;
+    let column = (field + tight) * 5 - tight;
     // Fonts are added from the installed list (or typed in its search box),
     // so they need no entry field.
     let entry_rows = if fonts {
         0
     } else {
-        gap + look.unit.1 + look.y(2) + field
+        gap + look.unit.1 + tight + field
     };
-    let preview = look.unit.1 * 2 + look.y(4);
-    let picker = look.unit.1 + look.y(2) + field * 4 + look.y(2) + gap + preview + gap;
+    let preview = look.unit.1 * 2 + gap;
+    let picker = look.unit.1 + tight + field * 4 + tight + gap + preview + gap;
     let room = if fonts {
         // Entries are a handful of families; the picker takes the rest.
         (bottom - top - picker - gap).min((look.unit.1 + look.y(3)) * 4 + 2 + entry_rows)
@@ -960,26 +1023,26 @@ fn list_layout(
         bottom - top
     };
     let items = (room.max(column) - entry_rows).max(field * 2);
-    let list_width = width - button - look.x(4);
+    let list_width = width - button - gap;
     positions.push((ITEMS, [left, top, list_width, items]));
     let mut y = top;
     for (id, _) in LIST_BUTTONS {
-        positions.push((id, [left + list_width + look.x(4), y, button, field]));
-        y += field + gap;
+        positions.push((id, [left + list_width + gap, y, button, field]));
+        y += field + tight;
     }
     let mut y = top + items + gap;
     if !fonts {
         positions.push((ENTRY_LABEL, [left, y, list_width, look.unit.1]));
-        y += look.unit.1 + look.y(2);
+        y += look.unit.1 + tight;
         positions.push((ENTRY, [left, y, list_width, field]));
         y += field;
     }
     y = y.max(top + column) + gap;
     if fonts {
         positions.push((FONTS_LABEL, [left, y, width, look.unit.1]));
-        y += look.unit.1 + look.y(2);
+        y += look.unit.1 + tight;
         positions.push((FONT_FILTER, [left, y, width, field]));
-        y += field + look.y(2);
+        y += field + tight;
         let list = (bottom - y - preview - gap).max(field * 2);
         positions.push((FONTS, [left, y, width, list]));
         y += list + gap;
@@ -990,7 +1053,10 @@ fn list_layout(
 }
 /// Whether `key`'s editor stretches to the bottom of the pane.
 pub(crate) fn tall(key: &str) -> bool {
-    matches!(kind(key), Kind::List | Kind::Fonts | Kind::Keybind)
+    matches!(
+        kind(key),
+        Kind::List | Kind::Fonts | Kind::Keybind | Kind::Theme | Kind::Palette
+    )
 }
 /// Label above the editor.
 pub(crate) fn label(key: &str) -> &'static str {
@@ -1000,6 +1066,8 @@ pub(crate) fn label(key: &str) -> &'static str {
         Kind::Keybind => "Key &bindings, your changes first:",
         Kind::Flags => "Turned on:",
         Kind::Color => "&Colour:",
+        Kind::Theme => "&Theme:",
+        Kind::Palette => "Colours, with the theme and your changes:",
         _ => "&Value:",
     }
 }
@@ -1011,6 +1079,7 @@ pub(crate) fn hint_extra(key: &str) -> Option<&'static str> {
         Kind::Keybind => Some(
             "Click Shortcut and press the keys. Marked bindings differ from the defaults; Delete on a default binding removes it.",
         ),
+        Kind::Theme | Kind::Palette => Some(crate::settings_theme::HELP),
         _ => None,
     }
 }

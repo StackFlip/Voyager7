@@ -74,7 +74,8 @@ fn tree_order_and_the_all_settings_view() {
 fn typed_editors() {
     assert_eq!(kind("background"), Kind::Color);
     assert_eq!(kind("split-divider-color"), Kind::Color);
-    assert_eq!(kind("palette"), Kind::List);
+    assert_eq!(kind("palette"), Kind::Palette);
+    assert_eq!(kind("theme"), Kind::Theme);
     assert_eq!(kind("keybind"), Kind::Keybind);
     assert_eq!(kind("app-notifications"), Kind::Flags);
     assert_eq!(kind("bell-features"), Kind::Flags);

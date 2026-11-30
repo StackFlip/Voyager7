@@ -330,6 +330,31 @@ fn glyph_distance(glyph: Glyph, c: (f32, f32), size: f32, stroke: f32, p: (f32, 
 pub(crate) fn chevron(out: &mut Vec<Instance>, clip: Rect, c: (f32, f32), s: f32, color: [u8; 3]) {
     glyph_ink(out, clip, Glyph::Down, c, s, pm(color, 1.0), None);
 }
+/// A glyph's centre on the pixel grid: a pixel centre for a glyph an odd
+/// number of pixels across, a pixel edge for an even one. A centre that falls
+/// between the two goes right or down: on a plate with an even inside, the
+/// ▾ (whose open top reads high) and the "+" beside it go half a pixel low.
+pub(crate) fn on_grid(c: f32, odd: bool) -> f32 {
+    if odd {
+        libm::floorf(c) + 0.5
+    } else {
+        libm::roundf(c)
+    }
+}
+/// Where a button glyph centres: the middle of its plate's inside, between
+/// the plate's borders. The plates (`Look::plate`) stand open on the row's
+/// bottom line, which closes them, so the inside runs from one border pixel
+/// below the top to that line; Classic's bevelled buttons are closed, with
+/// equal borders all round.
+fn plate_centre(look: Look, button: Rect) -> (f32, f32) {
+    let one = pixels(look.s).max(1.0);
+    let x = button.x + button.width * 0.5;
+    if look.classic() {
+        (x, button.y + button.height * 0.5)
+    } else {
+        (x, button.y + (one + button.height) * 0.5)
+    }
+}
 /// A glyph's ink centred on `c`, after an optional glow.
 #[inline(never)] // One shared body; inlining every call site costs size.
 fn glyph_ink(
@@ -346,14 +371,8 @@ fn glyph_ink(
         Glyph::Left | Glyph::Right | Glyph::Down => (pixels(8.0 * s), 1.4 * s),
     };
     // Odd strokes sit on pixel centres, even strokes on pixel edges.
-    let snap = |v: f32| {
-        if (stroke as i32) % 2 == 1 {
-            libm::floorf(v) + 0.5
-        } else {
-            libm::roundf(v)
-        }
-    };
-    let c = (snap(c.0), snap(c.1));
+    let odd = (stroke as i32) % 2 == 1;
+    let c = (on_grid(c.0, odd), on_grid(c.1, odd));
     let reach = size * 0.5 + stroke + 4.0 * s;
     let bounds = Rect::new(c.0 - reach, c.1 - reach, reach * 2.0, reach * 2.0);
     let distance = |x, y| glyph_distance(glyph, c, size, stroke, (x, y));
@@ -1023,10 +1042,7 @@ fn new_tab_button(
     if area.width <= 0.0 {
         return;
     }
-    let centre = (
-        pixels(segment.x + segment.width * 0.5),
-        pixels(segment.y + segment.height * 0.5),
-    );
+    let centre = plate_centre(look, segment);
     if look.classic() {
         // Classic idiom: a black cross on a push button, sunken while pressed.
         // Classic also carries high contrast, so only system colours are used.
@@ -1072,10 +1088,8 @@ fn dropdown_button(
         look.plate(out, area, button, hot, pressed);
         0.0
     };
-    let centre = (
-        pixels(button.x + button.width * 0.5) + shift,
-        pixels(button.y + button.height * 0.5) + shift,
-    );
+    let centre = plate_centre(look, button);
+    let centre = (centre.0 + shift, centre.1 + shift);
     chevron(out, area, centre, look.s, look.text);
 }
 
@@ -1084,8 +1098,8 @@ fn cross(look: Look, out: &mut Vec<Instance>, area: Rect, centre: (f32, f32), co
     let s = look.s;
     let arm = pixels(5.0 * s);
     let stroke = pixels(2.0 * s).max(1.0);
-    let odd = if (stroke as i32) % 2 == 1 { 0.5 } else { 0.0 };
-    let (cx, cy) = (centre.0 + odd, centre.1 + odd);
+    let odd = (stroke as i32) % 2 == 1;
+    let (cx, cy) = (on_grid(centre.0, odd), on_grid(centre.1, odd));
     let field = move |x: f32, y: f32| {
         rectangle(
             (x, y),
@@ -1112,8 +1126,8 @@ fn green_plus(look: Look, out: &mut Vec<Instance>, area: Rect, centre: (f32, f32
     let line = pixels(s).max(1.0);
     let round = s;
     // Odd sizes centre on a pixel, even sizes on a pixel edge.
-    let odd = if (size as i32) % 2 == 1 { 0.5 } else { 0.0 };
-    let (cx, cy) = (centre.0 + odd, centre.1 + odd);
+    let odd = (size as i32) % 2 == 1;
+    let (cx, cy) = (on_grid(centre.0, odd), on_grid(centre.1, odd));
     let top = cy - size * 0.5;
     let rounded = move |x: f32, y: f32, hx: f32, hy: f32| {
         let qx = (x - cx).abs() - hx + round;

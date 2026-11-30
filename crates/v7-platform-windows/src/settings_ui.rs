@@ -82,9 +82,9 @@ const MODIFIED: usize = 1;
 const RESTART: usize = 2;
 const COLOR: usize = 4;
 const PLACEHOLDER: usize = 8;
-// Dialog-unit metrics (Windows UX guidelines: 7 DLU margins, 14 DLU fields and buttons).
-const MARGIN: i32 = 8;
-const FOOTER: i32 = 28;
+// Controls are 14 dialog units tall (Windows UX guidelines): buttons, text
+// boxes and drop-downs alike. Margins, gutters and gaps come from the
+// spacing scale (`look::space`).
 const FIELD: i32 = 14;
 /// The category last shown, for the next Settings window of this process.
 static CATEGORY: AtomicU8 = AtomicU8::new(0);
@@ -409,7 +409,7 @@ fn handle(w: HWND, s: &mut State, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
         WM_MEASUREITEM => {
             // SAFETY: The message supplies a live, writable MEASUREITEMSTRUCT.
             let item = unsafe { &mut *(lp as *mut MEASUREITEMSTRUCT) };
-            item.itemHeight = u32::try_from(s.look.unit.1 + s.look.y(5)).unwrap_or(20);
+            item.itemHeight = u32::try_from(s.look.unit.1 + look::space(look::GAP)).unwrap_or(20);
             Some(1)
         }
         WM_DRAWITEM => {
@@ -534,15 +534,16 @@ fn controls(w: HWND, s: &State) {
         // CBS_OWNERDRAWFIXED | CBS_HASSTRINGS: icons and a second line.
         let combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32 | 0x0010 | 0x0200;
         native::field(w, look.body, "COMBOBOX", combo, DEFTERM, false);
-        // CB_SETITEMHEIGHT: the closed box, then the rows of the open list.
-        let closed = look.unit.1 + look.y(3);
-        send(w, DEFTERM, 0x0153, usize::MAX, closed as isize);
+        // CB_SETITEMHEIGHT: the closed box as tall as the buttons beside
+        // it, then the rows of the open list.
+        native::fit_combo(w, DEFTERM, look.y(FIELD));
         let rows = (look.unit.1 * 2 + look.y(6)).max(crate::defterm_list::icon_size(look) + 4);
         send(w, DEFTERM, 0x0153, 0, rows as isize);
     }
     crate::grid::columns(w, HEADER, look, "Key:20\tValue:20\tSource:10");
-    let row = isize::try_from(look.unit.1 + look.y(4)).unwrap_or(20);
-    let tree_row = isize::try_from(look.unit.1 + look.y(6)).unwrap_or(22);
+    // Rows: the line with a gap around it; the tree's a little roomier.
+    let row = isize::try_from(look.unit.1 + look::space(look::GAP)).unwrap_or(20);
+    let tree_row = isize::try_from(look.unit.1 + look::space(look::GUTTER)).unwrap_or(22);
     // Fixed owner-drawn rows; WM_MEASUREITEM arrived while the state was borrowed.
     send(w, LIST, LB_SETITEMHEIGHT, 0, row);
     send(w, TREE_LIST, LB_SETITEMHEIGHT, 0, tree_row);
@@ -633,36 +634,49 @@ fn panes(w: HWND, look: &Look) -> Panes {
     unsafe {
         GetClientRect(w, &raw mut client);
     }
+    let gutter = look::space(look::GUTTER);
     v7_core::tool_layout::settings(
         client.right,
         client.bottom,
-        (look.x(MARGIN), look.y(MARGIN)),
-        look.x(14),
-        look.y(FOOTER),
+        (gutter, gutter),
+        gutter,
+        footer_height(look),
         look.x(170),
     )
 }
-/// Width of the category tree: its longest label and a match count.
+/// The command bar: its controls with the margin above and below.
+fn footer_height(look: &Look) -> i32 {
+    look.y(FIELD) + 2 * look::space(look::GUTTER)
+}
+/// Width of the category tree: its longest label, a match count and the
+/// rows' padding.
 fn tree_width(look: &Look) -> i32 {
     TREE.iter()
         .map(|c| Look::width(look.body, c.label()))
         .max()
         .unwrap_or(0)
-        + look.x(30)
+        + look.x(14)
+        + 2 * (native::row_inset() + look::space(look::GAP))
 }
-/// The key list's frame (header included) and the tree's rectangle.
+/// The key list's frame (header included) and the tree's rectangle. The
+/// legend under them takes a line, except on a custom pane.
 fn list_panes(look: &Look, p: &Panes) -> ([i32; 4], [i32; 4]) {
     let [left, top, width, height] = p.list;
     let field = look.y(FIELD);
-    let below = top + field + look.y(6);
-    let legend = look.unit.1 + look.y(4);
+    let below = top + field + look::space(look::GAP);
+    let legend = if CUSTOM.load(Ordering::Relaxed) {
+        0
+    } else {
+        look.unit.1 + look::space(look::GAP)
+    };
     let tree = tree_width(look).min(width / 3);
     let bottom = top + height - legend;
+    let gutter = look::space(look::GUTTER);
     (
         [
-            left + tree + look.x(4),
+            left + tree + gutter,
             below,
-            width - tree - look.x(4),
+            width - tree - gutter,
             bottom - below,
         ],
         [left, below, tree, bottom - below],
@@ -674,7 +688,7 @@ fn layout(w: HWND, s: &State) {
     let p = panes(w, look);
     let [left, top, width, _] = p.list;
     let field = look.y(FIELD);
-    let label = Look::width(look.body, "Filter:") + look.x(4);
+    let label = Look::width(look.body, "Filter:") + look::space(look::GAP);
     positions.push((
         FILTER_LABEL,
         [left, top + (field - look.unit.1) / 2, label, look.unit.1],
@@ -682,40 +696,63 @@ fn layout(w: HWND, s: &State) {
     positions.push((FILTER, [left + label, top, width - label, field]));
     let (list, tree) = list_panes(look, &p);
     positions.push((TREE_LIST, tree));
-    // Header and rows sit inside the frame `background` paints.
+    key_list_layout(w, s, list, &mut positions);
+    positions.push((
+        LEGEND,
+        [
+            left,
+            list[1] + list[3] + look::space(look::GAP),
+            width,
+            look.unit.1,
+        ],
+    ));
+    detail_layout(s, &p, &mut positions);
+    rest_layout(w, s, &p, positions);
+}
+/// The key list: its column header and rows inside the frame `background`
+/// paints, and the columns' widths.
+fn key_list_layout(w: HWND, s: &State, list: [i32; 4], positions: &mut Vec<(i32, [i32; 4])>) {
+    let look = &s.look;
     let [list_left, list_top, list_width, list_height] = list;
-    let header = look.unit.1 + look.y(6);
+    let header = look.unit.1 + look::space(look::GAP);
+    // Light: Windows' frame, its children just inside. Dark: the header
+    // across the top, the rows padded like every other list.
     let inset = native::frame_inset(look::child(w, LIST));
+    let (across, down) = if native::on() {
+        (inset, inset)
+    } else {
+        crate::theme::list_padding()
+    };
+    crate::theme::set_frame(look::child(w, HEADER), list);
     positions.push((
         HEADER,
         [
-            list_left + inset,
+            list_left + across,
             list_top + inset,
-            list_width - 2 * inset,
+            list_width - 2 * across,
             header,
         ],
     ));
     positions.push((
         LIST,
         [
-            list_left + inset,
+            list_left + across,
             list_top + inset + header,
-            list_width - 2 * inset,
-            list_height - header - 2 * inset,
+            list_width - 2 * across,
+            list_height - header - inset - down,
         ],
     ));
-    positions.push((
-        LEGEND,
-        [left, list_top + list_height + look.y(4), width, look.unit.1],
-    ));
     let bar = native::bar_width();
-    let inner = list_width - 2 * inset - bar;
+    let inner = list_width - 2 * across - bar;
     let key = s.key_width.min(inner * 50 / 100);
     let source = (inner / 5).max(look.x(50));
     let value = inner - key - source;
     crate::grid::widths(w, HEADER, &[key, value.max(1), source + bar]);
-    detail_layout(s, &p, &mut positions);
-    let ([pane_left, pane_top, pane_width, pane_height], _) = list_panes(look, &p);
+}
+/// Lay out the second half of the window: the profile pane and the bar.
+fn rest_layout(w: HWND, s: &State, p: &Panes, mut positions: Vec<(i32, [i32; 4])>) {
+    let look = &s.look;
+    let ([pane_left, pane_top, pane_width, pane_height], _) = list_panes(look, p);
     let below = profiles::layout(
         look,
         [pane_left, pane_top, pane_width, pane_height],
@@ -736,7 +773,7 @@ fn layout(w: HWND, s: &State) {
             p.footer.max(1) as isize as *mut core::ffi::c_void,
         );
     }
-    let defterm = footer_layout(look, &p, &mut positions, &s.defterm);
+    let defterm = footer_layout(look, p, &mut positions, &s.defterm);
     look::positions(w, &positions);
     if !s.defterm.is_empty() {
         show(w, DEFTERM_LABEL, defterm);
@@ -749,19 +786,28 @@ fn detail_layout(s: &State, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>) {
     let bottom = top + height;
     let mut y = top;
     positions.push((NAME, [left, y, width, look.title_height]));
-    y += look.title_height + look.y(2);
+    y += look.title_height + look::space(look::TIGHT);
     positions.push((SOURCE, [left, y, width, look.unit.1]));
-    y += look.unit.1 + look.y(6);
+    y += look.unit.1 + look::space(look::GUTTER);
     let key = s
         .selected
         .and_then(|i| s.model.rows.get(i))
         .map(|row| row.key.as_str());
     let tall = key.is_some_and(edit::tall);
     let field = look.y(FIELD);
-    // Lists leave two lines for the hint; the rest three.
-    let note = if tall { 2 } else { 3 } * look.unit.1;
+    // Lists leave two lines for the hint; the rest, and the theme and
+    // palette with their help, three.
+    let short = tall
+        && !key.is_some_and(|k| {
+            matches!(
+                v7_core::settings_editor::kind(k),
+                v7_core::settings_editor::Kind::Theme | v7_core::settings_editor::Kind::Palette
+            )
+        });
+    let note = if short { 2 } else { 3 } * look.unit.1;
     // Below the editor: the hint or outcome, then Reset.
-    let below = look.y(4) + note + look.y(4) + field;
+    let gap = look::space(look::GAP);
+    let below = gap + note + gap + field;
     let reserved = if tall {
         look.unit.1 * 9
     } else {
@@ -769,7 +815,17 @@ fn detail_layout(s: &State, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>) {
     };
     let cap = (bottom - y - reserved - below)
         .max(look.unit.1)
-        .min(look.unit.1 * if tall { 4 } else { 10 });
+        // The theme and palette editors need the room: their text scrolls.
+        .min(
+            look.unit.1
+                * if tall && !short {
+                    3
+                } else if tall {
+                    4
+                } else {
+                    10
+                },
+        );
     let width_text = width - look.x(4) - native::bar_width();
     let content = crate::doc_view::height(look, &s.doc, width_text);
     // Text that fits shows whole; cut, it ends on a whole line.
@@ -779,21 +835,23 @@ fn detail_layout(s: &State, p: &Panes, positions: &mut Vec<(i32, [i32; 4])>) {
         cap / look.unit.1 * look.unit.1 + look.y(2)
     };
     positions.push((DOC, [left, y, width, doc]));
-    y += doc + look.y(8);
+    y += doc + look::space(look::GUTTER);
     positions.push((VALUE_LABEL, [left, y, width, look.unit.1]));
-    y += look.unit.1 + look.y(3);
+    y += look.unit.1 + look::space(look::TIGHT);
     if let Some(key) = key {
-        y = edit::layout(look, key, [left, y, width, bottom - below], positions);
+        y = edit::layout(
+            look,
+            &s.editor,
+            key,
+            [left, y, width, bottom - below],
+            positions,
+        );
     }
-    y += look.y(4);
+    y += gap;
     positions.push((HINT, [left, y, width, note]));
     positions.push((STATUS, [left, y, width, note]));
     let reset = Look::width(look.body, "Reset to default") + look.x(16);
-    let reset_top = if tall {
-        bottom - field
-    } else {
-        y + note + look.y(4)
-    };
+    let reset_top = if tall { bottom - field } else { y + note + gap };
     positions.push((RESET, [left, reset_top, reset.max(look.x(50)), field]));
 }
 /// Returns whether the default-terminal choice fits the command bar.
@@ -804,7 +862,8 @@ fn footer_layout(
     defterm: &[(v7_core::default_terminal::Choice, String)],
 ) -> bool {
     let field = look.y(FIELD);
-    let y = p.footer + (look.y(FOOTER) - field) / 2;
+    let gap = look::space(look::GAP);
+    let y = p.footer + look::space(look::GUTTER);
     let button = |label: &str| (Look::width(look.body, label) + look.x(16)).max(look.x(50));
     let mut x = p.list[0];
     for (id, label) in [
@@ -812,31 +871,33 @@ fn footer_layout(
         (OPEN, "Open configuration file"),
     ] {
         positions.push((id, [x, y, button(label), field]));
-        x += button(label) + look.x(4);
+        x += button(label) + gap;
     }
     let mut right = p.detail[0] + p.detail[2];
     for (id, label) in [(CLOSE, "Close"), (APPLY, "Apply")] {
         right -= button(label);
         positions.push((id, [right, y, button(label), field]));
-        right -= look.x(4);
+        right -= gap;
     }
     if defterm.is_empty() {
         return false;
     }
-    // Between the configuration buttons and Apply, when it fits.
-    let label = Look::width(look.body, "Default terminal:") + look.x(3);
+    // Between the configuration buttons and Apply, when it fits: its own
+    // group, a section's distance from the buttons.
+    let label = Look::width(look.body, "Default terminal:") + look::space(look::TIGHT);
     let combo = defterm
         .iter()
         .map(|(c, _)| Look::width(look.body, c.label()))
         .max()
         .unwrap_or(0)
-        + look.x(28)
+        + crate::defterm_list::icon_size(look)
+        + 2 * look::space(look::GAP)
         + crate::app_ui::px(20);
-    let x = x + look.x(6);
+    let x = x - gap + look::space(look::SECTION);
     let text = y + (field - look.unit.1) / 2;
     positions.push((DEFTERM_LABEL, [x, text, label, look.unit.1]));
     positions.push((DEFTERM, [x + label, y, combo, look.y(120)]));
-    x + label + combo <= right - look.x(6)
+    x + label + combo <= right + gap - look::space(look::SECTION)
 }
 fn defterm_choices(w: HWND, s: &mut State) {
     if s.defterm.is_empty() {
@@ -948,18 +1009,7 @@ fn background(w: HWND, look: &Look, dc: HDC) {
     };
     look::fill(dc, &footer, look::sys(COLOR_BTNFACE));
     look::rule(dc, look, 0, client.right, p.footer);
-    let x = p.detail[0] - look.x(7);
-    let divider = RECT {
-        left: x,
-        top: p.list[1],
-        right: x + look.line,
-        bottom: p.footer - look.y(MARGIN),
-    };
-    look::fill(
-        dc,
-        &divider,
-        look::sys(windows_sys::Win32::Graphics::Gdi::COLOR_3DLIGHT),
-    );
+    // The panes stand apart by the gutter alone: no divider.
     let palette = crate::theme::palette();
     let ([left, top, width, height], _) = list_panes(look, &p);
     let frame = RECT {
@@ -972,7 +1022,7 @@ fn background(w: HWND, look: &Look, dc: HDC) {
     } else if native::on() {
         native::frame(look::child(w, LIST), dc, &frame);
     } else {
-        crate::theme::outline(dc, &frame, palette.border, palette.well);
+        crate::theme::panel(dc, &frame, look::child(w, LIST), palette.border);
     }
     crate::theme::frames(w, dc);
 }
@@ -1056,7 +1106,18 @@ fn standard(w: HWND, s: &mut State, visible: bool) {
 fn custom_pane(w: HWND, s: &mut State) -> bool {
     if s.profiles.is_none() {
         match profiles::Pane::load(s.profile_loader) {
-            Ok(pane) => s.profiles = Some(pane),
+            Ok(mut pane) => {
+                // Every theme, for each profile's theme drop-down.
+                let catalog = &mut s.editor.themes.catalog;
+                catalog.load(&themes_folder(&s.path));
+                pane.themes = catalog.entries().to_vec();
+                let main = staged_value(&s.model, v7_core::themes::KEY);
+                pane.main_theme = v7_core::theme_picker::Choice::parse(&main)
+                    .name(crate::theme::system_dark())
+                    .map(|name| catalog.row(name));
+                profiles::themes(w, &pane);
+                s.profiles = Some(pane);
+            }
             Err(error) => {
                 set_status(w, s, error, true);
                 return false;
@@ -1175,14 +1236,60 @@ fn editor(w: HWND, s: &mut State, key: &str, value: &str) {
     }
     look::set_text(w, VALUE_LABEL, edit::label(key));
     s.editor.default_fonts.clone_from(&s.model.default_fonts);
+    // The theme and palette editors read the theme and the colour keys.
+    s.editor.colors = configured_colors(&s.model);
+    s.editor.theme = staged_value(&s.model, v7_core::themes::KEY);
+    s.editor.folder = themes_folder(&s.path);
     edit::load(w, &mut s.editor, Some(key), value);
     look::set_text(w, HINT, &hint(key));
+}
+/// A row's value as staged, else as saved.
+fn staged_value(model: &Editor, key: &str) -> String {
+    model
+        .rows
+        .iter()
+        .find(|r| r.key == key)
+        .map_or_else(String::new, |row| match &row.staged {
+            Some(Some(value)) => value.clone(),
+            Some(None) => String::new(),
+            None => row.value.clone(),
+        })
+}
+/// The colour keys the configuration sets (staged or saved), except the
+/// palette's lines, which its editor holds: what applies over the theme.
+fn configured_colors(model: &Editor) -> Vec<(String, String)> {
+    let mut colors = Vec::new();
+    for row in &model.rows {
+        if !v7_core::colors::KEYS.contains(&row.key.as_str()) || row.key == "palette" {
+            continue;
+        }
+        let value = match &row.staged {
+            Some(Some(value)) => Some(value.as_str()),
+            Some(None) => None,
+            None => (row.source != "default").then_some(row.value.as_str()),
+        };
+        if let Some(value) = value.filter(|v| !v.is_empty()) {
+            colors.push((row.key.clone(), String::from(value)));
+        }
+    }
+    colors
+}
+/// Ghostty's themes folder: `themes` beside the configuration file.
+fn themes_folder(path: &str) -> String {
+    path.rsplit_once(['\\', '/'])
+        .map_or_else(String::new, |(folder, _)| format!("{folder}\\themes"))
 }
 fn hint(key: &str) -> String {
     use v7_core::settings_editor::Kind;
     let kind = v7_core::settings_editor::kind(key);
     let mut hint = match kind {
-        Kind::Choice | Kind::Toggle | Kind::Flags | Kind::Keybind | Kind::Fonts => String::new(),
+        Kind::Choice
+        | Kind::Toggle
+        | Kind::Flags
+        | Kind::Keybind
+        | Kind::Fonts
+        | Kind::Theme
+        | Kind::Palette => String::new(),
         Kind::List => format!("Each entry is {}.", expected(key)),
         _ => {
             let expected = expected(key);
@@ -1232,8 +1339,11 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
         return;
     }
     if let Some(change) = edit::command(w, &mut s.editor, id, notification) {
-        if change == Change::Value {
+        if matches!(change, Change::Value | Change::Layout) {
             stage(w, s);
+        }
+        if change == Change::Layout {
+            layout(w, s);
         }
         return;
     }
@@ -1474,30 +1584,21 @@ fn draw_category(w: HWND, s: &State, item: &DRAWITEMSTRUCT) {
         hot,
     );
     let category = TREE.get(item.itemID as usize).copied();
+    let label = native::row_text(&item.rcItem);
     if category == Some(Category::All) {
-        look::rule(
-            item.hDC,
-            look,
-            item.rcItem.left + look.x(4),
-            item.rcItem.right - look.x(4),
-            item.rcItem.top,
-        );
+        look::rule(item.hDC, look, label.left, label.right, item.rcItem.top);
     }
     // Windows Terminal's accent bar marks the dark, flat selection.
     if selected && !native::on() && !native::aero_shapes() {
+        let left = item.rcItem.left + native::row_inset();
         let bar = RECT {
-            right: item.rcItem.left + crate::app_ui::px(3),
-            top: item.rcItem.top + look.y(2),
-            bottom: item.rcItem.bottom - look.y(2),
-            ..item.rcItem
+            left,
+            right: left + crate::app_ui::px(3),
+            top: item.rcItem.top + look::space(look::TIGHT),
+            bottom: item.rcItem.bottom - look::space(look::TIGHT),
         };
         look::fill(item.hDC, &bar, p.accent);
     }
-    let label = RECT {
-        left: item.rcItem.left + look.x(8),
-        right: item.rcItem.right - look.x(4),
-        ..item.rcItem
-    };
     let text = category.map_or("", Category::label);
     look::text(item.hDC, look.body, ink, &label, text, look::LINE);
     let filter = look::text_of(w, FILTER).to_lowercase();
@@ -1551,12 +1652,16 @@ fn draw_row(s: &State, item: &DRAWITEMSTRUCT) {
     let text = crate::grid::item_text(item.hwndItem, item.itemID);
     let mut cells = text.split('\t');
     let edges = crate::grid::edges_of(item.hwndItem, HEADER);
-    let pad = look.x(3);
+    // Each column's text a gap in from its edges; the outer columns also
+    // clear the highlight's inset, as the header's titles do.
+    let pad = look::space(look::GAP);
+    let last = edges.len().saturating_sub(1);
     let cell = |index: usize| {
         let (left, right) = edges.get(index).copied().unwrap_or((0, 0));
+        let outer = |at: usize| if index == at { native::row_inset() } else { 0 };
         RECT {
-            left: item.rcItem.left + left + pad,
-            right: item.rcItem.left + right - pad,
+            left: item.rcItem.left + left + pad + outer(0),
+            right: item.rcItem.left + right - pad - outer(last),
             ..item.rcItem
         }
     };
@@ -1598,7 +1703,7 @@ fn draw_key(look: &Look, dc: HDC, cell: RECT, key: &str, flags: usize, inks: [CO
         look::indicator(dc, &dot_rect(look, &cell, cell.left), true);
     }
     let mut name = RECT {
-        left: cell.left + look.x(8),
+        left: dot_rect(look, &cell, cell.left).right + look::space(look::TIGHT),
         ..cell
     };
     look::text(dc, look.body, inks[0], &name, key, look::LINE);

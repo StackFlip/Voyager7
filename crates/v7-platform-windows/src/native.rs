@@ -19,7 +19,8 @@
 #![allow(
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss
 )]
 use crate::look;
 use core::{
@@ -73,6 +74,22 @@ pub(crate) fn field(
         }
     }
     control
+}
+
+/// Make the drop-down `id` of `parent` as tall as the other controls of
+/// its row (`height`): Windows sizes a closed drop-down from its entry's
+/// height plus its frame (three pixels above and below).
+pub(crate) fn fit_combo(parent: HWND, id: i32, height: i32) {
+    // SAFETY: CB_SETITEMHEIGHT on a live child of this thread.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::SendDlgItemMessageW(
+            parent,
+            id,
+            0x0153,
+            usize::MAX,
+            (height - 6).max(1) as isize,
+        );
+    }
 }
 
 type SetTheme = unsafe extern "system" fn(HWND, *const u16, *const u16) -> i32;
@@ -185,8 +202,20 @@ pub(crate) fn row(
     hot: bool,
 ) -> COLORREF {
     let contrast = crate::caption::high_contrast();
+    let background = if on() {
+        look::system(COLOR_WINDOW)
+    } else {
+        crate::theme::palette().well
+    };
+    look::fill(dc, rect, background);
+    // The highlight sits a step in from the list's sides (`row_inset`).
+    let inset = row_inset();
+    let rect = &RECT {
+        left: rect.left + inset,
+        right: rect.right - inset,
+        ..*rect
+    };
     if on() {
-        look::fill(dc, rect, look::system(COLOR_WINDOW));
         if !selected && !hot {
             return look::system(COLOR_WINDOWTEXT);
         }
@@ -215,7 +244,6 @@ pub(crate) fn row(
         return look::system(COLOR_WINDOWTEXT);
     }
     let p = crate::theme::palette();
-    look::fill(dc, rect, p.well);
     if !selected && !hot {
         return p.text;
     }
@@ -227,12 +255,7 @@ pub(crate) fn row(
     if aero_shapes() {
         // Aero's list selection: a rounded, softly lit box with a brighter
         // edge, in the dark palette.
-        let inner = RECT {
-            left: rect.left + 1,
-            top: rect.top,
-            right: rect.right - 1,
-            bottom: rect.bottom,
-        };
+        let inner = *rect;
         let edge = if selected {
             look::blend(p.accent, face, 45)
         } else {
@@ -242,7 +265,7 @@ pub(crate) fn row(
         look::rounded(
             dc,
             &inner,
-            3.0 * crate::app_ui::scale(),
+            look::space(look::RADIUS) as f32,
             p.well,
             [top, face],
             edge,
@@ -252,6 +275,25 @@ pub(crate) fn row(
         look::fill(dc, rect, face);
     }
     p.text
+}
+/// How far a row's highlight stays from the list's sides: Explorer's small
+/// step in the light theme; in the dark theme, with the list's place in its
+/// frame (`theme::list_padding`), as far as the first row is from the top.
+pub(crate) fn row_inset() -> i32 {
+    if on() {
+        crate::app_ui::px(2)
+    } else {
+        look::space(look::TIGHT) + 1 - crate::theme::list_padding().0
+    }
+}
+/// Where a row's text starts and ends: a gap inside its highlight.
+pub(crate) fn row_text(rect: &RECT) -> RECT {
+    let pad = row_inset() + look::space(look::GAP);
+    RECT {
+        left: rect.left + pad,
+        right: rect.right - pad,
+        ..*rect
+    }
 }
 /// The dark theme takes Aero's shapes (rounded selections and buttons)
 /// where Windows itself draws them that way: Windows 7.

@@ -184,9 +184,57 @@ pub fn window<'a>(manual: Option<&'a str>, tab: &'a str) -> &'a str {
     manual.unwrap_or(tab)
 }
 
+/// `title` for text Windows 7 and 8 draw themselves (the caption, the
+/// taskbar): GDI there draws a box for an emoji outside the Basic
+/// Multilingual Plane (🛰️, 🔔), so those go, with their variation selectors
+/// and joiners, and the spaces they leave doubled are closed up.
+#[must_use]
+pub fn without_emoji(title: &str) -> alloc::borrow::Cow<'_, str> {
+    let emoji = |c: char| {
+        matches!(
+            c,
+            '\u{1f000}'..='\u{1faff}' | '\u{fe0f}' | '\u{200d}' | '\u{20e3}'
+        )
+    };
+    if !title.chars().any(emoji) {
+        return alloc::borrow::Cow::Borrowed(title);
+    }
+    let mut text = String::with_capacity(title.len());
+    let mut dropped = false;
+    for c in title.chars() {
+        if emoji(c) {
+            dropped = true;
+            continue;
+        }
+        // The space after a dropped emoji, where one is already there.
+        if c == ' ' && dropped && (text.is_empty() || text.ends_with(' ')) {
+            dropped = false;
+            continue;
+        }
+        dropped = false;
+        text.push(c);
+    }
+    let length = text.trim_end().len();
+    text.truncate(length);
+    alloc::borrow::Cow::Owned(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_titles_drop_emoji_gdi_cannot_draw() {
+        assert_eq!(
+            without_emoji("\u{1f6f0}\u{fe0f} Voyager7 Theme Preview \u{1f6f0}\u{fe0f}"),
+            "Voyager7 Theme Preview"
+        );
+        assert_eq!(without_emoji("\u{1f514} make  x"), "make  x");
+        assert!(matches!(
+            without_emoji("cmd \u{2014} ✓"),
+            alloc::borrow::Cow::Borrowed(_)
+        ));
+    }
 
     /// The tab title for one frame, resolving the program's title like the
     /// app does (an empty title falls back to "Voyager7").

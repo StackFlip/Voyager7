@@ -164,7 +164,11 @@ Order agreed 2026-11-05. Each step was built test-first per [docs/testing.md](do
   `resize_split`, `equalize_splits`), each split with its own Backend; search in the screen
   and scrollback (`start_search` and its find bar); `adjust_selection`,
   `copy_url_to_clipboard` and `move_tab_to_new_window`; Windows 7 SSH and TUI fixes; and
-  the [kitty graphics protocol](#kitty-graphics) (images, placeholders, animation).
+  the [kitty graphics protocol](#kitty-graphics) (images, placeholders, animation);
+  Ghostty's window keys (`window-padding-*`, `window-width`/`-height`,
+  `window-position-*`, `window-decoration`, `window-step-resize`,
+  `window-new-tab-position`, `background-opacity`, `background-blur`),
+  `confirm-close-surface`, `window-save-state` and `undo`.
 - **Deferred:** Linux (`wgpu`) and macOS ports.
 - **Dropped:** CRT/scanline shader.
 
@@ -339,6 +343,10 @@ keys; CLI forms like `--v7-bidi=off` also work). Run `voyager7 +explain-config
 - `v7-taskbar-tabs` (`true` | `false`, default `true`): show a separate Windows
   taskbar thumbnail for each tab when a window has two or more tabs. Requires
   Windows desktop composition (Aero on Windows 7).
+- `v7-window-save-scrollback` (`true` | `false`, default `true`): keep each
+  terminal's recent output in saved window state (`window-save-state`) and show
+  it again when the window comes back. At most 512 KiB per terminal and 16 MiB
+  in all, in `%LOCALAPPDATA%\Voyager7\session`, read once and then deleted.
 - `v7-nostalgia` (`true` | `false`, default `false`): draw terminal text with a
   crisp bitmap font scaled in whole pixels, like the classic Windows console.
   Missing characters fall back to normal fonts. For conhost's colors too, set
@@ -377,6 +385,14 @@ Color settings `background`, `foreground`, `palette`, `cursor-color`, `cursor-te
 
 The CLI recognizes all pinned Ghostty `+action` names. Use `+help` or
 `+action --help`; pending features exit with a clear unsupported diagnostic.
+`voyager7 +ssh user@host` runs ssh (Windows 10's OpenSSH from PATH, or
+`--ssh=<path>`, such as Git for Windows' or a portable Win32-OpenSSH on
+Windows 7), forwards `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`,
+and installs Ghostty's `xterm-ghostty` terminfo on the first connection to each
+host, as `ghostty +ssh` does; `TERM` is `xterm-256color` where that fails.
+`+ssh-cache` lists and edits the hosts already set up
+(`%LOCALAPPDATA%\Voyager7\ssh_cache`). With `shell-integration-features =
+ssh-env,ssh-terminfo`, PowerShell's `ssh` goes through `+ssh`.
 `+show-config` now prints to stdout with `--default`, `--changes-only` and
 `--docs`. The temporary `+boo` animation and generated documentation contain
 MIT data from Ghostty; see [licenses](licenses/README.md) and

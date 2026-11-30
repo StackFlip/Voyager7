@@ -55,7 +55,11 @@ pub fn refresh(window: HWND, height: u32) {
         {
             let extend: unsafe extern "system" fn(HWND, *const i32) -> i32 =
                 core::mem::transmute(address);
-            let margins = [0, 0, if composition != 0 { top as i32 } else { 0 }, 0];
+            let margins = if composition != 0 && crate::backdrop::active(window) {
+                crate::backdrop::MARGINS
+            } else {
+                [0, 0, if composition != 0 { top as i32 } else { 0 }, 0]
+            };
             extended = extend(window, margins.as_ptr()) >= 0 && composition != 0;
         }
         SetPropW(

@@ -5,6 +5,7 @@
  *
  *   kgtool kbd LOG [SECONDS]      keyboard: query, push, set, pop, then log keys
  *   kgtool gquery LOG             graphics: a=q for every medium, fenced by DA1
+ *   kgtool rquery LOG [x]         the console records an a=q (x: XTVERSION) reply becomes
  *   kgtool show MEDIUM FMT W H FILE [KEYS] [HOLD_MS]
  *                                 transmit and display FILE; MEDIUM is d (direct,
  *                                 base64 chunks), f (file), t (temporary file)
@@ -273,6 +274,41 @@ static int gquery(const WCHAR *path) {
     return 0;
 }
 
+/* What a program that reads console records (crossterm, .NET ReadKey)
+ * receives when the terminal answers a kitty graphics query: one line per
+ * key-down record, as virtual key, character and modifier state. */
+static int rquery(const WCHAR *path, int xtversion) {
+    logfile = create_log(path);
+    DWORD m;
+    if (GetConsoleMode(out, &m)) SetConsoleMode(out, m | ENABLE_PROCESSED_OUTPUT | 0x4);
+    if (GetConsoleMode(in, &m)) SetConsoleMode(in, m & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT | 0x200));
+    FlushConsoleInputBuffer(in);
+    /* XTVERSION's reply is a DCS string, also ended by ST. */
+    puts0(xtversion ? "\x1b[>q\x1b[c" : "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c");
+    DWORD start = GetTickCount();
+    while (GetTickCount() - start < 2000) {
+        if (WaitForSingleObject(in, 100) != WAIT_OBJECT_0) continue;
+        INPUT_RECORD r[64];
+        DWORD got = 0;
+        if (!ReadConsoleInputW(in, r, 64, &got)) break;
+        for (DWORD i = 0; i < got; i++) {
+            if (r[i].EventType != KEY_EVENT || !r[i].Event.KeyEvent.bKeyDown) continue;
+            char line[96], *p = line;
+            lstrcpyA(p, "vk=");
+            p = num(p + 3, r[i].Event.KeyEvent.wVirtualKeyCode);
+            lstrcpyA(p, " ch=");
+            p = num(p + 4, r[i].Event.KeyEvent.uChar.UnicodeChar);
+            lstrcpyA(p, " state=");
+            p = num(p + 7, (long long)r[i].Event.KeyEvent.dwControlKeyState);
+            lstrcpyA(p, "\r\n");
+            logs(line);
+        }
+    }
+    logs("done\r\n");
+    CloseHandle(logfile);
+    return 0;
+}
+
 static int show(WCHAR **argv, int argc) {
     WCHAR medium = argv[2][0];
     const WCHAR *file = argv[6];
@@ -373,6 +409,8 @@ void mainCRTStartup(void) {
     int code = 1;
     if (argc >= 3 && !lstrcmpW(argv[1], L"kbd"))
         code = kbd(argv[2], argc > 3 ? atoi_w(argv[3]) : 20);
+    else if (argc >= 3 && !lstrcmpW(argv[1], L"rquery"))
+        code = rquery(argv[2], argc > 3 && argv[3][0] == L'x');
     else if (argc >= 3 && !lstrcmpW(argv[1], L"gquery"))
         code = gquery(argv[2]);
     else if (argc >= 7 && !lstrcmpW(argv[1], L"show"))

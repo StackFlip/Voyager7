@@ -77,6 +77,11 @@ pub fn place_next_window(x: i32, y: i32) {
     NEXT_Y.store(y, Ordering::Relaxed);
     NEXT_X.store(x, Ordering::Relaxed);
 }
+/// Whether the next window already has a place (`place_next_window`).
+#[must_use]
+pub fn next_window_placed() -> bool {
+    NEXT_X.load(Ordering::Relaxed) != i32::MIN
+}
 /// The top-level window under screen `(x, y)`, looking through `through`
 /// (null: none) and its children, which answer hit tests transparently.
 pub fn window_through(through: HWND, x: i32, y: i32) -> HWND {
@@ -224,6 +229,8 @@ pub struct Window {
     /// The open title prompt, and where its answer lands.
     title_prompt: HWND,
     title_reply: crate::title_ui::Reply,
+    /// The close confirmation and its answer (`confirm_ui`).
+    pub(crate) confirm: crate::confirm_ui::Confirm,
     menu_bindings: core::cell::RefCell<v7_core::bindings::Bindings>,
     /// Where menus get the profiles (`profile_source`).
     profile_source: core::cell::RefCell<Option<ProfileSource>>,
@@ -704,18 +711,20 @@ impl Window {
             right: i32::try_from(width).map_err(|_| 6_u32)?,
             bottom: i32::try_from(
                 height
-                    .checked_add(if crate::caption::legacy() {
-                        self.strip.height
-                    } else {
-                        0
-                    })
+                    .checked_add(
+                        if crate::caption::legacy() || crate::placement::undecorated() {
+                            self.strip.height
+                        } else {
+                            0
+                        },
+                    )
                     .ok_or(6_u32)?,
             )
             .map_err(|_| 6_u32)?,
         };
         // SAFETY: RECT is initialized; this thread owns the live HWND.
         unsafe {
-            if AdjustWindowRect(&raw mut rect, WS_OVERLAPPEDWINDOW, 0) == 0 {
+            if AdjustWindowRect(&raw mut rect, crate::placement::style(), 0) == 0 {
                 return Err(6);
             }
             let width = rect.right - rect.left;
@@ -778,9 +787,10 @@ impl Window {
             state
                 .background
                 .store(colorref(background), Ordering::Relaxed);
-            state
-                .custom_frame
-                .store(crate::caption::supported(), Ordering::Relaxed);
+            state.custom_frame.store(
+                crate::caption::supported() && !crate::placement::undecorated(),
+                Ordering::Relaxed,
+            );
             let instance = GetModuleHandleW(ptr::null());
             if instance.is_null() {
                 return Err(1);
@@ -808,7 +818,7 @@ impl Window {
                 } else {
                     w!("Voyager7")
                 },
-                WS_OVERLAPPEDWINDOW,
+                crate::placement::style(),
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 800,
@@ -865,6 +875,7 @@ impl Window {
                 palette: ptr::null_mut(),
                 title_prompt: ptr::null_mut(),
                 title_reply: alloc::rc::Rc::default(),
+                confirm: crate::confirm_ui::Confirm::default(),
                 menu_bindings: core::cell::RefCell::default(),
                 profile_source: core::cell::RefCell::default(),
                 mouse: None,
@@ -1649,6 +1660,7 @@ impl Window {
             || crate::app_ui::dialog(crate::app_ui::about(), message)
             || crate::settings_ui::dialog(self.settings, message)
             || crate::title_ui::dialog(self.title_prompt, message)
+            || crate::confirm_ui::dialog(self.confirm.window.get(), message)
             || crate::inspector_ui::dialog(self.inspector, message)
     }
     /// The action a menu, a notice or a tab thumbnail chose during dispatch.
@@ -1945,6 +1957,24 @@ unsafe fn window_message(
                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(window);
                 0
             }
+            // WM_CLOSE (the close box, Alt+F4, the taskbar) is Close Window,
+            // which confirm-close-surface may ask about first.
+            0x0010 if !state.smoke.load(Ordering::Relaxed) => {
+                state.config_command.store(
+                    v7_core::command_ids::command(v7_core::bindings::Action::CloseWindow)
+                        .and_then(|id| u32::try_from(id).ok())
+                        .unwrap_or(0),
+                    Ordering::Relaxed,
+                );
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(window, WM_WAKE, 0, 0);
+                0
+            }
+            // WM_QUERYENDSESSION, WM_ENDSESSION (`window-save-state`).
+            0x0011 => crate::session_end::query(window),
+            0x0016 => {
+                crate::session_end::end(word != 0);
+                0
+            }
             WM_PAINT => paint_damage(state, window),
             0x0014 => erase(state, window, word as HDC),
             WM_SIZE => {
@@ -2020,6 +2050,16 @@ unsafe fn window_message(
                     crate::tab_drag::scrub_under(window, old);
                 }
                 DefWindowProcW(window, message, word, long)
+            }
+            // WM_SIZING under `window-step-resize`: whole cells only.
+            0x0214
+                if crate::placement::sizing(
+                    window,
+                    word,
+                    long as *mut windows_sys::Win32::Foundation::RECT,
+                ) =>
+            {
+                1
             }
             // WM_MOVING: a one-tab window's title-bar move may become a tab drag.
             0x0216 => {

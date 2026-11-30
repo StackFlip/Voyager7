@@ -10,10 +10,16 @@ use alloc::borrow::ToOwned;
 use v7_core::font_size::FontSize;
 use v7_core::manual_title::{Program, TabTitles, TitleTarget};
 use v7_core::split_tree::{Metrics, Panes, Rect, SplitTree};
+#[path = "closing.rs"]
+mod closing;
+#[path = "session_state.rs"]
+pub(super) mod session_state;
 #[path = "tab_drag.rs"]
 mod tab_drag;
 #[path = "tab_splits.rs"]
 mod tab_splits;
+#[path = "undo.rs"]
+mod undo;
 const MAX_TABS: usize = 64;
 /// A zoomed tab's title mark (Ghostty's GTK `tab.zig`).
 const ZOOMED: &str = "🔍 ";
@@ -62,15 +68,34 @@ impl Surface {
         font_size: FontSize,
         size: (u32, u32),
     ) -> Result<Self, ()> {
+        Self::restored(window, scene, session, font_size, size, None)
+    }
+    /// A surface showing `output` (saved window state) above its program's.
+    fn restored(
+        window: &platform::Window,
+        scene: &mut Presentation,
+        session: Session<'_>,
+        font_size: FontSize,
+        size: (u32, u32),
+        output: Option<&[u8]>,
+    ) -> Result<Self, ()> {
         let (cols, rows) = if size.0 == 0 || size.1 == 0 {
             (scene.screen.cols, scene.screen.rows)
         } else {
-            resized_grid(size.0, size.1, scene.geometry_for(font_size)?)?
+            resized_grid(
+                size.0,
+                size.1,
+                scene.geometry_for(font_size)?,
+                super::padding(&scene.settings),
+            )?
         };
         let mut terminal = v7_vt::Terminal::new(cols, rows).map_err(|_| ())?;
         terminal
             .set_colors(session.colors.unwrap_or(&scene.settings.colors))
             .map_err(|_| ())?;
+        if let Some(output) = output {
+            crate::session_files::show_output(&mut terminal, output);
+        }
         if !v7_backend_conpty::ConPty::available() {
             terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
         }
@@ -123,6 +148,7 @@ impl Surface {
             pane_size.0,
             pane_size.1,
             scene.geometry_for(self.font_size)?,
+            super::padding(&scene.settings),
         )?;
         let overlay = scene.settings.splits.overlay;
         if let Some(window) = shown
@@ -297,14 +323,16 @@ impl Tab {
         }
         self.marks = at;
     }
-    /// The title for text Windows draws itself: without the marks where
-    /// that can't show emoji (Windows 7 and 8 draw a box for 🔔); the tab
-    /// strip keeps them.
-    fn native_title(&self) -> &str {
+    /// The title for text Windows draws itself: without the marks and other
+    /// emoji where that can't show them (Windows 7 and 8 draw a box for 🔔
+    /// and 🛰️); the tab strip keeps them.
+    fn native_title(&self) -> alloc::borrow::Cow<'_, str> {
         if platform::native_emoji() {
-            &self.title
+            alloc::borrow::Cow::Borrowed(&self.title)
         } else {
-            self.title.get(self.marks..).unwrap_or(&self.title)
+            v7_core::manual_title::without_emoji(
+                self.title.get(self.marks..).unwrap_or(&self.title),
+            )
         }
     }
     /// Apply `set_surface_title:` or `set_tab_title:` from a keybind.
@@ -342,6 +370,9 @@ struct Tabs {
     /// The window's hideable notice is the console host one (`host_crash`),
     /// not the software rendering one.
     host_notice: bool,
+    /// Tabs a close action took since the last pass, with their places,
+    /// for `undo`.
+    closed: Vec<(Tab, usize)>,
 }
 impl Tabs {
     fn tab(&self) -> Option<&Tab> {
@@ -510,15 +541,19 @@ impl Tabs {
                         font_size,
                         size,
                     )?;
-                    self.active += 1;
+                    // `window-new-tab-position`: after this tab, or last.
+                    self.active = match scene.settings.window.new_tab_position {
+                        v7_core::window_config::NewTabPosition::Current => self.active + 1,
+                        v7_core::window_config::NewTabPosition::End => self.items.len(),
+                    };
                     self.items.insert(self.active, Tab::new(surface));
                 }
             }
             Action::CloseTab => {
-                self.close(self.active);
+                self.close_undoable(self.active);
             }
             Action::CloseIndex(index) => {
-                self.close(usize::from(index));
+                self.close_undoable(usize::from(index));
             }
             Action::CloseOtherTabs | Action::CloseTabsRight => {
                 let closing = v7_core::surface_actions::tabs_to_close(action, self.active, count);
@@ -526,7 +561,7 @@ impl Tabs {
                     return Ok(false);
                 }
                 for index in closing {
-                    self.close(index);
+                    self.close_undoable(index);
                 }
             }
             Action::NextTab => self.active = (self.active + 1) % count,
@@ -691,12 +726,14 @@ impl Tabs {
         if !window.taskbar_tabs_wanted(option) {
             return;
         }
+        let titles: Vec<_> = self.items.iter().map(Tab::native_title).collect();
         let list: Vec<_> = if option {
             self.items
                 .iter()
-                .map(|t| v7_core::taskbar_tabs::Tab {
+                .zip(&titles)
+                .map(|(t, title)| v7_core::taskbar_tabs::Tab {
                     id: t.id,
-                    title: t.native_title(),
+                    title,
                     progress: t.taskbar,
                 })
                 .collect()
@@ -806,13 +843,19 @@ impl Tabs {
         if let Some(tab) = self.items.get(self.active) {
             window.title(v7_core::manual_title::window(
                 self.window_title.as_deref(),
-                tab.native_title(),
+                &tab.native_title(),
             ));
         }
     }
     /// Close a whole tab and every split in it.
     fn close(&mut self, index: usize) {
         drop(self.take(index));
+    }
+    /// Close a tab as a close action does: `undo` may bring it back.
+    fn close_undoable(&mut self, index: usize) {
+        if let Some(tab) = self.take(index) {
+            self.closed.push((tab, index));
+        }
     }
     /// Remove a tab, keeping its splits' terminals and programs, and show
     /// the next.
@@ -890,11 +933,13 @@ impl Tabs {
             .map_err(|_| ())?;
         let mut changed = top != scene.top;
         scene.top = top;
+        step_resize(window, scene);
         let geometry = geometry_size(
             &scene.screen,
             &mut scene.engine,
             &scene.attrs,
             pixels(scene.font_size),
+            super::Place::new(&scene.settings, (scene.frame.width, scene.frame.height)),
         )?;
         scene.geometry = geometry;
         if window.sizing() {
@@ -986,7 +1031,11 @@ impl Tabs {
                 {
                     let cell_width = u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?;
                     if window
-                        .resize_columns(columns, cell_width, super::PADDING * 2)
+                        .resize_columns(
+                            columns,
+                            cell_width,
+                            super::padding(&scene.settings).horizontal(),
+                        )
                         .is_err()
                     {
                         platform::debug("Voyager7: could not resize the window for DECCOLM\n");
@@ -1066,6 +1115,9 @@ struct LiveWindow {
     events: platform::Events,
     /// Draws tab thumbnails while Windows asks for them.
     offscreen: super::thumbnails::Offscreen,
+    /// A close waiting for its confirmation (`closing`), with the tab that
+    /// was active when it was asked.
+    pending_close: core::cell::Cell<Option<(v7_core::bindings::Action, Option<u64>)>>,
 }
 impl LiveWindow {
     fn new(
@@ -1088,6 +1140,7 @@ impl LiveWindow {
             pointer: None,
             drag: None,
             host_notice: false,
+            closed: Vec::new(),
         };
         Ok(Self {
             window,
@@ -1099,6 +1152,7 @@ impl LiveWindow {
             changed: false,
             events: platform::Events::default(),
             offscreen: super::thumbnails::Offscreen::default(),
+            pending_close: core::cell::Cell::new(None),
         })
     }
     fn present(&mut self, session: Session<'_>) -> Result<(), ()> {
@@ -1213,6 +1267,7 @@ pub(super) fn run(
     terminal: &mut v7_vt::Terminal,
     scene: Presentation,
     session: Session<'_>,
+    restore: Option<&v7_core::session::Session>,
 ) -> Result<(), ()> {
     use v7_core::bindings::Action;
     let mut quit_last = scene.settings.quit_last;
@@ -1227,6 +1282,13 @@ pub(super) fn run(
         handoff: None,
         ..session
     };
+    // `window-save-state`: the saved windows come back around the first.
+    if let Some(saved) = restore {
+        session_state::apply(&mut windows, saved, template);
+    }
+    session_state::started(&shared);
+    let mut snapshot_at = 0_u64;
+    let mut undo = undo::Undo::default();
     // A window carrying a dragged tab, the client point under the pointer
     // and, for a torn-off tab, where it came from.
     let mut drag: Option<tab_drag::Drag> = None;
@@ -1240,6 +1302,7 @@ pub(super) fn run(
                 break;
             }
             let Some(message) = platform::Message::next().map_err(|_| ())? else {
+                session_state::quitting(&windows, &shared);
                 return Ok(());
             };
             let mut request = ipc
@@ -1340,11 +1403,31 @@ pub(super) fn run(
                         tab_drag::copy_in_place(w, source, at, session);
                     }
                     match action {
-                        Some(Action::Quit) => return Ok(()),
-                        Some(Action::CloseWindow) => {
-                            windows.remove(index);
+                        // `confirm-close-surface` may ask first; the answer
+                        // comes back through `closing::answered`.
+                        Some(Action::Quit) => {
+                            if !closing::ask_all(&windows, index, Action::Quit) {
+                                session_state::quitting(&windows, &shared);
+                                return Ok(());
+                            }
                         }
-                        Some(Action::CloseAllWindows) => windows.clear(),
+                        Some(Action::CloseWindow) => {
+                            if !closing::ask(w, Action::CloseWindow) {
+                                let closed = windows.remove(index);
+                                undo.window(closed, &windows, shared.window.undo_timeout_ms);
+                            }
+                        }
+                        Some(Action::CloseAllWindows) => {
+                            if !closing::ask_all(&windows, index, Action::CloseAllWindows) {
+                                close_all(&mut windows, &mut undo, &shared);
+                            }
+                        }
+                        Some(Action::Undo) => {
+                            if !undo.undo(&mut windows, session) {
+                                platform::debug("Voyager7: nothing to undo\n");
+                            }
+                        }
+                        Some(close) if closing::ask(w, close) => {}
                         Some(Action::GotoWindow(next)) => {
                             if let Some(other) =
                                 v7_core::surface_actions::window_target(next, index, windows.len())
@@ -1445,6 +1528,11 @@ pub(super) fn run(
                 shared = settings;
                 reloaded = true;
             }
+            if answer_closes(&mut windows, &mut undo, &shared, session)? {
+                session_state::quitting(&windows, &shared);
+                return Ok(());
+            }
+            undo.collect(&mut windows, shared.window.undo_timeout_ms);
             if let Some(window) = moved {
                 windows.push(window);
             }
@@ -1527,12 +1615,14 @@ pub(super) fn run(
                     },
                     shared,
                     font_size,
+                    None,
                 ) {
                     Ok(window) => windows.push(window),
                     Err(()) => platform::debug("Voyager7: new window could not be created\n"),
                 }
             }
             if windows.is_empty() && quit_last {
+                session_state::quitting(&windows, &shared);
                 return Ok(());
             }
             if flush_tab_selection {
@@ -1542,10 +1632,59 @@ pub(super) fn run(
         for w in &mut windows {
             w.present(session)?;
         }
+        snapshot_at = session_state::pass(&windows, &shared, snapshot_at);
+        undo.expire();
         if reloaded {
             base = crate::profiles::Launch::default_for(&shared);
         }
     }
+}
+
+/// `close_all_windows`: each window can come back with `undo`.
+fn close_all(
+    windows: &mut Vec<LiveWindow>,
+    undo: &mut undo::Undo,
+    settings: &crate::settings::Settings,
+) {
+    while let Some(closed) = windows.pop() {
+        undo.window(closed, windows, settings.window.undo_timeout_ms);
+    }
+}
+
+/// Run the closes whose confirmation was answered Close since the last
+/// message; true to quit.
+fn answer_closes(
+    windows: &mut Vec<LiveWindow>,
+    undo: &mut undo::Undo,
+    settings: &crate::settings::Settings,
+    session: Session<'_>,
+) -> Result<bool, ()> {
+    use v7_core::bindings::Action;
+    let mut index = windows.len();
+    while index > 0 {
+        index -= 1;
+        let Some(action) = windows.get(index).and_then(closing::answered) else {
+            continue;
+        };
+        match action {
+            Action::Quit => return Ok(true),
+            Action::CloseAllWindows => {
+                close_all(windows, undo, settings);
+                break;
+            }
+            Action::CloseWindow => {
+                let closed = windows.remove(index);
+                undo.window(closed, windows, settings.window.undo_timeout_ms);
+            }
+            _ => {
+                let w = windows.get_mut(index).ok_or(())?;
+                w.changed |= w
+                    .tabs
+                    .action(action, &w.window, &mut w.scene, session, true)?;
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Whether a creating action has a profile to start: `v7_new_tab_profile:N`
@@ -1585,16 +1724,21 @@ fn open_window(
     session: Session<'_>,
     shared: Option<alloc::rc::Rc<crate::settings::Settings>>,
     font_size: Option<FontSize>,
+    output: Option<&[u8]>,
 ) -> Result<LiveWindow, ()> {
     let shared = if let Some(shared) = shared {
         shared
     } else {
         alloc::rc::Rc::new(crate::settings::Settings::load(&platform::arguments()).map_err(|_| ())?)
     };
-    let mut terminal = v7_vt::Terminal::new(80, 24).map_err(|_| ())?;
+    let (columns, rows) = shared.window.initial_grid().unwrap_or((80, 24));
+    let mut terminal = v7_vt::Terminal::new(columns, rows).map_err(|_| ())?;
     terminal
         .set_colors(session.colors.unwrap_or(&shared.colors))
         .map_err(|_| ())?;
+    if let Some(output) = output {
+        crate::session_files::show_output(&mut terminal, output);
+    }
     if !v7_backend_conpty::ConPty::available() {
         terminal.write(b"ConPTY unavailable. Windows 7 Backends are not implemented yet.\r\n");
     }
@@ -1663,6 +1807,7 @@ fn adopt_window(
             pointer: None,
             drag: None,
             host_notice: false,
+            closed: Vec::new(),
         },
         consumed: v7_core::bindings::Presses::default(),
         dispatches: 0,
@@ -1670,6 +1815,7 @@ fn adopt_window(
         changed: true,
         events: platform::Events::default(),
         offscreen: super::thumbnails::Offscreen::default(),
+        pending_close: core::cell::Cell::new(None),
     })
 }
 
@@ -1795,6 +1941,7 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(self.font_size),
+            super::Place::new(&self.settings, (self.frame.width, self.frame.height)),
         )?;
         if super::cell_pixels(terminal, self.geometry)? {
             self.state.update(terminal).map_err(|_| ())?;
@@ -1828,8 +1975,22 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(font_size),
+            super::Place::new(&self.settings, (0, 0)),
         )
     }
+}
+
+/// `window-step-resize`: sizing follows the focused surface's cells.
+fn step_resize(window: &platform::Window, scene: &Presentation) {
+    let step = if scene.settings.window.step_resize {
+        let padding = super::padding(&scene.settings);
+        super::cell_size(scene.geometry)
+            .ok()
+            .map(|cell| (cell, (padding.horizontal(), padding.vertical())))
+    } else {
+        None
+    };
+    window.step_resize(step, scene.top);
 }
 
 fn next_id() -> u64 {

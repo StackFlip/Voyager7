@@ -552,7 +552,7 @@ fn emoji_widget(chrome: Chrome) -> Widget {
     let mut widget = Widget::new(Theme::terminal(&Colors::default()));
     widget.chrome = chrome;
     let tabs = vec![
-        (1, "Shell".to_owned(), true),
+        (1, "title".to_owned(), true),
         (2, "\u{26a1} build".to_owned(), false),
     ];
     assert!(widget.update(&tabs, Rect::new(0.0, 0.0, 800.0, 32.0), 12.0, &mut engine));
@@ -723,4 +723,331 @@ fn missing_clusters_name_what_no_loaded_face_draws() {
     v7_tab_strip::missing_clusters(&mut engine, &tabs, |c| missing.push(c.to_owned()));
     assert!(missing.is_empty(), "{missing:?}");
     assert!(!v7_tab_strip::needs_symbols(&mut engine, &tabs));
+}
+
+// ---- The title bar (Windows 10+, one tab, window-show-tab-bar = auto) ----
+
+/// The Windows 10 caption's row at 96 DPI in an 800 px window: after the ☰
+/// cell (41 px), before three units and the three caption buttons.
+fn caption_row() -> Rect {
+    Rect::new(41.0, 0.0, 800.0 - 4.0 * 41.0 - 36.0, 32.0)
+}
+fn titled(engine: &mut Engine, tabs: &[(u64, String, bool)]) -> Widget {
+    let mut widget = Widget::new(Theme::terminal(&Colors::default()));
+    widget.set_profiles(true, &[]);
+    widget.set_title_bar(Some(800.0));
+    widget.update(tabs, caption_row(), 12.0, engine);
+    widget.frame(0.020, true);
+    widget
+}
+fn latin() -> Engine {
+    Engine::new(
+        &[include_bytes!("../../v7-text/tests/fonts/Latin.ttf")],
+        Limits::default(),
+    )
+    .unwrap_or_else(|_| unreachable!())
+}
+/// The horizontal extent of the tinted (mask) glyph quads.
+fn text_span(widget: &Widget) -> Option<(f32, f32)> {
+    widget
+        .instances
+        .iter()
+        .filter(|q| q.uv != [0.5 / 2048.0; 4] && q.color[3] > 0.0)
+        .map(|q| (q.rect[0], q.rect[2]))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
+
+#[test]
+fn the_title_bar_shows_no_tab_and_centres_the_title_on_the_window() {
+    let mut engine = latin();
+    let widget = titled(&mut engine, &[(7, "title".to_owned(), true)]);
+    assert!(widget.titled());
+    // No tab: nothing to hit, close or drag where it was.
+    assert_eq!(widget.tab_bounds(0), None);
+    assert_eq!(widget.hit(80.0, 16.0), Hit::Empty);
+    assert_eq!(widget.hit(400.0, 16.0), Hit::Empty);
+    // "+" ▾ at the row's right end, before the drag margin and the buttons.
+    let row = caption_row();
+    let plus = widget.new_tab_bounds();
+    let drop = widget.dropdown_bounds();
+    assert_eq!(drop.right(), row.right());
+    assert_eq!(plus.right(), drop.x);
+    assert_eq!(widget.hit(plus.x + 5.0, 16.0), Hit::New);
+    assert_eq!(widget.hit(drop.x + 5.0, 16.0), Hit::Profiles);
+    // The title is centred on the whole 800 px window, not on the row.
+    let (i, x) = widget.title_at().unwrap_or_default();
+    assert_eq!(i, 0);
+    // Its advance box, [x, 800 - x], is centred on the window and holds
+    // every glyph (the test face lacks some letters, so the ink alone is not
+    // centred).
+    let (left, right) = text_span(&widget).unwrap_or_default();
+    assert!(x > 360.0 && x < 400.0, "{x}");
+    assert!(
+        left >= x - 1.0 && right <= 800.0 - x + 1.0,
+        "{left}..{right} in {x}"
+    );
+    // On the caption buttons' centre line: the row's middle, 16.
+    assert!(widget.instances.iter().all(|q| q.rect[3] <= 32.0));
+}
+
+#[test]
+fn a_long_title_shifts_clear_of_the_buttons_then_ends_in_an_ellipsis() {
+    let mut engine = latin();
+    let long = "title ".repeat(40);
+    let widget = titled(&mut engine, &[(7, long, true)]);
+    let (span_left, span_right) = widget.title_span();
+    let (_, x) = widget.title_at().unwrap_or_default();
+    assert_eq!(x, libm::ceilf(span_left));
+    let (left, right) = text_span(&widget).unwrap_or_default();
+    assert!(left >= span_left - 1.0, "{left} under the ☰");
+    assert!(right <= span_right, "{right} under the +");
+    // Truncated, so most of the span is used and nothing is clipped mid-glyph.
+    assert!(right - left > (span_right - span_left) * 0.8);
+    // A title a little too long for the middle moves left, whole.
+    let mid = "title ".repeat(16);
+    let widget = titled(&mut engine, &[(7, mid, true)]);
+    let (left, right) = text_span(&widget).unwrap_or_default();
+    assert!(right <= span_right && left >= span_left - 1.0);
+    assert!(
+        (left + right) * 0.5 < 399.0,
+        "shifted left of the window centre"
+    );
+}
+
+#[test]
+fn the_title_bar_draws_emoji_artwork_and_a_coloured_tabs_accent() {
+    let mut engine = emoji_engine();
+    let mut widget = Widget::new(Theme::terminal(&Colors::default()));
+    widget.set_profiles(
+        true,
+        &[v7_tab_strip::TabProfile {
+            icon: None,
+            color: Some([200, 40, 40]),
+        }],
+    );
+    widget.set_title_bar(Some(800.0));
+    widget.update(
+        &[(1, "\u{26a1} build".to_owned(), true)],
+        caption_row(),
+        12.0,
+        &mut engine,
+    );
+    widget.frame(0.020, false);
+    let art = artwork(&widget);
+    assert!(!art.is_empty(), "the emoji keeps its colour artwork");
+    assert!(art.iter().all(|q| q.rect[0] > 300.0 && q.rect[2] < 500.0));
+    // The accent line: the tab's colour under the title, the bar stays neutral.
+    let accent: Vec<_> = widget
+        .instances
+        .iter()
+        .filter(|q| q.color == [200.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0, 1.0])
+        .collect();
+    let [accent] = accent.as_slice() else {
+        unreachable!("one accent line, not {}", accent.len());
+    };
+    assert!(accent.rect[1] >= 26.0 && accent.rect[3] <= 32.0);
+    let background = widget.instances.first().map(|q| q.color);
+    assert_ne!(background, Some(accent.color));
+}
+
+#[test]
+fn leaving_the_title_bar_shows_the_tabs_without_sliding_the_plus_across() {
+    let mut engine = latin();
+    let one = [(7, "title".to_owned(), true)];
+    let mut widget = titled(&mut engine, &one);
+    let titled_plus = widget.new_tab_bounds().x;
+    // A second tab: the tabs come back; the old tab is in place at once and
+    // the "+" starts after it, then follows the new tab as it grows.
+    let two = [(7, "title".to_owned(), false), (8, "Two".to_owned(), true)];
+    widget.set_title_bar(None);
+    widget.update(&two, caption_row(), 12.0, &mut engine);
+    assert!(!widget.titled());
+    let pitch = widget.layout.pitch();
+    let first = widget.new_tab_bounds().x;
+    assert_eq!(first, widget.layout.viewport.x + pitch);
+    assert!(first < titled_plus);
+    while widget.frame(0.016, true) {}
+    assert_eq!(
+        widget.new_tab_bounds().x,
+        widget.layout.viewport.x + 2.0 * pitch
+    );
+    assert!(widget.tab_bounds(0).is_some());
+    let tab = widget.tab_bounds(0).unwrap_or_default();
+    assert_eq!(tab.x, widget.layout.viewport.x);
+    // Back to one tab: the "+" is at the row's end on the first frame.
+    widget.set_title_bar(Some(800.0));
+    widget.update(&one, caption_row(), 12.0, &mut engine);
+    widget.frame(0.016, true);
+    assert_eq!(widget.new_tab_bounds().x, titled_plus);
+    // A window resize moves it with the row's end, never lagging behind.
+    let wide = Rect::new(41.0, 0.0, 1000.0 - 4.0 * 41.0 - 36.0, 32.0);
+    widget.set_title_bar(Some(1000.0));
+    widget.update(&one, wide, 12.0, &mut engine);
+    widget.frame(0.016, true);
+    assert_eq!(
+        widget.new_tab_bounds().right() + widget.dropdown_width(),
+        wide.right()
+    );
+}
+
+// ---- Glyphs centred on their plates, measured on rendered pixels ----
+
+/// The widget's solid quads composed over white, as the quad shader does
+/// (premultiplied colour, coverage by pixel centre).
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn raster(widget: &Widget, width: usize, height: usize) -> Vec<[f32; 3]> {
+    let mut image = vec![[1.0_f32; 3]; width * height];
+    for q in widget
+        .instances
+        .iter()
+        .filter(|q| q.uv == [0.5 / 2048.0; 4])
+    {
+        let [x0, y0, x1, y1] = q.rect;
+        let (cx0, cy0) = ((x0 - 0.5).ceil().max(0.0), (y0 - 0.5).ceil().max(0.0));
+        let mut y = cy0;
+        while y + 0.5 < y1 && (y as usize) < height {
+            let mut x = cx0;
+            while x + 0.5 < x1 && (x as usize) < width {
+                if let Some(p) = image.get_mut(y as usize * width + x as usize) {
+                    for (c, source) in p.iter_mut().zip(q.color) {
+                        *c = source + *c * (1.0 - q.color[3]);
+                    }
+                }
+                x += 1.0;
+            }
+            y += 1.0;
+        }
+    }
+    image
+}
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum()
+}
+/// In `slot` of the rendered row: the plate's inside (left, top, right,
+/// bottom, exclusive) and the centre of the glyph's ink core, both measured
+/// on pixels. The plate is what differs from the row's own colour (at x =
+/// 795, past every control); the ink is what differs from the plate's fill
+/// at its left edge, on the same row, by more than half the most any pixel does.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn measure(
+    widget: &Widget,
+    slot: Rect,
+    height: usize,
+    border: f32,
+    corner: usize,
+) -> ([f32; 4], (f32, f32)) {
+    let width = 800;
+    let image = raster(widget, width, height);
+    let at = |x: usize, y: usize| image.get(y * width + x).copied().unwrap_or_default();
+    let (sx0, sx1) = (slot.x as usize, slot.right() as usize);
+    let mut plate = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for y in 0..height {
+        for x in sx0..sx1 {
+            if distance(at(x, y), at(795, y)) > 0.02 {
+                plate[0] = plate[0].min(x as f32);
+                plate[1] = plate[1].min(y as f32);
+                plate[2] = plate[2].max(x as f32 + 1.0);
+                plate[3] = plate[3].max(y as f32 + 1.0);
+            }
+        }
+    }
+    let inside = [
+        plate[0] + border,
+        plate[1] + border,
+        plate[2] - border,
+        plate[3],
+    ];
+    let reference = (inside[0] + border + 1.0) as usize;
+    // Clear of the plate's rounded corners, which the glyphs never reach.
+    let (x0, x1) = (inside[0] as usize + corner, inside[2] as usize - corner);
+    let (y0, y1) = (inside[1] as usize + corner, inside[3] as usize);
+    let strength = |x: usize, y: usize| distance(at(x, y), at(reference, y));
+    let most = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .map(|(x, y)| strength(x, y))
+        .fold(0.0, f32::max);
+    let mut ink = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if strength(x, y) > most * 0.5 {
+                ink[0] = ink[0].min(x as f32);
+                ink[1] = ink[1].min(y as f32);
+                ink[2] = ink[2].max(x as f32 + 1.0);
+                ink[3] = ink[3].max(y as f32 + 1.0);
+            }
+        }
+    }
+    (inside, ((ink[0] + ink[2]) * 0.5, (ink[1] + ink[3]) * 0.5))
+}
+
+#[test]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn plus_and_chevron_sit_on_their_plates_centre_at_96_120_and_144_dpi() {
+    let mut engine = latin();
+    for chrome in [Chrome::Flat, Chrome::Basic, Chrome::Aero, Chrome::Classic] {
+        for dpi in [96_u32, 120, 144] {
+            let unit = dpi as f32 / 8.0;
+            let height = (dpi * 27 + 40) / 80;
+            let mut centres = Vec::new();
+            for control in [Hit::New, Hit::Profiles] {
+                let mut widget = Widget::new(Theme::terminal(&Colors::default()));
+                widget.chrome = chrome;
+                widget.set_profiles(true, &[]);
+                let tabs = [(1, "One".to_owned(), true), (2, "Two".to_owned(), false)];
+                let row = Rect::new(0.0, 0.0, 800.0, height as f32);
+                widget.update(&tabs, row, unit, &mut engine);
+                widget.frame(0.020, false);
+                let slot = if control == Hit::New {
+                    widget.new_tab_bounds()
+                } else {
+                    widget.dropdown_bounds()
+                };
+                // Hovered, so the Windows 10 plate shows.
+                widget.pointer(slot.x + slot.width * 0.5, height as f32 * 0.6);
+                assert_eq!(widget.hover, control);
+                widget.frame(0.020, false);
+                // A Windows 7 plate's border and inner highlight, Classic's
+                // two-pixel bevel; Windows 10's plate is a flat fill.
+                let one = (unit / 12.0).round().max(1.0);
+                let border = match chrome {
+                    Chrome::Flat => 0.0,
+                    Chrome::Classic => 2.0 * one,
+                    _ => one,
+                };
+                let corner = (unit / 3.0).round() as usize;
+                let (inside, ink) = measure(&widget, slot, height as usize, border, corner);
+                let bottom = if chrome == Chrome::Classic {
+                    inside[3] - border
+                } else {
+                    // The row's bottom line closes the plate: the inside
+                    // runs down to it.
+                    inside[3]
+                };
+                let centre = ((inside[0] + inside[2]) * 0.5, (inside[1] + bottom) * 0.5);
+                let what = format!("{chrome:?} {dpi} {control:?}: ink {ink:?} plate {centre:?}");
+                // Centred to the pixel; a half pixel the grid can't avoid
+                // goes right and down, never left or up.
+                for (ink, centre) in [(ink.0, centre.0), (ink.1, centre.1)] {
+                    assert!(ink - centre >= 0.0 && ink - centre <= 0.5, "{what}");
+                }
+                centres.push(ink.1);
+            }
+            // The "+" and the ▾ share one centre line.
+            let [plus, chevron] = centres.as_slice() else {
+                unreachable!();
+            };
+            assert!(
+                (plus - chevron).abs() <= 0.5,
+                "{chrome:?} {dpi} {centres:?}"
+            );
+        }
+    }
 }

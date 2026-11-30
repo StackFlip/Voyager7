@@ -39,9 +39,10 @@ use windows_sys::Win32::{
     },
     UI::{
         Controls::{
-            CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDIS_DEFAULT, CDIS_DISABLED, CDIS_FOCUS, CDIS_HOT,
-            CDIS_SELECTED, CDIS_SHOWKEYBOARDCUES, CDRF_DODEFAULT, CDRF_NOTIFYITEMDRAW,
-            CDRF_SKIPDEFAULT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR,
+            CDDS_ITEMPREPAINT, CDDS_POSTPAINT, CDDS_PREPAINT, CDIS_DEFAULT, CDIS_DISABLED,
+            CDIS_FOCUS, CDIS_HOT, CDIS_SELECTED, CDIS_SHOWKEYBOARDCUES, CDRF_DODEFAULT,
+            CDRF_NOTIFYITEMDRAW, CDRF_NOTIFYPOSTPAINT, CDRF_SKIPDEFAULT, NM_CUSTOMDRAW,
+            NMCUSTOMDRAW, NMHDR,
         },
         WindowsAndMessaging::{
             CallWindowProcW, EnumThreadWindows, GWL_STYLE, GWLP_WNDPROC, GetClassNameW,
@@ -666,6 +667,17 @@ pub(crate) fn outline(dc: HDC, rect: &RECT, edge: COLORREF, face: COLORREF) {
     };
     look::fill(dc, &inner, face);
 }
+/// The frame of a dark composite list (a column header over a list box),
+/// shaped like the fields (`field_radius`).
+pub(crate) fn panel(dc: HDC, rect: &RECT, list: HWND, edge: COLORREF) {
+    let p = palette();
+    let radius = field_radius(list);
+    if radius > 0.0 {
+        look::rounded(dc, rect, radius, p.window, [p.well; 2], edge, 1.0);
+    } else {
+        outline(dc, rect, edge, p.well);
+    }
+}
 /// A dark check box: a framed square, accent-filled with a white tick when on.
 fn check_box(dc: HDC, rect: &RECT, checked: bool, hot: bool, disabled: bool) {
     let p = palette();
@@ -710,7 +722,11 @@ fn column_header(draw: &NMCUSTOMDRAW) -> LRESULT {
             GetClientRect(draw.hdr.hwndFrom, &raw mut client);
         }
         look::fill(draw.hdc, &client, p.header);
-        return CDRF_NOTIFYITEMDRAW as LRESULT;
+        return (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as LRESULT;
+    }
+    if draw.dwDrawStage == CDDS_POSTPAINT {
+        header_corners(draw.hdr.hwndFrom, draw.hdc, &p);
+        return CDRF_DODEFAULT as LRESULT;
     }
     if draw.dwDrawStage != CDDS_ITEMPREPAINT {
         return CDRF_DODEFAULT as LRESULT;
@@ -741,9 +757,16 @@ fn column_header(draw: &NMCUSTOMDRAW) -> LRESULT {
         ..rect
     };
     look::fill(draw.hdc, &divider, p.rule);
+    // Titles line up with the rows' text: a gap in, plus the highlight's
+    // inset for the first column.
+    let first = if draw.dwItemSpec == 0 {
+        crate::native::row_inset()
+    } else {
+        0
+    };
     let area = RECT {
-        left: rect.left + crate::app_ui::px(6),
-        right: rect.right - crate::app_ui::px(4),
+        left: rect.left + look::space(look::GAP) + first,
+        right: rect.right - look::space(look::TIGHT),
         ..rect
     };
     look::text(
@@ -757,6 +780,57 @@ fn column_header(draw: &NMCUSTOMDRAW) -> LRESULT {
     CDRF_SKIPDEFAULT as LRESULT
 }
 
+/// A column header inside a rounded list frame (Windows 7 dark) paints the
+/// frame's top corners over its own square ones.
+fn header_corners(header: HWND, dc: HDC, p: &Palette) {
+    let radius = field_radius(header);
+    let Some(frame) = frame_rect(header).filter(|_| radius > 0.0) else {
+        return;
+    };
+    // SAFETY: Queries of the live header and its parent into locals.
+    let origin = unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetParent, GetWindowRect};
+        let mut rect = RECT::default();
+        GetWindowRect(header, &raw mut rect);
+        let mut corner = windows_sys::Win32::Foundation::POINT {
+            x: rect.left,
+            y: rect.top,
+        };
+        windows_sys::Win32::Graphics::Gdi::ScreenToClient(GetParent(header), &raw mut corner);
+        corner
+    };
+    // The frame in the header's own coordinates.
+    let shape = RECT {
+        left: frame.left - origin.x,
+        top: frame.top - origin.y,
+        right: frame.right - origin.x,
+        bottom: frame.bottom - origin.y,
+    };
+    let size = radius as i32 + 2;
+    let mut client = RECT::default();
+    // SAFETY: Query of the live header into a local.
+    unsafe {
+        GetClientRect(header, &raw mut client);
+    }
+    for left in [client.left, client.right - size] {
+        let clip = RECT {
+            left,
+            top: client.top,
+            right: left + size,
+            bottom: client.top + size,
+        };
+        look::rounded_part(
+            dc,
+            &shape,
+            &clip,
+            radius,
+            p.window,
+            [p.header; 2],
+            p.border,
+            1.0,
+        );
+    }
+}
 /// Paint the face of a drop-down list (`COMBOBOX`) or spin button
 /// (`msctls_updown32`) ourselves in dark mode; light mode keeps Windows'.
 pub(crate) fn subclass(control: HWND) {
@@ -974,9 +1048,22 @@ fn chevron(dc: HDC, rect: &RECT, under: COLORREF, color: COLORREF, down: bool) {
         ((0.6 * k + 0.5 - a.min(b)).clamp(0.0, 1.0), color)
     });
 }
-fn spin_face(_window: HWND, dc: HDC, rect: &RECT, hot: bool, p: &Palette) {
+fn spin_face(window: HWND, dc: HDC, rect: &RECT, hot: bool, p: &Palette) {
     let face = if hot { p.button_hot } else { p.button };
-    outline(dc, rect, p.button_border, face);
+    if crate::native::aero_shapes() {
+        let radius = look::space(look::RADIUS) as f32;
+        look::rounded(
+            dc,
+            rect,
+            radius,
+            under(window),
+            [face; 2],
+            p.button_border,
+            1.0,
+        );
+    } else {
+        outline(dc, rect, p.button_border, face);
+    }
     let middle = i32::midpoint(rect.top, rect.bottom);
     let upper = RECT {
         left: rect.left + 1,
@@ -1048,12 +1135,41 @@ pub(crate) fn field_inner(control: HWND, [x, y, width, height]: [i32; 4]) -> [i3
     // SAFETY: Style query of a live control.
     let style = unsafe { GetWindowLongPtrW(control, GWL_STYLE) } as u32;
     if class_is(control, "Edit") && style & ES_MULTILINE as u32 == 0 {
+        // The text starts a small step in from the frame, as Windows' own
+        // text boxes leave it, clear of the rounded corners.
         let text = crate::scroll::line_height(control) + 2;
-        let margin = crate::app_ui::px(4);
+        let margin = look::space(look::TIGHT) + crate::app_ui::px(2);
         let top = y + (height - text).max(2) / 2;
         return [x + margin, top, width - 2 * margin, text.min(height - 2)];
     }
+    if class_is(control, "ListBox") {
+        let (across, down) = list_padding();
+        return [x + across, y + down, width - 2 * across, height - 2 * down];
+    }
     [x + 1, y + 1, width - 2, height - 2]
+}
+/// Where a dark list sits inside its frame: (left and right, top and
+/// bottom). Its rows then inset their highlight (`native::row`) so that the
+/// first row's highlight is as far from the frame on every side, and the
+/// list clears the frame's rounded corners.
+pub(crate) fn list_padding() -> (i32, i32) {
+    let pad = look::space(look::TIGHT);
+    let across = crate::app_ui::px(2);
+    (across, pad + 1)
+}
+/// A dark field's corner radius in pixels: Windows 7's rounded shapes
+/// (`native::aero_shapes`), square elsewhere. Text boxes take the buttons'
+/// radius; a list's frame is concentric with the rounded rows inside it
+/// (their radius plus the distance between them and the frame's edge).
+pub(crate) fn field_radius(control: HWND) -> f32 {
+    if !crate::native::aero_shapes() {
+        return 0.0;
+    }
+    let mut radius = look::space(look::RADIUS);
+    if class_is(control, "ListBox") || class_is(control, "SysHeader32") {
+        radius += list_padding().1;
+    }
+    radius as f32
 }
 /// Paint the frames of `parent`'s visible field children (`field`): the
 /// field's colour inside, a one-pixel edge (the accent while focused).
@@ -1079,7 +1195,15 @@ pub(crate) fn frames(parent: HWND, dc: HDC) {
                 } else {
                     p.input
                 };
-                outline(dc, &rect, if focused { p.accent } else { p.border }, inside);
+                let edge = if focused { p.accent } else { p.border };
+                let radius = field_radius(child);
+                if radius > 0.0 {
+                    // Windows 7's text box and list: rounded like its
+                    // buttons, the accent edge while focused.
+                    look::rounded(dc, &rect, radius, under(child), [inside; 2], edge, 1.0);
+                } else {
+                    outline(dc, &rect, edge, inside);
+                }
             }
             child = GetWindow(child, GW_HWNDNEXT);
         }

@@ -5,12 +5,18 @@ use alloc::{format, string::String};
 pub struct Integration {
     pub shell: String,
     pub title: bool,
+    /// Ghostty's `ssh-env` and `ssh-terminfo` features (default off): the
+    /// shell's `ssh` runs `voyager7 +ssh`. Only PowerShell has functions.
+    pub ssh_env: bool,
+    pub ssh_terminfo: bool,
 }
 impl Default for Integration {
     fn default() -> Self {
         Self {
             shell: "detect".into(),
             title: true,
+            ssh_env: false,
+            ssh_terminfo: false,
         }
     }
 }
@@ -39,6 +45,8 @@ impl Integration {
             }
             "shell-integration-features" => {
                 self.title = true;
+                self.ssh_env = false;
+                self.ssh_terminfo = false;
                 for feature in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     let name = feature.strip_prefix("no-").unwrap_or(feature);
                     if ![
@@ -55,11 +63,16 @@ impl Integration {
                     {
                         return false;
                     }
-                    if name == "title" {
-                        self.title = feature == "title";
-                    }
-                    if feature == "true" || feature == "false" {
-                        self.title = feature == "true";
+                    match name {
+                        "title" => self.title = feature == name,
+                        "ssh-env" => self.ssh_env = feature == name,
+                        "ssh-terminfo" => self.ssh_terminfo = feature == name,
+                        "true" | "false" => {
+                            self.title = feature == "true";
+                            self.ssh_env = feature == "true";
+                            self.ssh_terminfo = feature == "true";
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -70,6 +83,17 @@ impl Integration {
     /// Returns a launch command and an optional cmd PROMPT override.
     #[must_use]
     pub fn plan(&self, command: &str, prompt: &str) -> (String, Option<String>) {
+        self.plan_with(command, prompt, "")
+    }
+    /// [`Self::plan`] for the terminal at `program` (`voyager7.exe`), which
+    /// the ssh features run as its console twin `voyager7.com`.
+    #[must_use]
+    pub fn plan_with(
+        &self,
+        command: &str,
+        prompt: &str,
+        program: &str,
+    ) -> (String, Option<String>) {
         let unchanged = || (command.into(), None);
         if self.shell == "none" {
             return unchanged();
@@ -119,13 +143,44 @@ impl Integration {
             ),
             "powershell" | "pwsh" => {
                 let hook = include_str!("shell_integration.ps1")
-                    .replace("__TITLE__", if self.title { "$true" } else { "$false" });
+                    .replace("__TITLE__", if self.title { "$true" } else { "$false" })
+                    .replace("# __SSH__", &self.ssh_function(program));
                 // UTF-16 EncodedCommand avoids Windows command-line quoting of profile/user data.
                 let encoded = base64_utf16(&hook);
                 (format!("{command} -NoExit -EncodedCommand {encoded}"), None)
             }
             _ => unchanged(),
         }
+    }
+}
+impl Integration {
+    /// Ghostty's `ssh` wrapper for PowerShell, or nothing when both ssh
+    /// features are off or the program is unknown.
+    fn ssh_function(&self, program: &str) -> String {
+        if !(self.ssh_env || self.ssh_terminfo) || program.is_empty() {
+            return String::new();
+        }
+        let console = match program.len().checked_sub(4) {
+            Some(stem)
+                if program
+                    .get(stem..)
+                    .is_some_and(|e| e.eq_ignore_ascii_case(".exe")) =>
+            {
+                format!("{}.com", program.get(..stem).unwrap_or(program))
+            }
+            _ => program.into(),
+        };
+        let mut flags = String::new();
+        if !self.ssh_env {
+            flags.push_str(" --forward-env=false");
+        }
+        if !self.ssh_terminfo {
+            flags.push_str(" --terminfo=false");
+        }
+        format!(
+            "function global:ssh {{ & '{}' +ssh{flags} -- @args }}",
+            console.replace('\'', "''")
+        )
     }
 }
 #[allow(clippy::indexing_slicing)] // Fixed alphabet indices are six-bit; chunks are nonempty.
@@ -265,6 +320,34 @@ mod tests {
         assert!(none.set("shell-integration-features", "no-title,cursor"));
         assert!(!none.title);
         assert!(!none.set("shell-integration-features", "cwd"));
+    }
+    #[test]
+    fn the_ssh_features_wrap_ssh_in_powershell_only() {
+        let program = r"C:\Program Files\Voy'ager7\voyager7.exe";
+        let mut config = Integration::default();
+        assert_eq!(config.ssh_function(program), "");
+        assert!(config.set("shell-integration-features", "ssh-env"));
+        assert!(config.ssh_env && !config.ssh_terminfo && config.title);
+        assert_eq!(
+            config.ssh_function(program),
+            r"function global:ssh { & 'C:\Program Files\Voy''ager7\voyager7.com' +ssh --terminfo=false -- @args }"
+        );
+        assert!(config.set("shell-integration-features", "ssh-env,ssh-terminfo"));
+        assert!(config.ssh_function(program).contains("+ssh -- @args"));
+        assert_eq!(config.ssh_function(""), "", "no program, no wrapper");
+        assert!(config.set("shell-integration-features", "ssh-terminfo,no-ssh-terminfo"));
+        assert!(!config.ssh_terminfo);
+        assert!(config.set("shell-integration-features", "true"));
+        assert!(config.ssh_env && config.ssh_terminfo);
+        assert!(config.set("shell-integration-features", "no-title"));
+        assert!(!config.ssh_env, "each line starts from the defaults");
+        let (with, _) = config.plan_with("powershell", "", program);
+        let (without, _) = config.plan("powershell", "");
+        assert_eq!(with, without, "features off: the hook is unchanged");
+        assert!(config.set("shell-integration-features", "ssh-env"));
+        let (with, _) = config.plan_with("powershell", "", program);
+        assert_ne!(with, without);
+        assert_eq!(config.plan_with("cmd.exe", "", program).0, "cmd.exe");
     }
     #[test]
     fn raw_reports_are_bounded_and_opt_in() {
