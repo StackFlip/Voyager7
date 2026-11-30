@@ -1,6 +1,6 @@
 //! Cold diagnostic queries. No observers or additional render-state work.
 use crate::{Terminal, check, ffi};
-use alloc::string::String;
+use alloc::{borrow::Cow, string::String};
 use core::{fmt::Write, mem::size_of, ptr};
 impl Terminal {
     #[must_use]
@@ -10,6 +10,30 @@ impl Terminal {
             let _ = self.get(8, &mut flags);
         }
         flags
+    }
+    /// The program's title (OSC 0/2), empty when it set none: the report's
+    /// `title` without building the rest of the report. Lossy UTF-8.
+    #[must_use]
+    pub fn osc_title(&self) -> Cow<'_, str> {
+        self.string_value(12)
+    }
+    /// The program's working directory (OSC 7), empty when it reported none:
+    /// the report's `directory` alone. Lossy UTF-8.
+    #[must_use]
+    pub fn osc_directory(&self) -> Cow<'_, str> {
+        self.string_value(13)
+    }
+    /// A string-valued key; the borrow ends before the terminal can change.
+    fn string_value(&self, key: u32) -> Cow<'_, str> {
+        let mut s = ffi::StringView::default();
+        // SAFETY: Keys 12 and 13 write a view of terminal-owned bytes, which
+        // stay unchanged while `self` is borrowed.
+        unsafe {
+            if self.get(key, &mut s).is_ok() && !s.pointer.is_null() {
+                return String::from_utf8_lossy(core::slice::from_raw_parts(s.pointer, s.len));
+            }
+        }
+        Cow::Borrowed("")
     }
     #[must_use]
     pub fn inspector_screen(&self) -> ScreenReport {

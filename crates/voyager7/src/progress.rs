@@ -43,7 +43,7 @@ impl TabProgress {
         // A reset reports removal and clears the title without a title event.
         if reported || serial != self.title_serial {
             self.title_serial = serial;
-            self.title = v7_core::progress::title(&terminal.inspector_screen().title);
+            self.title = v7_core::progress::title(&terminal.osc_title());
         }
         if !enabled {
             return None;

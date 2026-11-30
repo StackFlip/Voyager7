@@ -194,16 +194,18 @@ impl Surface {
     /// The program's title this frame (`v7_core::manual_title::Program`).
     fn program_title(&mut self, configured: Option<&str>, integrated_title: bool) {
         let serial = self.terminal.title_serial();
-        let report = self.terminal.inspector_screen();
         let fixed = self.fixed_title.as_deref().or(configured);
-        match self.titles.program(fixed, &report.title, serial) {
+        match self
+            .titles
+            .program(fixed, &self.terminal.osc_title(), serial)
+        {
             Program::Static(title) => title.clone_into(&mut self.program),
             Program::Keep => {}
             Program::Set(raw) => {
                 let raw = String::from(raw);
                 self.program = program_title(
                     &raw,
-                    &report.directory,
+                    &self.terminal.osc_directory(),
                     integrated_title,
                     self.terminal.cmd_directory.directory.as_deref(),
                 );
@@ -455,7 +457,7 @@ impl Tabs {
                 let Some(surface) = tab.surface() else {
                     return false;
                 };
-                let osc = surface.terminal.inspector_screen().title;
+                let osc = surface.terminal.osc_title();
                 let title = surface.titles.copy(&osc, surface.terminal.title_serial());
                 if !title.is_empty() {
                     match platform::set_clipboard(window, title) {

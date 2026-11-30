@@ -88,3 +88,25 @@ fn screen_page_and_keyboard_getters_follow_terminal_state() -> Result<(), v7_vt:
     assert_eq!(terminal.inspector_screen().viewport_location, "active");
     Ok(())
 }
+
+#[test]
+fn title_and_directory_getters_match_the_screen_report() -> Result<(), v7_vt::Error> {
+    let mut terminal = Terminal::new(20, 4)?;
+    let same = |terminal: &Terminal| {
+        let report = terminal.inspector_screen();
+        assert_eq!(terminal.osc_title(), report.title.as_str());
+        assert_eq!(terminal.osc_directory(), report.directory.as_str());
+    };
+    assert_eq!(terminal.osc_title(), "");
+    assert_eq!(terminal.osc_directory(), "");
+    same(&terminal);
+    terminal.write(b"\x1b]0;first\x07\x1b]7;file://host/C:/v7\x1b\\");
+    assert_eq!(terminal.osc_title(), "first");
+    assert!(!terminal.osc_directory().is_empty());
+    same(&terminal);
+    terminal.write(b"\x1b]2;second \xff\x07");
+    same(&terminal);
+    terminal.write(b"\x1b]2;\x07");
+    same(&terminal);
+    Ok(())
+}

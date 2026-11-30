@@ -520,7 +520,7 @@ impl Input {
 pub fn directory(terminal: &v7_vt::Terminal) -> Option<alloc::string::String> {
     terminal.cmd_directory.directory.clone().or_else(|| {
         v7_core::surface_title::working_directory(
-            &terminal.inspector_screen().directory,
+            &terminal.osc_directory(),
             &platform::fonts::environment("COMPUTERNAME"),
         )
     })
