@@ -55,7 +55,7 @@ pub(crate) struct Labels {
 }
 /// The longest label text drawn: a link preview's target, cut beyond this.
 const TEXT_UNITS: usize = 1024;
-/// The label font at each DPI in use (ADR 0019): a window on another
+/// The label font at each DPI in use (ADR 0020): a window on another
 /// monitor draws its labels at its own scale. Kept for the process.
 static FONTS: [(AtomicU32, AtomicPtr<core::ffi::c_void>); 4] = [
     (AtomicU32::new(0), AtomicPtr::new(ptr::null_mut())),

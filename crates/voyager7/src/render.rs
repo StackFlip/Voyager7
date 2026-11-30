@@ -17,7 +17,7 @@ pub(super) struct Place {
     pub padding: v7_core::window_config::Padding,
     pub balance: v7_core::window_config::Balance,
     pub pane: (u32, u32),
-    /// The window's DPI (ADR 0019): cells and padding are measured at it.
+    /// The window's DPI (ADR 0020): cells and padding are measured at it.
     pub dpi: u16,
 }
 impl Place {
@@ -200,7 +200,7 @@ fn prepare(
         settings.window.decoration != v7_core::window_config::Decoration::None,
     );
     let placed = platform::next_window_placed();
-    // The window opens first: its monitor's DPI sizes the cells (ADR 0019).
+    // The window opens first: its monitor's DPI sizes the cells (ADR 0020).
     let mut window = if output.is_none() {
         Some(platform::Window::open(smoke, settings.colors.background).map_err(|_| ())?)
     } else {
@@ -517,7 +517,7 @@ struct Presentation {
     top: u32,
     /// The focused split's font size; geometry, frame and atlas follow it.
     font_size: v7_core::font_size::FontSize,
-    /// The window's DPI the geometry was measured at (ADR 0019).
+    /// The window's DPI the geometry was measured at (ADR 0020).
     dpi: u16,
     /// The renderer layer of the shown drawing (one per visible split).
     layer: usize,

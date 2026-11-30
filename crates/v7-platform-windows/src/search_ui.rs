@@ -81,7 +81,7 @@ pub(crate) struct Bar {
     window: HWND,
     /// The surface's top in client pixels (below the tab strip).
     top: i32,
-    /// The DPI the bar was made at; at another it is made again (ADR 0019).
+    /// The DPI the bar was made at; at another it is made again (ADR 0020).
     dpi: u16,
 }
 struct State {

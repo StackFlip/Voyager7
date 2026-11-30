@@ -34,7 +34,7 @@ pub(crate) struct State {
     /// Off screen while the tab hovers a strip, so the opened slot shows.
     parked: bool,
     /// The window's DPI `grab` is measured at: crossing to a monitor at
-    /// another scale moves the grab with the tab (ADR 0019).
+    /// another scale moves the grab with the tab (ADR 0020).
     dpi: u16,
 }
 

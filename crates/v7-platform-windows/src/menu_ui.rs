@@ -271,7 +271,7 @@ fn fonts(style: Style) -> ([HFONT; 3], i32) {
         } else {
             metrics.lfMenuFont
         };
-        // At the owner window's DPI, not the system's (ADR 0019).
+        // At the owner window's DPI, not the system's (ADR 0020).
         base.lfHeight = crate::dpi::from_system(base.lfHeight);
         let body = CreateFontIndirectW(&raw const base);
         let mut bold = base;

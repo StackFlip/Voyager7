@@ -1,4 +1,4 @@
-//! Per-monitor DPI (ADR 0019). The manifest asks for Per-Monitor V2 on
+//! Per-monitor DPI (ADR 0020). The manifest asks for Per-Monitor V2 on
 //! Windows 10 1703+, per-monitor (v1) on 8.1 and system-aware on 7, so
 //! Windows never bitmap-stretches Voyager7: everything is drawn at the DPI
 //! of the window it belongs to.

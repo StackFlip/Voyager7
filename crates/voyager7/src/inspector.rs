@@ -136,7 +136,7 @@ impl Inspector {
         sheet.field("Client area", &client);
         let (width, height) = window.inspector_window_size();
         sheet.field("Window", &format!("{width} × {height} px"));
-        // The window's own DPI: its monitor's (ADR 0019).
+        // The window's own DPI: its monitor's (ADR 0020).
         let dpi = window.dpi();
         sheet.field(
             "Display scale",

@@ -174,7 +174,7 @@ pub(crate) fn set(control: HWND, look: &Look, text: &str) {
     }
 }
 /// The DPI Rich Edit turns RTF points into pixels at: the system DPI, also
-/// in a window at another (ADR 0019), so the look's pixel heights are
+/// in a window at another (ADR 0020), so the look's pixel heights are
 /// divided by it.
 fn screen_dpi() -> i32 {
     i32::from(crate::dpi::system())

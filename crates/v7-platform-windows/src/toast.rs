@@ -851,7 +851,7 @@ fn status_font() -> HFONT {
             0,
         );
         let mut font = metrics.lfStatusFont;
-        // At the owner window's DPI, not the system's (ADR 0019).
+        // At the owner window's DPI, not the system's (ADR 0020).
         font.lfHeight = crate::dpi::from_system(font.lfHeight);
         CreateFontIndirectW(&raw const font)
     }

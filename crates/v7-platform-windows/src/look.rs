@@ -180,7 +180,7 @@ impl Look {
         }
         let mut font = metrics.lfMessageFont;
         // Windows gives the font at the system DPI; the window may be at
-        // another (ADR 0019).
+        // another (ADR 0020).
         font.lfHeight = crate::dpi::from_system(font.lfHeight);
         metrics.lfMessageFont.lfHeight = font.lfHeight;
         let regular = font.lfHeight;

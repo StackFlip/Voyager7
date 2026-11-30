@@ -1256,7 +1256,7 @@ impl LiveWindow {
         let diagnostic = diagnostic_path(&arguments);
         events.merge(window.events());
         // Another monitor's DPI (WM_DPICHANGED): every surface measures its
-        // cells again and the window lays out anew (ADR 0019).
+        // cells again and the window lays out anew (ADR 0020).
         if window.dpi() != scene.dpi {
             tabs.rescale(scene, window.dpi());
             *changed = true;

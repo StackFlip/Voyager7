@@ -1,4 +1,4 @@
-//! DPI arithmetic for per-monitor scaling (ADR 0019): pixels at 96 DPI to a
+//! DPI arithmetic for per-monitor scaling (ADR 0020): pixels at 96 DPI to a
 //! window's DPI, sizes Windows gave at the system DPI to a window's, and the
 //! rectangle a DPI change suggests.
 

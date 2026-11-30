@@ -146,7 +146,7 @@ pub fn desktop_theme(
 
 /// The desktop's DPI and scale; what Voyager7 sees when Windows scales it
 /// instead (not DPI aware); how it is DPI aware; and each monitor's scale
-/// when one differs from the desktop's (ADR 0019).
+/// when one differs from the desktop's (ADR 0020).
 #[must_use]
 pub fn dpi(system: u32, process: u32, awareness: &str, monitors: &[u32]) -> String {
     let named = |dpi: u32| format!("{dpi} ({}%)", (dpi * 100 + 48) / 96);
