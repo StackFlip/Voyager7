@@ -211,7 +211,10 @@ pub fn category(key: &str) -> Category {
 
 /// Keys this table places in `Terminal` on purpose (the rest of `Terminal`
 /// is the fallback for unnamed keys).
-pub const TERMINAL: [&str; 7] = [
+pub const TERMINAL: [&str; 10] = [
+    "scrollback-limit-bytes",
+    "scrollback-limit-lines",
+    "env",
     "shell-integration",
     "shell-integration-features",
     "v7-conpty",

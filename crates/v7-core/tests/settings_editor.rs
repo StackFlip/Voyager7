@@ -137,7 +137,11 @@ fn defaults_cover_exactly_the_implemented_inventory() {
         "command",
         "initial-command",
         "theme",
+        "scrollback-limit-bytes",
+        "scrollback-limit-lines",
+        v7_core::env::KEY,
     ]);
+    keys.extend_from_slice(&v7_core::cursor_config::KEYS);
     // Profile metadata lives in profile files, not the main file's rows.
     keys.retain(|key| !v7_core::profiles::FILE_KEYS.contains(key));
     keys.sort_unstable();
