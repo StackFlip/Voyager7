@@ -21,7 +21,7 @@ install scope's hive: `HKCU\Software\Classes` for "Just me",
 | `Directory\shell\Voyager7` | a folder, including folders inside libraries and in the navigation pane |
 | `Directory\Background\shell\Voyager7` | a folder's empty background, and the desktop's |
 | `Drive\shell\Voyager7` | a drive |
-| `LibraryFolder\background\shell\Voyager7` | a library's empty background (Explorer passes the library's folder) |
+| `LibraryFolder\background\shell\Voyager7` | a library's empty background |
 
 Each key holds the text `Open in Voyager7`, `Icon` =
 `<install>\voyager7.exe,0` and `command` =
@@ -30,7 +30,11 @@ Each key holds the text `Open in Voyager7`, `Icon` =
 "<install>\voyager7.exe" "--working-directory=%V\."
 ```
 
-- `%V` is the folder Explorer shows or the item clicked. Explorer starts
+- `%V` is the item clicked, or on a background the folder Explorer's view
+  passes (`CMINVOKECOMMANDINFOEX.lpDirectory`; checked on both VMs with a
+  marker folder). In a library that should be the library's default save
+  folder, as Git for Windows' "Git Bash Here" relies on; it was checked with
+  that folder supplied, not from a real right-click in a library window. Explorer starts
   the exe itself (no cmd), so `&`, `^` and spaces in a folder name are plain
   characters. The value is `REG_SZ`, so `%` in a folder name is not
   expanded.
