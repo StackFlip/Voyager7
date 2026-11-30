@@ -318,6 +318,7 @@ pub(crate) fn non_client_scaling(window: HWND) {
 #[must_use]
 pub(crate) fn awareness() -> &'static str {
     static EQUAL: AtomicUsize = AtomicUsize::new(0);
+    static PROCESS_CONTEXT: AtomicUsize = AtomicUsize::new(0);
     static CONTEXT: AtomicUsize = AtomicUsize::new(0);
     static FROM_CONTEXT: AtomicUsize = AtomicUsize::new(0);
     static PROCESS: AtomicUsize = AtomicUsize::new(0);
@@ -333,7 +334,18 @@ pub(crate) fn awareness() -> &'static str {
         {
             let get: unsafe extern "system" fn() -> isize = core::mem::transmute(get);
             let from: unsafe extern "system" fn(isize) -> i32 = core::mem::transmute(from);
-            let context = get();
+            // The process's context (Windows 10 1803), else this thread's.
+            let context = match resolve(
+                &PROCESS_CONTEXT,
+                w!("user32.dll"),
+                c"GetDpiAwarenessContextForProcess",
+            ) {
+                Some(of) => {
+                    let of: unsafe extern "system" fn(isize) -> isize = core::mem::transmute(of);
+                    of(-1)
+                }
+                None => get(),
+            };
             // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 is -4.
             if let Some(equal) = resolve(&EQUAL, w!("user32.dll"), c"AreDpiAwarenessContextsEqual")
             {
