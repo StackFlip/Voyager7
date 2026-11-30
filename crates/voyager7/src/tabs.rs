@@ -297,14 +297,16 @@ impl Tab {
         }
         self.marks = at;
     }
-    /// The title for text Windows draws itself: without the marks where
-    /// that can't show emoji (Windows 7 and 8 draw a box for 🔔); the tab
-    /// strip keeps them.
-    fn native_title(&self) -> &str {
+    /// The title for text Windows draws itself: without the marks and other
+    /// emoji where that can't show them (Windows 7 and 8 draw a box for 🔔
+    /// and 🛰️); the tab strip keeps them.
+    fn native_title(&self) -> alloc::borrow::Cow<'_, str> {
         if platform::native_emoji() {
-            &self.title
+            alloc::borrow::Cow::Borrowed(&self.title)
         } else {
-            self.title.get(self.marks..).unwrap_or(&self.title)
+            v7_core::manual_title::without_emoji(
+                self.title.get(self.marks..).unwrap_or(&self.title),
+            )
         }
     }
     /// Apply `set_surface_title:` or `set_tab_title:` from a keybind.
@@ -691,12 +693,14 @@ impl Tabs {
         if !window.taskbar_tabs_wanted(option) {
             return;
         }
+        let titles: Vec<_> = self.items.iter().map(Tab::native_title).collect();
         let list: Vec<_> = if option {
             self.items
                 .iter()
-                .map(|t| v7_core::taskbar_tabs::Tab {
+                .zip(&titles)
+                .map(|(t, title)| v7_core::taskbar_tabs::Tab {
                     id: t.id,
-                    title: t.native_title(),
+                    title,
                     progress: t.taskbar,
                 })
                 .collect()
@@ -806,7 +810,7 @@ impl Tabs {
         if let Some(tab) = self.items.get(self.active) {
             window.title(v7_core::manual_title::window(
                 self.window_title.as_deref(),
-                tab.native_title(),
+                &tab.native_title(),
             ));
         }
     }
