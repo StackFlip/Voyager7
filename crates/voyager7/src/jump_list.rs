@@ -55,10 +55,7 @@ fn tasks(settings: &Settings) -> Vec<Task> {
             tasks.push(Task::Link {
                 title: profile.name.clone(),
                 arguments: arguments(Some(quoted(&format!("--v7-profile={}", profile.key)))),
-                icon: profile
-                    .icon
-                    .as_ref()
-                    .and_then(platform::profiles::icon_file),
+                icon: icon(profile),
                 tooltip: profile.command.clone(),
             });
         }
@@ -74,6 +71,23 @@ fn tasks(settings: &Settings) -> Vec<Task> {
     });
     assert!(tasks.len() <= platform::jump_list::TASKS_MAX);
     tasks
+}
+
+/// The file and index a task's icon is read from. A link's icon location
+/// is an icon resource: not a shortcut (a WSL distribution's Start menu
+/// entry is its detected icon) and not a PNG, so those show the command's
+/// program instead.
+fn icon(profile: &v7_core::profiles::Profile) -> Option<(String, i32)> {
+    let icon = profile
+        .icon
+        .as_ref()
+        .filter(|icon| {
+            let extension = icon.path.rsplit_once('.').map_or("", |(_, e)| e);
+            !extension.eq_ignore_ascii_case("lnk") && !extension.eq_ignore_ascii_case("png")
+        })
+        .cloned()
+        .or_else(|| v7_core::profiles::Icon::of_command(&profile.command))?;
+    platform::profiles::icon_file(&icon)
 }
 
 /// One command-line argument as `CommandLineToArgvW` reads it back.
