@@ -9,8 +9,77 @@ use v7_text::bidi::{Base, BaseSetting, Classes, classify, paragraph_base};
 use v7_text::{Attrs, Bitmap, BitmapFormat, Engine, Family, Glyph, GlyphRun};
 mod icons;
 mod nostalgia;
-// Physical padding remains fixed across display scales.
-pub(super) const PADDING: u32 = 4;
+/// Where a pane's grid sits: `window-padding-x`/`-y` in physical pixels,
+/// `window-padding-balance`, and the pane it is balanced in (0 x 0 when not
+/// known yet: the explicit padding).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Place {
+    pub padding: v7_core::window_config::Padding,
+    pub balance: v7_core::window_config::Balance,
+    pub pane: (u32, u32),
+}
+impl Place {
+    /// `settings`' padding at the display DPI, for a pane of `pane` pixels.
+    pub(super) fn new(settings: &crate::settings::Settings, pane: (u32, u32)) -> Self {
+        Self {
+            padding: padding(settings),
+            balance: settings.window.balance,
+            pane,
+        }
+    }
+}
+/// `background-opacity` (f32 bits) and `background-opacity-cells` for every
+/// frame: one configuration per process.
+static OPACITY: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0x3f80_0000);
+static OPACITY_CELLS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// `window-padding-color`: 0 background, 1 extend, 2 extend-always.
+static PADDING_COLOR: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// Take `settings`' background opacity for the frames drawn from now on,
+/// the renderer's clear and the window's composition.
+fn apply_opacity(
+    settings: &crate::settings::Settings,
+    renderer: &Renderer,
+    window: Option<&platform::Window>,
+) {
+    use core::sync::atomic::Ordering;
+    let translucent = window
+        .is_some_and(|w| w.set_background_opacity(settings.window.opacity, settings.window.blur));
+    // Without composition the window stays opaque, and so do the frames.
+    #[allow(clippy::cast_possible_truncation)] // 0..=1.
+    let opacity = if translucent {
+        settings.window.opacity as f32
+    } else {
+        1.0
+    };
+    OPACITY.store(opacity.to_bits(), Ordering::Relaxed);
+    OPACITY_CELLS.store(settings.window.opacity_cells, Ordering::Relaxed);
+    PADDING_COLOR.store(
+        match settings.window.padding_color {
+            v7_core::window_config::PaddingColor::Background => 0,
+            v7_core::window_config::PaddingColor::Extend => 1,
+            v7_core::window_config::PaddingColor::ExtendAlways => 2,
+        },
+        Ordering::Relaxed,
+    );
+    renderer
+        .clear_alpha
+        .set(if translucent { 0.0 } else { 1.0 });
+}
+/// The background opacity frames use: below 1 only while the window
+/// composes translucently.
+fn opacity() -> (f32, bool) {
+    use core::sync::atomic::Ordering;
+    (
+        f32::from_bits(OPACITY.load(Ordering::Relaxed)),
+        OPACITY_CELLS.load(Ordering::Relaxed),
+    )
+}
+/// The explicit padding in physical pixels (Ghostty's `scaledPadding`).
+pub(super) fn padding(settings: &crate::settings::Settings) -> v7_core::window_config::Padding {
+    settings
+        .window
+        .padding(u32::from(platform::system_dpi()).max(1))
+}
 
 #[derive(Clone, Copy)]
 pub struct Session<'a> {
@@ -73,7 +142,7 @@ impl<'a> Session<'a> {
     }
 }
 
-#[allow(clippy::too_many_lines)] // One initial presentation transaction.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // One initial presentation transaction.
 pub fn render(
     terminal: &mut v7_vt::Terminal,
     font: &str,
@@ -82,11 +151,12 @@ pub fn render(
     smoke: bool,
     start: i64,
     session: Session<'_>,
+    restore: Option<&v7_core::session::Session>,
 ) -> Result<(), ()> {
     if let Some((window, scene)) = prepare(
         terminal, font, output, warp, smoke, start, session, None, None,
     )? {
-        window_loop(window, terminal, scene, session)?;
+        window_loop(window, terminal, scene, session, restore)?;
     }
     Ok(())
 }
@@ -120,16 +190,22 @@ fn prepare(
         font_size.unwrap_or_else(|| v7_core::font_size::FontSize::configured(settings.font.size)),
         settings.font.size,
     );
-    let geometry = geometry_size(&screen, &mut engine, &attrs, pixels(font_size))?;
+    let place = Place::new(&settings, (0, 0));
+    let geometry = geometry_size(&screen, &mut engine, &attrs, pixels(font_size), place)?;
     if cell_pixels(terminal, geometry)? {
         state.update(terminal).map_err(|_| ())?;
         screen = Screen::capture(&mut state)?;
     }
-    let rect = geometry.grid_rect();
-    let width =
-        u32::try_from(rect.right.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
-    let height =
-        u32::try_from(rect.bottom.0 + i32::try_from(PADDING).map_err(|_| ())?).map_err(|_| ())?;
+    let (width, height) = v7_core::window_config::client_size(
+        (screen.cols, screen.rows),
+        cell_size(geometry)?,
+        place.padding,
+    );
+    // `window-decoration = none`: no title bar or borders.
+    platform::placement::decorate(
+        settings.window.decoration != v7_core::window_config::Decoration::None,
+    );
+    let placed = platform::next_window_placed();
     let mut window = if output.is_none() {
         Some(platform::Window::open(smoke, settings.colors.background).map_err(|_| ())?)
     } else {
@@ -139,6 +215,13 @@ fn prepare(
     if let Some(window) = &mut window {
         initial_top = window.reserve_tab_bar(settings.tab_bar);
         configure_window(window, &settings.bindings, (width, height))?;
+        // `window-position-x`/`-y`, unless the window opens under the
+        // pointer (a torn-off tab); either way it stays on a monitor.
+        window.place(if placed {
+            None
+        } else {
+            settings.window.initial_position()
+        });
         crate::profiles::serve(window, &settings);
         // A theme that cannot be found is said at once (ADR 0016).
         if !settings.theme_problems.is_empty() {
@@ -173,6 +256,7 @@ fn prepare(
                 .and_then(|n| n.parse().ok())
         }));
     renderer.sync_interval = 0;
+    apply_opacity(&settings, &renderer, window.as_ref());
     initial_focus(window.as_ref(), &mut screen, state.cursor.shape);
     let mut frame = Frame::new(width, height, session.bidi, &screen);
     frame.base_setting = session.bidi_base;
@@ -463,6 +547,7 @@ mod splits;
 mod surface_fonts;
 #[path = "tabs.rs"]
 mod tabs;
+pub use tabs::session_state::first as restored_first;
 #[path = "thumbnails.rs"]
 mod thumbnails;
 fn window_loop(
@@ -470,8 +555,9 @@ fn window_loop(
     terminal: &mut v7_vt::Terminal,
     scene: Presentation,
     session: Session<'_>,
+    restore: Option<&v7_core::session::Session>,
 ) -> Result<(), ()> {
-    tabs::run(window, terminal, scene, session)
+    tabs::run(window, terminal, scene, session, restore)
 }
 impl Presentation {
     /// Show a surface's search highlights from the next frame on.
@@ -604,9 +690,10 @@ impl Presentation {
         };
         self.configure_terminal(terminal, session, handoff.is_some())?;
         let integration = session.integration.unwrap_or(&self.settings.integration);
-        let plan = session
-            .shell
-            .map(|shell| integration.plan(shell, &platform::fonts::environment("PROMPT")));
+        let program = platform::ipc::executable_path().unwrap_or_default();
+        let plan = session.shell.map(|shell| {
+            integration.plan_with(shell, &platform::fonts::environment("PROMPT"), &program)
+        });
         terminal.cmd_directory.enabled = plan.as_ref().is_some_and(|p| p.1.is_some());
         let (cols, rows) = terminal.size().map_err(|_| ())?;
         let mut input = platform::ipc::with_prompt(
@@ -818,6 +905,7 @@ impl Presentation {
             );
         }
     }
+    #[allow(clippy::too_many_lines)] // One configuration reload transaction.
     fn reload(
         &mut self,
         window: &mut platform::Window,
@@ -833,8 +921,6 @@ impl Presentation {
         let attrs = crate::fonts::attrs(&next.font);
         let mut font_size = self.font_size;
         font_size.reload(next.font.size);
-        let geometry = geometry_size(&self.screen, &mut engine, &attrs, pixels(font_size))
-            .map_err(|()| String::from("invalid font geometry"))?;
         let mut size = window
             .client_size()
             .map_err(|_| String::from("client size failed"))?;
@@ -842,8 +928,11 @@ impl Presentation {
             // Minimized: the area a restore brings back, not a 1x1 grid.
             size = self.target;
         }
-        let grid =
-            resized_grid(size.0, size.1, geometry).map_err(|()| String::from("invalid grid"))?;
+        let place = Place::new(&next, size);
+        let geometry = geometry_size(&self.screen, &mut engine, &attrs, pixels(font_size), place)
+            .map_err(|()| String::from("invalid font geometry"))?;
+        let grid = resized_grid(size.0, size.1, geometry, place.padding)
+            .map_err(|()| String::from("invalid grid"))?;
         let restart = next.conpty != session.conpty || next.class != self.settings.class;
         terminal
             .set_colors(&next.colors)
@@ -868,6 +957,7 @@ impl Presentation {
         )
         .map_err(|()| String::from("clipboard failed"))?;
         self.settings = Rc::new(next);
+        apply_opacity(&self.settings, &self.renderer, Some(window));
         self.font_size = font_size;
         self.main_font(engine, fallback, attrs);
         self.state =
@@ -885,6 +975,7 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(self.font_size),
+            Place::new(&self.settings, size),
         )
         .map_err(|()| String::from("geometry failed"))?;
         mouse
@@ -1291,6 +1382,7 @@ impl Presentation {
             &mut self.engine,
             &self.attrs,
             pixels(self.font_size),
+            Place::new(&self.settings, size),
         )?;
         self.frame
             .resize(size.0, size.1, &mut self.screen, self.settings.implicit);
@@ -1383,17 +1475,55 @@ fn configure_images(
         .map_err(|_| ())
 }
 
-fn resized_grid(width: u32, height: u32, geometry: Geometry) -> Result<(u16, u16), ()> {
-    let cols = (width.saturating_sub(PADDING * 2)
-        / u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?)
-    .clamp(1, 256);
-    let rows = (height
-        .saturating_sub(PADDING + u32::try_from(geometry.grid_rect().top.0).map_err(|_| ())?)
-        / u32::try_from(geometry.cell_height_px().0).map_err(|_| ())?)
-    .clamp(1, u32::from(u16::MAX));
+/// What split layers are drawn over: the divider colour, or nothing in a
+/// see-through window, where the dividers show what is behind it.
+fn layers_backdrop(divider: [f32; 3]) -> [f32; 4] {
+    if opacity().0 < 1.0 {
+        [0.0; 4]
+    } else {
+        [divider[0], divider[1], divider[2], 1.0]
+    }
+}
+/// Ghostty's `extend` keeps the padding beside this row plain: a cell with
+/// the default background, or a powerline glyph.
+fn plain_row(screen: &Screen, row: u16) -> bool {
+    let cols = usize::from(screen.cols);
+    (0..cols).any(|col| {
+        screen
+            .cells
+            .get(usize::from(row) * cols + col)
+            .is_none_or(|c| {
+                c.background == screen.background
+                    || c.text
+                        .chars()
+                        .any(|ch| ('\u{e0b0}'..='\u{e0d7}').contains(&ch))
+            })
+    })
+}
+/// A colour at `opacity`, premultiplied as the renderer blends.
+fn translucent(color: [f32; 4], opacity: f32) -> [f32; 4] {
+    let alpha = color[3] * opacity;
+    [color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha]
+}
+/// The grid a pane of `width` x `height` holds inside `padding`.
+fn resized_grid(
+    width: u32,
+    height: u32,
+    geometry: Geometry,
+    padding: v7_core::window_config::Padding,
+) -> Result<(u16, u16), ()> {
+    Ok(v7_core::window_config::grid(
+        (width, height),
+        cell_size(geometry)?,
+        padding,
+        (256, u16::MAX),
+    ))
+}
+/// A geometry's cell in physical pixels.
+fn cell_size(geometry: Geometry) -> Result<(u32, u32), ()> {
     Ok((
-        u16::try_from(cols).map_err(|_| ())?,
-        u16::try_from(rows).map_err(|_| ())?,
+        u32::try_from(geometry.cell_width_px().0).map_err(|_| ())?,
+        u32::try_from(geometry.cell_height_px().0).map_err(|_| ())?,
     ))
 }
 
@@ -1461,14 +1591,32 @@ fn cursor_shape(focused: bool, shape: u32) -> u32 {
 fn pixels(size: v7_core::font_size::FontSize) -> f32 {
     size.points * 4.0 / 3.0
 }
+/// Offscreen bursts keep their fixed 4 pixel border.
 fn geometry(screen: &Screen, engine: &mut Engine, attrs: &Attrs<'_>) -> Result<Geometry, ()> {
-    geometry_size(screen, engine, attrs, 16.0)
+    let four = v7_core::window_config::Padding {
+        left: 4,
+        right: 4,
+        top: 4,
+        bottom: 4,
+    };
+    geometry_size(
+        screen,
+        engine,
+        attrs,
+        16.0,
+        Place {
+            padding: four,
+            balance: v7_core::window_config::Balance::False,
+            pane: (0, 0),
+        },
+    )
 }
 fn geometry_size(
     screen: &Screen,
     engine: &mut Engine,
     attrs: &Attrs<'_>,
     size: f32,
+    place: Place,
 ) -> Result<Geometry, ()> {
     let metrics = if let Some(font) = engine.bitmap_font() {
         nostalgia::metrics(font, size, platform::system_dpi())
@@ -1484,18 +1632,35 @@ fn geometry_size(
             decoration_thickness: LogicalPx(1.0),
         }
     };
-    Ok(Geometry::new(
-        metrics,
-        GridSize {
-            columns: ColumnCount(screen.cols),
-            rows: RowCount(screen.rows),
-        },
-        DisplayScale(f64::from(platform::system_dpi()) / 96.0),
-        ViewportOrigin {
-            x: LogicalPx(f64::from(PADDING) / (f64::from(platform::system_dpi()) / 96.0)),
-            y: LogicalPx(f64::from(PADDING) / (f64::from(platform::system_dpi()) / 96.0)),
-        },
-    ))
+    let scale = f64::from(platform::system_dpi()) / 96.0;
+    let build = |(x, y): (u32, u32)| {
+        Geometry::new(
+            metrics,
+            GridSize {
+                columns: ColumnCount(screen.cols),
+                rows: RowCount(screen.rows),
+            },
+            DisplayScale(scale),
+            ViewportOrigin {
+                x: LogicalPx(f64::from(x) / scale),
+                y: LogicalPx(f64::from(y) / scale),
+            },
+        )
+    };
+    let explicit = build((place.padding.left, place.padding.top));
+    if place.balance == v7_core::window_config::Balance::False
+        || place.pane.0 == 0
+        || place.pane.1 == 0
+    {
+        return Ok(explicit);
+    }
+    Ok(build(v7_core::window_config::origin(
+        place.pane,
+        cell_size(explicit)?,
+        (screen.cols, screen.rows),
+        place.padding,
+        place.balance,
+    )))
 }
 #[derive(Clone, Copy, Debug)]
 struct Raster {
@@ -1986,6 +2151,92 @@ impl Frame {
             self.row_cost[1]
         )
     }
+    /// `background-opacity`: the backdrop quad (`backdrop`), or with
+    /// `background-opacity-cells` the explicit backgrounds from `from`.
+    fn see_through(&mut self, from: usize, backdrop: bool) {
+        let (opacity, cells) = opacity();
+        if opacity >= 1.0 || !(backdrop || cells) {
+            return;
+        }
+        let end = if backdrop {
+            from + 1
+        } else {
+            self.instances.len()
+        };
+        for instance in self.instances.get_mut(from..end).unwrap_or_default() {
+            instance.color = translucent(instance.color, opacity);
+        }
+    }
+    /// `window-padding-color = extend` / `extend-always`: each padding side
+    /// takes the backgrounds of the cells along it. Ghostty's `extend` keeps
+    /// the top or bottom padding plain on the primary screen when that edge
+    /// row has a cell with the default background or a powerline glyph
+    /// (Voyager7 does not track prompt rows, Ghostty's third case).
+    fn padding_extend(&mut self, screen: &Screen, geometry: Geometry) {
+        let mode = PADDING_COLOR.load(core::sync::atomic::Ordering::Relaxed);
+        if mode == 0 || screen.rows == 0 || screen.cols == 0 {
+            return;
+        }
+        let needed = 2 * (usize::from(screen.cols) + usize::from(screen.rows)) + 4;
+        if self.instances.len() + needed > self.instances.capacity() {
+            return;
+        }
+        let (Ok(width), Ok(height)) = (i32::try_from(self.width), i32::try_from(self.height))
+        else {
+            return;
+        };
+        let grid = geometry.grid_rect();
+        let (cols, rows) = (screen.cols, screen.rows);
+        let background = |row: u16, col: u16| {
+            screen
+                .cells
+                .get(usize::from(row) * usize::from(cols) + usize::from(col))
+                .map_or(screen.background, |c| c.background)
+        };
+        let cell = |row: u16, col: u16| {
+            geometry.cell_rect(Cell {
+                column: Column(col),
+                row: Row(row),
+            })
+        };
+        let extend_rows = mode == 2 || screen.alternate;
+        // Top and bottom: runs of one colour along the edge row.
+        for (row, top, bottom) in [(0, 0, grid.top.0), (rows - 1, grid.bottom.0, height)] {
+            if bottom <= top || (!extend_rows && plain_row(screen, row)) {
+                continue;
+            }
+            let mut col = 0;
+            while col < cols {
+                let color = background(row, col);
+                let mut end = col + 1;
+                while end < cols && background(row, end) == color {
+                    end += 1;
+                }
+                let left = if col == 0 { 0 } else { cell(row, col).left.0 };
+                let right = if end == cols {
+                    width
+                } else {
+                    cell(row, end - 1).right.0
+                };
+                self.quad([left, top, right, bottom], [0.5 / 2048.0; 4], color);
+                col = end;
+            }
+        }
+        // Left and right: each row's edge cell, over the grid's height.
+        for (col, left, right) in [(0, 0, grid.left.0), (cols - 1, grid.right.0, width)] {
+            if right <= left {
+                continue;
+            }
+            for row in 0..rows {
+                let r = cell(row, col);
+                self.quad(
+                    [left, r.top.0, right, r.bottom.0],
+                    [0.5 / 2048.0; 4],
+                    background(row, col),
+                );
+            }
+        }
+    }
     fn assemble(&mut self, screen: &Screen, geometry: Geometry) -> Result<(), ()> {
         self.instances.clear();
         self.quad(
@@ -1998,6 +2249,8 @@ impl Frame {
             [0.5 / 2048.0; 4],
             screen.background,
         );
+        self.see_through(0, true);
+        self.padding_extend(screen, geometry);
         // Kitty images go where Ghostty draws them: below the backgrounds,
         // between backgrounds and text, and above the text (ADR 0017).
         self.image_quads(screen, geometry, v7_vt::render::Layer::BelowBackground);
@@ -2047,6 +2300,7 @@ impl Frame {
                         offset,
                         rgba(screen.background),
                     );
+                    self.see_through(offset, false);
                 }
             }
         }

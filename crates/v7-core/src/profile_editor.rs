@@ -35,6 +35,16 @@ impl Field {
     }
 }
 
+/// A profile file's `theme` line (ADR 0016): none (the main
+/// configuration's colours, or the profile's built-in default), an empty
+/// `theme =` (Ghostty's default colours), or a theme.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProfileTheme {
+    Inherit,
+    None,
+    Named(String),
+}
+
 /// One profile in the editor.
 #[derive(Debug, Clone)]
 pub struct Entry {
@@ -120,6 +130,67 @@ impl ProfileEditor {
             Field::Command | Field::Icon | Field::Title | Field::TabColor => String::new(),
             Field::Elevate | Field::Hidden => String::from("false"),
         }
+    }
+    /// The profile file's `theme` line.
+    #[must_use]
+    pub fn theme(&self, index: usize) -> ProfileTheme {
+        let Some(text) = self.entries.get(index).and_then(|e| e.text.as_ref()) else {
+            return ProfileTheme::Inherit;
+        };
+        let mut config = crate::config::Config::default();
+        config.file("", text.as_bytes());
+        match config
+            .entries
+            .iter()
+            .rev()
+            .find(|(key, _)| key == crate::themes::KEY)
+        {
+            None => ProfileTheme::Inherit,
+            Some((_, value)) if value.is_empty() => ProfileTheme::None,
+            Some((_, value)) => ProfileTheme::Named(value.clone()),
+        }
+    }
+    /// The theme a profile has without a `theme` line: its built-in default
+    /// (Windows PowerShell's Campbell Powershell), if any.
+    #[must_use]
+    pub fn default_theme(&self, index: usize) -> Option<&str> {
+        let entry = self.entries.get(index)?;
+        if self.theme(index) != ProfileTheme::Inherit {
+            return None;
+        }
+        entry
+            .effective
+            .appearance
+            .iter()
+            .rev()
+            .find(|(key, _)| key == crate::themes::KEY)
+            .map(|(_, value)| value.as_str())
+            .filter(|value| !value.is_empty())
+    }
+    /// Stage the profile's `theme` line.
+    /// # Errors
+    /// The line cannot be written.
+    pub fn set_theme(&mut self, index: usize, theme: &ProfileTheme) -> Result<(), String> {
+        if self.theme(index) == *theme {
+            return Ok(());
+        }
+        let entry = self
+            .entries
+            .get_mut(index)
+            .ok_or("No profile is selected.")?;
+        let value = match theme {
+            ProfileTheme::Inherit => None,
+            ProfileTheme::None => Some(String::new()),
+            ProfileTheme::Named(name) => Some(serialized(name)),
+        };
+        let text = crate::config_edit::edit(
+            entry.text.as_deref().unwrap_or(""),
+            crate::themes::KEY,
+            value.as_deref(),
+        )
+        .ok_or("The theme cannot be written to the profile file.")?;
+        entry.text = Some(text);
+        Ok(())
     }
     /// Whether the Name field renames the file (a profile of your own
     /// without a separate shown name) rather than setting `v7-profile-name`.
@@ -376,6 +447,40 @@ mod tests {
         assert_eq!(e.value(1, Field::Hidden), "false");
         assert!(!e.dirty());
         assert!(e.changes().is_empty());
+    }
+
+    #[test]
+    fn a_profile_picks_its_theme() {
+        let mut e = editor();
+        assert_eq!(e.theme(1), ProfileTheme::Inherit);
+        e.set_theme(1, &ProfileTheme::Named("Dracula".into()))
+            .unwrap();
+        assert_eq!(e.theme(1), ProfileTheme::Named("Dracula".into()));
+        assert!(
+            e.entries[1]
+                .text
+                .as_ref()
+                .unwrap()
+                .contains("theme = Dracula\n")
+        );
+        // An empty line drops the main configuration's theme.
+        e.set_theme(1, &ProfileTheme::None).unwrap();
+        assert_eq!(e.theme(1), ProfileTheme::None);
+        e.set_theme(1, &ProfileTheme::Inherit).unwrap();
+        assert_eq!(e.entries[1].text.as_deref(), Some(WORK));
+        assert!(!e.dirty());
+        // A profile without a file gets one.
+        e.set_theme(0, &ProfileTheme::Named("Campbell".into()))
+            .unwrap();
+        assert_eq!(e.entries[0].text.as_deref(), Some("theme = Campbell\n"));
+        // A built-in default shows while the file sets none.
+        let mut p = e.entries[0].effective.clone();
+        p.appearance
+            .push(("theme".into(), "Campbell Powershell".into()));
+        e.entries[0].effective = p;
+        assert_eq!(e.default_theme(0), None);
+        e.set_theme(0, &ProfileTheme::Inherit).unwrap();
+        assert_eq!(e.default_theme(0), Some("Campbell Powershell"));
     }
 
     #[test]

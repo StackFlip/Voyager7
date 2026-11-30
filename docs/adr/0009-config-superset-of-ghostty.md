@@ -356,3 +356,48 @@ Ctrl+, default opens `v7_open_settings`, now implemented by the native
 Errors appear in a nonactivating native diagnostic window. Inspector toggle is
 reserved as a bindable no-op until Part C. The former statement that all font
 keys are unsupported is superseded for font-family/font-size/font-feature.
+
+## Window keys on Windows (2026-11-30)
+
+Ghostty's window keys apply with Ghostty's values and defaults
+(`v7_core::window_config`). Where Ghostty documents a key for one platform
+only, Voyager7 maps it to the nearest Windows behaviour:
+
+- `window-padding-x`/`-y` are points scaled by the display DPI and floored, as
+  in Ghostty, so the default 2 is 2 pixels at 100% (the fixed 4 physical pixels
+  before had no recorded reason and did not scale). `window-padding-balance`
+  and `window-padding-color` (`extend`, `extend-always`) follow Ghostty's
+  `size.zig` and renderer; `extend` does not know prompt rows. A reload applies
+  new padding to open terminals too (Ghostty: new terminals only).
+- `window-position-x`/`-y` (Ghostty: macOS only) place every new window that
+  does not open under the pointer, kept on a monitor's work area, as are
+  `window-width`/`-height` windows larger than the screen.
+- `window-decoration = none` opens a window without caption or border
+  (`WS_POPUP`); `client` and `server` are `auto`.
+- `window-step-resize` (Ghostty: macOS only) snaps `WM_SIZING` to whole cells.
+- `background-opacity` composes the client's alpha (the whole client is DWM
+  frame); `background-blur` blurs behind on Windows 10 and later (accent
+  policy) and on Windows 7 Aero, whose glass always blurs; without it Windows
+  7 uses an empty blur-behind region. Without desktop composition (Windows 7
+  Basic and Classic) the window stays opaque. In a see-through window split
+  dividers show what is behind.
+- `confirm-close-surface` asks unless every program a close ends has exited or
+  sits at a shell prompt (OSC 133); without shell integration the process tree
+  decides (a program that is not a shell, or a shell with a child). It never
+  asks when Windows ends the session, as Ghostty does not at logout.
+- `window-save-state`: `default` saves when Windows ends the session (shut
+  down, restart, sign out) and on a Restart Manager restart, the Windows
+  counterpart of macOS saving a terminated app; `always` also saves on quit;
+  `never` saves nothing and deletes what was saved. The state is per `class`,
+  in `%LOCALAPPDATA%\Voyager7\session\CLASS\`, read once at the next plain
+  start. `v7-window-save-scrollback` adds each terminal's recent output, which
+  Ghostty does not keep and Windows Terminal does.
+- `undo` (Ghostty: macOS only) reopens the tabs or window closed last within
+  `undo-timeout`, their programs still running; it has no default key, as on
+  Linux. Closing a split and `redo` are not undone.
+
+Not applied, as they have no Windows counterpart or belong to other work:
+`window-vsync`, `window-colorspace` (macOS), `window-subtitle`,
+`window-titlebar-background`, `window-titlebar-foreground` (GTK), and
+`window-title-font-family` (the tab strip and caption fonts are the window
+chrome's).

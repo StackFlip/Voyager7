@@ -252,6 +252,7 @@ fn copy_window(
         },
         Some(settings),
         Some(font),
+        None,
     ) {
         Ok(window) => windows.push(window),
         Err(()) => platform::debug("Voyager7: the tab's copy could not open a window\n"),

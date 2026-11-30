@@ -133,7 +133,7 @@ pub struct Preview {
     search: Vec<char>,
     caret: usize,
     highlight: Option<u16>,
-    /// Ghostty's UI colours follow the terminal's light or dark scheme.
+    /// The terminal's background is dark: Ghostty's row highlights for it.
     pub dark_ui: bool,
     pub quit: bool,
 }
@@ -330,25 +330,40 @@ fn fuzzy(name: &str, token: &str) -> bool {
     token.chars().all(|t| chars.any(|c| c == t))
 }
 
-/// One drawn cell.
+/// The window title, Ghostty's "👻 Ghostty Theme Preview 👻" with a
+/// satellite for the Voyager probe.
+pub const TITLE: &str = "\u{1f6f0}\u{fe0f} Voyager7 Theme Preview \u{1f6f0}\u{fe0f}";
+
+/// One drawn cell. A colour of `None` is the terminal's own default
+/// foreground or background (SGR 39 and 49).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub ch: char,
-    pub fg: Rgb,
-    pub bg: Rgb,
+    pub fg: Option<Rgb>,
+    pub bg: Option<Rgb>,
     pub attrs: u8,
 }
-/// A style: colours and attributes.
+/// A style: colours (`None`: the terminal's default) and attributes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Style {
-    pub fg: Rgb,
-    pub bg: Rgb,
+    pub fg: Option<Rgb>,
+    pub bg: Option<Rgb>,
     pub attrs: u8,
 }
 impl Style {
     const fn new(fg: Rgb, bg: Rgb) -> Self {
-        Self { fg, bg, attrs: 0 }
+        Self {
+            fg: Some(fg),
+            bg: Some(bg),
+            attrs: 0,
+        }
     }
+    /// The terminal's default colours.
+    const DEFAULT: Self = Self {
+        fg: None,
+        bg: None,
+        attrs: 0,
+    };
     const fn with(self, attrs: u8) -> Self {
         Self {
             attrs: self.attrs | attrs,
@@ -363,9 +378,12 @@ pub struct Grid {
     pub height: u16,
     pub cells: Vec<Cell>,
     pub cursor: Option<(u16, u16)>,
-    /// The colours a 16-colour console must keep exact, most important
-    /// first: the previewed theme's background, foreground and palette.
+    /// The colours a 16-colour console should keep exact, most important
+    /// first: the previewed theme's background and foreground, the selected
+    /// row's background and text, then the theme's palette.
     pub priority: Vec<Rgb>,
+    /// How many of `priority`, from the start, must never be merged.
+    pub fixed: usize,
 }
 /// A child area of the grid; drawing is clipped to it.
 #[derive(Clone, Copy, Debug)]
@@ -380,8 +398,8 @@ impl Grid {
     pub fn new(width: u16, height: u16) -> Self {
         let blank = Cell {
             ch: ' ',
-            fg: [0; 3],
-            bg: [0; 3],
+            fg: None,
+            bg: None,
             attrs: 0,
         };
         Self {
@@ -390,6 +408,7 @@ impl Grid {
             cells: alloc::vec![blank; usize::from(width) * usize::from(height)],
             cursor: None,
             priority: Vec::new(),
+            fixed: 0,
         }
     }
     fn whole(&self) -> Area {
@@ -478,28 +497,52 @@ impl Grid {
     }
 }
 
+/// Ghostty's selected row text.
+const SELECTED_FG: Rgb = [0, 0xaa, 0];
+/// Ghostty's error text.
+const ERROR_FG: Rgb = [0xff, 0, 0];
 impl Preview {
-    fn ui(&self) -> (Style, Style, Style, Style) {
-        let (fg, bg, hover, selected) = if self.dark_ui {
-            ([0xff; 3], [0; 3], [0x22; 3], [0x33; 3])
+    /// The hover and selected row backgrounds, Ghostty's for the scheme.
+    const fn ui_backgrounds(&self) -> (Rgb, Rgb) {
+        if self.dark_ui {
+            ([0x22; 3], [0x33; 3])
         } else {
-            ([0; 3], [0xff; 3], [0xbb; 3], [0xaa; 3])
-        };
+            ([0xbb; 3], [0xaa; 3])
+        }
+    }
+    /// Standard, hover, selected and error styles. Ghostty paints its UI
+    /// black on white or white on black; here the list, help, search and
+    /// save windows keep the terminal's own colours, so the list matches
+    /// the console it runs in. The scheme picks the row highlights.
+    fn ui(&self) -> (Style, Style, Style, Style) {
+        let (hover, selected) = self.ui_backgrounds();
         (
-            Style::new(fg, bg),
-            Style::new(fg, hover),
-            Style::new([0, 0xaa, 0], selected),
-            Style::new([0xff, 0, 0], bg),
+            Style::DEFAULT,
+            Style {
+                bg: Some(hover),
+                ..Style::DEFAULT
+            },
+            Style::new(SELECTED_FG, selected),
+            Style {
+                fg: Some(ERROR_FG),
+                ..Style::DEFAULT
+            },
         )
     }
     /// Draw the whole window.
     pub fn draw(&mut self, grid: &mut Grid) {
         grid.cursor = None;
         grid.priority.clear();
+        grid.fixed = 0;
         if let Some(theme) = self.selected() {
             let colors = &theme.colors;
             grid.priority.push(colors.background);
             grid.priority.push(colors.foreground);
+            // The selected row stays readable: its colours keep their
+            // own slots.
+            grid.priority.push(self.ui_backgrounds().1);
+            grid.priority.push(SELECTED_FG);
+            grid.fixed = 4;
             grid.priority.extend(colors.palette.iter().take(16));
         }
         let whole = grid.whole();
@@ -579,7 +622,7 @@ impl Preview {
 /// The selected theme's preview: header, problems, palette, sample, lorem.
 fn draw_theme(grid: &mut Grid, area: Area, theme: &Theme, hex: bool, error: Style) {
     if let Some(problem) = &theme.error {
-        grid.fill(area, Style::new(error.fg, error.bg));
+        grid.fill(area, Style::DEFAULT);
         let middle = area.height / 2;
         for (offset, text) in [
             format!("Unable to open {} from:", theme.name),
@@ -926,6 +969,137 @@ pub fn plain(themes: &[Theme], filter: Filter, path: bool) -> String {
     text
 }
 
+/// The grid in a 16-colour console (Windows 7 conhost, and a Voyager7 tab
+/// on Windows 7): the colour table for a frame and each cell's attribute.
+pub mod console16 {
+    use super::Vec;
+    use super::{Cell, DOUBLE_UNDERLINE, Grid, UNDERLINE};
+    use crate::colors::Rgb;
+
+    /// conhost's own table before Windows 10 (`COLORREF`s), for a console
+    /// that cannot say.
+    pub const LEGACY_TABLE: [u32; 16] = [
+        0x00_0000, 0x80_0000, 0x00_8000, 0x80_8000, 0x00_0080, 0x80_0080, 0x00_8080, 0xc0_c0c0,
+        0x80_8080, 0xff_0000, 0x00_ff00, 0xff_ff00, 0x00_00ff, 0xff_00ff, 0x00_ffff, 0xff_ffff,
+    ];
+    /// A `COLORREF` as RGB.
+    #[must_use]
+    pub const fn unpack(entry: u32) -> Rgb {
+        let [r, g, b, _] = entry.to_le_bytes();
+        [r, g, b]
+    }
+
+    /// The 16 colours for a frame. The default foreground and background
+    /// slots (`defaults`, from the console's attribute) keep the console's
+    /// own colours from `original`, so cells in the terminal's default
+    /// colours look as the console did (a Voyager7 tab on Windows 7 draws
+    /// them as SGR 39 and 49). The other slots get the grid's priority
+    /// colours (the theme and the selected row), merging the closest pair
+    /// while there are too many, then the most used other colours. A colour
+    /// that would sit unchanged in its own slot is nudged by one step of
+    /// blue: Voyager7's Windows 7 scraper reads a slot equal to the
+    /// console's startup table as "the terminal's own palette" and resets
+    /// it with OSC 104.
+    #[must_use]
+    pub fn table(grid: &Grid, original: &[Rgb; 16], defaults: (u16, u16)) -> [Rgb; 16] {
+        let reserved =
+            |slot: usize| slot == usize::from(defaults.0) || slot == usize::from(defaults.1);
+        let free = (0..16).filter(|slot| !reserved(*slot)).count();
+        let mut chosen: Vec<Rgb> = Vec::with_capacity(24);
+        for color in &grid.priority {
+            if !chosen.contains(color) {
+                chosen.push(*color);
+            }
+        }
+        let fixed = grid.fixed.min(chosen.len());
+        while chosen.len() > free {
+            // Drop the palette colour nearest another (the fixed ones,
+            // first, always stay).
+            let worst = (fixed..chosen.len())
+                .min_by_key(|i| {
+                    let color = chosen.get(*i).copied().unwrap_or_default();
+                    chosen
+                        .iter()
+                        .enumerate()
+                        .filter(|(j, _)| j != i)
+                        .map(|(_, other)| distance(color, *other))
+                        .min()
+                        .unwrap_or(u32::MAX)
+                })
+                .unwrap_or(fixed);
+            chosen.remove(worst);
+        }
+        let mut counts: Vec<(Rgb, u32)> = Vec::new();
+        for cell in &grid.cells {
+            for color in [cell.fg, cell.bg].into_iter().flatten() {
+                if chosen.contains(&color) {
+                    continue;
+                }
+                match counts.iter_mut().find(|(c, _)| *c == color) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((color, 1)),
+                }
+            }
+        }
+        counts.sort_by_key(|c| core::cmp::Reverse(c.1));
+        for (color, _) in counts {
+            if chosen.len() >= free {
+                break;
+            }
+            chosen.push(color);
+        }
+        let mut table = *original;
+        let mut colors = chosen.into_iter();
+        for (index, slot) in table.iter_mut().enumerate() {
+            if reserved(index) {
+                continue;
+            }
+            let Some(mut color) = colors.next() else {
+                break;
+            };
+            if Some(&color) == original.get(index) {
+                color[2] = if color[2] == 0xff { 0xfe } else { color[2] + 1 };
+            }
+            *slot = color;
+        }
+        table
+    }
+
+    /// A cell's console attribute in `table`: the default colours take the
+    /// default slots, explicit ones the nearest other slot.
+    #[must_use]
+    pub fn attributes(cell: &Cell, table: &[Rgb; 16], defaults: (u16, u16)) -> u16 {
+        let background = cell
+            .bg
+            .map_or(defaults.1, |bg| nearest(table, bg, defaults, None));
+        // Text never takes its own background's slot: dim text would
+        // vanish where 16 colours cannot tell them apart.
+        let avoid = (cell.fg != cell.bg).then_some(background);
+        let foreground = cell
+            .fg
+            .map_or(defaults.0, |fg| nearest(table, fg, defaults, avoid));
+        let underline = cell.attrs & (UNDERLINE | DOUBLE_UNDERLINE) != 0;
+        foreground | background << 4 | if underline { 0x8000 } else { 0 }
+    }
+
+    fn distance(a: Rgb, b: Rgb) -> u32 {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| u32::from(x.abs_diff(y)).pow(2))
+            .sum()
+    }
+    /// The slot for an explicit colour: never a default one, and not
+    /// `avoid` unless it is exact.
+    fn nearest(table: &[Rgb; 16], color: Rgb, defaults: (u16, u16), avoid: Option<u16>) -> u16 {
+        (0_u16..)
+            .zip(table)
+            .filter(|(i, _)| *i != defaults.0 && *i != defaults.1)
+            .filter(|(i, c)| Some(*i) != avoid || **c == color)
+            .min_by_key(|(_, c)| distance(**c, color))
+            .map_or(0, |(i, _)| i)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -975,6 +1149,81 @@ mod tests {
         assert_eq!(user.problems.len(), 1);
         assert!(user.problems[0].starts_with("foreground: invalid value"));
         assert!(user.problems[0].ends_with("(line 2)"));
+    }
+
+    #[test]
+    fn the_list_keeps_the_terminals_own_colours() {
+        let mut preview = Preview::new(themes(), Filter::All, true);
+        let mut grid = Grid::new(100, 30);
+        preview.draw(&mut grid);
+        // The selected row: ❯ and ❮ markers, green on Ghostty's dark grey.
+        assert!(text(&grid, 0).starts_with("❯ 0x96f"));
+        assert_eq!(text(&grid, 0).chars().nth(31), Some('❮'));
+        for col in [0, 2, 31] {
+            let cell = grid.cells[col];
+            assert_eq!((cell.fg, cell.bg), (Some([0, 0xaa, 0]), Some([0x33; 3])));
+        }
+        // Every other list row, and the blank rows below it, are the
+        // terminal's default foreground on its default background.
+        for row in 1..30 {
+            for col in 0..32 {
+                let cell = grid.cells[row * 100 + col];
+                assert_eq!((cell.fg, cell.bg), (None, None), "row {row} col {col}");
+            }
+        }
+        // The selected row's background is kept exact on 16 colours.
+        assert_eq!(grid.fixed, 4);
+        assert_eq!(&grid.priority[2..4], &[[0x33; 3], [0, 0xaa, 0]]);
+        // Hover: the default foreground on Ghostty's hover grey.
+        preview.mouse(Mouse::Move(3, 4));
+        preview.draw(&mut grid);
+        let cell = grid.cells[4 * 100 + 3];
+        assert_eq!((cell.fg, cell.bg), (None, Some([0x22; 3])));
+        // The help window is drawn in the default colours too.
+        preview.key(Key::F1);
+        preview.draw(&mut grid);
+        let row = (0..30)
+            .find(|r| text(&grid, *r).contains("Toggle help window."))
+            .unwrap();
+        let col = text(&grid, row).chars().position(|c| c == 'T').unwrap();
+        let cell = grid.cells[usize::from(row) * 100 + col];
+        assert_eq!((cell.fg, cell.bg), (None, None));
+        assert!(TITLE.starts_with('\u{1f6f0}') && TITLE.ends_with('\u{fe0f}'));
+    }
+
+    #[test]
+    fn sixteen_colours_keep_the_consoles_defaults() {
+        let mut preview = Preview::new(themes(), Filter::All, true);
+        for c in "/campbell".chars() {
+            preview.key(Key::Char(c));
+        }
+        preview.key(Key::Escape);
+        let mut grid = Grid::new(120, 50);
+        preview.draw(&mut grid);
+        let original = console16::LEGACY_TABLE.map(console16::unpack);
+        // cmd's grey on black: foreground slot 7, background slot 0.
+        let table = console16::table(&grid, &original, (7, 0));
+        assert_eq!((table[0], table[7]), ([0; 3], [0xc0; 3]));
+        // Theme background, foreground and the selected row's background
+        // are exact, in the first free slots.
+        let campbell = preview.selected().unwrap().colors.clone();
+        assert_eq!(table[1], campbell.background);
+        assert_eq!(table[2], campbell.foreground);
+        assert_eq!((table[3], table[4]), ([0x33; 3], [0, 0xaa, 0]));
+        // A list row: the console's own colours.
+        let row = console16::attributes(&grid.cells[120], &table, (7, 0));
+        assert_eq!(row, 0x07);
+        // The selected row: exact green on the exact dark grey.
+        let selected = console16::attributes(&grid.cells[0], &table, (7, 0));
+        assert_eq!(selected, 0x34);
+        // A colour equal to its slot's startup colour is nudged.
+        let mut grid = Grid::new(2, 1);
+        grid.priority = vec![[0x80, 0, 0], [0, 0x80, 0]];
+        grid.fixed = 2;
+        let table = console16::table(&grid, &original, (7, 0));
+        assert_eq!(table[1], [0x80, 0, 0]);
+        assert_eq!(table[2], [0, 0x80, 1]);
+        assert_eq!(table[3], original[3]);
     }
 
     #[test]
@@ -1044,9 +1293,15 @@ mod tests {
         assert!(text(&grid, 30).contains("17   │             try w.print(\"{d}\\n\", .{i});"));
         assert!(text(&grid, 10).contains("→ bat ziggzagg.zig"));
         let cell = grid.cells[usize::from(grid.width) * 4 + 36];
-        assert_eq!((cell.ch, cell.fg, cell.bg), ('█', [0x0c; 3], [0x0c; 3]));
-        // The selected row is green on grey.
-        assert_eq!(grid.cells[0].fg, [0, 0xaa, 0]);
+        assert_eq!(
+            (cell.ch, cell.fg, cell.bg),
+            ('█', Some([0x0c; 3]), Some([0x0c; 3]))
+        );
+        // The selected row is Ghostty's green on light grey (light scheme).
+        assert_eq!(
+            (grid.cells[0].fg, grid.cells[0].bg),
+            (Some([0, 0xaa, 0]), Some([0xaa; 3]))
+        );
         preview.key(Key::F1);
         preview.draw(&mut grid);
         assert!((0..50).any(|r| text(&grid, r).contains("PgDown, ^D   — Move down 20 themes.")));

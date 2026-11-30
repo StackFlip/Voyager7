@@ -87,6 +87,22 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, u32> {
 pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), u32> {
     write_with(path, bytes, CREATE_ALWAYS)
 }
+/// Delete a file; a missing one is not an error.
+/// # Errors
+/// Returns the Win32 error for any other failure.
+pub fn delete_file(path: &str) -> Result<(), u32> {
+    let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: The path is NUL-terminated and outlives the call.
+    unsafe {
+        if windows_sys::Win32::Storage::FileSystem::DeleteFileW(wide.as_ptr()) == 0 {
+            let error = GetLastError();
+            if error != 2 && error != 3 {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
 /// Write a new file; an existing file is left as it is (error 80,
 /// `ERROR_FILE_EXISTS`).
 /// # Errors
@@ -230,4 +246,50 @@ pub(crate) fn replace_config(path: &str, bytes: &[u8]) -> Result<(), u32> {
         }
         Ok(())
     }
+}
+
+/// Replace `path` atomically with `bytes`, creating its folders first.
+/// # Errors
+/// Returns the Windows error.
+pub fn replace_file(path: &str, bytes: &[u8]) -> Result<(), u32> {
+    if let Some((folder, _)) = path.rsplit_once('\\') {
+        create_directory(folder)?;
+    }
+    replace_config(path, bytes)
+}
+
+/// Create a folder and any missing parents; existing ones are fine.
+/// # Errors
+/// Returns the Windows error for the folder itself.
+pub fn create_directory(path: &str) -> Result<(), u32> {
+    // Parents first, each tried once: a drive root or share fails harmlessly.
+    for (end, _) in path.match_indices('\\') {
+        if let Some(parent) = path.get(..end)
+            && !parent.is_empty()
+            && !parent.ends_with(':')
+            && !parent.ends_with('\\')
+        {
+            let _ = create_one(parent);
+        }
+    }
+    create_one(path)
+}
+
+fn create_one(path: &str) -> Result<(), u32> {
+    let name: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: The terminated name lives through the call; no security attributes.
+    unsafe {
+        if windows_sys::Win32::Storage::FileSystem::CreateDirectoryW(
+            name.as_ptr(),
+            core::ptr::null(),
+        ) == 0
+        {
+            let error = GetLastError();
+            // ERROR_ALREADY_EXISTS
+            if error != 183 {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
 }

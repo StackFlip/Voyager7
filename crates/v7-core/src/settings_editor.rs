@@ -97,9 +97,6 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "window-show-tab-bar" => &["auto", "always", "never"],
         "v7-conpty" => &["auto", "bundled", "system", "scraper"],
         "v7-nostalgia-font" => &["anakron", "terminal"],
-        "cursor-style" => &["block", "bar", "underline", "block_hollow"],
-        "cursor-style-blink" => &["", "true", "false"],
-        "link-previews" => &["true", "false", "osc8"],
         "mouse-shift-capture" => &["false", "true", "always", "never"],
         "copy-on-select" => &["none", "clipboard", "primary", "both", "true", "false"],
         "clipboard-read" | "clipboard-write" => &["allow", "deny", "ask"],
@@ -121,6 +118,9 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         | "split-inherit-working-directory"
         | "focus-follows-mouse"
         | "quit-after-last-window-closed"
+        | "window-step-resize"
+        | "background-opacity-cells"
+        | "v7-window-save-scrollback"
         | "v7-tab-animations"
         | "v7-legacy-default-colors"
         | "v7-win7-vt"
@@ -144,7 +144,16 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         | "title-report"
         | "vt-xt-checksum-report"
         | "mouse-hide-while-typing" => &["true", "false"],
-        _ => &[],
+        _ => surface_choices(key),
+    }
+}
+/// Choices of the cursor and link keys, then the window keys'.
+fn surface_choices(key: &str) -> &'static [&'static str] {
+    match key {
+        "cursor-style" => &["block", "bar", "underline", "block_hollow"],
+        "cursor-style-blink" => &["", "true", "false"],
+        "link-previews" => &["true", "false", "osc8"],
+        _ => crate::window_config::choices(key),
     }
 }
 #[must_use]
@@ -213,6 +222,10 @@ pub enum Kind {
     Flags,
     /// `keybind`: shortcuts and actions (`keybind_editor`).
     Keybind,
+    /// `theme`: the theme picker (`theme_picker`).
+    Theme,
+    /// `palette`: the 256 colours as a grid of swatches.
+    Palette,
 }
 /// The flags of a key in Ghostty's packed-struct syntax (`true`, `false`,
 /// or a comma list of names, each optionally prefixed with `no-`, over the
@@ -317,14 +330,21 @@ pub fn kind(key: &str) -> Kind {
     match key {
         "font-family" => Kind::Fonts,
         "keybind" => Kind::Keybind,
+        crate::themes::KEY => Kind::Theme,
+        "palette" => Kind::Palette,
         // Ghostty's font-size is points, fractions allowed; 1 point steps.
         "font-size" => number(10, 2550, 10, 1),
         // Clamped by Ghostty to 0.15..1.
         "unfocused-split-opacity" => number(15, 100, 5, 2),
-        "bell-audio-volume" => number(0, 100, 5, 2),
+        // Both clamped by Ghostty to 0..1.
+        "bell-audio-volume" | "background-opacity" => number(0, 100, 5, 2),
+        // Cells; 0 leaves the size to Windows.
+        "window-width" | "window-height" => number(0, 1000, 1, 0),
         // Bytes; `unlimited` is still typed. One MiB a step.
         "clipboard-write-limit-bytes" => number(0, 4_294_967_295, 1_048_576, 0),
-        "notify-on-command-finish-after" | "resize-overlay-duration" => Kind::Duration,
+        "notify-on-command-finish-after" | "resize-overlay-duration" | "undo-timeout" => {
+            Kind::Duration
+        }
         key if repeatable(key) => Kind::List,
         key if crate::colors::KEYS.contains(&key) => Kind::Color,
         "split-divider-color" | "unfocused-split-fill" | "v7-profile-tab-color" => Kind::Color,
@@ -434,7 +454,6 @@ pub fn expected(key: &str) -> String {
         "scrollback-limit" | "scrollback-limit-bytes" => "a number of bytes, or unlimited",
         "scrollback-limit-lines" => "a number of lines, or unlimited",
         "env" => "NAME=VALUE, one per line; NAME= removes it",
-        "cursor-opacity" => "a number from 0 to 1",
         "term" => "a terminal name such as xterm-256color, or empty to leave TERM alone",
         "click-repeat-interval" => "milliseconds; 0 uses Windows' double-click time",
         "selection-word-chars" => "the characters that end a word",
@@ -447,7 +466,12 @@ pub fn expected(key: &str) -> String {
         "bell-features" => {
             "true, false, or a comma list of system, audio, attention, title and border, each optionally prefixed with no-"
         }
-        "notify-on-command-finish-after" => "a duration such as 5s or 1m30s",
+        "notify-on-command-finish-after" | "undo-timeout" => "a duration such as 5s or 1m30s",
+        "window-padding-x" | "window-padding-y" => "points, such as 2, or two values such as 2,4",
+        "window-width" | "window-height" => "a number of cells, or 0",
+        "window-position-x" | "window-position-y" => "pixels from -32768 to 32767",
+        "background-opacity" | "cursor-opacity" => "a number from 0 to 1",
+        "background-blur" => "true, false, or an intensity from 0 to 255",
         "v7-default-profile" => "a profile name",
         "command" | "initial-command" => "a command line",
         "v7-profile-order" => "profile names, one per line",
@@ -519,10 +543,14 @@ pub fn valid(key: &str, text: &str) -> bool {
             crate::splits::Splits::default().set(key, value)
         } else if crate::command_finish::KEYS.contains(&key) {
             crate::command_finish::CommandFinish::default().set(key, value)
+        } else if crate::window_config::KEYS.contains(&key) {
+            crate::window_config::WindowConfig::default().set(key, value)
         } else if key == "class" {
             value.len() <= 96 && !value.contains('\0')
         } else if key == "keybind" {
             bindings.set(value)
+        } else if key == crate::themes::KEY {
+            crate::themes::Theme::parse(value).is_ok()
         } else if crate::profiles::KEYS.contains(&key) {
             crate::profiles::ProfileConfig::default().set(key, value)
         } else if crate::scrollback::KEYS.contains(&key) {
@@ -679,7 +707,9 @@ fn effective_lists(config: &Config, rows: &mut [Row]) {
         }
     }
     for row in rows {
-        if crate::colors::KEYS.contains(&row.key.as_str()) {
+        // `palette` keeps the lines as written: Settings writes back only
+        // the colours set, so a theme's other colours still show.
+        if crate::colors::KEYS.contains(&row.key.as_str()) && row.key != "palette" {
             row.value = colors
                 .entries()
                 .into_iter()
@@ -748,9 +778,17 @@ pub fn defaults_entries() -> Vec<(String, String)> {
         .filter_map(|l| l.split_once('='))
         .map(|(k, v)| (k.into(), v.into()))
         .collect();
-    entries.extend(crate::colors::Colors::default().entries());
+    // The palette's default is the theme's or Ghostty's: no lines.
+    entries.extend(
+        crate::colors::Colors::default()
+            .entries()
+            .into_iter()
+            .filter(|(key, _)| key != "palette"),
+    );
+    entries.push(("palette".into(), String::new()));
     entries.extend(crate::splits::Splits::default().entries());
     entries.extend(crate::command_finish::CommandFinish::default().entries());
+    entries.extend(crate::window_config::WindowConfig::default().entries());
     for (k, v) in [
         ("shell-integration", "detect"),
         ("shell-integration-features", "title"),

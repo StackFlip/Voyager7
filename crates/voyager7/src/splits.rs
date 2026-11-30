@@ -71,7 +71,13 @@ impl Presentation {
         let mut screen = Screen::capture(&mut state)?;
         screen.cursor.shape = super::cursor_shape(false, state.cursor.shape);
         self.fallback.refresh(&screen, &mut self.engine)?;
-        let geometry = geometry_size(&screen, &mut self.engine, &self.attrs, pixels(font_size))?;
+        let geometry = geometry_size(
+            &screen,
+            &mut self.engine,
+            &self.attrs,
+            pixels(font_size),
+            super::Place::new(&self.settings, size),
+        )?;
         if super::cell_pixels(terminal, geometry)? {
             state.update(terminal).map_err(|_| ())?;
             screen = Screen::capture(&mut state)?;
@@ -150,10 +156,10 @@ impl Presentation {
                 self.settings.colors.foreground,
             )
             .map(|c| f32::from(c) / 255.0);
-        if let Err(code) = self
-            .renderer
-            .set_layers(rects.get(..count).ok_or(())?, [r, g, b, 1.0])
-        {
+        if let Err(code) = self.renderer.set_layers(
+            rects.get(..count).ok_or(())?,
+            super::layers_backdrop([r, g, b]),
+        ) {
             platform::debug(&alloc::format!(
                 "Voyager7: split layers could not be placed: {code}\n"
             ));
@@ -200,8 +206,14 @@ impl Presentation {
         state.update(terminal).ok()?;
         let mut screen = Screen::capture(&mut state).ok()?;
         screen.cursor.shape = v7_core::taskbar_tabs::cursor(false, screen.cursor.shape);
-        let geometry =
-            geometry_size(&screen, &mut self.engine, &self.attrs, pixels(font_size)).ok()?;
+        let geometry = geometry_size(
+            &screen,
+            &mut self.engine,
+            &self.attrs,
+            pixels(font_size),
+            super::Place::new(&self.settings, size),
+        )
+        .ok()?;
         let mut frame = Frame::new(size.0, size.1, self.settings.implicit, &screen);
         frame.base_setting = self.settings.base;
         frame.cursor_opacity = self.settings.terminal.cursor_opacity;
@@ -236,7 +248,9 @@ impl Presentation {
                 self.settings.colors.foreground,
             )
             .map(|c| f32::from(c) / 255.0);
-        renderer.set_layers(&rects, [r, g, b, 1.0]).ok()?;
+        renderer
+            .set_layers(&rects, super::layers_backdrop([r, g, b]))
+            .ok()?;
         for (index, (_, frame)) in panes.iter().enumerate() {
             renderer.select(index).ok()?;
             renderer

@@ -107,8 +107,14 @@ impl Presentation {
         let mut screen = Screen::capture(&mut state).ok()?;
         // Typing does not reach a background tab: hollow, as unfocused.
         screen.cursor.shape = v7_core::taskbar_tabs::cursor(false, screen.cursor.shape);
-        let geometry =
-            geometry_size(&screen, &mut self.engine, &self.attrs, pixels(font_size)).ok()?;
+        let geometry = geometry_size(
+            &screen,
+            &mut self.engine,
+            &self.attrs,
+            pixels(font_size),
+            super::Place::new(&self.settings, size),
+        )
+        .ok()?;
         let mut frame = Frame::new(size.0, size.1, self.settings.implicit, &screen);
         frame.base_setting = self.settings.base;
         frame.cursor_opacity = self.settings.terminal.cursor_opacity;

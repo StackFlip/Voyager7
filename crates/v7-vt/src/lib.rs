@@ -155,7 +155,7 @@ impl Terminal {
                 cell_pixels: (8, 16),
                 progress: alloc::vec::Vec::with_capacity(PROGRESS_QUEUE),
                 marks: alloc::vec::Vec::with_capacity(MARK_QUEUE),
-                awaiting_input: false,
+                awaiting_input: None,
                 bells: 0,
             }),
         };
@@ -530,8 +530,9 @@ struct Replies {
     progress: alloc::vec::Vec<v7_core::progress::Report>,
     /// OSC 133 steps since the host last drained them, oldest first.
     marks: alloc::vec::Vec<v7_core::command_finish::Mark>,
-    /// The last step was `B` or `D`: the shell waits for a command line.
-    awaiting_input: bool,
+    /// Whether the last OSC 133 step was `B` or `D` (the shell waits for a
+    /// command line); None before the first step.
+    awaiting_input: Option<bool>,
     /// BEL characters since the host last asked.
     bells: u32,
     clipboard: Option<alloc::boxed::Box<dyn clipboard::Clipboard>>,
@@ -865,7 +866,7 @@ fn push_mark(replies: &mut Replies, mark: v7_core::command_finish::Mark) {
     // `B` says the shell waits for a command line. So does `D` where `B`
     // never arrives: the bundled `ConPTY` forwards `C` and `D` but drops the
     // prompt marks `A` and `B`, and cmd's prompt starts with `D`.
-    replies.awaiting_input = matches!(mark, Mark::Input | Mark::End(_));
+    replies.awaiting_input = Some(matches!(mark, Mark::Input | Mark::End(_)));
     if replies.marks.len() == MARK_QUEUE {
         replies.marks.remove(0);
     }
@@ -916,9 +917,18 @@ impl Terminal {
     /// cannot send `OSC 133;C` (cmd with Voyager7's shell integration)
     /// gets the `C` here, while it waits for input (after `B` or `D`).
     pub fn submit_line(&mut self) {
-        if self.cmd_directory.enabled && self.replies.awaiting_input {
+        if self.cmd_directory.enabled && self.replies.awaiting_input == Some(true) {
             push_mark(&mut self.replies, v7_core::command_finish::Mark::Output);
         }
+    }
+    /// What shell integration says (Ghostty's `cursorIsAtPrompt`): Some(true)
+    /// while the shell waits for a command line on the primary screen,
+    /// Some(false) while a command runs, None before any OSC 133 step.
+    #[must_use]
+    pub fn at_prompt(&self) -> Option<bool> {
+        let waiting = self.replies.awaiting_input?;
+        // A full-screen program is never at a prompt.
+        Some(waiting && self.active_screen().is_ok_and(|s| s == 0))
     }
     /// Whether the program rang the bell (BEL) since the last call.
     pub fn take_bell(&mut self) -> bool {

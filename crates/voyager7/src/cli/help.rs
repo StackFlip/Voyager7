@@ -17,6 +17,8 @@ pub fn implemented(action: &str) -> bool {
             | "list-colors"
             | "list-themes"
             | "list-actions"
+            | "ssh"
+            | "ssh-cache"
             | "edit-config"
             | "show-config"
             | "explain-config"

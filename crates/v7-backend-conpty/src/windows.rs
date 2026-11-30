@@ -399,6 +399,19 @@ impl ConPty {
     pub fn is_scraper(&self) -> bool {
         self.api.scraper
     }
+    /// The process this console started and how deep the shell sits under
+    /// it: the shell itself (0) under `ConPTY`, the Windows 7 agent whose
+    /// child is the shell (1) under the Scraper. None for a console handed
+    /// over, whose program Voyager7 did not start.
+    #[must_use]
+    pub fn process(&self) -> Option<(u32, u32)> {
+        if self.child.0.is_null() {
+            return None;
+        }
+        // SAFETY: The child handle is owned and live.
+        let pid = unsafe { windows_sys::Win32::System::Threading::GetProcessId(self.child.0) };
+        (pid != 0).then_some((pid, u32::from(self.api.scraper)))
+    }
     #[must_use]
     pub fn available() -> bool {
         Api::load().is_some()

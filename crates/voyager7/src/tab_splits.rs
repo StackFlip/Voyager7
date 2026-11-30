@@ -1,7 +1,7 @@
 //! Ghostty's split actions on a tab, focus between splits, mouse routing to
 //! the split under the pointer, and drawing every visible split
 //! (build/fixes/splits/DESIGN.md).
-use super::super::{PADDING, Presentation, Session, Vec, platform};
+use super::super::{Presentation, Session, Vec, platform};
 use super::{Surface, Tab, Tabs};
 use v7_core::bindings::Action;
 use v7_core::split_tree::{Direction, Metrics, Rect, SPLITS_MAX, auto_direction};
@@ -16,11 +16,12 @@ pub(super) fn metrics(scene: &Presentation) -> Result<Metrics, ()> {
     let scale = |logical: u32| (logical * dpi + 48) / 96;
     let cell_width = u32::try_from(scene.geometry.cell_width_px().0).map_err(|_| ())?;
     let cell_height = u32::try_from(scene.geometry.cell_height_px().0).map_err(|_| ())?;
+    let padding = super::super::padding(&scene.settings);
     Ok(Metrics {
         divider: scale(1).max(1),
         margin: scale(3),
-        min_width: cell_width + PADDING * 2,
-        min_height: cell_height + PADDING * 2,
+        min_width: cell_width + padding.horizontal(),
+        min_height: cell_height + padding.vertical(),
     })
 }
 fn size(rect: Rect) -> Result<(u32, u32), ()> {
@@ -446,6 +447,7 @@ impl Tabs {
                     pane_size.0,
                     pane_size.1,
                     scene.geometry_for(surface.font_size, surface.font.as_ref())?,
+                    super::super::padding(&scene.settings),
                 )?;
                 surface.viewport = Some((pane_size, grid));
             }
