@@ -416,11 +416,13 @@ impl RowLayout {
             if (cluster.start as usize) < self.row_start {
                 continue;
             }
+            // The last cell starting at or before the cluster; `entries` is
+            // in strictly increasing byte order.
             let Some(entry) = self
                 .entries
-                .iter()
-                .rev()
-                .find(|e| e.byte <= cluster.start as usize)
+                .partition_point(|e| e.byte <= cluster.start as usize)
+                .checked_sub(1)
+                .and_then(|index| self.entries.get(index))
             else {
                 continue;
             };

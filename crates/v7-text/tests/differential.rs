@@ -3,6 +3,7 @@
 //! on mixed scripts, emoji, right-to-left and Nerd Font text.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 use unicode_segmentation::UnicodeSegmentation;
+use v7_text::bidi::{Base, Cell, Context, Mode, RowLayout};
 use v7_text::{Attrs, Engine, Family, GlyphRun, Limits};
 
 const LATIN: &[u8] = include_bytes!("fonts/Latin.ttf");
@@ -85,4 +86,79 @@ fn missing_clusters_match_the_unguarded_scan() {
     }
     // The corpus exercises both sides of the guard.
     assert!(with_missing > 0);
+}
+
+fn cells(text: &str) -> Vec<Cell<'_>> {
+    text.graphemes(true)
+        .map(|text| {
+            let wide = text
+                .chars()
+                .next()
+                .is_some_and(|c| matches!(c, '\u{1100}'..='\u{115f}' | '\u{2e80}'..='\u{a4cf}' | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}' | '\u{1f300}'..='\u{1faff}'));
+            Cell {
+                text,
+                width: if wide { 2 } else { 1 },
+            }
+        })
+        .collect()
+}
+
+/// The cell a shaped cluster anchors to, as the linear reverse search found it
+/// before the `partition_point` lookup (N10): the last cell starting at or
+/// before the cluster, in the shaped text (a 3-byte direction mark, the
+/// context before, then each cell's text, " " for an empty one).
+fn anchor_reference(cells: &[Cell<'_>], prefix: usize, cluster_start: u32) -> Option<u16> {
+    let mut byte = 3 + prefix;
+    let mut column = 0_u16;
+    let mut found = None;
+    for cell in cells {
+        if byte <= cluster_start as usize {
+            found = Some(column);
+        }
+        byte += if cell.text.is_empty() {
+            1
+        } else {
+            cell.text.len()
+        };
+        column += u16::from(cell.width);
+    }
+    found
+}
+
+#[test]
+fn anchored_columns_match_the_linear_search() {
+    let mut engine = Engine::new(&[LATIN, ARABIC, CASCADIA, CJK, NERD], Limits::default()).unwrap();
+    let mut row = RowLayout::new(256, 4096, 1024);
+    let contexts = [
+        (None, None),
+        (Some("ل"), Some("ا")),
+        (Some("abc"), Some("😀")),
+    ];
+    let mut glyphs = 0;
+    for family in families() {
+        let attrs = family.map_or_else(Attrs::new, |name| Attrs::new().family(Family::Name(name)));
+        // Grid cells never hold segment separators (tab).
+        for text in ROWS.iter().filter(|text| !text.contains('\t')) {
+            let input = cells(text);
+            for base in [Base::Ltr, Base::Rtl] {
+                for (before, after) in contexts {
+                    row.resolve(&input, Mode::Implicit(base), Context { before, after });
+                    row.shape(&mut engine, &attrs, 16.0, 10);
+                    let ligature = before == Some("ل") && text.starts_with(['ا', 'أ', 'إ', 'آ']);
+                    let prefix = before.map_or(0, str::len) + usize::from(ligature) * 3;
+                    for anchored in row.glyphs() {
+                        let expected =
+                            anchor_reference(&input, prefix, anchored.glyph.cluster().start);
+                        assert_eq!(
+                            Some(anchored.logical_column),
+                            expected,
+                            "{text:?} {family:?} {base:?} {before:?}"
+                        );
+                        glyphs += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(glyphs > 1000);
 }
