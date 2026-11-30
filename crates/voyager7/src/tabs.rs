@@ -1455,7 +1455,7 @@ pub(super) fn run(
             if batch > 0 && windows.first().is_some_and(|w| !w.window.pending()) {
                 break;
             }
-            let Some(message) = platform::Message::next().map_err(|_| ())? else {
+            let Some(message) = platform::Message::next().map_err(|_| failed("message"))? else {
                 session_state::quitting(&windows, &shared);
                 return Ok(());
             };
@@ -1491,10 +1491,14 @@ pub(super) fn run(
                         ticked = modal_tick(&mut windows, session);
                     }
                 });
-                ticked?;
+                ticked.inspect_err(|()| failed("modal tick"))?;
                 let w = windows.get_mut(index).ok_or(())?;
                 let _dpi = w.window.dpi_scope();
-                if let Some(event) = w.window.dispatch_end(delivery).map_err(|_| ())? {
+                if let Some(event) = w
+                    .window
+                    .dispatch_end(delivery)
+                    .map_err(|_| failed("message dispatch"))?
+                {
                     w.events.merge(event);
                     w.dispatches += 1;
                     let (tabs, scene, window) = (&w.tabs, &w.scene, &w.window);
@@ -1644,7 +1648,8 @@ pub(super) fn run(
                                 &mut w.scene,
                                 session,
                                 binding,
-                            )?;
+                            )
+                            .inspect_err(|()| failed("action"))?;
                         }
                         Some(Action::NewWindow) => {
                             let focused = w.tabs.tab().and_then(Tab::surface);
@@ -1659,7 +1664,8 @@ pub(super) fn run(
                                 &mut w.scene,
                                 session,
                                 binding,
-                            )?;
+                            )
+                            .inspect_err(|()| failed("action"))?;
                             new_window = true;
                         }
                         _ => {
@@ -1669,7 +1675,8 @@ pub(super) fn run(
                                 &mut w.scene,
                                 session,
                                 binding,
-                            )?;
+                            )
+                            .inspect_err(|()| failed("action"))?;
                         }
                     }
                 }
@@ -1725,7 +1732,8 @@ pub(super) fn run(
                             &mut w.scene,
                             session,
                             (false, Some(action)),
-                        )?;
+                        )
+                        .inspect_err(|()| failed("action"))?;
                     }
                 }
             }
@@ -1781,7 +1789,9 @@ pub(super) fn run(
                 global.register(&shared);
                 quick_terminal::configure(&windows, &shared);
             }
-            if answer_closes(&mut windows, &mut undo, &shared, session)? {
+            if answer_closes(&mut windows, &mut undo, &shared, session)
+                .inspect_err(|()| failed("close answer"))?
+            {
                 session_state::quitting(&windows, &shared);
                 return Ok(());
             }
@@ -1902,7 +1912,7 @@ pub(super) fn run(
             }
         }
         for w in &mut windows {
-            w.present(session)?;
+            w.present(session).inspect_err(|()| failed("present"))?;
         }
         snapshot_at = session_state::pass(&windows, &shared, snapshot_at);
         undo.expire();
@@ -1915,6 +1925,12 @@ pub(super) fn run(
             jump_list_due = false;
         }
     }
+}
+
+/// Name the window loop's step that failed in `voyager7.log`, before the app
+/// stops after an internal error (F14).
+fn failed(step: &str) {
+    platform::trace(format_args!("window loop: {step} failed"));
 }
 
 /// `close_all_windows`: each window can come back with `undo`.
