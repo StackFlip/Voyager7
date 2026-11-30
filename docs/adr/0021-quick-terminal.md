@@ -70,10 +70,15 @@ The screen is a monitor's work area (the taskbar excluded), as macOS uses
 | `mouse` | the monitor under the pointer |
 | `macos-menu-bar` | the primary monitor (the taskbar's), as Linux treats it like `main` |
 
-Voyager7 is not DPI-aware (Windows scales its windows), so `px` sizes are
-96-DPI pixels, which is what Ghostty's points (macOS) and logical pixels
-(GTK) are. The monitor and size are worked out again at each show, and when
-the display or work area changes while it is shown.
+Windows are per-monitor DPI aware (ADR 0020). `px` sizes, and Ghostty's
+400 and 800 pixel defaults, are 96-DPI pixels scaled to the target monitor's
+DPI: Ghostty's points (macOS) and logical pixels (GTK) mean the same. A share
+of the screen is a share of the work area's physical pixels. The monitor, its
+DPI and the size are worked out again at each show, and when the display or
+work area changes while it is shown. The quick terminal takes that monitor's
+DPI before it slides in (a hidden window moved to another monitor may get no
+`WM_DPICHANGED`), and on a `WM_DPICHANGED` it keeps its own rectangle
+instead of the one Windows suggests.
 
 ## Animation
 
@@ -137,7 +142,9 @@ Each is validated with Ghostty's values, so a typo is still reported.
 
 `global:` makes a binding work from any program. Voyager7 registers it with
 `RegisterHotKey` on the UI thread (no window, so it outlives any window) with
-`MOD_NOREPEAT`, and the message loop maps `WM_HOTKEY` to the action.
+`MOD_NOREPEAT`, and the message loop maps `WM_HOTKEY` to the action. While a
+Voyager7 menu or a window move is open, its modal loop takes the thread's
+messages and a global key pressed then is lost.
 
 - The trigger is a physical key (`key_a`, `f12`, `backquote`), its scan code
   mapped to a virtual key on the current layout, or a character, mapped with
