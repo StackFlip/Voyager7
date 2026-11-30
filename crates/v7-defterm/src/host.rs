@@ -5,7 +5,9 @@
 //! `v7dt_host.exe <log> <mode> <program> [<parameters>]`, modes:
 //! `shell` (ShellExecuteExW, as Explorer's Run box), `create`
 //! (CreateProcessW), `createa` (CreateProcessA), `hidden` (CreateProcessW
-//! with SW_HIDE, which must stay a console program).
+//! with SW_HIDE, which must stay a console program), `createex`
+//! (CreateProcessW with EXTENDED_STARTUPINFO_PRESENT and a STARTUPINFOEXW
+//! whose attribute list is NULL).
 #![cfg_attr(windows, no_std)]
 #![cfg_attr(windows, no_main)]
 // A VM test program, not shipped.
@@ -48,9 +50,10 @@ mod host {
             System::{
                 Environment::GetCommandLineW,
                 Threading::{
-                    CreateProcessA, CreateProcessW, GetCurrentProcessId, GetExitCodeProcess,
-                    GetProcessId, PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTUPINFOA,
-                    STARTUPINFOW, Sleep, WaitForSingleObject,
+                    CreateProcessA, CreateProcessW, EXTENDED_STARTUPINFO_PRESENT,
+                    GetCurrentProcessId, GetExitCodeProcess, GetProcessId, PROCESS_INFORMATION,
+                    STARTF_USESHOWWINDOW, STARTUPINFOA, STARTUPINFOEXW, STARTUPINFOW, Sleep,
+                    WaitForSingleObject,
                 },
             },
             UI::Shell::{
@@ -201,6 +204,21 @@ mod host {
                         null(),
                         null(),
                         &raw const startup,
+                        &raw mut info,
+                    );
+                } else if ascii(b"createex") {
+                    let mut startup: STARTUPINFOEXW = zeroed();
+                    startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+                    ok = CreateProcessW(
+                        null(),
+                        line.as_mut_ptr() as PWSTR,
+                        null(),
+                        null(),
+                        0,
+                        EXTENDED_STARTUPINFO_PRESENT,
+                        null(),
+                        null(),
+                        &raw const startup.StartupInfo,
                         &raw mut info,
                     );
                 } else {
