@@ -41,7 +41,7 @@ fn windows_7_shell_execute_starts_are_candidates() {
         ..EXPLORER
     }));
     assert_eq!(
-        agent_flags(0x0408_0414),
+        agent_flags(0x0408_0414, true),
         0x0408_0404,
         "everything but CREATE_NEW_CONSOLE"
     );
@@ -102,9 +102,31 @@ fn the_agent_keeps_only_environment_priority_error_mode_and_breakaway() {
         | CREATE_NEW_CONSOLE
         | 0x200; // CREATE_NEW_PROCESS_GROUP
     assert_eq!(
-        agent_flags(caller),
+        agent_flags(caller, false),
         CREATE_UNICODE_ENVIRONMENT | 0x80 | CREATE_DEFAULT_ERROR_MODE | CREATE_BREAKAWAY_FROM_JOB
     );
+}
+
+#[test]
+fn the_agent_keeps_the_extended_flag_only_with_an_attribute_list() {
+    // A STARTUPINFOEX whose lpAttributeList is NULL: the agent gets a plain
+    // STARTUPINFO, so the extended flag must go with it.
+    let caller = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NEW_CONSOLE;
+    assert_eq!(agent_flags(caller, false), CREATE_SUSPENDED);
+    assert_eq!(
+        agent_flags(caller, true),
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED
+    );
+    // Without the flag there is no list to pass on, and nothing is added.
+    assert_eq!(agent_flags(CREATE_SUSPENDED, true), CREATE_SUSPENDED);
+    assert_eq!(agent_flags(CREATE_SUSPENDED, false), CREATE_SUSPENDED);
+    // Every other kept flag is the same either way.
+    for caller in [0x0408_0414_u32, 0x0108_c5f4, 0xffff_ffff] {
+        assert_eq!(
+            agent_flags(caller, false),
+            agent_flags(caller, true) & !EXTENDED_STARTUPINFO_PRESENT
+        );
+    }
 }
 
 fn image(magic: u16, subsystem: u16) -> Vec<u8> {

@@ -95,15 +95,25 @@ pub const fn candidate(call: Call) -> bool {
 /// encoding, priority, error mode, job breakaway, suspension (the caller
 /// resumes the process it gets back) and attribute list, never its console
 /// or process-group flags.
+///
+/// `EXTENDED_STARTUPINFO_PRESENT` is kept only when the caller's
+/// `STARTUPINFOEX` carries an attribute list (`attribute_list`): the agent's
+/// `STARTUPINFO.cb` follows this flag, and `CreateProcess` rejects the
+/// extended flag with a plain `STARTUPINFO` size.
 #[must_use]
-pub const fn agent_flags(caller: u32) -> u32 {
-    caller
+pub const fn agent_flags(caller: u32, attribute_list: bool) -> u32 {
+    let kept = caller
         & (CREATE_UNICODE_ENVIRONMENT
             | PRIORITY_CLASSES
             | CREATE_DEFAULT_ERROR_MODE
             | CREATE_BREAKAWAY_FROM_JOB
             | CREATE_SUSPENDED
-            | EXTENDED_STARTUPINFO_PRESENT)
+            | EXTENDED_STARTUPINFO_PRESENT);
+    if attribute_list {
+        kept
+    } else {
+        kept & !EXTENDED_STARTUPINFO_PRESENT
+    }
 }
 
 /// `IMAGE_SUBSYSTEM_WINDOWS_CUI`.

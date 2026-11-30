@@ -413,12 +413,15 @@ unsafe fn agent(program: &PROCESS_INFORMATION, start: &Start) -> Option<PROCESS_
     // SAFETY: STARTUPINFOEXW is plain data; a hidden console, no busy
     // cursor, and the caller's attribute list when it gave one.
     let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
-    startup.StartupInfo.cb = u32::try_from(if start.attribute_list.is_null() {
-        size_of::<STARTUPINFOW>()
-    } else {
-        size_of::<STARTUPINFOEXW>()
-    })
-    .ok()?;
+    // The size follows the extended flag, so the two always agree.
+    let agent_flags = v7_defterm::agent_flags(start.flags, !start.attribute_list.is_null());
+    startup.StartupInfo.cb =
+        u32::try_from(if agent_flags & flags::EXTENDED_STARTUPINFO_PRESENT == 0 {
+            size_of::<STARTUPINFOW>()
+        } else {
+            size_of::<STARTUPINFOEXW>()
+        })
+        .ok()?;
     startup.StartupInfo.lpDesktop = start.desktop;
     startup.StartupInfo.dwFlags = flags::STARTF_USESHOWWINDOW | flags::STARTF_FORCEOFFFEEDBACK;
     startup.StartupInfo.wShowWindow = 0;
@@ -434,7 +437,7 @@ unsafe fn agent(program: &PROCESS_INFORMATION, start: &Start) -> Option<PROCESS_
             start.attributes.0,
             start.attributes.1,
             start.inherit,
-            v7_defterm::agent_flags(start.flags),
+            agent_flags,
             start.environment,
             start.directory,
             &raw const startup.StartupInfo,
