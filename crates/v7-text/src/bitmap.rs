@@ -101,7 +101,7 @@ impl Engine {
         out.height = 0;
         out.format = BitmapFormat::Alpha;
         if let Ok(image) = self.rasterize_varied(glyph, key) {
-            if let Some(image) = &image {
+            if let Some(image) = image {
                 copy(image, out);
             }
             return;

@@ -136,12 +136,12 @@ impl Engine {
 
     /// Rasterize `glyph` with its style's axes: Err when its style has
     /// none, so the caller uses cosmic-text's cache instead; Ok(None) when
-    /// the glyph has no image.
+    /// the glyph has no image. The image is borrowed from the cache.
     pub(crate) fn rasterize_varied(
         &mut self,
         glyph: &Glyph,
         key: CacheKey,
-    ) -> Result<Option<Image>, ()> {
+    ) -> Result<Option<&Image>, ()> {
         let style = style(self, glyph);
         let varied = self.varied.as_mut().ok_or(())?;
         let axes = varied
@@ -149,8 +149,8 @@ impl Engine {
             .get(style)
             .filter(|a| !a.is_empty())
             .ok_or(())?;
-        if let Some((_, image)) = varied.cache.iter().find(|(k, _)| *k == key) {
-            return Ok(image.clone());
+        if let Some(hit) = varied.cache.iter().position(|(k, _)| *k == key) {
+            return Ok(varied.cache.get(hit).and_then(|(_, image)| image.as_ref()));
         }
         if varied.cache.len() >= self.limits.raster_entries as usize {
             varied.cache.clear();
@@ -179,8 +179,8 @@ impl Engine {
                 .then(|| Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0))),
         )
         .render(&mut scaler, key.glyph_id);
-        varied.cache.push((key, image.clone()));
-        Ok(image)
+        varied.cache.push((key, image));
+        Ok(varied.cache.last().and_then(|(_, image)| image.as_ref()))
     }
 
     /// The advance of `glyph_id` at `size_px` with the regular style's axes,

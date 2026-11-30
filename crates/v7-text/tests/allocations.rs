@@ -85,6 +85,26 @@ fn warm_call_allocation_counts() {
 }
 
 #[test]
+fn warm_variation_raster_hit_allocates_nothing() {
+    let mut engine = Engine::new(&[include_bytes!("fonts/Latin.ttf")], Limits::default()).unwrap();
+    // Axes on the regular style send its rasters through the variation cache.
+    engine.set_variations(0, &[(*b"wght", 400.0)]);
+    let mut run = GlyphRun::new(16);
+    let mut bitmap = Bitmap::new(4096);
+    engine.shape("He", &Attrs::new(), 16.0, &mut run);
+    engine.rasterize(&run.glyphs()[0], 16.0, &mut bitmap);
+    let first = bitmap.data().to_vec();
+    assert!(!first.is_empty());
+    for _ in 0..8 {
+        engine.rasterize(&run.glyphs()[0], 16.0, &mut bitmap);
+    }
+    let hit = count(|| engine.rasterize(&run.glyphs()[0], 16.0, &mut bitmap));
+    println!("warm variation raster hit H: {hit} allocations/call");
+    assert_eq!(hit, 0);
+    assert_eq!(bitmap.data(), first.as_slice());
+}
+
+#[test]
 fn warm_scaler_cache_miss_allocation_counts() {
     let limits = Limits {
         raster_entries: 1,
