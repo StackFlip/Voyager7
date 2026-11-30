@@ -27,7 +27,6 @@ pub fn key(
     encoder: &mut v7_vt::key::Encoder,
     terminal: &v7_vt::Terminal,
     input: v7_core::input::WindowsKey<'_>,
-    _settings: &v7_core::interaction::Interaction,
 ) -> Result<bool, ()> {
     use v7_vt::key::{Action, Event, Key};
     let windows_input = input;
@@ -322,15 +321,9 @@ impl SurfaceInput {
                         "legacy"
                     },
                 };
-                self.typed = key(
-                    &mut observed,
-                    &mut self.encoder,
-                    terminal,
-                    input,
-                    &self.settings,
-                )?;
+                self.typed = key(&mut observed, &mut self.encoder, terminal, input)?;
             } else {
-                self.typed = key(backend, &mut self.encoder, terminal, input, &self.settings)?;
+                self.typed = key(backend, &mut self.encoder, terminal, input)?;
             }
             // Only a key that types returns to the bottom (Ghostty's
             // scroll-to-bottom on keystroke): not a modifier or a release,
@@ -402,13 +395,7 @@ impl SurfaceInput {
                     inspector,
                     key: event,
                 };
-                key(
-                    &mut sink,
-                    &mut self.encoder,
-                    terminal,
-                    event,
-                    &self.settings,
-                )?;
+                key(&mut sink, &mut self.encoder, terminal, event)?;
             }
         }
         Ok(())

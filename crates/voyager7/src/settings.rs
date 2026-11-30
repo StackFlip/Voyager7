@@ -17,9 +17,7 @@ impl Settings {
             settings.theme_problems.push_str(&problem);
             settings.theme_problems.push('\n');
         }
-        settings
-            .diagnostics
-            .push_str(&settings.theme_problems.clone());
+        settings.diagnostics.push_str(&settings.theme_problems);
         settings.themes_dir = themes_dir;
         settings.dark = dark;
         settings.themes = themes;

@@ -88,7 +88,7 @@ fn settle(backend: &mut ConPty, terminal: &mut Terminal, milliseconds: u32) {
         platform::pause_ms(10);
     }
 }
-fn trace_terminal(terminal: &mut Terminal) {
+fn trace_terminal(terminal: &Terminal) {
     let path = platform::fonts::environment("V7_TERMINAL_TRACE");
     if path.is_empty() {
         return;

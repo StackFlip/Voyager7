@@ -1052,7 +1052,7 @@ impl Presentation {
         Ok(())
     }
 
-    fn paint(&mut self) -> Result<(), ()> {
+    fn paint(&self) -> Result<(), ()> {
         platform::desktop::trace_mark(7);
         platform::desktop::trace_mark(8);
         self.renderer.paint().map_err(|_| ())?;
@@ -1064,7 +1064,7 @@ impl Presentation {
     /// The window's mouse event, in this drawing's pixels; whether it
     /// scrolled the view.
     fn pointer(
-        &mut self,
+        &self,
         mouse: &mut crate::mouse::Input,
         window: &platform::Window,
         terminal: &mut v7_vt::Terminal,
@@ -1227,6 +1227,7 @@ impl Presentation {
 
     fn snapshot(&self, path: &[u16], dispatches: u64, builds: u64) -> Result<(), ()> {
         let [frames, last, max, resizes, uploads, updates] = self.renderer.metrics.get();
+        let trace = platform::desktop::trace_snapshot();
         platform::desktop::snapshot(
             path,
             &[
@@ -1242,18 +1243,18 @@ impl Presentation {
                 u64::from(self.renderer.sync_interval),
                 u64::from(self.screen.cols),
                 u64::from(self.screen.rows),
-                platform::desktop::trace_snapshot()[0],
-                platform::desktop::trace_snapshot()[1],
-                platform::desktop::trace_snapshot()[2],
-                platform::desktop::trace_snapshot()[3],
-                platform::desktop::trace_snapshot()[4],
-                platform::desktop::trace_snapshot()[5],
-                platform::desktop::trace_snapshot()[6],
-                platform::desktop::trace_snapshot()[7],
-                platform::desktop::trace_snapshot()[8],
-                platform::desktop::trace_snapshot()[9],
-                platform::desktop::trace_snapshot()[10],
-                platform::desktop::trace_snapshot()[11],
+                trace[0],
+                trace[1],
+                trace[2],
+                trace[3],
+                trace[4],
+                trace[5],
+                trace[6],
+                trace[7],
+                trace[8],
+                trace[9],
+                trace[10],
+                trace[11],
             ],
         )
         .map_err(|_| ())?;
@@ -3533,7 +3534,7 @@ fn bound_action(
         };
         return consumed.dispatch_overlay(bindings, event, overlay, performable);
     }
-    (false, window.command())
+    (false, None)
 }
 
 /// Notice for a failed action; a failed reload keeps the last working configuration.

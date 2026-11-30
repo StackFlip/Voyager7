@@ -1461,15 +1461,15 @@ pub(super) fn run(
             };
             let hotkey = global.action(&message);
             let mut toggle_quick = hotkey == Some(Action::ToggleQuickTerminal);
+            // Parsed once: the reply says whether these options parsed.
+            let mut parsed = None;
             let mut request = ipc
                 .poll(|args| {
-                    crate::instances::Options::parse(args.get(1..).unwrap_or_default()).is_ok()
+                    parsed =
+                        crate::instances::Options::parse(args.get(1..).unwrap_or_default()).ok();
+                    parsed.is_some()
                 })
-                .and_then(|args| {
-                    crate::instances::Options::parse(args.get(1..).unwrap_or_default())
-                        .ok()
-                        .map(|options| (args, options))
-                });
+                .zip(parsed);
             let mut new_window = false;
             let mut window_launch = None;
             let mut inherited_window = None;

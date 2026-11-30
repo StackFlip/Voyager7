@@ -9,7 +9,7 @@ use v7_vt::viewport::{Content, Emit, Scroll};
 impl Presentation {
     /// Actions `Presentation::action` does not handle itself.
     pub(super) fn surface_action(
-        &mut self,
+        &self,
         action: Action,
         window: &mut platform::Window,
         terminal: &mut v7_vt::Terminal,

@@ -254,7 +254,7 @@ impl Tabs {
     /// Presentation; every other visible surface gets its own View.
     pub(super) fn rebuild(
         &mut self,
-        window: &mut platform::Window,
+        window: &platform::Window,
         scene: &mut Presentation,
         session: Session<'_>,
     ) -> Result<(), ()> {
@@ -545,7 +545,7 @@ impl Tabs {
     /// the dropped text) as a paste of the clipboard would be.
     pub(super) fn drop_in(
         &mut self,
-        window: &mut platform::Window,
+        window: &platform::Window,
         scene: &mut Presentation,
     ) -> Result<bool, ()> {
         let Some(dropped) = window.take_drop() else {
