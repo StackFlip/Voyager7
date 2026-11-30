@@ -253,6 +253,7 @@ fn block_contains_only_its_columns_on_every_row() {
     // Corners (2, 0) and (1, 2) in a 4-column grid: columns 1..=2, rows 0..=2.
     block.start_shape(2, true, 4);
     block.end = 9;
+    assert_eq!(block.range(), Some((2, 9)));
     let inside: Vec<u32> = (0..12).filter(|i| block.contains(*i)).collect();
     assert_eq!(inside, [1, 2, 5, 6, 9, 10]);
     // The same corners as a stream select every cell between them.

@@ -349,19 +349,6 @@ fn ghostty_scroll_selection_and_window_actions() {
     assert_eq!(Action::parse("close_tab:left"), None);
     assert_eq!(Action::CloseOtherTabs.label(), "close_tab:other");
     assert_eq!(Action::parse("copy_to_clipboard:mixed"), Some(Action::Copy));
-    // Ghostty's copy formats; `mixed` adds HTML and RTF to the plain text.
-    use v7_core::bindings::CopyFormat;
-    for (name, format) in [
-        ("plain", CopyFormat::Plain),
-        ("vt", CopyFormat::Vt),
-        ("html", CopyFormat::Html),
-    ] {
-        let action = Action::parse(&format!("copy_to_clipboard:{name}"));
-        assert_eq!(action, Some(Action::CopyAs(format)));
-        assert_eq!(action.unwrap().label(), format!("copy_to_clipboard:{name}"));
-    }
-    assert_eq!(Action::parse("copy_to_clipboard:rtf"), None);
-    assert_eq!(Action::parse("v7_toggle_mark_mode"), Some(Action::MarkMode));
     assert_eq!(Action::parse("inspector:show"), Some(Action::InspectorShow));
     assert_eq!(
         Action::parse("goto_window:next"),
@@ -956,4 +943,23 @@ fn profile_keys_are_windows_terminals_and_performable() {
     assert_ne!(b.action(key), Some(Action::NewTabProfile(1)));
     assert!(b.set("alt+shift+t=v7_new_split_profile:2"));
     assert_eq!(b.action(event(Key::T, 5)), Some(Action::NewSplitProfile(2)));
+}
+
+#[test]
+fn ghostty_copy_formats_and_mark_mode_parse() {
+    use v7_core::bindings::CopyFormat;
+    // `mixed` adds HTML and RTF to the plain text.
+    for (name, format) in [
+        ("plain", CopyFormat::Plain),
+        ("vt", CopyFormat::Vt),
+        ("html", CopyFormat::Html),
+    ] {
+        let action = Action::parse(&format!("copy_to_clipboard:{name}"));
+        assert_eq!(action, Some(Action::CopyAs(format)));
+        assert_eq!(action.unwrap().label(), format!("copy_to_clipboard:{name}"));
+        assert_eq!(action.unwrap().copy_format(), Some(format));
+    }
+    assert_eq!(Action::Copy.copy_format(), None);
+    assert_eq!(Action::parse("copy_to_clipboard:rtf"), None);
+    assert_eq!(Action::parse("v7_toggle_mark_mode"), Some(Action::MarkMode));
 }
