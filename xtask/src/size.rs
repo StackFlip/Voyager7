@@ -30,7 +30,44 @@ const RUST_CRATES: &[&str] = &[
     "voyager7",
 ];
 
+/// `cargo xtask size`: the linked exe's breakdown and budget, then the
+/// shipped standalone exe when `cargo xtask package` has made it from this
+/// exe (CI packages first).
 pub fn size() -> TaskResult {
+    linked()?;
+    if std::env::args().nth(2).is_some() {
+        return Ok(());
+    }
+    let path = standalone();
+    let fresh = |p: &str| fs::metadata(p).and_then(|m| m.modified());
+    match (fresh(&path), fresh(EXE)) {
+        (Ok(packaged), Ok(linked)) if packaged >= linked => shipped(&path),
+        _ => {
+            println!("{path} is missing or older than {EXE}; cargo xtask package measures it");
+            Ok(())
+        }
+    }
+}
+/// The file users download as standalone-min: the linked exe with its
+/// packed hook appended (package.rs).
+pub fn standalone() -> String {
+    format!(
+        "dist/voyager7-{}-win64-standalone-min.exe",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+/// The budget applies to the shipped file, not only the linked exe.
+pub fn shipped(path: &str) -> TaskResult {
+    let bytes = fs::metadata(path)?.len();
+    println!(
+        "Shipped {path}: {bytes} bytes; budget {BUDGET_BYTES} bytes, {} left",
+        BUDGET_BYTES.saturating_sub(bytes)
+    );
+    gate(bytes)
+        .map_err(|_| format!("{path} is {bytes} bytes, over the {BUDGET_BYTES}-byte budget").into())
+}
+/// The linked exe (or `[exe map]`): attribution and the same budget.
+pub fn linked() -> TaskResult {
     let args: Vec<String> = std::env::args().skip(2).collect();
     let (exe_path, map_path) = if let [exe, map] = args.as_slice() {
         (exe.clone(), std::path::PathBuf::from(map))
@@ -296,6 +333,19 @@ mod tests {
         assert_eq!(totals.get("harfrust"), Some(&8));
         assert_eq!(totals.get("Ghostty Wuffs"), Some(&8));
         assert_eq!(totals.values().sum::<u64>(), 16);
+        Ok(())
+    }
+    #[test]
+    fn shipped_file_is_held_to_the_budget() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("v7-shipped-{}.exe", std::process::id()));
+        let file = fs::File::create(&path)?;
+        file.set_len(BUDGET_BYTES)?;
+        let at_budget = shipped(path.to_str().ok_or("path")?);
+        file.set_len(BUDGET_BYTES + 1)?;
+        let over = shipped(path.to_str().ok_or("path")?);
+        fs::remove_file(&path)?;
+        assert!(at_budget.is_ok());
+        assert!(over.is_err());
         Ok(())
     }
     #[test]

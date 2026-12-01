@@ -26,7 +26,7 @@ pub fn package() -> TaskResult {
         format!("{RELEASE}/voyager7-console.exe"),
         format!("{RELEASE}/voyager7-setup.exe"),
     ])?;
-    crate::size::size()?;
+    crate::size::linked()?;
     fs::create_dir_all("build/package-text")?;
     let root = std::path::Path::new(".");
     fs::write(
@@ -35,7 +35,9 @@ pub fn package() -> TaskResult {
     )?;
     fs::write("build/package-text/NOTICE", crate::licenses::notice(root)?)?;
     fs::create_dir_all("dist")?;
-    run(Command::new("python3").args(["-c", ARCHIVES, env!("CARGO_PKG_VERSION")]))
+    run(Command::new("python3").args(["-c", ARCHIVES, env!("CARGO_PKG_VERSION")]))?;
+    // What users download: the linked exe plus its packed hook.
+    crate::size::shipped(&crate::size::standalone())
 }
 const ARCHIVES: &str = r"
 import pathlib, struct, sys, zipfile, zlib, lzma, hashlib
