@@ -1059,7 +1059,7 @@ fn create_about(window: HWND, state: &mut Tool) {
     y += px(72 + 14);
     place(
         "STATIC",
-        "libghostty-vt (MIT) · cosmic-text (MIT) · Microsoft ConPTY (MIT)\nSee NOTICE for licences and credits.",
+        "libghostty-vt (MIT) · cosmic-text (MIT) · Microsoft ConPTY (MIT)\nRun voyager7 +show-licenses for licences and credits.",
         1,
         24,
         [px(16), y, width - px(32), line * 2],

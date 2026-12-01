@@ -29,6 +29,7 @@ pub fn implemented(action: &str) -> bool {
             | "new-window"
             | "new-tab"
             | "toggle-quick-terminal"
+            | "show-licenses"
     )
 }
 

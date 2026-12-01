@@ -38,4 +38,6 @@ pub const ACTIONS: &[(&str, &[&str])] = &[
         &["class", "surface-id", "working-directory", "help"],
     ),
     ("toggle-quick-terminal", &["class", "help"]),
+    // Voyager7's own actions (scripts/gen-ghostty-cli.py), after Ghostty's.
+    ("show-licenses", &[]),
 ];

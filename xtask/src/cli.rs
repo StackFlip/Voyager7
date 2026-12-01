@@ -228,6 +228,7 @@ const SUCCESS_ARGS: &[&str] = &[
     "+list-actions --docs",
     "+crash-report",
     "+boo >C:\\v7\\cli\\boo.txt",
+    "+show-licenses >C:\\v7\\cli\\licenses.txt",
     "--list-fonts C:\\v7\\cli\\fonts.txt",
 ];
 

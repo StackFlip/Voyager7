@@ -422,3 +422,17 @@ bind it with a global key, which works from any program:
 Where it appears and how: quick-terminal-position, quick-terminal-size,
 quick-terminal-screen, quick-terminal-animation-duration and
 quick-terminal-autohide (voyager7 +explain-config --option=<key>).
+[show-licenses] Print the licence and third-party notices
+Usage: voyager7 +show-licenses
+
+Print Voyager7's licence and the notices of the third-party code and data
+built into it: libghostty-vt, cosmic-text, the other Rust crates, and the
+components that Setup and the ZIP can add. This is the same text as the
+LICENSE and NOTICE files in Setup and the ZIP; voyager7.exe carries its
+own copy because the standalone download has no files beside it.
+
+A Voyager7 action that Ghostty does not have.
+
+Example:
+
+  voyager7 +show-licenses > licenses.txt

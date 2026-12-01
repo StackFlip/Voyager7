@@ -95,6 +95,9 @@ fn execute(action: &str, args: &[String]) -> Result<(), String> {
         "list-actions" => lists::actions(args),
         "crash-report" => lists::crash_reports(),
         "boo" => boo::run(),
+        // LICENSE and NOTICE as packaged (xtask/src/licenses.rs): the
+        // standalone exe has no files beside it.
+        "show-licenses" => output(&config::unpack(include_bytes!("data/licenses.z"))?),
         _ => Err(unsupported(&format!("+{action}"))),
     }
 }

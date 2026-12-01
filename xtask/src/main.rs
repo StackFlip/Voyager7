@@ -9,6 +9,7 @@ mod fonts;
 mod hook;
 mod hook_report;
 mod icon;
+mod licenses;
 mod package;
 mod package_shells;
 mod package_vm;
@@ -84,6 +85,7 @@ fn dispatch() -> TaskResult {
         Some("decoder-size") => decoder_size::decoder_size(),
         Some("size") => size::size(),
         Some("sidecar") => sidecar::sidecar(),
+        Some("licenses") => licenses::licenses(args.next().as_deref() == Some("--check")),
         Some("anakron") => anakron::anakron(args.next().as_deref() == Some("--check")),
         Some("docs-reference") => match args.next().as_deref() {
             None => docs_reference::docs_reference(false),

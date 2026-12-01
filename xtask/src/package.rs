@@ -3,6 +3,8 @@ use crate::{EXE, TARGET, TaskResult, check_imports, run};
 use std::{fs, process::Command};
 const RELEASE: &str = "target/x86_64-pc-windows-gnu/release";
 pub fn package() -> TaskResult {
+    // One source for the LICENSE and NOTICE files and the exe's own copy.
+    crate::licenses::licenses(true)?;
     crate::sidecar::sidecar()?;
     crate::hook::build()?;
     run(Command::new("cargo")
@@ -25,6 +27,13 @@ pub fn package() -> TaskResult {
         format!("{RELEASE}/voyager7-setup.exe"),
     ])?;
     crate::size::size()?;
+    fs::create_dir_all("build/package-text")?;
+    let root = std::path::Path::new(".");
+    fs::write(
+        "build/package-text/LICENSE",
+        crate::licenses::license(root)?,
+    )?;
+    fs::write("build/package-text/NOTICE", crate::licenses::notice(root)?)?;
     fs::create_dir_all("dist")?;
     run(Command::new("python3").args(["-c", ARCHIVES, env!("CARGO_PKG_VERSION")]))
 }
@@ -45,8 +54,9 @@ packed_hook = zlib.compress(hook, 9)
 app = pe((release / 'voyager7.exe').read_bytes()) + packed_hook + hashlib.sha256(hook).digest() + struct.pack('<I', len(packed_hook)) + b'V7HOOK02'
 files = [('voyager7.exe', 0, app),
          ('voyager7.com', 0, pe((release / 'voyager7-console.exe').read_bytes())),
-         ('LICENSE', 0, (root / 'LICENSE').read_bytes() + b'\n' + (root / 'licenses/Distribution.txt').read_bytes()),
-         ('NOTICE', 0, (root / 'licenses/Ghostty-MIT.txt').read_bytes())]
+         # xtask/src/licenses.rs assembles both; voyager7.exe embeds the same text.
+         ('LICENSE', 0, (root / 'build/package-text/LICENSE').read_bytes()),
+         ('NOTICE', 0, (root / 'build/package-text/NOTICE').read_bytes())]
 files.append(('v7-hook.dll', 0, (root / 'build/h8/v7-hook.dll').read_bytes()))
 # The default-terminal hook Explorer loads where Windows has no delegation (ADR 0015).
 files.append(('v7-defterm.dll', 0, (root / 'build/h8/v7-defterm.dll').read_bytes()))
@@ -56,15 +66,6 @@ for name, expected in [('conpty.dll', 'feeef341d891643c62d30b6b07800bc70f0bc148f
     if hashlib.sha256(data).hexdigest() != expected: raise SystemExit('ConPTY hash mismatch: ' + name)
     files.append((name, 3, data))
 files.append(('Microsoft-ConPTY-MIT.txt', 3, (conpty / 'LICENSE.txt').read_bytes()))
-notice = files[3][2] + b'\nMicrosoft.Windows.Console.ConPTY 1.25.260930003: Copyright (c) Microsoft Corporation, MIT. See Microsoft-ConPTY-MIT.txt.\n'
-notice += b'\nOpenConsoleProxy.dll from Windows Terminal 1.25.2733.0 (the same build as the ConPTY package): Copyright (c) Microsoft Corporation, MIT. See Microsoft-ConPTY-MIT.txt.\n'
-notice += b'\nANAKRON 8x12 bitmap font (v7-nostalgia; optional nostalgia pixel font component, fonts/anakron-8x12.v7bf.z): Copyright 2025 The ANAKRON Project Authors (https://github.com/molarmanful/anakron), SIL Open Font License 1.1; see fonts/ANAKRON-OFL.txt.\n'
-# The Nerd Font component's own notice: the Symbols Only font Ghostty embeds.
-notice += b'\nSymbols Nerd Font 3.4.0 (optional Nerd Font symbols component): Copyright (c) 2014 Ryan L McIntyre, MIT; see fonts/SymbolsNerdFont-LICENSE.txt. Its symbols come from the Nerd Fonts project (https://github.com/ryanoasis/nerd-fonts) and the icon sets it collects.\n'
-# Every other bundled third-party component: libghostty-vt's own dependencies,
-# the Rust crates (cosmic-text and its tree) and the licence texts they need.
-notice += b'\n' + (root / 'licenses/Third-party.txt').read_bytes()
-files[3] = ('NOTICE', 0, notice)
 # Categories: 0 core, 1 terminal font, 2 emoji font, 3 ConPTY, 4 Nerd Font
 # symbols (setup checks 4 by default, /nonerdfont opts out; the portable ZIP carries it),
 # 5 ANAKRON, the v7-nostalgia pixel font (checked by default, /noanakron opts out;
