@@ -1363,19 +1363,21 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
         return;
     }
     match id {
+        // Typing keeps painting as it goes: a whole-window repaint per key
+        // would flash the filter field itself.
         FILTER if notification == EN_CHANGE => {
             refresh(w, s);
             deselect_hidden(w, s);
         }
-        TREE_LIST if notification == LBN_SELCHANGE => category(w, s),
-        LIST if notification == LBN_SELCHANGE => select(w, s),
-        RESET => {
+        TREE_LIST if notification == LBN_SELCHANGE => frozen(w, s, category),
+        LIST if notification == LBN_SELCHANGE => frozen(w, s, select),
+        RESET => frozen(w, s, |w, s| {
             if let Some(row) = s.selected.and_then(|i| s.model.rows.get_mut(i)) {
                 row.staged = Some(None);
             }
             refresh(w, s);
             select(w, s);
-        }
+        }),
         APPLY => apply_command(w, s),
         DEFTERM if notification == CBN_SELCHANGE => defterm_select(w, s),
         RELOAD => reload_snapshot(w, s),
@@ -1389,6 +1391,31 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
             PostMessageW(w, WM_CLOSE, 0, 0);
         },
         _ => {}
+    }
+}
+/// Change the window with its painting held, then paint it once: a
+/// category or key switch refills the list, moves the controls, swaps the
+/// editor and the description, and each step painted on its own (a flash).
+/// The one paint is queued, not forced: owner-drawn rows wait while the
+/// model is borrowed, so a paint now would draw the list without them.
+fn frozen(w: HWND, s: &mut State, change: impl FnOnce(HWND, &mut State)) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow,
+    };
+    // SAFETY: Redraw toggles and a repaint request for this live window.
+    unsafe {
+        SendMessageW(w, WM_SETREDRAW, 0, 0);
+    }
+    change(w, s);
+    // SAFETY: As above.
+    unsafe {
+        SendMessageW(w, WM_SETREDRAW, 1, 0);
+        RedrawWindow(
+            w,
+            ptr::null(),
+            ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+        );
     }
 }
 /// A control of the Profiles pane; true when it was one.
