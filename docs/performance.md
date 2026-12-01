@@ -36,5 +36,17 @@ Windows Terminal 1.25.2733.0, Alacritty 0.17.0, WezTerm 20240203. Results on rea
 differ. Method, raw numbers and the Nushell comparison:
 [build notes](https://github.com/StackFlip/Voyager7/blob/main/scripts/perf-terminal/RESULTS.md).
 
+## Memory changes since these measurements
+
+The tables above were measured on pre-release build `25df8c8`. Two memory reductions shipped in
+1.0.0 after that and were measured on the same VMs:
+
+- Windows 7: each tab's console agent starts with small output buffers (they still grow to
+  8 MiB when needed). Private bytes per tab agent fell from 25.5 to 10.0 MiB, and the whole
+  process family with 10 tabs fell from 369 to 207 MiB.
+- Windows 10: the GPU readback copy is created only when something reads the screen back. Private
+  bytes for one 920x614 window fell from 75.0 to 72.6 MiB (108.7 to 105.9 MiB with a split).
+  Working set did not change.
+
 Executable size and VT throughput budgets are in [Executable size](guides/size.md), and idle
 memory in [Memory](guides/memory.md).
