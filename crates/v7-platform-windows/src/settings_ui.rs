@@ -119,6 +119,27 @@ struct State {
     native: bool,
     /// The description shown (documentation Markdown).
     doc: String,
+    /// A modal dialog a command asked for, run once the command's borrow
+    /// of the model ends (`run_dialog`).
+    dialog: Option<Dialog>,
+}
+/// A modal dialog a command asked for. Its loop paints this window, and
+/// owner-drawn rows, buttons and frames need the model: run with the model
+/// borrowed, the window behind it stayed unpainted (the closed Open
+/// dialog's pixels showed through on Windows 7 without composition). So
+/// `proc` runs it after the command returns, then applies the choice.
+#[derive(Clone, Copy, Debug)]
+enum Dialog {
+    /// A Profiles picker: Browse…, Change… or Pick… (the button's id).
+    Profile(i32),
+    /// Pick colour… for the value.
+    Colour,
+    /// A palette entry's colour, from its current one.
+    Palette(usize, Option<[u8; 3]>),
+    /// "Discard edits and reload configuration?"
+    Reload,
+    /// Open the configuration file in an editor (Windows may prompt).
+    Open,
 }
 /// Posted after a theme change: rebuild the controls for the new look.
 const REBUILD: u32 = 0x8031;
@@ -225,6 +246,7 @@ pub(crate) fn open(
             profile_loader,
             native: native::on(),
             doc: String::new(),
+            dialog: None,
         }));
         let mut shared = Box::new(Shared {
             state,
@@ -335,9 +357,13 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             return DefWindowProcW(w, msg, wp, lp);
         };
         let result = handle(w, &mut s, msg, wp, lp);
+        let modal = s.dialog.take();
         // Default WM_WINDOWPOSCHANGED processing sends WM_SIZE synchronously.
         // Release the borrow so that nested layout can access the model.
         drop(s);
+        if let Some(modal) = modal {
+            run_dialog(w, &state, modal);
+        }
         result.unwrap_or_else(|| DefWindowProcW(w, msg, wp, lp))
     }
 }
@@ -1416,6 +1442,11 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
         return;
     }
     if let Some(change) = edit::command(w, &mut s.editor, id, notification) {
+        match change {
+            Change::PickColour => s.dialog = Some(Dialog::Colour),
+            Change::PickPalette(index, start) => s.dialog = Some(Dialog::Palette(index, start)),
+            _ => {}
+        }
         if matches!(change, Change::Value | Change::Layout) {
             stage(w, s);
         }
@@ -1442,12 +1473,9 @@ fn command(w: HWND, s: &mut State, id: i32, notification: u32) {
         }),
         APPLY => apply_command(w, s),
         DEFTERM if notification == CBN_SELCHANGE => defterm_select(w, s),
+        RELOAD if dirty(s) => s.dialog = Some(Dialog::Reload),
         RELOAD => reload_snapshot(w, s),
-        OPEN => {
-            if let Err(e) = (s.open_file)() {
-                set_status(w, s, e, true);
-            }
-        }
+        OPEN => s.dialog = Some(Dialog::Open),
         // SAFETY: The close request targets this owned window.
         CLOSE => unsafe {
             PostMessageW(w, WM_CLOSE, 0, 0);
@@ -1502,7 +1530,15 @@ fn profile_outcome(w: HWND, s: &mut State, id: i32, notification: u32) {
     let outcome = profiles::command(w, pane, &mut s.model, (id, notification), &mut |e| {
         error = Some(e);
     });
+    profile_shown(w, s, outcome, error);
+}
+/// What a Profiles command did, shown: the rows, Apply and the status.
+fn profile_shown(w: HWND, s: &mut State, outcome: profiles::Outcome, error: Option<String>) {
     match outcome {
+        profiles::Outcome::Pick(id) => {
+            s.dialog = Some(Dialog::Profile(id));
+            return;
+        }
         profiles::Outcome::None => {}
         profiles::Outcome::Edited => {
             // SAFETY: Repaint of the live list's rows (each paints all of
@@ -1896,33 +1932,112 @@ fn draw_status(s: &State, item: &DRAWITEMSTRUCT) {
     );
 }
 
+/// Reload the configuration (Reload; with edits, after `Dialog::Reload`
+/// asked).
 fn reload_snapshot(w: HWND, s: &mut State) {
-    if !dirty(s)
-        // SAFETY: The modal prompt is owned by this live Settings window.
-        || unsafe {
-            MessageBoxW(
-                w,
-                windows_sys::core::w!("Discard edits and reload configuration?"),
-                windows_sys::core::w!("Settings"),
-                MB_YESNO,
-            )
-        } == IDYES
-    {
-        // SAFETY: A modal prompt can dispatch destruction of the terminal owner.
-        if unsafe { IsWindow(w) } == 0 {
+    match (s.loader)() {
+        Ok((model, path)) => {
+            s.model = model;
+            s.path = path;
+            s.profiles = None;
+            refresh(w, s);
+            select(w, s);
+            reload(w);
+            defterm_refresh(w, s);
+        }
+        Err(e) => set_status(w, s, e, true),
+    }
+}
+/// Run a dialog a command asked for (`Dialog`) with the model not
+/// borrowed, so this window paints while it is up; then apply the choice
+/// and paint the whole window once more.
+fn run_dialog(w: HWND, state: &RefCell<State>, modal: Dialog) {
+    // After the dialog: the window may be gone (the modal loop can
+    // dispatch its owner's destruction), and the model is borrowed only
+    // if a nested callback holds it, which then keeps the choice from it.
+    let after = || {
+        // SAFETY: Liveness query of this thread's window handle.
+        (unsafe { IsWindow(w) } != 0)
+            .then(|| state.try_borrow_mut().ok())
+            .flatten()
+    };
+    match modal {
+        Dialog::Profile(id) => {
+            let picked = profiles::pick(w, id);
+            let Some(mut s) = after() else { return };
+            if let Some(picked) = picked
+                && s.category.custom()
+            {
+                let s = &mut *s;
+                if let Some(pane) = s.profiles.as_mut() {
+                    let mut error = None;
+                    let outcome = profiles::picked(w, pane, &mut s.model, picked, &mut |e| {
+                        error = Some(e);
+                    });
+                    profile_shown(w, s, outcome, error);
+                }
+            }
+        }
+        Dialog::Colour => {
+            let chosen = edit::pick_colour(w, edit::VALUE);
+            let Some(mut s) = after() else { return };
+            if let Some(text) = chosen {
+                edit::colour_chosen(w, &text);
+                stage(w, &mut s);
+            }
+        }
+        Dialog::Palette(index, start) => {
+            let chosen = edit::choose_colour(w, start);
+            let Some(mut s) = after() else { return };
+            if let Some(rgb) = chosen
+                && edit::palette_chosen(w, &mut s.editor, index, rgb)
+            {
+                stage(w, &mut s);
+            }
+        }
+        Dialog::Reload => {
+            // SAFETY: The modal prompt is owned by this live Settings window.
+            let answer = unsafe {
+                MessageBoxW(
+                    w,
+                    windows_sys::core::w!("Discard edits and reload configuration?"),
+                    windows_sys::core::w!("Settings"),
+                    MB_YESNO,
+                )
+            };
+            let Some(mut s) = after() else { return };
+            if answer == IDYES {
+                reload_snapshot(w, &mut s);
+            }
+        }
+        Dialog::Open => {
+            let Ok(open) = state.try_borrow().map(|s| s.open_file) else {
+                return;
+            };
+            let opened = open();
+            if let Err(e) = opened
+                && let Some(mut s) = after()
+            {
+                set_status(w, &mut s, e, true);
+            }
+            // Nothing of Settings' own was covered.
             return;
         }
-        match (s.loader)() {
-            Ok((model, path)) => {
-                s.model = model;
-                s.path = path;
-                s.profiles = None;
-                refresh(w, s);
-                select(w, s);
-                reload(w);
-                defterm_refresh(w, s);
-            }
-            Err(e) => set_status(w, s, e, true),
-        }
+    }
+    repaint(w);
+}
+/// Paint the whole window and its controls again: after a modal dialog.
+fn repaint(w: HWND) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow,
+    };
+    // SAFETY: Repaint request for this live window.
+    unsafe {
+        RedrawWindow(
+            w,
+            ptr::null(),
+            ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+        );
     }
 }

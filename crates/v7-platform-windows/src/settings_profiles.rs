@@ -750,6 +750,10 @@ pub(crate) enum Outcome {
     List,
     /// Nothing was staged; the text says why, calmly (not an error).
     Note(&'static str),
+    /// Browse…, Change… or Pick… (the button's id): Windows' modal
+    /// picker, which Settings runs with the model not borrowed (`pick`),
+    /// then hands the choice to `picked`.
+    Pick(i32),
 }
 
 /// A control of the pane was used. Errors go to `status`.
@@ -837,30 +841,11 @@ pub(crate) fn command(
                 }
             }
         }
-        PICK => {
-            if crate::settings_edit::pick_into(w, COLOR_FIELD) {
-                let value = look::text_of(w, COLOR_FIELD);
-                return edited(w, pane, model, Field::TabColor, &value, status);
-            }
-            Outcome::None
-        }
+        PICK | COMMAND_BROWSE | DIRECTORY_BROWSE | ICON_BROWSE => Outcome::Pick(id),
         CLEAR => {
             look::set_text(w, COLOR_FIELD, "");
             invalidate(w, SWATCH);
             edited(w, pane, model, Field::TabColor, "", status)
-        }
-        COMMAND_BROWSE | DIRECTORY_BROWSE | ICON_BROWSE => {
-            let Some((field, value)) = browse(w, id) else {
-                return Outcome::None;
-            };
-            let target = match field {
-                Field::Command => COMMAND_FIELD,
-                Field::Directory => DIRECTORY_FIELD,
-                _ => ICON_FIELD,
-            };
-            look::set_text(w, target, &value);
-            invalidate(w, ICON_PREVIEW);
-            edited(w, pane, model, field, &value, status)
         }
         _ => list_command(pane, model, id, status),
     }
@@ -873,6 +858,42 @@ fn invalidate(w: HWND, id: i32) {
     unsafe {
         windows_sys::Win32::Graphics::Gdi::InvalidateRect(look::child(w, id), core::ptr::null(), 0);
     }
+}
+/// The value a picker chose, for `picked`.
+pub(crate) struct Picked(Field, String);
+/// A Browse…, Change… or Pick… button (`Outcome::Pick`): Windows' picker
+/// for that field, and the value it gives. The pickers are modal: call
+/// this with the model not borrowed, so Settings paints behind them.
+pub(crate) fn pick(w: HWND, id: i32) -> Option<Picked> {
+    let (field, value) = match id {
+        PICK => (
+            Field::TabColor,
+            crate::settings_edit::pick_colour(w, COLOR_FIELD)?,
+        ),
+        _ => browse(w, id)?,
+    };
+    Some(Picked(field, value))
+}
+/// A picker's choice (`pick`): written to its field and staged.
+pub(crate) fn picked(
+    w: HWND,
+    pane: &mut Pane,
+    model: &mut Editor,
+    Picked(field, value): Picked,
+    status: &mut dyn FnMut(String),
+) -> Outcome {
+    let target = match field {
+        Field::Command => COMMAND_FIELD,
+        Field::Directory => DIRECTORY_FIELD,
+        Field::TabColor => COLOR_FIELD,
+        _ => ICON_FIELD,
+    };
+    look::set_text(w, target, &value);
+    if field != Field::TabColor {
+        // The preview shows the icon, else the command line's.
+        invalidate(w, ICON_PREVIEW);
+    }
+    edited(w, pane, model, field, &value, status)
 }
 /// A Browse… or Change… button: Windows' picker for that field, and the
 /// value it gives.

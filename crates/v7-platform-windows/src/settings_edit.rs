@@ -426,6 +426,13 @@ pub(crate) enum Change {
     None,
     /// The editor's controls moved: lay the pane out again.
     Layout,
+    /// Windows' colour picker for the value (Pick colour…). It is modal,
+    /// so Settings runs it once the model is no longer borrowed
+    /// (`settings_ui::run_dialog`), then calls `colour_chosen`.
+    PickColour,
+    /// Windows' colour picker for palette entry `index`, starting at its
+    /// colour; then `palette_chosen`.
+    PickPalette(usize, Option<[u8; 3]>),
 }
 /// `WM_COMMAND` from an editor control; None when it is not one.
 pub(crate) fn command(w: HWND, editor: &mut Editor, id: i32, code: u32) -> Option<Change> {
@@ -448,6 +455,7 @@ pub(crate) fn command(w: HWND, editor: &mut Editor, id: i32, code: u32) -> Optio
             Outcome::Value => Change::Value,
             Outcome::Layout => Change::Layout,
             Outcome::None => Change::None,
+            Outcome::Pick(index, start) => Change::PickPalette(index, start),
         });
     }
     Some(match (id, code) {
@@ -461,7 +469,7 @@ pub(crate) fn command(w: HWND, editor: &mut Editor, id: i32, code: u32) -> Optio
             Change::Value
         }
         (CHOICE, CBN_SELCHANGE) | (CHECK, BN_CLICKED) => Change::Value,
-        (PICK, BN_CLICKED) => pick(w),
+        (PICK, BN_CLICKED) => Change::PickColour,
         (ITEMS, LBN_SELCHANGE) => {
             selected_entry(w, editor);
             Change::None
@@ -619,25 +627,27 @@ struct ChooseColor {
     hook: usize,
     template: *const u16,
 }
-/// Windows' colour picker, starting at the field's colour; the choice is
-/// written to the field as `#rrggbb`.
-fn pick(w: HWND) -> Change {
-    if pick_into(w, VALUE) {
-        Change::Value
-    } else {
-        Change::None
-    }
-}
-/// Windows' colour picker for the colour in field `id`; true when one was
-/// chosen and written there as `#rrggbb`.
-pub(crate) fn pick_into(w: HWND, id: i32) -> bool {
+/// Windows' colour picker for the colour in field `id`: the colour
+/// chosen, as `#rrggbb`. Modal: call it with the model not borrowed.
+pub(crate) fn pick_colour(w: HWND, id: i32) -> Option<String> {
     let start = v7_core::colors::rgb(&crate::look::text_of(w, id));
-    let Some([r, g, b]) = choose_colour(w, start) else {
-        return false;
-    };
-    let text = alloc::format!("#{r:02x}{g:02x}{b:02x}");
-    crate::look::set_text(w, id, &text);
+    let [r, g, b] = choose_colour(w, start)?;
+    Some(alloc::format!("#{r:02x}{g:02x}{b:02x}"))
+}
+/// The colour picked for the value (`Change::PickColour`): written to the
+/// field, for the caller to stage.
+pub(crate) fn colour_chosen(w: HWND, text: &str) {
+    crate::look::set_text(w, VALUE, text);
     invalidate(w, SWATCH);
+}
+/// The colour picked for palette entry `index` (`Change::PickPalette`);
+/// true when the palette editor still shows and took it, for the caller
+/// to stage.
+pub(crate) fn palette_chosen(w: HWND, editor: &mut Editor, index: usize, rgb: [u8; 3]) -> bool {
+    if kind(&editor.key) != Kind::Palette {
+        return false;
+    }
+    crate::settings_theme::colour_chosen(w, &mut editor.themes, &editor.colors, index, rgb);
     true
 }
 /// Windows' colour picker over `w`, starting at `start`; the colour chosen,

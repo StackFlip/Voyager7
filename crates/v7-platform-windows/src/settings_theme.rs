@@ -494,6 +494,10 @@ pub(crate) enum Outcome {
     Value,
     Layout,
     None,
+    /// Pick a new colour for palette entry `index`, starting at its colour
+    /// (Windows' modal picker, run once the model is not borrowed); the
+    /// choice comes back through `colour_chosen`.
+    Pick(usize, Option<[u8; 3]>),
 }
 /// `WM_COMMAND` from an editor control; None when it is not one.
 pub(crate) fn command(
@@ -545,7 +549,7 @@ pub(crate) fn command(
             select_current(w, picker);
             Outcome::None
         }
-        (GRID, STN_CLICKED) => grid_click(w, picker, colors),
+        (GRID, STN_CLICKED) => grid_click(w, picker),
         (RESET, BN_CLICKED) => {
             let Some(index) = picker.selected else {
                 return Some(Outcome::None);
@@ -558,9 +562,9 @@ pub(crate) fn command(
         _ => return None,
     })
 }
-/// A click on the grid: select the colour under the pointer and pick a
-/// new one for it.
-fn grid_click(w: HWND, picker: &mut Picker, colors: &[(String, String)]) -> Outcome {
+/// A click on the grid: select the colour under the pointer and ask for
+/// a new one for it.
+fn grid_click(w: HWND, picker: &mut Picker) -> Outcome {
     let grid = look::child(w, GRID);
     let mut client = RECT::default();
     // SAFETY: Queries of the live grid and the message's pointer position.
@@ -585,13 +589,19 @@ fn grid_click(w: HWND, picker: &mut Picker, colors: &[(String, String)]) -> Outc
         .colors
         .as_ref()
         .and_then(|c| c.palette.get(index).copied());
-    let Some(rgb) = crate::settings_edit::choose_colour(w, start) else {
-        return Outcome::None;
-    };
+    Outcome::Pick(index, start)
+}
+/// Colour `rgb` picked for palette entry `index` (`Outcome::Pick`).
+pub(crate) fn colour_chosen(
+    w: HWND,
+    picker: &mut Picker,
+    colors: &[(String, String)],
+    index: usize,
+    rgb: [u8; 3],
+) {
     picker.lines = v7_core::theme_picker::set_palette(&picker.lines, index, Some(rgb));
     recompute(picker, colors);
     info(w, picker);
-    Outcome::Value
 }
 
 /// Place the theme editor in `[left, top, width, bottom]`; returns the y
