@@ -245,7 +245,21 @@ impl Strip {
 
         // Publish the computed height even when hiding returns before painting.
         self.diagnostics(owner, tabs);
-        if legacy && (previous_height != self.height || crate::glass::mode(owner) == 0) {
+        // The glass must reach the strip's bottom. The strip's height is
+        // reserved before the window exists, so an unchanged height does not
+        // mean the glass covers it: a first extension made before the Aero
+        // caption band was known leaves the strip black until a theme change
+        // extends it again.
+        // SAFETY: Read-only scalar property on the live owner.
+        let margin = unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(
+                owner,
+                windows_sys::w!("V7GlassMargin"),
+            )
+        } as usize as u32;
+        let short =
+            crate::glass::mode(owner) == 1 && margin != crate::aero7::band(owner) + self.height;
+        if legacy && (previous_height != self.height || crate::glass::mode(owner) == 0 || short) {
             crate::glass::refresh(owner, self.height);
         }
         // After the glass refresh, so the caption overlay knows its chrome.
