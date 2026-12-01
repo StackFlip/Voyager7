@@ -1,21 +1,111 @@
-/* Screenshot gallery on the Introduction page: three columns in the content
-   width, stacking on narrow screens. */
-.v7-gallery {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
-    gap: 1rem;
+/* Picture viewers on the Introduction page (docs/site.js): tabs above one
+   large picture, a tab-bar switch on the left for the Windows screenshots. */
+.v7-viewer {
     margin: 1rem 0 2rem;
+    padding: 0.75rem;
+    border: 1px solid var(--table-border-color);
+    border-radius: 8px;
 }
-.v7-gallery figure {
+.v7-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+    margin: 0 0 0.75rem;
+}
+.v7-tabs[hidden] {
+    display: none;
+}
+.v7-subtabs {
+    font-size: 0.95em;
+}
+.v7-viewer button {
+    padding: 0.2rem 0;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--fg);
+    font: inherit;
+    opacity: 0.7;
+    cursor: pointer;
+}
+.v7-viewer button:hover {
+    opacity: 1;
+}
+.v7-viewer button[aria-selected="true"] {
+    border-bottom-color: var(--links);
+    opacity: 1;
+}
+.v7-viewer button:focus-visible {
+    outline: 2px solid var(--links);
+    outline-offset: 2px;
+}
+.v7-viewer-body {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-start;
+}
+.v7-side {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    flex: 0 0 auto;
+    padding-right: 1rem;
+    border-right: 1px solid var(--table-border-color);
+}
+.v7-side button {
+    text-align: left;
+    white-space: nowrap;
+}
+.v7-stage {
+    flex: 1 1 auto;
+    min-width: 0;
     margin: 0;
 }
-.v7-gallery img {
+.v7-stage img {
     display: block;
-    max-width: 100%;
+    width: 100%;
     height: auto;
-    border: 1px solid var(--table-border-color);
 }
-.v7-gallery figcaption {
-    margin-top: 0.4rem;
+.v7-stage figcaption {
+    margin-top: 0.5rem;
     font-size: 0.9em;
+}
+/* Narrow screens: the tab-bar switch goes above the picture. */
+@media (max-width: 600px) {
+    .v7-viewer-body {
+        flex-direction: column;
+    }
+    .v7-side {
+        flex-direction: row;
+        padding: 0 0 0.5rem;
+        border-right: 0;
+        border-bottom: 1px solid var(--table-border-color);
+    }
+}
+
+/* Every picture opens full screen; click or Escape closes it. */
+img.v7-zoomable {
+    cursor: zoom-in;
+}
+.v7-zoom {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2vmin;
+    background: rgba(0, 0, 0, 0.85);
+    cursor: zoom-out;
+}
+.v7-zoom[hidden] {
+    display: none;
+}
+.v7-zoom img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+body.v7-zoomed {
+    overflow: hidden;
 }
