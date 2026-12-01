@@ -51,37 +51,57 @@ On first run, Voyager7 creates a commented config template at `%APPDATA%\Voyager
 
 ## Screenshots
 
+The same cmd window in each, so only the window itself changes.
+
 ### Windows 10
 
 <div class="v7-gallery">
 <figure>
-<a href="images/win10-no-tabs.png"><img src="images/win10-no-tabs.png" alt="Voyager7 on Windows 10 with one tab and no tab bar" loading="lazy"></a>
-<figcaption>One tab, tab bar hidden (<code>window-show-tab-bar = auto</code>).</figcaption>
+<a href="images/win10-no-tabs.png"><img src="images/win10-no-tabs.png" alt="Voyager7 on Windows 10 running cmd, without a tab bar" loading="lazy"></a>
+<figcaption>One tab with <code>window-show-tab-bar = auto</code>: no tab bar.</figcaption>
 </figure>
 <figure>
-<a href="images/win10-tabs-auto.png"><img src="images/win10-tabs-auto.png" alt="Voyager7 on Windows 10 with several tabs" loading="lazy"></a>
-<figcaption>Several tabs with <code>window-show-tab-bar = auto</code>.</figcaption>
-</figure>
-<figure>
-<a href="images/win10-tabs-always.png"><img src="images/win10-tabs-always.png" alt="Voyager7 on Windows 10 with one tab and the tab bar shown" loading="lazy"></a>
-<figcaption>One tab with <code>window-show-tab-bar = always</code>, the default.</figcaption>
+<a href="images/win10-tabs.png"><img src="images/win10-tabs.png" alt="Voyager7 on Windows 10 running cmd, with the tab bar" loading="lazy"></a>
+<figcaption><code>window-show-tab-bar = always</code>, the default.</figcaption>
 </figure>
 </div>
 
-### Windows 7
+### Windows 7: Aero
 
 <div class="v7-gallery">
 <figure>
-<a href="images/win7-aero.png"><img src="images/win7-aero.png" alt="Voyager7 on Windows 7 with the Aero theme" loading="lazy"></a>
-<figcaption>Aero theme.</figcaption>
+<a href="images/win7-aero-no-tabs.png"><img src="images/win7-aero-no-tabs.png" alt="Voyager7 on Windows 7 with the Aero theme running cmd, without a tab bar" loading="lazy"></a>
+<figcaption>One tab with <code>window-show-tab-bar = auto</code>: no tab bar.</figcaption>
 </figure>
 <figure>
-<a href="images/win7-basic.png"><img src="images/win7-basic.png" alt="Voyager7 on Windows 7 with the Windows 7 Basic theme" loading="lazy"></a>
-<figcaption>Windows 7 Basic theme.</figcaption>
+<a href="images/win7-aero-tabs.png"><img src="images/win7-aero-tabs.png" alt="Voyager7 on Windows 7 with the Aero theme running cmd, with the tab bar" loading="lazy"></a>
+<figcaption><code>window-show-tab-bar = always</code>, the default.</figcaption>
+</figure>
+</div>
+
+### Windows 7: Basic
+
+<div class="v7-gallery">
+<figure>
+<a href="images/win7-basic-no-tabs.png"><img src="images/win7-basic-no-tabs.png" alt="Voyager7 on Windows 7 with the Windows 7 Basic theme running cmd, without a tab bar" loading="lazy"></a>
+<figcaption>One tab with <code>window-show-tab-bar = auto</code>: no tab bar.</figcaption>
 </figure>
 <figure>
-<a href="images/win7-classic.png"><img src="images/win7-classic.png" alt="Voyager7 on Windows 7 with the Windows Classic theme" loading="lazy"></a>
-<figcaption>Windows Classic theme.</figcaption>
+<a href="images/win7-basic-tabs.png"><img src="images/win7-basic-tabs.png" alt="Voyager7 on Windows 7 with the Windows 7 Basic theme running cmd, with the tab bar" loading="lazy"></a>
+<figcaption><code>window-show-tab-bar = always</code>, the default.</figcaption>
+</figure>
+</div>
+
+### Windows 7: Classic
+
+<div class="v7-gallery">
+<figure>
+<a href="images/win7-classic-no-tabs.png"><img src="images/win7-classic-no-tabs.png" alt="Voyager7 on Windows 7 with the Windows Classic theme running cmd, without a tab bar" loading="lazy"></a>
+<figcaption>One tab with <code>window-show-tab-bar = auto</code>: no tab bar.</figcaption>
+</figure>
+<figure>
+<a href="images/win7-classic-tabs.png"><img src="images/win7-classic-tabs.png" alt="Voyager7 on Windows 7 with the Windows Classic theme running cmd, with the tab bar" loading="lazy"></a>
+<figcaption><code>window-show-tab-bar = always</code>, the default.</figcaption>
 </figure>
 </div>
 
