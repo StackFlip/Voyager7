@@ -19,6 +19,9 @@ jobs:
     timeout-minutes: 120
     env:
       CARGO_TERM_COLOR: always
+      # Nothing is cached between runs (setup action), so incremental data
+      # would only take disk.
+      CARGO_INCREMENTAL: 0
       # Shown by `+version` and in crash reports, so CI packages are never taken for releases.
       VOYAGER7_CHANNEL: ci
     steps:
@@ -42,6 +45,9 @@ jobs:
 
       - name: Package
         run: nix develop --command cargo xtask package
+
+      - name: Disk after packaging
+        run: df -h / "$RUNNER_TEMP"
 
       - name: Size budget
         run: nix develop --command cargo xtask size

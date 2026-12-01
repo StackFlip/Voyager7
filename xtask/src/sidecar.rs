@@ -10,8 +10,8 @@ const LICENSE_SHA: &str = "51882cd3cdba4e16f220f44ddb08a635c38c44ea6e0975db2574f
 
 pub fn sidecar() -> TaskResult {
     fs::create_dir_all("build")?;
-    fetch(RELEASE, ARCHIVE)?;
-    fetch(LICENSE, LICENSE_PATH)?;
+    fetch(RELEASE, ARCHIVE, ARCHIVE_SHA)?;
+    fetch(LICENSE, LICENSE_PATH, LICENSE_SHA)?;
     noto()?;
     conpty()?;
     anakron()?;
@@ -43,21 +43,63 @@ print(f'archive SHA-256: {archive_sha}')
         )
         .args([ARCHIVE, LICENSE_PATH, ARCHIVE_SHA, LICENSE_SHA]))
 }
-fn fetch(url: &str, path: &str) -> TaskResult {
-    if !Path::new(path).exists() {
-        let temporary = format!("{path}.download");
-        run(Command::new("curl").args([
-            "--fail",
-            "--location",
-            "--retry",
-            "2",
-            "--output",
-            &temporary,
-            url,
-        ]))?;
-        fs::rename(temporary, path)?;
+/// Download `url` to `path` unless a file with the pinned SHA-256 is already
+/// there. A cached file that does not match (stale, or cut short) is deleted
+/// and fetched again once; a download that does not match is an error. curl
+/// gives up on a slow connect, a stalled transfer and a whole transfer that
+/// runs too long, and retries a bounded number of times.
+fn fetch(url: &str, path: &str, sha: &str) -> TaskResult {
+    if Path::new(path).exists() {
+        if sha256(path)? == sha {
+            return Ok(());
+        }
+        println!("{path}: SHA-256 differs from the pin; downloading it again");
+        fs::remove_file(path)?;
     }
+    let temporary = format!("{path}.download");
+    run(Command::new("curl").args([
+        "--fail",
+        "--location",
+        "--silent",
+        "--show-error",
+        "--connect-timeout",
+        "30",
+        // Abort a transfer slower than 10 KB/s for a minute; the largest
+        // file (Cascadia, 143 MiB) gets 15 minutes per attempt.
+        "--speed-limit",
+        "10000",
+        "--speed-time",
+        "60",
+        "--max-time",
+        "900",
+        "--retry",
+        "3",
+        "--retry-delay",
+        "10",
+        "--output",
+        &temporary,
+        url,
+    ]))?;
+    let actual = sha256(&temporary)?;
+    if actual != sha {
+        fs::remove_file(&temporary)?;
+        return Err(format!("SHA-256 mismatch for {url}: {actual}, pinned {sha}").into());
+    }
+    fs::rename(temporary, path)?;
     Ok(())
+}
+fn sha256(path: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let output = Command::new("python3")
+        .args([
+            "-c",
+            "import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())",
+            path,
+        ])
+        .output()?;
+    if !output.status.success() {
+        return Err(format!("SHA-256 of {path} failed").into());
+    }
+    Ok(String::from_utf8(output.stdout)?.trim().into())
 }
 
 /// Symbols Nerd Font 3.4.0, the Nerd Font component: the exact archive Ghostty
@@ -66,7 +108,8 @@ fn fetch(url: &str, path: &str) -> TaskResult {
 fn symbols() -> TaskResult {
     const URL: &str = "https://deps.files.ghostty.org/NerdFontsSymbolsOnly-3.4.0.tar.gz";
     const ARCHIVE: &str = "build/NerdFontsSymbolsOnly-3.4.0.tar.gz";
-    fetch(URL, ARCHIVE)?;
+    const SHA: &str = "1164d1b956d4bde248d7b2f0998c43cc94f5202431a1564a793895b1e73b0d04";
+    fetch(URL, ARCHIVE, SHA)?;
     run(Command::new("python3").args([
         "-c",
         r"
@@ -118,7 +161,7 @@ fn noto() -> TaskResult {
     ];
     for (url, name, hash) in FILES {
         let cached = format!("build/noto-{name}");
-        fetch(url, &cached)?;
+        fetch(url, &cached, hash)?;
         run(Command::new("python3").args([
             "-c",
             r"
@@ -168,8 +211,16 @@ fn conpty() -> TaskResult {
     const PACKAGE: &str = "build/Microsoft.Windows.Console.ConPTY.1.25.260930003.nupkg";
     const TERMINAL_URL: &str = "https://github.com/microsoft/terminal/releases/download/v1.25.2733.0/Microsoft.WindowsTerminal_1.25.2733.0_x64.zip";
     const TERMINAL: &str = "build/Microsoft.WindowsTerminal_1.25.2733.0_x64.zip";
-    fetch(URL, PACKAGE)?;
-    fetch(TERMINAL_URL, TERMINAL)?;
+    fetch(
+        URL,
+        PACKAGE,
+        "02b07b349af66d801159bdf9e440d4a1ce78bb951f37fc8609731665afdae7ee",
+    )?;
+    fetch(
+        TERMINAL_URL,
+        TERMINAL,
+        "bf3ef2012f6c44d8340a4c58125acc9498d19b580f9890dc043cdf831852e796",
+    )?;
     run(Command::new("python3").args([
         "-c",
         r"

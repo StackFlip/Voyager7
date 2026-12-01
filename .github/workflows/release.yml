@@ -29,6 +29,9 @@ jobs:
       contents: write
     env:
       CARGO_TERM_COLOR: always
+      # Nothing is cached between runs (setup action), so incremental data
+      # would only take disk.
+      CARGO_INCREMENTAL: 0
       VOYAGER7_CHANNEL: stable
       PUBLISH: ${{ github.event_name == 'push' || !inputs.dry_run }}
     steps:
@@ -69,6 +72,9 @@ jobs:
 
       - name: Package
         run: nix develop --command cargo xtask package
+
+      - name: Disk after packaging
+        run: df -h / "$RUNNER_TEMP"
 
       - name: Size budget
         run: nix develop --command cargo xtask size

@@ -6,6 +6,11 @@ description: >-
 runs:
   using: composite
   steps:
+    # The hosted runner has about 14 GB of disk; these probes show where it goes.
+    - name: Disk before setup
+      shell: bash
+      run: df -h / "$RUNNER_TEMP"
+
     - name: Install Nix
       uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
       with:
@@ -47,19 +52,21 @@ runs:
         key: zig-${{ runner.os }}-${{ hashFiles('flake.lock', 'patches/zig/**') }}-${{ steps.keys.outputs.ghostty }}-${{ hashFiles('patches/ghostty/**') }}
         restore-keys: zig-${{ runner.os }}-${{ hashFiles('flake.lock', 'patches/zig/**') }}-
 
-    # Saved once per toolchain and lock file: dependencies stay built, while
-    # workspace crates rebuild on every run.
-    - name: Cache Cargo
+    # Crate downloads only. target/ is not cached: restored old outputs, the
+    # cache archive and a fresh build together could fill the runner's disk,
+    # and a release must not reuse CI's artifacts. Every run builds from source.
+    - name: Cache Cargo downloads
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ~/.cargo/git/db
-          target
-        key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'flake.lock') }}
+        key: cargo-downloads-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: cargo-downloads-${{ runner.os }}-
 
     # Pinned, SHA-256 checked inputs of `cargo xtask package` (xtask/src/sidecar.rs).
+    # A restored file that does not match its pin is downloaded again.
     - name: Cache package downloads
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -75,3 +82,7 @@ runs:
       if: steps.vt.outputs.cache-hit != 'true'
       shell: bash
       run: nix develop --command env TARGETS="x86_64-linux-gnu x86_64-windows.win7-gnu" bash scripts/build-vt.sh
+
+    - name: Disk after setup
+      shell: bash
+      run: df -h / "$RUNNER_TEMP"
