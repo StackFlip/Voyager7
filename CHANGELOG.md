@@ -45,8 +45,8 @@ on libghostty-vt and Direct3D 11. Documentation: https://voyager7.stackflip.dev
   19 CLI `+actions` work today; see https://voyager7.stackflip.dev/ghostty-compatibility.html
 - Licensing: Voyager7's own code is MIT. Bundled components (libghostty-vt, ConPTY, Rust
   crates, sidecar fonts) keep their own licences: Setup and the portable ZIP include `LICENSE`
-  and `NOTICE`, and the standalone executable carries the same texts built in, printed by a
-  built-in licence command. Packages are unsigned, so SmartScreen may warn on first run.
+  and `NOTICE`, and the standalone executable carries the same texts built in, printed by
+  `voyager7 +show-licenses`. Packages are unsigned, so SmartScreen may warn on first run.
 
 [Unreleased]: https://github.com/StackFlip/Voyager7/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/StackFlip/Voyager7/releases/tag/v1.0.0

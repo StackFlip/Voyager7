@@ -137,4 +137,5 @@ Voyager7's own code is MIT-licensed; see
 [LICENSE](https://github.com/StackFlip/Voyager7/blob/main/LICENSE). Bundled components
 (libghostty-vt, Ghostty data, ConPTY sidecars, Rust crates, and sidecar fonts) keep their own
 licences; see [licenses/](https://github.com/StackFlip/Voyager7/tree/main/licenses) and the
-`NOTICE` file shipped with release packages.
+`NOTICE` file shipped with release packages. The standalone executable prints the same texts
+with `voyager7 +show-licenses`.

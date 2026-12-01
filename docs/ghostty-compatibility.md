@@ -438,3 +438,5 @@ All 19 `+actions` from `crates/voyager7/src/cli/inventory.rs` (generated from pi
 | `+new-window` | partial | Supports `--class`, `--working-directory`, `--command`, `--title`, `--shell-integration`, `--v7-profile` and `-e` over named-pipe IPC with detached startup fallback (`crates/voyager7/src/instances.rs`). Missing: arbitrary `--<config-key>=<value>` per-window overrides accepted by Ghostty are rejected. |
 | `+new-tab` | partial | Supports `--class`, `--surface-id` (and `VOYAGER7_SURFACE_ID`), `--working-directory`, `--command`, `--title`, `--shell-integration`, `--v7-profile` and `-e` (`crates/voyager7/src/instances.rs`). Missing: arbitrary `--<config-key>=<value>` overrides accepted by Ghostty are rejected. |
 | `+toggle-quick-terminal` | works | Supports `--class` (and `--config`) over IPC with detached quick-terminal startup fallback (`crates/voyager7/src/instances.rs`). |
+
+Voyager7 also adds `+show-licenses`, which prints the LICENSE and NOTICE texts built into the executable. It is not a Ghostty action and is not counted above.

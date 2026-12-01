@@ -165,5 +165,6 @@ is the VT engine, and Ghostty defines the configuration, theme, and `+action` CL
 Voyager7's own code is MIT-licensed; see [LICENSE](LICENSE). Bundled components (libghostty-vt,
 Ghostty data, ConPTY sidecars, Rust crates, and sidecar fonts) keep their own licences; see
 [licenses/](licenses/) ([Distribution.txt](licenses/Distribution.txt),
-[README.md](licenses/README.md)) and the `NOTICE` file shipped with release packages. Windows
+[README.md](licenses/README.md)) and the `NOTICE` file shipped with release packages (the standalone executable prints the same
+texts with `voyager7 +show-licenses`). Windows
 release packages are unsigned, so SmartScreen may warn on first run.

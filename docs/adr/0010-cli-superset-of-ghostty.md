@@ -44,6 +44,7 @@ and the MIT notice next to the data.
 | `+new-window` | Implemented; class-selected local IPC, detached startup fallback, `--shell-integration` |
 | `+new-tab` | Implemented; `--surface-id`/`VOYAGER7_SURFACE_ID` or focused window, detached startup fallback |
 | `+toggle-quick-terminal` | Implemented; class-selected local IPC, detached startup fallback (ADR 0021) |
+| `+show-licenses` | Voyager7 only: prints the LICENSE and NOTICE texts built into the executable (2026-12-01) |
 
 `show-config` describes Voyager7's implemented effective defaults, not imagined
 support for every Ghostty setting. Unsupported configured keys remain visible
