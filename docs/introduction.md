@@ -90,7 +90,7 @@ SCREENSHOTS -->
 ## Features
 
 - **[Configuration, themes and CLI](configuration.md):** Ghostty configuration superset
-  (`v7-*` extensions), 821 built-in themes (`+list-themes`), native Settings editor, and
+  (`v7-*` extensions), 822 built-in themes (`+list-themes`), native Settings editor, and
   Ghostty `+action` CLI including `+ssh`.
 - **[Tabs and titles](tabs-and-titles.md):** File Pilot-style GPU tab strip (native
   caption on Windows 10, native Aero caption on Windows 7), per-tab taskbar thumbnails, and

@@ -38,7 +38,7 @@ Windows' app mode and switches live when it changes (Windows 7 is always
 light). Names are looked up in the `themes` folder beside the configuration
 (`%APPDATA%\Voyager7\themes`, Ghostty's `~/.config/ghostty/themes`), then in
 the collection built into `voyager7.exe`: the 819 themes Ghostty v1.4.0 ships
-plus Windows Terminal's Campbell and Campbell Powershell. A theme file is
+plus Windows Terminal's Campbell, Campbell Powershell and Vintage. A theme file is
 Ghostty configuration (it cannot set `theme` or `config-file`), and every
 colour key in your configuration overrides the theme, wherever it is. `voyager7
 +list-themes` previews them all interactively in cmd, PowerShell or Voyager7
@@ -113,6 +113,12 @@ keys; CLI forms like `--v7-bidi=off` also work). Run `voyager7 +explain-config
   clipboard holds one line and a line break after it, paste the line without
   the break, so a copied command does not run at once (Windows Terminal's
   `trimPaste`). A trimmed line needs no paste confirmation.
+- `v7-default-terminal-exclude` (comma-separated program file names, default
+  empty): programs that keep their own console window when Voyager7 is the
+  default terminal through its Explorer hook (`v7-defterm.dll` on Windows 7,
+  8.1 and older Windows 10), such as `far.exe, game.exe`. Read when the hook
+  starts (at logon, or when choosing Voyager7 (hook) in Settings); see
+  [Default terminal](default-terminal.md).
 - `v7-profiles`, `v7-profile-detect`, `v7-profile-fragments`,
   `v7-default-profile`, `v7-profile-order`,
   and the profile-file keys `v7-profile-name`, `v7-profile-icon`,
@@ -128,8 +134,9 @@ Color settings `background`, `foreground`, `palette`, `cursor-color`, `cursor-te
 
 ## CLI actions
 
-The CLI recognizes all pinned Ghostty `+action` names. Use `+help` or
-`+action --help`; pending features exit with a clear unsupported diagnostic.
+All 19 pinned Ghostty CLI `+action` commands are implemented (see
+[Ghostty compatibility](ghostty-compatibility.md)). Use `+help` or
+`+action --help` for each command's options.
 `voyager7 +ssh user@host` runs ssh (Windows 10's OpenSSH from PATH, or
 `--ssh=<path>`, such as Git for Windows' or a portable Win32-OpenSSH on
 Windows 7), forwards `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`,

@@ -27,7 +27,7 @@ data, packed by `cargo xtask themes` from two SHA-256-pinned sources: the
 iTerm2-Color-Schemes release Ghostty v1.4.0 pins
 (`ghostty-themes-release-20261019-151001-86a776d.tgz`, MIT, Mark Badolato;
 each theme's copyright belongs to its author) and Windows Terminal
-v1.25.3131.0's `defaults.json` for Campbell and Campbell Powershell (MIT,
+v1.25.3131.0's `defaults.json` for Campbell, Campbell Powershell and Vintage (MIT,
 Microsoft), checked in as `crates/v7-core/data/themes/`. The `+list-themes`
 sample text and `lorem_ipsum.txt` are Ghostty's (MIT). The notices are in
 [Third-party.txt](Third-party.txt).
@@ -36,6 +36,6 @@ sample text and `lorem_ipsum.txt` are Ghostty's (MIT). The notices are in
 compiled into the shipped programs: what libghostty-vt bundles (uucode and its
 Unicode data, the Hoehrmann UTF-8 decoder, Zig's standard library) and every
 Rust crate in the Windows build graph (`cargo tree -e normal --target
-x86_64-pc-windows-gnu` for voyager7, voyager7-console and voyager7-setup), with
+x86_64-pc-windows-gnu` for voyager7, voyager7-console, voyager7-setup, v7-hook and v7-defterm), with
 the licence each is used under and the licence texts. Packaging appends it to
 NOTICE. Regenerate the list when Cargo.lock changes.

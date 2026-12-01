@@ -22,6 +22,9 @@
 - The scraper path still polls. Only the hooks turn polling into push.
 - 32-bit (WOW64) children fall back to the Scraper; x64 programs that emit VT (such as
   Win32-OpenSSH) get the full libghostty-vt experience through the Hook.
+- When a tab's program cannot be found, no message is shown: the tab or first window closes, and
+  for a new tab the rest of the app keeps running.
+- `vttest` test 1 (cursor movements) draws wrong under Cygwin.
 
 ## Unverified areas
 
