@@ -136,8 +136,10 @@ The documentation site is <https://voyager7.stackflip.dev>, built from `docs/`. 
   (antivirus coexistence with the Hook; end-to-end WSL verification).
 - [Known limits and FAQ](docs/known-limits.md): Windows 7 limits, kitty graphics cursor
   caveat, APC Glyph Protocol status, unverified areas, and Plink notes.
-- [Installing Voyager7](docs/install.md): Setup, portable ZIP, `standalone-min`, silent
-  switches, sidecar fonts, `+version --full`, and forcing the Windows 7 Backend.
+- [Download and install](docs/download.md): quick Windows download and setup guide;
+  see [Installer flags and packaging](docs/install.md) for Setup, portable ZIP,
+  `standalone-min`, silent switches, sidecar fonts, `+version --full`, and forcing the
+  Windows 7 Backend.
 - [Configuration and CLI](docs/configuration.md): config files, `window-theme`, `theme`,
   Settings editor, all `v7-*` keys, and `+action` CLI commands.
 - [References and prior art](docs/references.md): Microsoft console documentation and prior

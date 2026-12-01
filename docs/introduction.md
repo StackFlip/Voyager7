@@ -3,14 +3,21 @@
 A terminal emulator for 64-bit Windows 7 and later, built in Rust on
 [libghostty-vt](https://github.com/ghostty-org/ghostty) and Direct3D 11.
 
+<div class="v7-download">
+<div class="v7-actions">
+<a class="v7-btn v7-btn-primary" href="https://github.com/StackFlip/Voyager7/releases/latest/download/Voyager7-Setup.exe">
+<svg class="v7-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 1.5a.75.75 0 0 1 .75.75v6.69l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 1 1 1.06-1.06l2.22 2.22V2.25A.75.75 0 0 1 8 1.5ZM2.75 13a.75.75 0 0 0 0 1.5h10.5a.75.75 0 0 0 0-1.5H2.75Z"/></svg>
+Download for Windows
+</a>
+<a class="v7-btn v7-btn-secondary" href="download.html">Install guide &amp; other downloads</a>
+</div>
+<p class="v7-download-meta">64-bit Windows 7 SP1 and later · Voyager7-Setup.exe (about 16 MB) · <a href="https://github.com/StackFlip/Voyager7/releases">All releases</a> · <a href="https://github.com/StackFlip/Voyager7">Source on GitHub</a></p>
+</div>
+
 Version 1.0.0 runs interactively on 64-bit Windows 7 SP1 (Hook + Scraper) and
 Windows 10 1809+ (ConPTY), with tabs, splits, Ghostty configuration and CLI
 actions, native Settings and Inspector windows, and a Windows installer.
 Packages are unsigned, so SmartScreen may warn on first run.
-
-Download it from the [releases page](https://github.com/StackFlip/Voyager7/releases),
-then see [Install](install.md). The source is on
-[GitHub](https://github.com/StackFlip/Voyager7).
 
 ## Goal
 
@@ -28,8 +35,9 @@ then see [Install](install.md). The source is on
 
 ## Getting started
 
-There are three packages (see [Install](install.md) for silent-install flags, sidecars, and
-`+version --full`):
+For step-by-step setup, see [Download and install](download.md). There are three
+packages (see [Installer flags and packaging](install.md) for silent-install flags,
+sidecars, and `+version --full`):
 
 - **Installer (`Voyager7-Setup.exe`):** per-user install to `%LOCALAPPDATA%\Programs\Voyager7`
   with optional sidecar fonts (Cascadia Mono, Noto Color/Mono Emoji, Symbols Nerd Font 3.4.0,

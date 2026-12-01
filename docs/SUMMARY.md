@@ -4,7 +4,8 @@
 
 # Using Voyager7
 
-- [Install](install.md)
+- [Download and install](download.md)
+  - [Installer flags and packaging](install.md)
 - [Configuration and CLI](configuration.md)
   - [Configuration reference](reference/config.md)
   - [Keybind action reference](reference/actions.md)

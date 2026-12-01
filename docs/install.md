@@ -1,4 +1,6 @@
-# Installing Voyager7
+# Installer flags and packaging
+
+Looking for the quick download and setup guide? See [Download and install](download.md).
 
 ## Windows packages
 
