@@ -870,7 +870,7 @@ unsafe extern "system" fn face_procedure(
                 WM_PAINT => {
                     let mut paint: PAINTSTRUCT = core::mem::zeroed();
                     let dc = BeginPaint(window, &raw mut paint);
-                    face(window, dc);
+                    buffered_face(window, dc);
                     EndPaint(window, &raw const paint);
                     return 0;
                 }
@@ -883,11 +883,83 @@ unsafe extern "system" fn face_procedure(
             }
         }
         let result = CallWindowProcW(previous, window, message, word, long);
-        // Hover and focus changes repaint the custom face.
-        if dark() && matches!(message, 0x0200 | 0x02a3 | 0x0007 | 0x0008 | 0x0202) {
+        // Hover and focus changes repaint the custom face. Every mouse
+        // move repainted it, a flicker while the pointer rested on it:
+        // the face changes only when the pointer comes and goes.
+        let hot = HOT.load(Ordering::Relaxed);
+        let changed = match message {
+            // WM_MOUSEMOVE: the pointer came; WM_MOUSELEAVE follows its leaving.
+            0x0200 => {
+                if hot != window {
+                    HOT.store(window, Ordering::Relaxed);
+                    let mut track =
+                        windows_sys::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT {
+                            cbSize: core::mem::size_of::<
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT,
+                            >() as u32,
+                            dwFlags: windows_sys::Win32::UI::Input::KeyboardAndMouse::TME_LEAVE,
+                            hwndTrack: window,
+                            dwHoverTime: 0,
+                        };
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::TrackMouseEvent(
+                        &raw mut track,
+                    );
+                }
+                hot != window
+            }
+            0x02a3 | 0x0082 => {
+                // WM_MOUSELEAVE, WM_NCDESTROY
+                if hot == window {
+                    HOT.store(ptr::null_mut(), Ordering::Relaxed);
+                }
+                message == 0x02a3
+            }
+            // Focus set and lost, a click released.
+            0x0007 | 0x0008 | 0x0202 => true,
+            _ => false,
+        };
+        if dark() && changed {
             InvalidateRect(window, ptr::null(), 0);
         }
         result
+    }
+}
+/// The subclassed control under the pointer, if any: its face is hot.
+static HOT: core::sync::atomic::AtomicPtr<core::ffi::c_void> =
+    core::sync::atomic::AtomicPtr::new(ptr::null_mut());
+/// The face drawn off screen, then shown at once: the frame, the entry
+/// (the parent's owner drawing) and the chevron each painted on their own
+/// showed as a flicker.
+fn buffered_face(window: HWND, dc: HDC) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, SRCCOPY,
+        SelectObject,
+    };
+    let mut rect = RECT::default();
+    // SAFETY: GDI objects made here are selected out and deleted before
+    // returning; `dc` is the caller's live paint DC.
+    unsafe {
+        GetClientRect(window, &raw mut rect);
+        let (width, height) = (rect.right, rect.bottom);
+        let memory = CreateCompatibleDC(dc);
+        let bitmap = if memory.is_null() || width <= 0 || height <= 0 {
+            ptr::null_mut()
+        } else {
+            CreateCompatibleBitmap(dc, width, height)
+        };
+        if bitmap.is_null() {
+            if !memory.is_null() {
+                DeleteDC(memory);
+            }
+            face(window, dc);
+            return;
+        }
+        let old = SelectObject(memory, bitmap);
+        face(window, memory);
+        BitBlt(dc, 0, 0, width, height, memory, 0, 0, SRCCOPY);
+        SelectObject(memory, old);
+        DeleteObject(bitmap);
+        DeleteDC(memory);
     }
 }
 fn face(window: HWND, dc: HDC) {
