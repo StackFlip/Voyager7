@@ -464,7 +464,14 @@ pub(crate) fn select(w: HWND, pane: &mut Pane, model: &Editor) {
     look::set_text(w, HEADING, &heading);
     source(w, pane, index);
     for (_, field, option, _) in FIELDS {
-        look::set_text(w, field, &editor.value(index, option));
+        // A field being typed in keeps its caret: setting the same text
+        // again (the list refresh after each renaming keystroke) would put
+        // it back at the start, so the next letter went first. Names are
+        // stored trimmed: the space typed between two words stays.
+        let value = editor.value(index, option);
+        if look::text_of(w, field).trim() != value.trim() {
+            look::set_text(w, field, &value);
+        }
     }
     let inherit = editor.value(index, Field::Directory).is_empty();
     check(w, PARENT, inherit);
