@@ -1,5 +1,7 @@
 # Shell profiles
 
+![The Profiles page of Settings: Command Prompt, Windows PowerShell and a Nushell profile](images/demo-settings-profiles.png)
+
 On Windows, Voyager7 lists the shells you have installed, as Windows Terminal
 and VS Code do ([ADR 0013](adr/0013-shell-profiles.md)). The ▾ beside +
 lists them; Settings, the Command Palette and About stay in the ☰ menu. Click a

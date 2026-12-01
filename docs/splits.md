@@ -1,5 +1,7 @@
 # Splits
 
+![A Voyager7 tab split three ways: Nushell on the left, cmd and Windows PowerShell stacked on the right](images/demo-splits.png)
+
 A tab can hold several terminals side by side or stacked, as in Ghostty. Each
 split is its own terminal with its own shell: on Windows 10 its own ConPTY, on
 Windows 7 its own Hook and Scraper agent. The actions, keys, settings and their

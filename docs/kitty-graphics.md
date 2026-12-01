@@ -1,5 +1,7 @@
 # Kitty graphics
 
+![The kitty graphics demo on Windows 7: images above and below text, cropped, scaled and as placeholders](images/demo-kitty.png)
+
 Programs can show images with the
 [kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), as in
 Ghostty ([ADR 0017](adr/0017-kitty-graphics.md)): PNG, RGB and RGBA, zlib

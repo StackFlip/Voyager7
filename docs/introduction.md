@@ -107,6 +107,27 @@ The same cmd window in each, so only the window itself changes.
 
 SCREENSHOTS -->
 
+## In use
+
+<div class="v7-gallery">
+<figure>
+<a href="images/demo-nushell.png"><img src="images/demo-nushell.png" alt="Nushell on Windows 7 in Voyager7, listing files as a table" loading="lazy"></a>
+<figcaption>Nushell on Windows 7.</figcaption>
+</figure>
+<figure>
+<a href="images/demo-splits.png"><img src="images/demo-splits.png" alt="Voyager7 with four tabs and a split tab: Nushell, cmd and Windows PowerShell side by side" loading="lazy"></a>
+<figcaption>Tabs, shell profiles and splits.</figcaption>
+</figure>
+<figure>
+<a href="images/demo-kitty.png"><img src="images/demo-kitty.png" alt="The kitty graphics demo in Voyager7 on Windows 7" loading="lazy"></a>
+<figcaption>Kitty graphics on Windows 7.</figcaption>
+</figure>
+<figure>
+<a href="images/demo-truecolor.png"><img src="images/demo-truecolor.png" alt="The truecolor demo: smooth gray, red, green, blue and rainbow ramps" loading="lazy"></a>
+<figcaption>24-bit colour.</figcaption>
+</figure>
+</div>
+
 ## Features
 
 - **[Configuration, themes and CLI](configuration.md):** Ghostty configuration superset

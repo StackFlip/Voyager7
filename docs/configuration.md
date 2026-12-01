@@ -47,6 +47,8 @@ colour key in your configuration overrides the theme, wherever it is. `voyager7
 
 ## Settings editor
 
+![The Settings window showing All settings with their values and sources](images/demo-settings.png)
+
 Settings (Ctrl+,) keeps the compact Key / Value / Source list with a filter and
 adds a category tree on its left (Appearance, Font, Window, Tabs, Splits,
 Keybinds, Profiles, Notifications, Clipboard, Mouse, Terminal, and All
