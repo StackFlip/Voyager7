@@ -3,6 +3,12 @@
 A terminal emulator for 64-bit Windows 7 and later, built in Rust on
 [libghostty-vt](https://github.com/ghostty-org/ghostty) and Direct3D 11.
 
+**Download:** [**Voyager7-Setup.exe**](https://github.com/StackFlip/Voyager7/releases/latest/download/Voyager7-Setup.exe)
+(64-bit Windows 7 SP1 and later, about 16 MB) ·
+[All releases](https://github.com/StackFlip/Voyager7/releases) ·
+[Install guide](https://voyager7.stackflip.dev/download.html) ·
+[Docs](https://voyager7.stackflip.dev/)
+
 > **Status:** 1.0.0. Runs interactively on 64-bit Windows 7 SP1 (Hook + Scraper) and Windows 10
 > 1809+ (ConPTY), with tabs, splits, Ghostty configuration and CLI actions, native Settings and
 > Inspector windows, and a Windows installer. `standalone-min` stays under the 5,000,000-byte
@@ -26,8 +32,11 @@ A terminal emulator for 64-bit Windows 7 and later, built in Rust on
 
 ## Getting started
 
-Release packages are built with `cargo xtask package` into `dist/` (see
-[docs/install.md](docs/install.md) for silent-install flags, sidecars, and `+version --full`):
+For step-by-step setup, download
+[**Voyager7-Setup.exe**](https://github.com/StackFlip/Voyager7/releases/latest/download/Voyager7-Setup.exe)
+and see [docs/download.md](docs/download.md). Release packages can also be built from source with
+`cargo xtask package` into `dist/` (see [docs/install.md](docs/install.md) for silent-install
+flags, sidecars, and `+version --full`):
 
 - **Installer (`Voyager7-Setup.exe`):** per-user install to `%LOCALAPPDATA%\Programs\Voyager7`
   with optional sidecar fonts (Cascadia Mono, Noto Color/Mono Emoji, Symbols Nerd Font 3.4.0,
