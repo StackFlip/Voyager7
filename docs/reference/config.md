@@ -29,7 +29,6 @@ Warning: This setting cannot be reloaded at runtime. To change the language
 you must fully restart Ghostty.
 
 GTK only.
-Available since 1.3.0.
 
 ### `font-family`
 
@@ -391,8 +390,6 @@ Available options:
 
   * `cursor` - Break runs under the cursor.
 
-Available since: 1.2.0
-
 ### `alpha-blending`
 
 *Not applied on Windows.*
@@ -419,8 +416,6 @@ Valid values:
 * `linear-corrected` - Same as `linear`, but with a correction step applied
   for text that makes it look nearly or completely identical to `native`,
   but without any of the darkening artifacts.
-
-Available since: 1.1.0
 
 ### `adjust-cell-width`
 
@@ -668,8 +663,6 @@ For sufficiently large images, this could lead to a large increase in
 memory usage (specifically VRAM usage). A future Ghostty improvement
 will resolve this by sharing image textures across terminals.
 
-Available since: 1.2.0
-
 ### `background-image-opacity`
 
 *Not applied on Windows.*
@@ -692,8 +685,6 @@ configured `background-opacity` is `0.5` and `background-image-opacity`
 is set to `1.5`, then the final opacity of the background image will be
 `0.5 * 1.5 = 0.75`.
 
-Available since: 1.2.0
-
 ### `background-image-position`
 
 *Not applied on Windows.*
@@ -712,8 +703,6 @@ Valid values are:
   * `bottom-right`
 
 The default value is `center`.
-
-Available since: 1.2.0
 
 ### `background-image-fit`
 
@@ -746,8 +735,6 @@ Valid values are:
 
 The default value is `contain`.
 
-Available since: 1.2.0
-
 ### `background-image-repeat`
 
 *Not applied on Windows.*
@@ -759,8 +746,6 @@ would otherwise be blank space around it because it doesn't completely
 fill the terminal area.
 
 The default value is `false`.
-
-Available since: 1.2.0
 
 ### `selection-foreground`
 
@@ -804,8 +789,6 @@ when typing languages such as Japanese).
 If this is `false`, then the selection can still be manually
 cleared by clicking once or by pressing `escape`.
 
-Available since: 1.2.0
-
 ### `selection-clear-on-copy`
 
 **Default:** `false`
@@ -847,8 +830,6 @@ To add or remove specific characters, you can set this to a custom value.
 For example, to treat semicolons as part of words:
 
     selection-word-chars = "\t '\"│`|:,()[]{}<>$"
-
-Available since: 1.3.0
 
 ### `minimum-contrast`
 
@@ -912,8 +893,6 @@ to customize their palette without having to specify all 256 colors.
 For more information on how the generation works, see here:
 https://gist.github.com/jake-stewart/0a8ea46159a7da2c808e5be2177e1783
 
-Available since: 1.3.0
-
 ### `palette-harmonious`
 
 *Not applied on Windows.*
@@ -933,8 +912,6 @@ This has no effect if `palette-generate` is disabled.
 
 For more information see `palette-generate`.
 
-Available since: 1.3.0
-
 ### `cursor-color`
 
 **Default:** empty
@@ -948,10 +925,8 @@ Additionally, special values can be used to set the color to match
 other colors at runtime:
 
   * `cell-foreground` - Match the cell foreground color.
-    (Available since: 1.2.0)
 
   * `cell-background` - Match the cell background color.
-    (Available since: 1.2.0)
 
 ### `cursor-invert-fg-bg`
 
@@ -1165,8 +1140,6 @@ such as a Neovim and Tmux may not respect the `background-opacity`
 Setting this to `true` will apply the `background-opacity` to all cells
 regardless of whether they have an explicit background color set or not.
 
-Available since: 1.2.0
-
 ### `background-blur`
 
 **Default:** `false`
@@ -1239,8 +1212,6 @@ Specified as either hex (`#RRGGBB` or `RRGGBB`) or a named X11 color.
 The color of the split divider. If this is not set, a default will be chosen.
 Specified as either hex (`#RRGGBB` or `RRGGBB`) or a named X11 color.
 
-Available since: 1.1.0
-
 ### `split-preserve-zoom`
 
 **Default:** `no-navigation`
@@ -1257,8 +1228,6 @@ change the zoomed split to the newly focused split instead of unzooming.
 Any options can also be prefixed with `no-` to disable that option.
 
 Example: `split-preserve-zoom = navigation`
-
-Available since: 1.3.0
 
 ### `search-foreground`
 
@@ -1324,11 +1293,11 @@ to offload shell argument expansion.
 To avoid shell expansion altogether, prefix the command with `direct:`, e.g.
 `direct:nvim foo`. This will avoid the roundtrip to `/bin/sh` but will also
 not support any shell parsing such as arguments with spaces, filepaths with
-`~`, globs, etc. (Available since: 1.2.0)
+`~`, globs, etc.
 
 You can also explicitly prefix the command with `shell:` to always wrap the
 command in a shell. This can be used to ensure our heuristics to choose the
-right mode are not used in case they are wrong. (Available since: 1.2.0)
+right mode are not used in case they are wrong.
 
 This command will be used for all new terminal surfaces, i.e. new windows,
 tabs, etc. If you want to run a command only for the first terminal surface
@@ -1398,8 +1367,6 @@ On GTK, there is a context menu item that will enable command finished
 notifications for a single command, overriding the `never` and `unfocused`
 options.
 
-Available since 1.3.0.
-
 ### `notify-on-command-finish-action`
 
 **Default:** `bell,no-notify`
@@ -1414,8 +1381,6 @@ Available options:
 
 Options can be combined by listing them as a comma separated list. Options
 can be negated by prefixing them with `no-`. For example `no-bell,notify`.
-
-Available since 1.3.0.
 
 ### `notify-on-command-finish-after`
 
@@ -1451,8 +1416,6 @@ A future update may disallow this.
 
 The maximum value is `584y 49w 23h 34m 33s 709ms 551µs 615ns`. Any
 value larger than this will be clamped to the maximum value.
-
-Available since 1.3.0
 
 ### `env`
 
@@ -1493,7 +1456,6 @@ These environment variables _will not_ be passed to commands run by Ghostty
 for other purposes, like `open` or `xdg-open` used to open URLs in your
 browser.
 
-Available since: 1.2.0
 
 On Windows: variable names ignore case, so Path and PATH are one entry. A profile file can set env for its own tabs. When Windows' environment changes (System Properties, setx), new tabs see the change without restarting Voyager7.
 
@@ -1540,8 +1502,6 @@ is starting, so missing paths will not show up in config validation.
 
 Changing this configuration at runtime will only affect new
 terminals.
-
-Available since: 1.2.0
 
 ### `wait-after-command`
 
@@ -1716,8 +1676,6 @@ OSC 8 hyperlinks are not highlighted, previewed, copied, or opened.
 
 This does not affect URL matching controlled by `link-url`.
 
-Available since: 1.4.0
-
 ### `link-previews`
 
 **Default:** `true`
@@ -1729,7 +1687,6 @@ previews are never shown. When set to "osc8", link previews are only shown
 for hyperlinks created with the OSC 8 sequence (in this case, the link text
 can differ from the link destination).
 
-Available since: 1.2.0
 
 On Windows: the target shows in a small label at the bottom of the terminal while Ctrl is held over a link.
 
@@ -1740,8 +1697,6 @@ On Windows: the target shows in a small label at the bottom of the terminal whil
 Whether to start the window in a maximized state. This setting applies
 to new windows and does not apply to tabs, splits, etc. However, this setting
 will apply to all new windows, not just the first one.
-
-Available since: 1.1.0
 
 ### `fullscreen`
 
@@ -2016,8 +1971,6 @@ the behavior of the keybind. These are:
    applies to actions that are surface-specific. For actions that
    are already global (e.g. `quit`), this prefix has no effect.
 
-   Available since: 1.0.0
-
  * `global:`
 
    Make the keybind global. By default, keybinds only work within Ghostty
@@ -2029,8 +1982,6 @@ the behavior of the keybind. These are:
    Note: this does not work in all environments; see the additional notes
    below for more information.
 
-   Available since: 1.0.0 on macOS, 1.2.0 on GTK
-
  * `unconsumed:`
 
    Do not consume the input. By default, a keybind will consume the input,
@@ -2041,8 +1992,6 @@ the behavior of the keybind. These are:
    `all:`-prefixed keybinds will always consume the input regardless of
    this setting. Since they are not associated with a specific terminal
    surface, they're never encoded.
-
-   Available since: 1.0.0
 
  * `performable:`
 
@@ -2059,8 +2008,6 @@ the behavior of the keybind. These are:
    action to be performed regardless of the state of the terminal.
    Performable keybinds will still work, they just won't appear as
    a shortcut label in the menu.
-
-   Available since: 1.1.0
 
 Keybind triggers are not unique per prefix combination. For example,
 `ctrl+a` and `global:ctrl+a` are not two separate keybinds. The keybind
@@ -2320,7 +2267,7 @@ Valid values are:
   excessive space above the first row. Any excess is shifted to the
   bottom.
 * `equal` - Balance the padding equally on all sides without any
-  top-padding cap. (Available since: 1.4.0)
+  top-padding cap.
 
 ### `window-padding-color`
 
@@ -2425,8 +2372,6 @@ Valid values:
 
    Prefer client-side decorations.
 
-   Available since: 1.1.0
-
  * `server`
 
    Prefer server-side decorations. This is only relevant on Linux with GTK,
@@ -2436,8 +2381,6 @@ Valid values:
 
    If `server` is set but the environment doesn't support server-side
    decorations, client-side decorations will be used instead.
-
-   Available since: 1.1.0
 
 The default value is `auto`.
 
@@ -2465,8 +2408,6 @@ If this setting is left unset, the system default font will be used.
 Note: any font available on the system may be used, this font is not
 required to be a fixed-width font.
 
-Available since: 1.0.0 on macOS, 1.1.0 on GTK
-
 ### `window-subtitle`
 
 *Not applied on Windows.*
@@ -2478,8 +2419,6 @@ The text that will be displayed in the subtitle of the window. Valid values:
      surface.
 
 This feature is only supported on GTK.
-
-Available since: 1.1.0
 
 ### `window-theme`
 
@@ -2653,23 +2592,17 @@ Whether to show the tab bar.
 
 Valid values:
 
- - `always`
+ - `always` (default)
 
-   Always display the tab bar, even when there's only one tab.
+   Always show the tabs, even when there is only one tab.
 
-   Available since: 1.2.0
+ - `auto`
 
- - `auto` *(default)*
-
-   Automatically show and hide the tab bar. The tab bar is only
-   shown when there are two or more tabs present.
+   Show the tabs only when there are two or more. With one tab, Windows 10 and 11 show its title in the title bar instead, and Windows 7 shows only the title bar.
 
  - `never`
 
-   Never show the tab bar. Tabs are only accessible via the tab
-   overview or by keybind actions.
-
-Currently only supported on Linux (GTK).
+   Never show the tabs. Switch tabs with key bindings or the Command Palette.
 
 ### `window-titlebar-background`
 
@@ -2718,8 +2651,6 @@ Valid values:
 
    Never show the drag handle. Splits then cannot be rearranged with
    mouse controls.
-
-Available since: 1.4.0.
 
 ### `resize-overlay`
 
@@ -2789,8 +2720,6 @@ A future update may disallow this.
 The maximum value is `584y 49w 23h 34m 33s 709ms 551µs 615ns`. Any
 value larger than this will be clamped to the maximum value.
 
-Available since 1.0.0
-
 ### `focus-follows-mouse`
 
 **Default:** `false`
@@ -2849,8 +2778,6 @@ instead.
 This can be changed at runtime and applies to writes that begin
 after the change.
 
-Available since: 1.4.0
-
 ### `clipboard-trim-trailing-spaces`
 
 **Default:** `true`
@@ -2889,8 +2816,6 @@ Warning: This can expose sensitive information at best and enable
 arbitrary code execution at worst (with a maliciously crafted title
 and a minor amount of user interaction).
 
-Available since: 1.0.1
-
 ### `image-storage-limit`
 
 The total amount of bytes that can be used for image data (e.g. the Kitty
@@ -2912,12 +2837,12 @@ Valid values:
 * `none` - Do not copy selected text automatically.
 
 * `primary` - On Linux, copy to the selection clipboard only. This has no
-  effect on macOS. (Available since: 1.4.0)
+  effect on macOS.
 
 * `clipboard` - Copy text to the system clipboard only.
 
 * `both` - Copy to both clipboards on Linux, and only the system clipboard
-  on macOS. (Available since: 1.4.0)
+  on macOS.
 
 For backward compatibility and convenience, a value of `true` is the same as
 `primary` on Linux and `clipboard` on macOS, and `false` is an alias for
@@ -3138,8 +3063,6 @@ This configuration is only supported on macOS. Linux doesn't
 support undo operations at all so this configuration has no
 effect.
 
-Available since: 1.2.0
-
 ### `quick-terminal-position`
 
 The position of the "quick" terminal window. To learn more about the
@@ -3182,8 +3105,6 @@ from the first by a comma (`,`). Percentage and pixel sizes can be mixed
 together: for instance, a size of `50%,500px` for a top-positioned quick
 terminal would be half a screen tall, and 500 pixels wide.
 
-Available since: 1.2.0
-
 ### `gtk-quick-terminal-layer`
 
 The layer of the quick terminal window. The higher the layer,
@@ -3211,8 +3132,6 @@ Valid values are:
 
 GTK Wayland only.
 
-Available since: 1.2.0
-
 ### `gtk-quick-terminal-namespace`
 
 The namespace for the quick terminal window.
@@ -3222,8 +3141,6 @@ scripts to determine the type of layer surfaces and to possibly apply
 unique effects.
 
 GTK Wayland only.
-
-Available since: 1.2.0
 
 ### `quick-terminal-screen`
 
@@ -3294,8 +3211,6 @@ The default value is `move`.
 Only implemented on macOS.
 On Linux the behavior is always equivalent to `move`.
 
-Available since: 1.1.0
-
 ### `quick-terminal-keyboard-interactivity`
 
 Determines under which circumstances that the quick terminal should receive
@@ -3324,8 +3239,6 @@ Valid values are:
 
 Only has an effect on Linux Wayland.
 On macOS the behavior is always equivalent to `on-demand`.
-
-Available since: 1.2.0
 
 ### `shell-integration`
 
@@ -3383,7 +3296,6 @@ Available features:
     remote hosts and propagates COLORTERM, TERM_PROGRAM, and TERM_PROGRAM_VERSION.
     Whether or not these variables will be accepted by the remote host(s) will
     depend on whether or not the variables are allowed in their sshd_config.
-    (Available since: 1.2.0)
 
   * `ssh-terminfo` - Enable automatic terminfo installation on remote hosts.
     Attempts to install Ghostty's embedded terminfo entry using `tic` on local
@@ -3391,7 +3303,6 @@ Available features:
     installations are cached locally to avoid repeat installations.
     If desired, the `+ssh-cache` CLI action can be used to manage the installation
     cache manually using various arguments.
-    (Available since: 1.2.0)
 
   * `path` - Add Ghostty's binary directory to PATH. This ensures the `ghostty`
     command is available in the shell even if shell init scripts reset PATH.
@@ -3436,7 +3347,7 @@ command-palette-entry:
 
   * `command-palette-entry=clear` will clear all command entries. Warning: this
     removes ALL entries up to this point, including the default
-    entries. Available since: 1.4.0
+    entries.
 
 By default, the command palette is preloaded with most actions that might
 be useful in an interactive setting yet do not have easily accessible or
@@ -3446,8 +3357,6 @@ setting to an empty value:
 ```ini
 command-palette-entry =
 ```
-
-Available since: 1.2.0
 
 ### `osc-color-report-format`
 
@@ -3500,8 +3409,6 @@ Sizes larger than the screen are clamped to the screen.
 This is disabled by default because it lets any program, including one
 running on a remote machine, change the size of your window.
 
-Available since: 1.4.0
-
 ### `vt-xt-checksum-report`
 
 **Default:** `false`
@@ -3517,8 +3424,6 @@ the output of other programs.
 
 While this is disabled, XTCHECKSUM (`CSI Ps # y`), which changes how the
 checksum is calculated, is ignored as well.
-
-Available since: 1.4.0
 
 ### `vt-xt-checksum-extension`
 
@@ -3558,8 +3463,6 @@ Ghostty follows the implementation. The documentation describes bit 3
 as omitting cells that were never written to, but xterm skips those
 cells by default and counts them as spaces with the bit set, which is
 `undrawn` here. It also lists a bit 5 that xterm doesn't implement.
-
-Available since: 1.4.0
 
 ### `custom-shader`
 
@@ -3729,7 +3632,7 @@ Valid values are:
 
  * `audio`
 
-   Play a custom sound. (Available since 1.3.0 on macOS)
+   Play a custom sound.
 
  * `attention` *(enabled by default)*
 
@@ -3758,11 +3661,7 @@ Valid values are:
    Display a border around the alerted surface until the terminal is
    re-focused or interacted with (such as on keyboard input).
 
-   Available since: 1.2.0 on GTK, 1.2.1 on macOS
-
 Example: `audio`, `no-audio`, `system`, `no-system`
-
-Available since: 1.2.0
 
 ### `bell-audio-path`
 
@@ -3774,8 +3673,6 @@ configuration file that it is referenced from, or from the current working
 directory if this is used as a CLI flag. The path may be prefixed with `~/`
 to reference the user's home directory.
 
-Available since: 1.2.0 on GTK, 1.3.0 on macOS.
-
 ### `bell-audio-volume`
 
 **Default:** `0.5`
@@ -3783,8 +3680,6 @@ Available since: 1.2.0 on GTK, 1.3.0 on macOS.
 If `audio` is an enabled bell feature, this is the volume to play the audio
 file at (relative to the system volume). This is a floating point number
 ranging from 0.0 (silence) to 1.0 (as loud as possible). The default is 0.5.
-
-Available since: 1.2.0 on GTK, 1.3.0 on macOS.
 
 ### `app-notifications`
 
@@ -3815,8 +3710,6 @@ A value of "false" will disable all notifications. A value of "true" will
 enable all notifications.
 
 This configuration only applies to GTK.
-
-Available since: 1.1.0
 
 ### `macos-non-native-fullscreen`
 
@@ -3873,8 +3766,6 @@ Valid values are:
 The default value is `visible`.
 
 Changing this option at runtime only applies to new windows.
-
-Available since: 1.2.0
 
 ### `macos-titlebar-style`
 
@@ -4030,8 +3921,6 @@ Available values:
 
 Note: When the macOS application is hidden, keyboard layout changes
 will no longer be automatic. This is a limitation of macOS.
-
-Available since: 1.2.0
 
 ### `macos-auto-secure-input`
 
@@ -4194,8 +4083,6 @@ Valid values are:
 
 * `deny` - Deny Shortcuts from controlling Ghostty.
 
-Available since: 1.2.0
-
 ### `linux-cgroup`
 
 *Not applied on Windows.*
@@ -4285,8 +4172,6 @@ surfaces.
 Enable or disable GTK's OpenGL debugging logs. The default is `true` for
 debug builds, `false` for all others.
 
-Available since: 1.1.0
-
 ### `gtk-single-instance`
 
 *Not applied on Windows.*
@@ -4352,16 +4237,12 @@ If true, the close button of each tab is shown at the start of the tab
 (the left, in left-to-right languages) and the tab's icon at the end.
 This applies to both the tab bar and the tab overview. GTK only.
 
-Available since: 1.4.0
-
 ### `gtk-titlebar-hide-when-maximized`
 
 *Not applied on Windows.*
 
 If this is `true`, the titlebar will be hidden when the window is maximized,
 and shown when the titlebar is unmaximized. GTK only.
-
-Available since: 1.1.0
 
 ### `gtk-toolbar-style`
 
@@ -4418,8 +4299,6 @@ will switch between tabs. Scrolling left goes to the next tab and
 scrolling right goes to the previous tab. Set this to `false` to
 disable this behavior.
 
-Available since 1.4.0.
-
 ### `gtk-custom-css`
 
 *Not applied on Windows.*
@@ -4443,8 +4322,6 @@ Prepend a ? character to the file path to suppress errors if the file does
 not exist. If you want to include a file that begins with a literal ?
 character, surround the file path in double quotes (").
 The file size limit for a single stylesheet is 5MiB.
-
-Available since: 1.1.0
 
 ### `desktop-notifications`
 
@@ -4481,8 +4358,6 @@ escape sequences such as OSC 4. (Since Ghostty 1.2.0, the previous
 configuration `bold-is-bright` is deprecated and replaced by this
 usage).
 
-Available since Ghostty 1.2.0.
-
 ### `bold-is-bright`
 
 *Not applied on Windows.*
@@ -4496,8 +4371,6 @@ An older name that Ghostty still reads; see [`bold-color`](#bold-color).
 The opacity level (opposite of transparency) of the faint text. A value of
 1 is fully opaque and a value of 0 is fully transparent. A value less than 0
 or greater than 1 will be clamped to the nearest valid value.
-
-Available since Ghostty 1.2.0.
 
 ### `term`
 
@@ -4547,8 +4420,6 @@ Changing this value requires a full application restart to take effect.
 
 This is only supported on Linux, since this is the only platform
 where we have multiple options. On macOS, we always use `kqueue`.
-
-Available since: 1.2.0
 
 ### `auto-update`
 

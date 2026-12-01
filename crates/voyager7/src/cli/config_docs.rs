@@ -9,6 +9,7 @@ pub fn lookup<'a>(docs: &'a str, key: &str) -> Option<&'a str> {
     extension(key)
         .or_else(|| profile_extension(key))
         .or_else(|| theme(key))
+        .or_else(|| replaced(key))
         .or_else(|| {
             docs.split('\0')
                 .filter_map(|d| d.split_once('\n'))
@@ -19,13 +20,53 @@ pub fn lookup<'a>(docs: &'a str, key: &str) -> Option<&'a str> {
 /// What Settings and the reference page show for a key: its text, then the
 /// Windows note, if any.
 pub fn documentation(docs: &str, key: &str) -> String {
-    let mut text = String::from(lookup(docs, key).unwrap_or(""));
+    let mut text = without_versions(lookup(docs, key).unwrap_or(""));
     if let Some(note) = windows_note(key) {
         text.push_str("\n\n");
         text.push_str(note);
     }
     text
 }
+
+/// The text without Ghostty's release notes ("Available since: 1.2.0"):
+/// those are Ghostty's versions, not Voyager7's.
+fn without_versions(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches('\n');
+        let kept = if let Some(at) = body.find("(Available since") {
+            let close = body[at..].find(')').map_or(body.len(), |end| at + end + 1);
+            let mut kept = String::from(body[..at].trim_end());
+            kept.push_str(&body[close..]);
+            kept
+        } else if let Some(at) = body.find("Available since") {
+            String::from(body[..at].trim_end())
+        } else {
+            out.push_str(line);
+            continue;
+        };
+        // A line that was only the note goes, with the blank line after it.
+        if kept.trim().is_empty() {
+            continue;
+        }
+        out.push_str(&kept);
+        if line.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    while out.contains("\n\n\n") {
+        out = out.replace("\n\n\n", "\n\n");
+    }
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
+    out
+}
+/// Ghostty keys whose Ghostty text would mislead on Windows: Voyager7's own.
+fn replaced(key: &str) -> Option<&'static str> {
+    (key == "window-show-tab-bar").then_some(TAB_BAR_DOCS)
+}
+const TAB_BAR_DOCS: &str = "Whether to show the tab bar.\n\nValid values:\n\n - `always` (default)\n\n   Always show the tabs, even when there is only one tab.\n\n - `auto`\n\n   Show the tabs only when there are two or more. With one tab, Windows 10 and 11 show its title in the title bar instead, and Windows 7 shows only the title bar.\n\n - `never`\n\n   Never show the tabs. Switch tabs with key bindings or the Command Palette.\n";
 
 pub fn extension(key: &str) -> Option<&'static str> {
     match key {
