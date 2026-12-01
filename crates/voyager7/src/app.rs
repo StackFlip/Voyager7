@@ -109,6 +109,16 @@ pub fn run() -> u32 {
     }
     smoke_window()
 }
+/// A launch option or configuration Voyager7 cannot start with: say why on
+/// the console that started it, or in a dialog when there is none, and fail.
+fn launch_error(error: &str) -> u32 {
+    let text = format!("Voyager7: {error}\n");
+    platform::debug(&text);
+    if platform::cli::output(&text, true).is_err() {
+        platform::cli::error_dialog(text.trim_end());
+    }
+    1
+}
 /// `--smoke`: the platform checks, then an empty window until it closes.
 fn smoke_window() -> u32 {
     platform::smoke_check();
@@ -135,16 +145,18 @@ fn interactive(
     // Everything that names the command must travel: a second process hands
     // these to the running instance instead of opening its own window.
     let surface_args = v7_core::launch::surface_arguments(arguments);
-    let Ok(mut options) = instances::Options::parse(&surface_args) else {
-        return 1;
+    let mut options = match instances::Options::parse(&surface_args) {
+        Ok(options) => options,
+        Err(error) => return launch_error(&error),
     };
     let font = arguments
         .iter()
         .position(|a| a == "--font")
         .and_then(|i| arguments.get(i + 1))
         .map_or("", String::as_str);
-    let Ok(settings) = settings::Settings::load(arguments) else {
-        return 1;
+    let settings = match settings::Settings::load(arguments) {
+        Ok(settings) => settings,
+        Err(error) => return launch_error(&error),
     };
     // The first window keeps this load: the configuration is read once.
     let settings = alloc::rc::Rc::new(settings);
