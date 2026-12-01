@@ -63,7 +63,7 @@ pub fn extension(key: &str) -> Option<&'static str> {
             "Reorder right-to-left text (such as Arabic and Hebrew) automatically. Values: implicit, off. Default: implicit. Use off for raw logical order.\n",
         ),
         "v7-bidi-base" => Some(
-            "Set the base reading direction for bidirectional text. Values: auto, ltr, rtl. Default: auto. auto detects direction per line; used when v7-bidi is implicit.\n",
+            "Set the base reading direction for bidirectional text. Values: auto, ltr, rtl. Default: auto. auto detects direction per paragraph (a row and its soft-wrapped continuations); used when v7-bidi is implicit.\n",
         ),
         "v7-window-save-scrollback" => Some(
             "Keep each terminal's recent output in saved window state, and show it again when the window comes back. Values: true, false. Default: true. Saved only when window-save-state saves; at most 512 KiB per terminal and 16 MiB in all, in %LOCALAPPDATA%\\Voyager7\\session, read once and then deleted.\n",
@@ -151,6 +151,9 @@ pub fn windows_note(key: &str) -> Option<&'static str> {
         }
         "font-family" | "font-size" | "font-feature" | "cursor-style" => {
             "On Windows: a profile file can set this for its own tabs and splits.\n"
+        }
+        "working-directory" => {
+            "On Windows: works on the command line (--working-directory=) and in profile files (profiles\\NAME.ghostty), not in the main config file.\n"
         }
         _ => return None,
     })

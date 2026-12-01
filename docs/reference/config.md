@@ -1850,6 +1850,8 @@ one of the special values below:
 
   * `inherit` - The working directory of the launching process.
 
+On Windows: works on the command line (--working-directory=) and in profile files (profiles\NAME.ghostty), not in the main config file.
+
 ### `keybind`
 
 **Default:** empty
@@ -4619,7 +4621,7 @@ Reorder right-to-left text (such as Arabic and Hebrew) automatically. Values: im
 
 **Default:** `auto`
 
-Set the base reading direction for bidirectional text. Values: auto, ltr, rtl. Default: auto. auto detects direction per line; used when v7-bidi is implicit.
+Set the base reading direction for bidirectional text. Values: auto, ltr, rtl. Default: auto. auto detects direction per paragraph (a row and its soft-wrapped continuations); used when v7-bidi is implicit.
 
 ### `v7-conpty`
 
