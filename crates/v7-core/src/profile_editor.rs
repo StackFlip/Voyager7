@@ -136,6 +136,25 @@ impl ProfileEditor {
             Field::Elevate => String::from("false"),
         }
     }
+    /// The icon the profile shows with what is staged, as `Profiles`
+    /// resolves it: the file's icon, else its command's program; an
+    /// installed shell without either keeps its detected icon.
+    #[must_use]
+    pub fn icon(&self, index: usize) -> Option<crate::profiles::Icon> {
+        use crate::profiles::Icon;
+        let entry = self.entries.get(index)?;
+        if let Some(icon) = self
+            .explicit(index, Field::Icon)
+            .and_then(|value| Icon::parse(&value))
+        {
+            return Some(icon);
+        }
+        match self.explicit(index, Field::Command) {
+            Some(command) => Icon::of_command(&command),
+            None if entry.base => entry.effective.icon.clone(),
+            None => Icon::of_command(&entry.effective.command),
+        }
+    }
     /// The profile file's `theme` line.
     #[must_use]
     pub fn theme(&self, index: usize) -> ProfileTheme {
@@ -464,6 +483,29 @@ mod tests {
         assert_eq!(e.value(1, Field::Hidden), "false");
         assert!(!e.dirty());
         assert!(e.changes().is_empty());
+    }
+
+    #[test]
+    fn the_icon_follows_the_staged_fields() {
+        let mut e = editor();
+        // Detected: its own icon until the file sets one.
+        assert_eq!(e.icon(0), Icon::parse(r"C:\Program Files\Git\git-bash.exe"));
+        e.set(0, Field::Icon, r"C:\tools\git.ico").unwrap();
+        assert_eq!(e.icon(0), Icon::parse(r"C:\tools\git.ico"));
+        // Yours: the command's program, then the icon typed for it.
+        assert_eq!(e.icon(1), Icon::parse("pwsh.exe"));
+        e.set(1, Field::Command, r"C:\v7\nushell-fork\nu.exe")
+            .unwrap();
+        assert_eq!(e.icon(1), Icon::parse(r"C:\v7\nushell-fork\nu.exe"));
+        e.set(1, Field::Icon, r"C:\Windows\System32\shell32.dll,3")
+            .unwrap();
+        assert_eq!(e.icon(1), Icon::parse(r"C:\Windows\System32\shell32.dll,3"));
+        // A new profile runs the shell until its command changes.
+        let new = e.add("Nushell", "cmd.exe").unwrap();
+        assert_eq!(e.icon(new), Icon::parse("cmd.exe"));
+        e.set(new, Field::Icon, r"C:\v7\nushell-fork\nu.exe")
+            .unwrap();
+        assert_eq!(e.icon(new), Icon::parse(r"C:\v7\nushell-fork\nu.exe"));
     }
 
     #[test]

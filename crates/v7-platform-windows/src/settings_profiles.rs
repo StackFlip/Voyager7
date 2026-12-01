@@ -1251,17 +1251,19 @@ fn no_colour(dc: windows_sys::Win32::Graphics::Gdi::HDC, rect: &RECT) {
     });
 }
 /// A profile's icon at `size` pixels, when it can be read.
+/// The staged fields decide it (`ProfileEditor::icon`): a new icon or
+/// command shows in the list as it is typed, not after Settings reopens.
 fn draw_icon(
     dc: windows_sys::Win32::Graphics::Gdi::HDC,
-    entry: &v7_core::profile_editor::Entry,
+    pane: &Pane,
+    index: usize,
     (x, y): (i32, i32),
     size: i32,
 ) {
-    let icon = entry
-        .effective
-        .icon
-        .as_ref()
-        .map_or(core::ptr::null_mut(), |i| crate::profiles::icon(i, size));
+    let icon = pane
+        .editor
+        .icon(index)
+        .map_or(core::ptr::null_mut(), |i| crate::profiles::icon(&i, size));
     if !icon.is_null() {
         // SAFETY: The cache's live icon, drawn into this item's DC.
         unsafe {
@@ -1317,7 +1319,8 @@ fn draw_row(pane: &Pane, model: &Editor, look: &Look, item: &DRAWITEMSTRUCT) {
     let size = crate::app_ui::px(16);
     draw_icon(
         item.hDC,
-        entry,
+        pane,
+        index,
         (x, i32::midpoint(r.top, r.bottom) - size / 2),
         size,
     );
