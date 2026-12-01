@@ -9,6 +9,7 @@ on:
     paths:
       - docs/**
       - book.toml
+      - theme/**
       - scripts/mdbook-frontmatter.py
       - scripts/check-book-links.py
       - xtask/src/docs_reference.rs

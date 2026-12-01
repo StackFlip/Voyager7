@@ -38,3 +38,8 @@ Introduction page.
 | `demo-settings-profiles.png` | Settings, Profiles | [Shell profiles](../shell-profiles.md) |
 
 The demos are `tests/visual/demo.bat`, `demo.ps1` and `demo.sh`.
+
+## Link preview
+
+`social-card.png` (1200x630) is the picture chat apps and social sites show for links to
+the site (Open Graph tags in `theme/head.hbs`). It is the Aero tabs screenshot on a dark card.
