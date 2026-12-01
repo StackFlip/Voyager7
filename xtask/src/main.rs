@@ -137,6 +137,20 @@ fn lint() -> TaskResult {
         "-D",
         "warnings",
     ]))?;
+    // The VM tests' drivers, which packages leave out.
+    run(Command::new("cargo").args([
+        "clippy",
+        "-p",
+        "voyager7",
+        "--features",
+        "vm-diagnostics",
+        "--bins",
+        "--target",
+        TARGET,
+        "--",
+        "-D",
+        "warnings",
+    ]))?;
     for package in ["v7-hook", "v7-defterm"] {
         run(Command::new("cargo").args([
             "clippy",
@@ -203,8 +217,23 @@ fn vm_lock() -> std::path::PathBuf {
     root.map_or_else(|| "build/vm.lock".into(), |root| root.join("build/vm.lock"))
 }
 
+/// The release exe with the VM tests' drivers (`--conpty-smoke`,
+/// `--scraper-*`), which packages leave out.
+fn build_vm_exe() -> TaskResult {
+    run(Command::new("cargo").args([
+        "build",
+        "--release",
+        "--target",
+        TARGET,
+        "-p",
+        "voyager7",
+        "--features",
+        "vm-diagnostics",
+    ]))
+}
+
 fn vm_smoke() -> TaskResult {
-    run(Command::new("cargo").args(["build", "--release", "--target", TARGET, "-p", "voyager7"]))?;
+    build_vm_exe()?;
     check_imports(&[EXE.into()])?;
     let script = replay_script()?;
     let script_path = env::temp_dir().join("voyager7-w7-replays.cmd");
@@ -302,7 +331,7 @@ fn shaders() -> TaskResult {
 
 fn vm_tui() -> TaskResult {
     sidecar::sidecar()?;
-    run(Command::new("cargo").args(["build", "--release", "--target", TARGET, "-p", "voyager7"]))?;
+    build_vm_exe()?;
     run(Command::new("zig")
         .arg("cc")
         .args(["-isystem", &desktop::zig_headers()?])

@@ -367,9 +367,26 @@ Measured and rejected:
 - The binary crate itself at `s` (5,027,840 from the baseline, about 50 KB more
   than the library split): it changes code generation in every hot crate.
 
-Not done; these need a decision:
+The diagnostic drivers the VM tests run were left for a decision here; see the
+next section.
 
-- The diagnostic drivers the VM tests run (`--conpty-smoke`, the `--scraper-*`
-  probes, the replay and selection stress loops) are about 50 KB of the shipped
-  executable. A cargo feature would remove them from packages, but then the tests
-  would no longer run the binary that ships.
+## VM test drivers out of packages (2026-12-01)
+
+The `--conpty-smoke` driver (with its TUI stress, resilience, replay and
+selection stress loops) and the `--scraper-*` probes run only in the VM tests.
+They now build only with the `vm-diagnostics` feature of `voyager7`, which
+`cargo xtask vm-smoke` and `cargo xtask vm-tui` turn on (`conpty-experiment`
+implies it), and `cargo xtask lint` checks. Packages leave it off. Without it,
+either flag exits with code 87 at once instead of opening a window.
+`--smoke`, `--replay`, `--render-burst`, `--list-fonts` and `--diag-profiles`
+stay in every build: the render, font and package tests run them on the
+packaged exe.
+
+| | voyager7.exe | standalone-min |
+|---|---:|---:|
+| Before (main 891ced4) | 4,935,168 | 4,999,903 |
+| After | 4,870,144 | 4,934,879 |
+
+The cost of this is the one named in the decision: the VM smoke and TUI tests
+run a build with these drivers added, not the byte-identical package. Everything
+else in that build is the same code.

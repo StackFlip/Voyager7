@@ -33,6 +33,8 @@ voyager7-setup = { path = "../voyager7-setup", default-features = false }
 workspace = true
 
 [features]
-conpty-experiment = ["v7-backend-conpty/experiment"]
+conpty-experiment = ["vm-diagnostics", "v7-backend-conpty/experiment"]
+# The VM tests' drivers (`--conpty-smoke`, `--scraper-*`); never in packages.
+vm-diagnostics = []
 # Crash triggers for testing crash reports; never in packages.
 crash-test = ["v7-platform-windows/crash-test"]

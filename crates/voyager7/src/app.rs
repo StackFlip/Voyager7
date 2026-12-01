@@ -7,6 +7,10 @@ mod alerts;
 mod backend;
 mod cli;
 mod clipboard;
+// The VM tests' drivers (`--conpty-smoke`, `--scraper-*`): only in builds
+// with `vm-diagnostics`, which `cargo xtask vm-smoke` and `vm-tui` make.
+// Packages leave them out (docs/guides/size.md).
+#[cfg(feature = "vm-diagnostics")]
 mod conpty_smoke;
 mod defterm;
 mod fonts;
@@ -18,6 +22,7 @@ mod mouse;
 mod profiles;
 mod progress;
 mod render;
+#[cfg(feature = "vm-diagnostics")]
 mod scraper_smoke;
 mod screen;
 mod scrollbar;
@@ -91,6 +96,7 @@ pub fn run() -> u32 {
             1
         };
     }
+    #[cfg(feature = "vm-diagnostics")]
     if arguments.iter().any(|a| a == "--conpty-smoke") {
         return u32::from(conpty_smoke::run().is_err());
     }
@@ -412,6 +418,18 @@ fn scraper_diagnostic(arguments: &[String]) -> Option<u32> {
     if let Some(code) = defterm::diagnostic(arguments) {
         return Some(code);
     }
+    #[cfg(not(feature = "vm-diagnostics"))]
+    if arguments
+        .iter()
+        .any(|a| a == "--conpty-smoke" || a.starts_with("--scraper-"))
+    {
+        // A VM test run on a package: fail at once, not open a window.
+        platform::debug("Voyager7: VM diagnostics need a vm-diagnostics build\n");
+        return Some(87);
+    }
+    #[cfg(not(feature = "vm-diagnostics"))]
+    let oracles: [(&str, Oracle); 1] = [("--diag-profiles", profiles::report)];
+    #[cfg(feature = "vm-diagnostics")]
     let oracles: [(&str, Oracle); 10] = [
         ("--diag-profiles", profiles::report),
         ("--scraper-cwd", scraper_smoke::cwd),
