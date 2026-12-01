@@ -1,4 +1,6 @@
-use v7_core::launch::{failure_lines, parse_surface_id, surface_arguments, surface_id_text};
+use v7_core::launch::{
+    failure_lines, first_failure_text, parse_surface_id, surface_arguments, surface_id_text,
+};
 
 fn args(words: &[&str]) -> Vec<String> {
     core::iter::once("voyager7")
@@ -108,4 +110,20 @@ fn a_failed_launch_names_its_program_and_folder() {
     assert_eq!(failure_lines(None, Some("C:\\gone")), "Folder: C:\\gone");
     assert_eq!(failure_lines(Some("nu.exe"), None), "Program: nu.exe");
     assert_eq!(failure_lines(Some(""), Some("")), "");
+}
+
+#[test]
+fn a_first_window_that_cannot_start_says_why() {
+    assert_eq!(
+        first_failure_text(Some("pwsh"), Some("C:\\gone")),
+        "Voyager7: the terminal's program could not be started.\nProgram: pwsh\n\
+Folder: C:\\gone\nCheck the command or folder given on the command line or in the config \
+file.\n"
+    );
+    // The configured default shell has no program line.
+    assert_eq!(
+        first_failure_text(None, None),
+        "Voyager7: the terminal's program could not be started.\n\
+Check the command or folder given on the command line or in the config file.\n"
+    );
 }

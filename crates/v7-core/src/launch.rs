@@ -112,3 +112,17 @@ pub fn failure_lines(program: Option<&str>, folder: Option<&str>) -> String {
     }
     lines
 }
+
+/// What Voyager7 says when its first window's program could not start, as
+/// it exits: there is no window left to show the F1 notice in. A bad
+/// `command`, `-e` or folder would otherwise end the process silently, with
+/// no window to open Settings from.
+#[must_use]
+pub fn first_failure_text(program: Option<&str>, folder: Option<&str>) -> String {
+    let lines = failure_lines(program, folder);
+    format!(
+        "Voyager7: the terminal's program could not be started.\n{lines}{}\
+Check the command or folder given on the command line or in the config file.\n",
+        if lines.is_empty() { "" } else { "\n" }
+    )
+}

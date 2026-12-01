@@ -1404,6 +1404,19 @@ fn diagnostic_arguments(events: platform::Events) -> Vec<String> {
         Vec::new()
     }
 }
+/// The first window's program could not start (its window is already gone):
+/// say why on the console that started Voyager7, or in a dialog when there
+/// is none, as F3's `launch_error` does; the process then exits 1. Windows 7
+/// starts its console agent first and the program fails after that, so this
+/// is not reached there.
+fn first_launch_failed(session: Session<'_>) {
+    let text =
+        v7_core::launch::first_failure_text(session.shell, session.directory.or(session.cwd));
+    platform::debug(&text);
+    if platform::cli::output(&text, true).is_err() {
+        platform::cli::error_dialog(text.trim_end());
+    }
+}
 #[allow(clippy::too_many_lines)] // Application dispatch and bounded surface creation transaction.
 pub(super) fn run(
     window: platform::Window,
@@ -1419,7 +1432,11 @@ pub(super) fn run(
     // one had the launch options, `initial-command` or that profile.
     let mut shared = scene.settings.clone();
     let mut base = crate::profiles::Launch::default_for(&shared);
-    let mut windows = vec![LiveWindow::new(window, terminal, scene, session)?];
+    let Ok(first) = LiveWindow::new(window, terminal, scene, session) else {
+        first_launch_failed(session);
+        return Err(());
+    };
+    let mut windows = vec![first];
     // `global:` keybinds (ADR 0021); a first window opened as the quick
     // terminal (`--v7-quick-terminal`) slides in now.
     let mut global = quick_terminal::Global::new(&shared);
