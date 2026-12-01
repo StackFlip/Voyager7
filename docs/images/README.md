@@ -4,8 +4,7 @@ Images for the Introduction page of the documentation site. They are taken in a
 Windows 10 and Windows 7 VMs with the real Windows themes. Use PNG, at most about 1200 px wide.
 
 The gallery is in [introduction.md](../introduction.md). The Aero pair was taken in
-VirtualBox (3D acceleration on), whose window on the host was scaled, so those two
-are smaller.
+VirtualBox (`VBoxManage controlvm win7 screenshotpng`, the guest screen at its own size).
 
 | File | Shows |
 | --- | --- |
