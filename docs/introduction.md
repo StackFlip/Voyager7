@@ -115,6 +115,10 @@ SCREENSHOTS -->
 <figcaption>Nushell on Windows 7.</figcaption>
 </figure>
 <figure>
+<a href="images/demo-arabic.png"><img src="images/demo-arabic.png" alt="The Universal Declaration of Human Rights in Arabic, shown right to left with joined letters" loading="lazy"></a>
+<figcaption>Arabic, right to left (shaped by cosmic-text).</figcaption>
+</figure>
+<figure>
 <a href="images/demo-splits.png"><img src="images/demo-splits.png" alt="Voyager7 with four tabs and a split tab: Nushell, cmd and Windows PowerShell side by side" loading="lazy"></a>
 <figcaption>Tabs, shell profiles and splits.</figcaption>
 </figure>

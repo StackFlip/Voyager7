@@ -22,12 +22,13 @@ Each is cropped to the window frame; Windows 7 Basic's rounded top corners are t
 
 ## Pictures of Voyager7 in use
 
-Windows 7 Basic, cropped the same way. The first four are under "In use" on the
+Windows 7 Basic, cropped the same way. The first five are under "In use" on the
 Introduction page.
 
 | File | Shows | Used on |
 | --- | --- | --- |
 | `demo-nushell.png` | Nushell's welcome and `ls` | Introduction |
+| `demo-arabic.png` | Nushell `open UDHR_Arabic.txt`: Arabic, right to left | Introduction |
 | `demo-splits.png` | Four tabs; the active one split three ways (nu, cmd, Windows PowerShell) | Introduction, [Splits](../splits.md) |
 | `demo-kitty.png` | `demo.bat kitty-graphics` | Introduction, [Kitty graphics](../kitty-graphics.md) |
 | `demo-truecolor.png` | `demo.bat truecolor` | Introduction |
