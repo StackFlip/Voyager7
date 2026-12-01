@@ -1,13 +1,18 @@
 {{!-- Link previews (Open Graph and Twitter cards) for chat apps and social sites. --}}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Voyager7">
+{{#if (or (eq path "introduction.md") (eq path "index.md"))}}
+<meta property="og:title" content="Voyager7: a terminal for Windows 7 and later">
+<meta name="twitter:title" content="Voyager7: a terminal for Windows 7 and later">
+{{else}}
 <meta property="og:title" content="{{ title }}">
+<meta name="twitter:title" content="{{ title }}">
+{{/if}}
 <meta property="og:description" content="{{ description }}">
 <meta property="og:image" content="https://voyager7.stackflip.dev/images/social-card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Voyager7: a terminal for Windows 7 and later, in Rust, shown on Windows 7 with the Aero theme">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="{{ title }}">
 <meta name="twitter:description" content="{{ description }}">
 <meta name="twitter:image" content="https://voyager7.stackflip.dev/images/social-card.png">
