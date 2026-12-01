@@ -20,9 +20,12 @@ runs:
     # The checkout is shallow; commits and tags without trees are enough.
     - name: Fetch Ghostty tags for the version report
       shell: bash
+      # `git describe --tags` needs the commits back to the last tag. A
+      # treeless (`tree:0`) unshallow crashes the runner's git in
+      # pack-objects; blobless fetches the same history in ~15 s.
       run: |
         if [ "$(git -C vendor/ghostty rev-parse --is-shallow-repository)" = true ]; then
-          git -C vendor/ghostty fetch --quiet --filter=tree:0 --unshallow --tags origin
+          git -C vendor/ghostty fetch --quiet --filter=blob:none --unshallow --tags origin
         fi
 
     - name: Install the Rust toolchain
