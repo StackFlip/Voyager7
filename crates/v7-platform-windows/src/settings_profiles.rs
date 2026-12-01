@@ -38,7 +38,8 @@ use windows_sys::Win32::{
 /// configuration load, so it always shows what is on disk.
 pub type Loader = fn() -> Result<(Profiles, String), String>;
 
-const LIST: i32 = 300;
+/// The profile list; every id of the pane is from here on.
+pub(crate) const LIST: i32 = 300;
 const NEW: i32 = 301;
 const REMOVE: i32 = 302;
 const UP: i32 = 303;
@@ -388,11 +389,37 @@ fn default_key(pane: &Pane, model: &Editor) -> String {
 
 /// Refill the list, keeping the selection, and the switches.
 pub(crate) fn fill(w: HWND, pane: &mut Pane, model: &Editor, filter: &str) {
-    send(w, LIST, LB_RESETCONTENT, 0, 0);
-    for entry in &pane.editor.entries {
-        // The row's data is drawn from the model; the string is for search
-        // and accessibility.
-        send(w, LIST, LB_ADDSTRING, 0, wide(&entry.key).as_ptr() as isize);
+    use windows_sys::Win32::UI::WindowsAndMessaging::{LB_GETCOUNT, SendMessageW, WM_SETREDRAW};
+    let list = look::child(w, LIST);
+    let entries = &pane.editor.entries;
+    let same = usize::try_from(send(w, LIST, LB_GETCOUNT, 0, 0)) == Ok(entries.len())
+        && entries
+            .iter()
+            .enumerate()
+            .all(|(i, e)| item_text(w, i) == e.key);
+    if same {
+        // Same rows (a filter keystroke, a new default): only their look
+        // may have changed, and each row paints all of itself.
+        // SAFETY: Repaint request for the live list.
+        unsafe {
+            windows_sys::Win32::Graphics::Gdi::InvalidateRect(list, core::ptr::null(), 0);
+        }
+    } else {
+        // SAFETY: Synchronous edits of the live list, its painting held.
+        unsafe {
+            SendMessageW(list, WM_SETREDRAW, 0, 0);
+        }
+        send(w, LIST, LB_RESETCONTENT, 0, 0);
+        for entry in entries {
+            // The row's data is drawn from the model; the string is for
+            // search and accessibility.
+            send(w, LIST, LB_ADDSTRING, 0, wide(&entry.key).as_ptr() as isize);
+        }
+        // SAFETY: As above, then one repaint of the refilled list.
+        unsafe {
+            SendMessageW(list, WM_SETREDRAW, 1, 0);
+            windows_sys::Win32::Graphics::Gdi::InvalidateRect(list, core::ptr::null(), 1);
+        }
     }
     if let Some(index) = pane.selected.filter(|i| *i < pane.editor.entries.len()) {
         send(w, LIST, LB_SETCURSEL, index, 0);
@@ -419,6 +446,17 @@ pub(crate) fn fill(w: HWND, pane: &mut Pane, model: &Editor, filter: &str) {
 
 /// Show the selected profile's options.
 pub(crate) fn select(w: HWND, pane: &mut Pane, model: &Editor) {
+    // Whether the options showed already: the field's own style, as
+    // `IsWindowVisible` is false for all of them while `frozen` holds
+    // the window's painting.
+    // SAFETY: Style query of a live child.
+    let shown = unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+            look::child(w, FIELDS[0].1),
+            windows_sys::Win32::UI::WindowsAndMessaging::GWL_STYLE,
+        )
+    } & windows_sys::Win32::UI::WindowsAndMessaging::WS_VISIBLE as isize
+        != 0;
     let index = usize::try_from(send(w, LIST, LB_GETCURSEL, 0, 0)).ok();
     pane.selected = index.filter(|i| *i < pane.editor.entries.len());
     let Some(index) = pane.selected else {
@@ -453,15 +491,7 @@ pub(crate) fn select(w: HWND, pane: &mut Pane, model: &Editor) {
         show(w, id, true);
     }
     let editor = &pane.editor;
-    let entry = editor.entries.get(index);
-    let default = default_key(pane, model);
-    let name = editor.value(index, Field::Name);
-    let heading = if entry.is_some_and(|e| e.key == default) {
-        format!("{name} (default)")
-    } else {
-        name
-    };
-    look::set_text(w, HEADING, &heading);
+    heading(w, pane, model, index);
     source(w, pane, index);
     for (_, field, option, _) in FIELDS {
         // A field being typed in keeps its caret: setting the same text
@@ -480,8 +510,44 @@ pub(crate) fn select(w: HWND, pane: &mut Pane, model: &Editor) {
     select_theme(w, pane, index);
     check(w, ELEVATE, editor.value(index, Field::Elevate) == "true");
     check(w, HIDDEN, editor.value(index, Field::Hidden) == "true");
+    list_buttons(w, pane, model, index);
+    if shown {
+        // Same controls, new values: each field repaints its own text.
+        invalidate(w, SWATCH);
+        invalidate(w, ICON_PREVIEW);
+    } else {
+        repaint(w);
+    }
+}
+/// Text set only when it differs: setting a static's text repaints it
+/// (a flash per keystroke), and a field's puts its caret first.
+fn set_changed(w: HWND, id: i32, text: &str) {
+    if look::text_of(w, id) != text {
+        look::set_text(w, id, text);
+    }
+}
+/// The selected profile's name over its options, marked when it is the
+/// default.
+fn heading(w: HWND, pane: &Pane, model: &Editor, index: usize) {
+    let name = pane.editor.value(index, Field::Name);
+    let default = pane
+        .editor
+        .entries
+        .get(index)
+        .is_some_and(|e| e.key == default_key(pane, model));
+    let heading = if default {
+        format!("{name} (default)")
+    } else {
+        name
+    };
+    set_changed(w, HEADING, &heading);
+}
+/// The buttons under the list, for profile `index`.
+fn list_buttons(w: HWND, pane: &Pane, model: &Editor, index: usize) {
+    let editor = &pane.editor;
+    let entry = editor.entries.get(index);
     let base = entry.is_some_and(|e| e.base);
-    look::set_text(w, REMOVE, if base { "Hi&de" } else { "De&lete" });
+    set_changed(w, REMOVE, if base { "Hi&de" } else { "De&lete" });
     enable(
         w,
         REMOVE,
@@ -489,8 +555,50 @@ pub(crate) fn select(w: HWND, pane: &mut Pane, model: &Editor) {
     );
     enable(w, UP, index > 0);
     enable(w, DOWN, index + 1 < editor.entries.len());
+    let default = default_key(pane, model);
     enable(w, DEFAULT, entry.is_some_and(|e| e.key != default));
-    repaint(w);
+}
+/// Profile `index` has a new name or look in the same place: its row's
+/// string (read by search and screen readers), the heading and the
+/// buttons. The caller repaints the list's rows.
+fn row_changed(w: HWND, pane: &Pane, model: &Editor, index: usize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        LB_DELETESTRING, LB_INSERTSTRING, SendMessageW, WM_SETREDRAW,
+    };
+    if let Some(entry) = pane.editor.entries.get(index)
+        && item_text(w, index) != entry.key
+    {
+        let list = look::child(w, LIST);
+        // SAFETY: Synchronous edits of the live list, its painting held.
+        unsafe {
+            SendMessageW(list, WM_SETREDRAW, 0, 0);
+            SendMessageW(list, LB_DELETESTRING, index, 0);
+            SendMessageW(
+                list,
+                LB_INSERTSTRING,
+                index,
+                wide(&entry.key).as_ptr() as isize,
+            );
+            SendMessageW(list, LB_SETCURSEL, index, 0);
+            SendMessageW(list, WM_SETREDRAW, 1, 0);
+        }
+    }
+    heading(w, pane, model, index);
+    list_buttons(w, pane, model, index);
+}
+/// The string of the list's row `index`.
+fn item_text(w: HWND, index: usize) -> String {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{LB_GETTEXT, LB_GETTEXTLEN};
+    let length = send(w, LIST, LB_GETTEXTLEN, index, 0);
+    let Ok(length) = usize::try_from(length) else {
+        return String::new();
+    };
+    if length > 1024 {
+        return String::new();
+    }
+    let mut buffer = alloc::vec![0_u16; length + 1];
+    send(w, LIST, LB_GETTEXT, index, buffer.as_mut_ptr() as isize);
+    String::from_utf16_lossy(buffer.get(..length).unwrap_or_default())
 }
 /// The source line while no profile is selected: the whole sentence
 /// shows, as no file link follows it.
@@ -555,8 +663,13 @@ fn source_line(pane: &Pane, index: usize) -> (String, String) {
 /// Show the source sentence and, right after it, the link to the file.
 fn source(w: HWND, pane: &Pane, index: usize) {
     let (sentence, file) = source_line(pane, index);
-    look::set_text(w, SOURCE, &sentence);
-    look::set_text(w, LINK, &format!("<a>{file}</a>"));
+    // Each field keystroke comes here: unchanged text is not set again.
+    set_changed(w, SOURCE, &sentence);
+    let link = format!("<a>{file}</a>");
+    let shown = look::text_of(w, LINK);
+    if shown != link && shown != file {
+        look::set_text(w, LINK, &link);
+    }
     let font = send(w, SOURCE, 0x0031, 0, 0) as windows_sys::Win32::Graphics::Gdi::HFONT;
     let width = Look::width(font, &sentence);
     SOURCE_WIDTH.store(width, core::sync::atomic::Ordering::Relaxed);
@@ -635,6 +748,8 @@ pub(crate) enum Outcome {
     Edited,
     /// The list changed: refill it.
     List,
+    /// Nothing was staged; the text says why, calmly (not an error).
+    Note(&'static str),
 }
 
 /// A control of the pane was used. Errors go to `status`.
@@ -750,10 +865,13 @@ pub(crate) fn command(
         _ => list_command(pane, model, id, status),
     }
 }
+/// Repaint an owner-drawn child (the swatch, the icon preview): its
+/// drawing fills all of it, so no erase first, which flashed it per
+/// keystroke.
 fn invalidate(w: HWND, id: i32) {
     // SAFETY: Repaint request for a live child.
     unsafe {
-        windows_sys::Win32::Graphics::Gdi::InvalidateRect(look::child(w, id), core::ptr::null(), 1);
+        windows_sys::Win32::Graphics::Gdi::InvalidateRect(look::child(w, id), core::ptr::null(), 0);
     }
 }
 /// A Browse… or Change… button: Windows' picker for that field, and the
@@ -890,6 +1008,11 @@ fn edited(
         return Outcome::None;
     };
     let renames = field == Field::Name && pane.editor.renames(index);
+    if renames && value.trim().is_empty() {
+        // Retyping a name empties the field for a moment: the profile
+        // keeps its last name until there is a new one.
+        return Outcome::Note("A profile needs a name. Type one to rename it.");
+    }
     let before = pane.editor.entries.get(index).map(|e| e.key.clone());
     match pane.editor.set(index, field, value) {
         Ok(()) => {
@@ -898,20 +1021,14 @@ fn edited(
             }
             source(w, pane, index);
             if field == Field::TabColor {
-                // SAFETY: Repaint request for a live child.
-                unsafe {
-                    windows_sys::Win32::Graphics::Gdi::InvalidateRect(
-                        look::child(w, SWATCH),
-                        core::ptr::null(),
-                        1,
-                    );
-                }
+                invalidate(w, SWATCH);
             }
             if renames || field == Field::Hidden {
-                Outcome::List
-            } else {
-                Outcome::Edited
+                // The row's name or look changed, not its place: refilling
+                // the list on each keystroke flashed it and the fields.
+                row_changed(w, pane, model, index);
             }
+            Outcome::Edited
         }
         Err(error) => {
             status(error);

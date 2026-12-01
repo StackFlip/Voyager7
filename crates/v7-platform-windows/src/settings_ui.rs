@@ -722,7 +722,56 @@ fn layout(w: HWND, s: &State) {
         ],
     ));
     detail_layout(s, &p, &mut positions);
+    if CUSTOM.load(Ordering::Relaxed) {
+        // `rest_layout` puts the outcome under the profile's options; one
+        // rectangle per control (`DeferWindowPos` takes a window once).
+        positions.retain(|(id, _)| *id != STATUS);
+    }
     rest_layout(w, s, &p, positions);
+}
+/// Where the outcome text goes on the Profiles pane: under the profile's
+/// options, three lines tall (a long error wraps).
+fn custom_status_rect(look: &Look, p: &Panes) -> [i32; 4] {
+    let (pane, _) = list_panes(look, p);
+    let mut scratch = Vec::new();
+    let below = profiles::layout(look, pane, p.detail, &mut scratch);
+    let [left, _, width, _] = p.detail;
+    [left, below, width, look.unit.1 * 3]
+}
+/// Put the outcome text in its place on the Profiles pane before it
+/// shows, wherever the last layout left it.
+fn custom_status(w: HWND, s: &State) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos};
+    let [x, y, width, height] = custom_status_rect(&s.look, &panes(w, &s.look));
+    let control = look::child(w, STATUS);
+    let mut now = RECT::default();
+    // SAFETY: Geometry of a live child of this window, on its thread.
+    unsafe {
+        GetWindowRect(control, &raw mut now);
+        let mut corner = windows_sys::Win32::Foundation::POINT {
+            x: now.left,
+            y: now.top,
+        };
+        windows_sys::Win32::Graphics::Gdi::ScreenToClient(w, &raw mut corner);
+        if [
+            corner.x,
+            corner.y,
+            now.right - now.left,
+            now.bottom - now.top,
+        ] != [x, y, width.max(1), height.max(1)]
+        {
+            // SWP_NOZORDER | SWP_NOACTIVATE
+            SetWindowPos(
+                control,
+                ptr::null_mut(),
+                x,
+                y,
+                width.max(1),
+                height.max(1),
+                0x0014,
+            );
+        }
+    }
 }
 /// The key list: its column header and rows inside the frame `background`
 /// paints, and the columns' widths.
@@ -1139,9 +1188,14 @@ fn custom_pane(w: HWND, s: &mut State) -> bool {
             }
         }
     }
-    standard(w, s, false);
-    CUSTOM.store(true, Ordering::Relaxed);
-    profiles::visible(w, true);
+    // Coming from the key list: its controls go, the pane's come, and the
+    // window repaints its frames. Already shown (a profile button, a
+    // filter keystroke), only what changed repaints.
+    let entering = !CUSTOM.swap(true, Ordering::Relaxed);
+    if entering {
+        standard(w, s, false);
+        profiles::visible(w, true);
+    }
     let filter = look::text_of(w, FILTER).to_lowercase();
     if let Some(pane) = &mut s.profiles {
         profiles::fill(w, pane, &s.model, &filter);
@@ -1150,7 +1204,9 @@ fn custom_pane(w: HWND, s: &mut State) -> bool {
     // SAFETY: Enabling a live child; repainting the frames' parent.
     unsafe {
         EnableWindow(look::child(w, APPLY), i32::from(dirty(s)));
-        InvalidateRect(w, ptr::null(), 1);
+        if entering {
+            InvalidateRect(w, ptr::null(), 1);
+        }
     }
     true
 }
@@ -1338,11 +1394,17 @@ fn source_line(row: &v7_core::settings_editor::Row, path: &str) -> String {
 fn status(w: HWND, s: &State) {
     let has_status = !s.status.0.is_empty();
     show(w, STATUS, has_status);
-    show(w, HINT, !has_status && s.selected.is_some());
+    // The key list's hint never shows over the Profiles pane, which keeps
+    // the key selected before it.
+    let custom = CUSTOM.load(Ordering::Relaxed);
+    show(w, HINT, !has_status && s.selected.is_some() && !custom);
     look::set_text(w, STATUS, &s.status.0.replace('\t', " — "));
 }
 fn set_status(w: HWND, s: &mut State, message: String, error: bool) {
     s.status = (message, error);
+    if CUSTOM.load(Ordering::Relaxed) && !s.status.0.is_empty() {
+        custom_status(w, s);
+    }
     status(w, s);
     // SAFETY: Repaint request for a live child.
     unsafe {
@@ -1420,8 +1482,21 @@ fn frozen(w: HWND, s: &mut State, change: impl FnOnce(HWND, &mut State)) {
 }
 /// A control of the Profiles pane; true when it was one.
 fn profile_command(w: HWND, s: &mut State, id: i32, notification: u32) -> bool {
-    let Some(pane) = s.profiles.as_mut().filter(|_| s.category.custom()) else {
+    if s.profiles.is_none() || !s.category.custom() {
         return false;
+    }
+    // Another profile shows: every field changes, painted once.
+    if id == profiles::LIST && notification == LBN_SELCHANGE {
+        frozen(w, s, |w, s| profile_outcome(w, s, id, notification));
+    } else {
+        profile_outcome(w, s, id, notification);
+    }
+    // Every id from 300 belongs to the pane.
+    id >= 300
+}
+fn profile_outcome(w: HWND, s: &mut State, id: i32, notification: u32) {
+    let Some(pane) = s.profiles.as_mut() else {
+        return;
     };
     let mut error = None;
     let outcome = profiles::command(w, pane, &mut s.model, (id, notification), &mut |e| {
@@ -1430,21 +1505,25 @@ fn profile_command(w: HWND, s: &mut State, id: i32, notification: u32) -> bool {
     match outcome {
         profiles::Outcome::None => {}
         profiles::Outcome::Edited => {
-            // SAFETY: Repaint of the live list; Apply follows the model.
+            // SAFETY: Repaint of the live list's rows (each paints all of
+            // itself, so no erase); Apply follows the model.
             unsafe {
-                InvalidateRect(look::child(w, 300), ptr::null(), 0);
+                InvalidateRect(look::child(w, profiles::LIST), ptr::null(), 0);
                 EnableWindow(look::child(w, APPLY), i32::from(dirty(s)));
             }
         }
-        profiles::Outcome::List => refresh(w, s),
+        // A button changed the list (New, Delete, a move, the default).
+        profiles::Outcome::List => frozen(w, s, refresh),
+        profiles::Outcome::Note(note) => {
+            set_status(w, s, note.into(), false);
+            return;
+        }
     }
     if let Some(error) = error {
         set_status(w, s, error, true);
     } else if outcome != profiles::Outcome::None && !s.status.0.is_empty() {
         set_status(w, s, String::new(), false);
     }
-    // Every id from 300 belongs to the pane.
-    id >= 300
 }
 /// A category picked in the tree: the list shows its keys.
 fn category(w: HWND, s: &mut State) {
