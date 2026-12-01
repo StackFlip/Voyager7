@@ -1,5 +1,7 @@
 # Quick terminal
 
+![The quick terminal dropped down from the top of the Windows 7 desktop](images/demo-quick-terminal.png)
+
 Ghostty's quick terminal: a drop-down terminal that slides in from an edge of
 the screen, over other windows, when you press its key in any program, and
 slides away when you press it again

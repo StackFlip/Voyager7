@@ -130,6 +130,10 @@ SCREENSHOTS -->
 <a href="images/demo-truecolor.png"><img src="images/demo-truecolor.png" alt="The truecolor demo: smooth gray, red, green, blue and rainbow ramps" loading="lazy"></a>
 <figcaption>24-bit colour.</figcaption>
 </figure>
+<figure>
+<a href="images/demo-nostalgia.png"><img src="images/demo-nostalgia.png" alt="cmd in the Windows console on the left and in Voyager7 with a raster font on the right" loading="lazy"></a>
+<figcaption>The old console look: conhost (left), Voyager7 with a raster font (right).</figcaption>
+</figure>
 </div>
 
 ## Features

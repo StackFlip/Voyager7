@@ -8,6 +8,8 @@ the documentation built into `voyager7.exe`, which `+explain-config`,
 
 ## Configuration files and themes
 
+![voyager7 +list-themes: the theme list beside a live preview of Unikitty](images/demo-themes.png)
+
 Configuration loads `%APPDATA%\Voyager7\config`, then `config.ghostty`.
 When neither exists, Voyager7 creates `config` from Ghostty's commented
 template, adapted (it sets nothing; it points at `voyager7 +show-config
