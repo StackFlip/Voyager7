@@ -53,22 +53,27 @@ The same cmd window in each, so only the window itself changes. Click a picture
 to see it full size.
 
 <div class="v7-viewer" data-kind="windows">
+<div class="v7-controls">
 <div class="v7-tabs" role="tablist" aria-label="Windows version">
 <button type="button" role="tab" data-os="win10" aria-selected="true">Windows 10</button>
 <button type="button" role="tab" data-os="win7" aria-selected="false">Windows 7</button>
 </div>
-<div class="v7-tabs v7-subtabs" role="tablist" aria-label="Windows 7 theme" hidden>
+<div class="v7-tabs v7-subtabs v7-away" role="tablist" aria-label="Windows 7 theme">
 <button type="button" role="tab" data-theme="aero" aria-selected="true">Aero</button>
 <button type="button" role="tab" data-theme="basic" aria-selected="false">Basic</button>
 <button type="button" role="tab" data-theme="classic" aria-selected="false">Classic</button>
 </div>
+</div>
 <div class="v7-viewer-body">
-<div class="v7-side" role="tablist" aria-label="Tab bar" aria-orientation="vertical">
+<div class="v7-tabs v7-side" role="tablist" aria-label="Tab bar" aria-orientation="vertical">
 <button type="button" role="tab" data-bar="tabs" aria-selected="true">Tabs</button>
 <button type="button" role="tab" data-bar="no-tabs" aria-selected="false">No tabs</button>
 </div>
 <figure class="v7-stage">
+<div class="v7-frame">
 <img src="images/win10-tabs.png" alt="Voyager7 on Windows 10 running cmd, with the tab bar">
+<span class="v7-hint" aria-hidden="true">Click to enlarge</span>
+</div>
 <figcaption><code>window-show-tab-bar = always</code>, the default.</figcaption>
 </figure>
 </div>
@@ -77,6 +82,7 @@ to see it full size.
 ## In use
 
 <div class="v7-viewer" data-kind="pictures">
+<div class="v7-controls">
 <div class="v7-tabs" role="tablist" aria-label="Picture">
 <button type="button" role="tab" data-shot="demo-nushell" data-alt="Nushell on Windows 7 in Voyager7, listing files as a table" data-caption="Nushell on Windows 7." aria-selected="true">Nushell</button>
 <button type="button" role="tab" data-shot="demo-arabic" data-alt="The Universal Declaration of Human Rights in Arabic, shown right to left with joined letters" data-caption="Arabic, right to left (shaped by cosmic-text)." aria-selected="false">Arabic</button>
@@ -85,8 +91,12 @@ to see it full size.
 <button type="button" role="tab" data-shot="demo-truecolor" data-alt="The truecolor demo: smooth gray, red, green, blue and rainbow ramps" data-caption="24-bit colour." aria-selected="false">Truecolor</button>
 <button type="button" role="tab" data-shot="demo-nostalgia" data-alt="cmd in the Windows console on the left and in Voyager7 with the ANAKRON bitmap font on the right" data-caption="The old console look: conhost (left), Voyager7 with &lt;code&gt;v7-nostalgia = true&lt;/code&gt; (right). It uses the bundled ANAKRON 8x12 bitmap font, so it looks the same everywhere; &lt;code&gt;v7-nostalgia-font = terminal&lt;/code&gt; picks Windows&#x27; own Terminal raster font instead." aria-selected="false">Nostalgia</button>
 </div>
+</div>
 <figure class="v7-stage">
+<div class="v7-frame">
 <img src="images/demo-nushell.png" alt="Nushell on Windows 7 in Voyager7, listing files as a table">
+<span class="v7-hint" aria-hidden="true">Click to enlarge</span>
+</div>
 <figcaption>Nushell on Windows 7.</figcaption>
 </figure>
 </div>

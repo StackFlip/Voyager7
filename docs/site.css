@@ -1,111 +1,248 @@
-/* Picture viewers on the Introduction page (docs/site.js): tabs above one
-   large picture, a tab-bar switch on the left for the Windows screenshots. */
-.v7-viewer {
-    margin: 1rem 0 2rem;
-    padding: 0.75rem;
-    border: 1px solid var(--table-border-color);
-    border-radius: 8px;
+/* Picture viewers on the Introduction page (docs/site.js) and the full-screen
+   view for every picture. Colours come from mdBook's theme variables, so the
+   five themes (light, rust, coal, navy, ayu) all work. */
+:root {
+    --v7-radius: 14px;
+    --v7-pad: 8px;
+    --v7-line: color-mix(in srgb, var(--fg) 12%, transparent);
+    --v7-well: color-mix(in srgb, var(--fg) 4%, var(--bg));
+    --v7-segments: color-mix(in srgb, var(--fg) 7%, transparent);
+    --v7-active: var(--bg);
+    --v7-active-ring: color-mix(in srgb, var(--fg) 10%, transparent);
+    --v7-muted: color-mix(in srgb, var(--fg) 65%, var(--bg));
+    --v7-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
-.v7-tabs {
+/* Dark themes: no shadows; the active segment is lighter than its track. */
+html:is(.coal, .navy, .ayu) {
+    --v7-active: color-mix(in srgb, var(--fg) 14%, var(--bg));
+    --v7-active-ring: transparent;
+}
+
+/* The viewer: a soft well holding the controls and one large picture. It
+   reaches past the text column into the page margins when they have room,
+   up to 160px a side, so the pictures are as large as the page allows. */
+.content {
+    container-type: inline-size;
+}
+.v7-viewer {
+    --v7-reach: clamp(0px, (100cqw - 100%) / 2 - 16px, 160px);
+    margin: 1.25rem calc(var(--v7-reach) * -1) 2.5rem;
+    padding: var(--v7-pad);
+    border-radius: var(--v7-radius);
+    background: var(--v7-well);
+    box-shadow: inset 0 0 0 1px var(--v7-line);
+}
+.v7-controls {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem 1.25rem;
-    margin: 0 0 0.75rem;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 4px 12px;
 }
-.v7-tabs[hidden] {
+/* Kept in the layout while hidden, so switching to Windows 7 moves nothing. */
+.v7-controls .v7-subtabs.v7-away {
+    visibility: hidden;
+}
+
+/* Segmented controls: a muted track, the chosen segment raised on it. */
+.v7-tabs {
+    display: flex;
+    gap: 2px;
+    max-width: 100%;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--v7-segments);
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.v7-tabs::-webkit-scrollbar {
     display: none;
 }
-.v7-subtabs {
-    font-size: 0.95em;
-}
 .v7-viewer button {
-    padding: 0.2rem 0;
+    flex: 0 0 auto;
+    padding: 6px 12px;
     border: 0;
-    border-bottom: 2px solid transparent;
-    background: none;
-    color: var(--fg);
+    border-radius: 7px;
+    background: transparent;
+    color: var(--v7-muted);
     font: inherit;
-    opacity: 0.7;
+    font-size: 0.875em;
+    line-height: 1.4;
+    white-space: nowrap;
     cursor: pointer;
-}
-.v7-viewer button:hover {
-    opacity: 1;
+    transition: transform 160ms var(--v7-ease-out);
 }
 .v7-viewer button[aria-selected="true"] {
-    border-bottom-color: var(--links);
-    opacity: 1;
+    background: var(--v7-active);
+    color: var(--fg);
+    box-shadow: 0 0 0 1px var(--v7-active-ring), 0 1px 2px rgb(0 0 0 / 0.08);
+}
+html:is(.coal, .navy, .ayu) .v7-viewer button[aria-selected="true"] {
+    box-shadow: none;
+}
+@media (hover: hover) and (pointer: fine) {
+    .v7-viewer button:hover {
+        color: var(--fg);
+    }
+}
+.v7-viewer button:active {
+    transform: scale(0.97);
 }
 .v7-viewer button:focus-visible {
     outline: 2px solid var(--links);
     outline-offset: 2px;
 }
+
+/* Tab bar switch on the left, the picture beside it. */
 .v7-viewer-body {
     display: flex;
-    gap: 1rem;
-    align-items: flex-start;
+    gap: 8px;
+    align-items: stretch;
 }
 .v7-side {
-    display: flex;
     flex-direction: column;
-    gap: 0.75rem;
     flex: 0 0 auto;
-    padding-right: 1rem;
-    border-right: 1px solid var(--table-border-color);
-}
-.v7-side button {
-    text-align: left;
-    white-space: nowrap;
+    align-self: flex-start;
 }
 .v7-stage {
     flex: 1 1 auto;
     min-width: 0;
     margin: 0;
 }
-.v7-stage img {
+.v7-frame {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: clamp(12px, 4%, 32px);
+    border-radius: calc(var(--v7-radius) - var(--v7-pad));
+    background: var(--bg);
+    box-shadow: inset 0 0 0 1px var(--v7-line);
+}
+.v7-frame img {
     display: block;
-    width: 100%;
+    max-width: 100%;
     height: auto;
+    transition: opacity 180ms ease, filter 180ms ease;
+}
+.v7-frame img.v7-swapping {
+    opacity: 0.4;
+    filter: blur(2px);
+}
+/* Where a click leads: shown on hover with a mouse only. */
+.v7-hint {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgb(0 0 0 / 0.6);
+    color: #fff;
+    font-size: 0.75em;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+    .v7-frame:hover .v7-hint {
+        opacity: 1;
+    }
 }
 .v7-stage figcaption {
-    margin-top: 0.5rem;
+    max-width: 70ch;
+    padding: 10px 4px 2px;
+    color: var(--v7-muted);
     font-size: 0.9em;
+    text-wrap: pretty;
 }
-/* Narrow screens: the tab-bar switch goes above the picture. */
-@media (max-width: 600px) {
+
+/* Phones: everything stacks; the switch becomes a row above the picture. */
+@media (max-width: 640px) {
     .v7-viewer-body {
         flex-direction: column;
     }
     .v7-side {
         flex-direction: row;
-        padding: 0 0 0.5rem;
-        border-right: 0;
-        border-bottom: 1px solid var(--table-border-color);
+    }
+    .v7-viewer button {
+        font-size: 1em;
     }
 }
 
-/* Every picture opens full screen; click or Escape closes it. */
+/* Pictures in the pages: a faint edge so window shots sit on any theme. */
+main img {
+    outline: 1px solid var(--v7-line);
+    outline-offset: -1px;
+}
+.v7-frame img {
+    outline-color: transparent;
+}
 img.v7-zoomable {
     cursor: zoom-in;
 }
+
+/* Full-screen view: fades and grows in, leaves faster than it came. */
 .v7-zoom {
     position: fixed;
     inset: 0;
     z-index: 1000;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 2vmin;
-    background: rgba(0, 0, 0, 0.85);
+    gap: 12px;
+    padding: 3vmin;
+    background: rgb(0 0 0 / 0.88);
     cursor: zoom-out;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 150ms ease, visibility 0s linear 150ms;
 }
-.v7-zoom[hidden] {
-    display: none;
+.v7-zoom.v7-open {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 220ms var(--v7-ease-out);
 }
 .v7-zoom img {
+    min-height: 0;
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
+    outline: 0;
+    transform: scale(0.96);
+    transition: transform 150ms ease;
+}
+.v7-zoom.v7-open img {
+    transform: scale(1);
+    transition: transform 260ms var(--v7-ease-out);
+}
+.v7-zoom p {
+    flex: 0 0 auto;
+    max-width: 70ch;
+    margin: 0;
+    color: rgb(255 255 255 / 0.8);
+    font-size: 0.9em;
+    text-align: center;
+    text-wrap: pretty;
+}
+.v7-zoom p:empty {
+    display: none;
+}
+.v7-zoom code {
+    background: rgb(255 255 255 / 0.1);
+    color: inherit;
 }
 body.v7-zoomed {
     overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .v7-viewer button:active,
+    .v7-zoom img,
+    .v7-zoom.v7-open img {
+        transform: none;
+    }
+    .v7-frame img.v7-swapping {
+        filter: none;
+    }
 }
