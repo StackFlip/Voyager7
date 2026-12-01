@@ -97,7 +97,9 @@ keys; CLI forms like `--v7-bidi=off` also work). Run `voyager7 +explain-config
   bitmap font for `v7-nostalgia`: the bundled
   [ANAKRON](https://github.com/molarmanful/ANAKRON) 8x12 font
   (`fonts/anakron-8x12.v7bf.z`, SIL OFL 1.1) or Windows' classic Terminal
-  raster font. Falls back to the other if one is unavailable.
+  raster font. Falls back to the other if one is unavailable. ANAKRON looks the
+  same on every Windows version; `terminal` is the exact look of the Windows
+  console on that machine.
 - `v7-bidi` (`implicit` | `off`, default `implicit`): reorder right-to-left
   text (such as Arabic and Hebrew) automatically, or use `off` for logical
   order.

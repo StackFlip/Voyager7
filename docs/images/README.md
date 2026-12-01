@@ -32,7 +32,7 @@ Introduction page.
 | `demo-splits.png` | Four tabs; the active one split three ways (nu, cmd, Windows PowerShell) | Introduction, [Splits](../splits.md) |
 | `demo-kitty.png` | `demo.bat kitty-graphics` | Introduction, [Kitty graphics](../kitty-graphics.md) |
 | `demo-truecolor.png` | `demo.bat truecolor` | Introduction |
-| `demo-nostalgia.png` | conhost and Voyager7 side by side, both with a raster font | Introduction |
+| `demo-nostalgia.png` | conhost and Voyager7 (`v7-nostalgia = true`, ANAKRON 8x12) side by side | Introduction |
 | `demo-themes.png` | `voyager7 +list-themes` previewing Unikitty | [Configuration](../configuration.md) |
 | `demo-quick-terminal.png` | The quick terminal over the desktop (top of a 1600x900 screen, scaled to 1200 px) | [Quick terminal](../quick-terminal.md) |
 | `demo-settings.png` | Settings, All settings | [Configuration](../configuration.md) |

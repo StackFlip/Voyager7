@@ -131,8 +131,8 @@ SCREENSHOTS -->
 <figcaption>24-bit colour.</figcaption>
 </figure>
 <figure>
-<a href="images/demo-nostalgia.png"><img src="images/demo-nostalgia.png" alt="cmd in the Windows console on the left and in Voyager7 with a raster font on the right" loading="lazy"></a>
-<figcaption>The old console look: conhost (left), Voyager7 with a raster font (right).</figcaption>
+<a href="images/demo-nostalgia.png"><img src="images/demo-nostalgia.png" alt="cmd in the Windows console on the left and in Voyager7 with the ANAKRON bitmap font on the right" loading="lazy"></a>
+<figcaption>The old console look: conhost (left), Voyager7 with <code>v7-nostalgia = true</code> (right). It uses the bundled ANAKRON 8x12 bitmap font, so it looks the same everywhere; <code>v7-nostalgia-font = terminal</code> picks Windows' own Terminal raster font instead.</figcaption>
 </figure>
 </div>
 
