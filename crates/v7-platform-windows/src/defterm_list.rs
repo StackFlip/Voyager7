@@ -51,7 +51,7 @@ pub(crate) fn info(look: &Look, choice: Choice) -> Info {
     let size = icon_size(look);
     let (publisher, version, icon) = match choice {
         Choice::Voyager7 => (
-            String::from("MrPancakes39"),
+            String::from("StackFlip"),
             String::from(env!("CARGO_PKG_VERSION")),
             look::app_icon(size),
         ),

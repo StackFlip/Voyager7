@@ -140,7 +140,7 @@ try {
  $lnk=if([Environment]::OSVersion.Version.Build -lt 9200){"$programs\Voyager7-Acceptance\Voyager7.lnk"}else{"$programs\Voyager7-Acceptance.lnk"}
  $shell=New-Object -ComObject Shell.Application
  $item=$shell.NameSpace([IO.Path]::GetDirectoryName($lnk)).ParseName([IO.Path]::GetFileName($lnk))
- $id=$item.ExtendedProperty('System.AppUserModel.ID');Report "shortcut AppUserModelID=$id";Check ($id -eq 'MrPancakes39.Voyager7') 'shortcut identity persisted'
+ $id=$item.ExtendedProperty('System.AppUserModel.ID');Report "shortcut AppUserModelID=$id";Check ($id -eq 'StackFlip.Voyager7') 'shortcut identity persisted'
  # Give this test shortcut a unique IPC class, including its pin's relaunch.
  $link=(New-Object -ComObject WScript.Shell).CreateShortcut($lnk);$link.Arguments='--class=W61Identity --warp --shell cmd.exe --config C:\v7\w61\identity-config';$link.Save()
  [IO.File]::WriteAllText("$base\identity-config",'')

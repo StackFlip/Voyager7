@@ -253,7 +253,7 @@ fn register(options: &Options, bytes: usize) -> Result<(), u32> {
     for (name, value) in [
         ("DisplayName", "Voyager7"),
         ("DisplayVersion", env!("CARGO_PKG_VERSION")),
-        ("Publisher", "Voyager7 contributors"),
+        ("Publisher", "StackFlip"),
         ("InstallLocation", path),
         ("DisplayIcon", &format!("{path}\\voyager7.exe")),
         ("UninstallString", &command),

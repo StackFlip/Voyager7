@@ -8,7 +8,7 @@ use windows_sys::core::w;
 /// jump list or taskbar group).
 pub const APP_ID: &str = match option_env!("V7_APP_ID") {
     Some(id) => id,
-    None => "MrPancakes39.Voyager7",
+    None => "StackFlip.Voyager7",
 };
 
 /// `APP_ID` as a terminated wide string.
