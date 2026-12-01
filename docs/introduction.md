@@ -47,8 +47,6 @@ On first run, Voyager7 creates a commented config template at `%APPDATA%\Voyager
 `voyager7 +show-config --default --docs` from a shell. Every key is in the
 [configuration reference](reference/config.md).
 
-<!-- SCREENSHOTS: delete this line and the last one when docs/images has the files.
-
 ## Screenshots
 
 The same cmd window in each, so only the window itself changes.
@@ -105,7 +103,6 @@ The same cmd window in each, so only the window itself changes.
 </figure>
 </div>
 
-SCREENSHOTS -->
 
 ## In use
 

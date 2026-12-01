@@ -3,9 +3,9 @@
 Images for the Introduction page of the documentation site. They are taken in a
 Windows 10 and Windows 7 VMs with the real Windows themes. Use PNG, at most about 1200 px wide.
 
-The gallery in [introduction.md](../introduction.md) is inside a
-`<!-- SCREENSHOTS` comment until these files exist; delete its first and last
-lines to show it.
+The gallery is in [introduction.md](../introduction.md). The Aero pair was taken in
+VirtualBox (3D acceleration on), whose window on the host was scaled, so those two
+are smaller.
 
 | File | Shows |
 | --- | --- |
