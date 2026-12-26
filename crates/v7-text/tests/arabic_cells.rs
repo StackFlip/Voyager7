@@ -510,6 +510,34 @@ fn wrap_context_changes_forms_without_cross_row_ligatures_or_maps() {
 }
 
 #[test]
+fn zwnj_side_gets_no_kashida() {
+    use v7_text::bidi::{Context, Mode};
+    let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
+    // Cells wider than the glyphs leave spare width, which a joined side fills with kashida.
+    let mut glyph_ids = |text: &str, context: Context<'_>| {
+        let mut layout = RowLayout::new(4, 128, 64);
+        layout.resolve(&logical_cells(text), Mode::Implicit(Base::Rtl), context);
+        layout.shape(&mut engine, &attrs(), GRID.size_px, 20);
+        layout
+            .glyphs()
+            .iter()
+            .map(|g| g.glyph.glyph_id())
+            .collect::<Vec<_>>()
+    };
+    let kashida = glyph_ids("\u{640}", Context::default())[0];
+    let before = |text| Context {
+        before: Some(text),
+        after: None,
+    };
+    assert!(glyph_ids("بب", Context::default()).contains(&kashida));
+    assert!(glyph_ids("ب", before("ب")).contains(&kashida));
+    // ZWNJ stays in the cell of the letter before it and ends that letter's joining,
+    // within a row and across a soft wrap.
+    assert!(!glyph_ids("ب\u{200c}ب", Context::default()).contains(&kashida));
+    assert!(!glyph_ids("ب", before("ب\u{200c}")).contains(&kashida));
+}
+
+#[test]
 #[ignore = "writes a review candidate; the approved copy lives in tests/golden"]
 fn wrap_join_candidate() {
     let mut engine = Engine::new(&[FONT], Limits::default()).unwrap();
