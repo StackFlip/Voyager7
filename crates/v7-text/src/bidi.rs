@@ -302,7 +302,11 @@ impl RowLayout {
                     .any(|c| matches!(bidi_class(c), BidiClass::B | BidiClass::S))
             );
         }
-        self.context_before = before.chars().next();
+        // A ZWNJ in the cell before the wrap ends its letter's joining.
+        self.context_before = before
+            .chars()
+            .next()
+            .filter(|_| !before.contains('\u{200c}'));
         self.context_after = after.chars().next();
         // ZWJ retains joining but prevents a lam-alef ligature spanning two rows.
         let before_ligature = before.starts_with('ل')
@@ -546,17 +550,22 @@ impl RowLayout {
         kashida: bool,
     ) -> (f32, Option<(f32, f32)>) {
         let base = |entry: &Entry| self.text.get(entry.byte..).and_then(|t| t.chars().next());
+        // The letter that may join the next cell. A ZWNJ, which stays in the cell of
+        // the letter before it, ends that letter's joining.
+        let forward = |entry: &Entry| {
+            let next = self.entries.partition_point(|e| e.byte <= entry.byte);
+            let end = self.entries.get(next).map_or(self.row_end, |e| e.byte);
+            let cell = self.text.get(entry.byte..end)?;
+            cell.chars().next().filter(|_| !cell.contains('\u{200c}'))
+        };
         let covered = self.group_cells(start, end);
         let first_byte = covered.first().map_or(start, |entry| entry.byte);
         let first = covered.first().and_then(base);
-        let last = covered.last().and_then(base);
-        let previous = self
-            .entries
-            .iter()
-            .rev()
-            .find(|e| e.byte < first_byte)
-            .and_then(base)
-            .or(self.context_before);
+        let last = covered.last().and_then(forward);
+        let previous = match self.entries.iter().rev().find(|e| e.byte < first_byte) {
+            Some(entry) => forward(entry),
+            None => self.context_before,
+        };
         let next = self
             .entries
             .iter()
